@@ -36,11 +36,13 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 限额见 `shared/policies.ts`。单例 SQLite Durable Object 按 UTC 日预扣审校与建单额度，降级另计一次，失败不返还；IP 使用加盐哈希，附议按 IP 和 Issue 滚动 24 小时去重。部署保留 `FeedbackLedger` 迁移记录。
 
-## 番茄阅读：27 个工具（26 个只读 + 意见箱）
+## 番茄阅读：28 个工具（27 个只读 + 意见箱）
 
-直连和 Code Mode（全站 41 个业务工具）共用网关缓存。搜索、榜单内容、首页、热搜、分类选书缓存 150 秒；书详、目录、评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时。不缓存通用 API、音频地址和本地接口目录。
+直连和 Code Mode（全站 51 个业务工具）共用网关缓存。搜索、榜单内容、首页、热搜、分类选书缓存 150 秒；书详、目录、评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时。不缓存通用 API、音频地址和本地接口目录。
 
 - 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash 提炼剧情、事件、人物和悬念，长章取前 4,500 字与末 1,500 字。较短的 AI 梗概可补入标明出处的章末原文。AI 成功结果缓存 30 天，命中不扣额度。UTC 日每 IP 最多生成 10 章，全站最多 1,500 Neurons；按输入字节上界和 320 输出 token 预扣，失败不退。限额、超时或校验失败时返回首尾原句（fallback），不缓存。
+
+- 批量章节梗概：`get_chapter_digests({ item_ids, book_id?, max_generate? })` 接受 1–20 个 6–24 位数字 ID，长 ID 请用字符串。按首次出现顺序去重，一次查完缓存，再按顺序处理最多 `max_generate` 个未命中章节（默认 3，范围 0–5，0 仅查缓存，并发 2），与单章共用额度和降级策略。`items` 按输入顺序返回，剩余的 `pending_item_ids` 可用于下次请求。`counts` 分别统计去重请求、命中、新生成 AI 梗概、降级和待处理章数。
 
 - 链接解析：`resolve_link({ url })` 本地解析 `fanqienovel.com` 书页或最多请求 3 次 `changdunovel.com/t/` 短链，不进入 WASM 队列。将返回的字符串 `book_id` 传给 `get_book_detail`。
 

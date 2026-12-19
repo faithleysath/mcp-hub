@@ -106,8 +106,10 @@ it("uses the deployed edge budgets and static routes", async () => {
   expect(config.ai.binding).toBe("AI");
   const files = await pages();
   const tomato = files["servers/tomato-novel.html"];
-  expect(tomato).toContain("27 个工具");
-  expect(tomato).toContain("get_chapter_digest");
+  expect(tomato).toContain("28 个工具");
+  expect(tomato).toContain('data-tool="get_chapter_digest"');
+  expect(tomato).toContain('data-tool="get_chapter_digests"');
+  expect(tomato).toContain("max_generate");
   expect(tomato).toContain("1500 Neurons");
   expect(tomato).toContain('data-tool="resolve_link"');
   for (const page of [files["index.html"], tomato])

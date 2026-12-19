@@ -260,6 +260,148 @@ it("falls back before inference at the IP or digest budget cap", async () => {
   expect((await other.digest(12)).source).toBe("fallback");
   expect(other.run).not.toHaveBeenCalled();
 });
+const batch = "get_chapter_digests";
+const ids = ["100001", "100002", "100003", "100004", "100005"];
+it("reads all digest hits with one bound SQL query and no reservations", async () => {
+  const { digest, call, run, storage, db, fetch } = setup();
+  await digest(ids[1]);
+  await digest(ids[0]);
+  const usage = () => db.prepare("SELECT * FROM media_usage").all();
+  const before = usage();
+  run.mockClear();
+  fetch.mockClear();
+  const sql = vi.spyOn(storage.sql, "exec");
+  const { result } = await call(batch, {
+    item_ids: [100001, ids[1], ids[0]],
+    book_id: 123456,
+  });
+  expect(sql).toHaveBeenCalledTimes(1);
+  expect(sql.mock.calls[0]).toEqual([
+    expect.stringContaining("k IN (?,?)"),
+    expect.stringMatching(/:100001$/),
+    expect.stringMatching(/:100002$/),
+    expect.any(Number),
+  ]);
+  expect(result.structuredContent).toMatchObject({
+    items: ids
+      .slice(0, 2)
+      .map((item_id) => ({ item_id, cached: true, source: "ai" })),
+    pending_item_ids: [],
+    counts: { requested: 2, cached: 2, generated: 0, fallback: 0, pending: 0 },
+  });
+  expect(run).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(usage()).toEqual(before);
+});
+it("skips expired digests and applies the limit only to misses", async () => {
+  const { call, digest, db, run, fetch } = setup();
+  await digest(ids[0]);
+  db.exec("UPDATE digest_cache SET expires=0");
+  await digest(ids[2]);
+  run.mockClear();
+  fetch.mockClear();
+  const request = async (max_generate: number) =>
+    (await call(batch, { item_ids: ids, max_generate })).result
+      .structuredContent;
+  expect(await request(0)).toMatchObject({
+    items: [{ item_id: ids[2], cached: true }],
+    pending_item_ids: [ids[0], ids[1], ids[3], ids[4]],
+  });
+  expect(run).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(await request(1)).toMatchObject({
+    items: [
+      { item_id: ids[0], cached: false },
+      { item_id: ids[2], cached: true },
+    ],
+    pending_item_ids: [ids[1], ids[3], ids[4]],
+    counts: { requested: 5, cached: 1, generated: 1, fallback: 0, pending: 3 },
+  });
+  expect(run).toHaveBeenCalledTimes(1);
+});
+it("runs two generations at once and restores first occurrence order", async () => {
+  const { call, run } = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let active = 0,
+    peak = 0;
+  const finished: number[] = [];
+  run.mockImplementation(async () => {
+    const n = run.mock.calls.length;
+    peak = Math.max(peak, ++active);
+    if (n === 1) await gate;
+    if (n === 3) release();
+    finished.push(n);
+    active--;
+    return { response: plot };
+  });
+  const { result } = await call(batch, { item_ids: [100003, ids[1], ...ids] });
+  expect(peak).toBe(2);
+  expect(finished).toEqual([2, 3, 1]);
+  expect(result.structuredContent).toMatchObject({
+    items: [ids[2], ids[1], ids[0]].map((item_id) => ({ item_id })),
+    pending_item_ids: ids.slice(3),
+    counts: { requested: 5, generated: 3 },
+  });
+});
+it.each(["ip", "global", "invalid JSON", "timeout"])(
+  "never caches batch fallback: %s",
+  async (reason) => {
+    const { call, run, db, media, digest } = setup();
+    if (reason === "ip") {
+      await digest(123);
+      db.exec(
+        "UPDATE media_usage SET n=10 WHERE k LIKE 'digest:%'; DELETE FROM digest_cache",
+      );
+      run.mockClear();
+    } else if (reason === "global")
+      expect(media.reserveDigest("other", 1500)).toBe(true);
+    else if (reason === "timeout") run.mockRejectedValue(new Error("timeout"));
+    else run.mockResolvedValue({ response: "{" });
+    const { result } = await call(batch, { item_ids: ids, max_generate: 5 });
+    expect(result.structuredContent).toMatchObject({
+      items: ids.map((item_id) => ({
+        item_id,
+        source: "fallback",
+        cached: false,
+      })),
+      pending_item_ids: [],
+      counts: { fallback: 5, generated: 0, cached: 0 },
+    });
+    expect(run).toHaveBeenCalledTimes(
+      ["ip", "global"].includes(reason) ? 0 : 5,
+    );
+    expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
+  },
+);
+it("rejects invalid batches before deduplication or upstream work", async () => {
+  const { call, fetch, storage } = setup();
+  const sql = vi.spyOn(storage.sql, "exec");
+  for (const args of [
+    {},
+    ...[
+      [],
+      Array(21).fill(ids[0]),
+      ["12345"],
+      ["a123456"],
+      ["1".repeat(25)],
+      [Number.MAX_SAFE_INTEGER + 1],
+    ].map((item_ids) => ({ item_ids })),
+    ...[-1, 6, 1.5, "3"].map((max_generate) => ({
+      item_ids: ids,
+      max_generate,
+    })),
+  ]) {
+    expect((await call(batch, args)).result).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining("item_ids") }],
+    });
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(sql).not.toHaveBeenCalled();
+});
 it("accounts for ASR reservations and refunds without touching the 3000 review pool", () => {
   const { media, storage } = setup();
   const budget = new Budget(storage);

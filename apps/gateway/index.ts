@@ -2,7 +2,7 @@ import { catalog, type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
 import { tomato } from "./tomato";
-import { digestTool } from "../../shared/digest";
+import { digestTool, digestsTool } from "../../shared/digest";
 import { remote } from "./remote";
 import { feedbackTool } from "../../shared/feedback";
 import { hub, run, search, handshake } from "./codemode";
@@ -410,7 +410,7 @@ async function rpc(
       if (Array.isArray(msg.result?.tools) && !msg.result.nextCursor)
         msg.result.tools = [
           ...msg.result.tools.filter((t: any) => t.name !== feedbackTool.name),
-          ...(e.slug === "tomato-novel" ? [digestTool] : []),
+          ...(e.slug === "tomato-novel" ? [digestTool, digestsTool] : []),
           feedbackTool,
         ];
       return finish(

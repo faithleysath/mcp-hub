@@ -191,6 +191,7 @@ export class FeedbackLedger {
     if (path === "/usage") return this.usage.get();
     if (path === "/code")
       return Response.json(this.budget.code(await r.text()));
+    if (path === "/digests") return this.digests.lookup(await r.json());
     if (path === "/digest") return this.digests.handle(await r.json());
     if (path === "/media") return this.media.handle(await r.json());
     if (r.method === "GET")

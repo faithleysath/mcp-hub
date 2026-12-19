@@ -45,7 +45,7 @@ export function fallback({ item_id, title, content }: Chapter) {
     key_events: [first, last],
     characters: [],
     cliffhanger: null,
-    source: "fallback",
+    source: "fallback" as const,
     cached: false,
   };
 }
@@ -57,6 +57,19 @@ export class DigestLedger {
   ) {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS digest_cache (k TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)",
+    );
+  }
+  lookup(ids: string[]) {
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = this.sql
+      .exec<{ data: string }>(
+        `SELECT data FROM digest_cache WHERE k IN (${placeholders}) AND expires>?`,
+        ...ids.map((id) => version + id),
+        Date.now(),
+      )
+      .toArray();
+    return Response.json(
+      rows.map((row) => ({ ...JSON.parse(row.data), cached: true })),
     );
   }
   async handle({
