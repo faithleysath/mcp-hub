@@ -1,7 +1,9 @@
 import { catalog, type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
+import { remote } from "./remote";
 export interface Env extends AdminEnv {
+  BILIBILI_ORIGIN_KEY: string;
   TOMATO_NOVEL: Fetcher;
   MINUTE: RateLimit;
   BURST: RateLimit;
@@ -9,6 +11,7 @@ export interface Env extends AdminEnv {
   IP_SALT: string;
 }
 function dispatch(e: Entry, r: Request, env: Env) {
+  if (e.kind === "remote") return remote(r, env.BILIBILI_ORIGIN_KEY);
   return e.kind === "service" ? env[e.binding].fetch(r) : e.handle(r);
 }
 const methods = [
@@ -108,6 +111,7 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
       "Cache-Control": "no-store",
       "Content-Type": "application/json",
     });
+    if (e.kind === "remote") headers.set("X-MCP-Outcome", outcome);
     cors.forEach((v, k) => headers.set(k, v));
     for (const k of ["Retry-After", "Allow"])
       if (res.headers.has(k)) headers.set(k, res.headers.get(k)!);
@@ -161,16 +165,24 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
     const protocol = r.headers.get("MCP-Protocol-Version");
     if (protocol) headers.set("MCP-Protocol-Version", protocol);
     return await finish(
-      await dispatch(
-        e,
-        new Request("https://internal/mcp", {
-          method: "POST",
-          headers,
-          body,
-          signal: r.signal,
-        }),
-        env,
-      ),
+      e.kind === "remote"
+        ? await remote(r, env.BILIBILI_ORIGIN_KEY, {
+            data,
+            body,
+            id,
+            tool,
+            ctx,
+          })
+        : await dispatch(
+            e,
+            new Request("https://internal/mcp", {
+              method: "POST",
+              headers,
+              body,
+              signal: r.signal,
+            }),
+            env,
+          ),
     );
   } catch (err) {
     return finish(

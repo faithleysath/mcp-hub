@@ -1,5 +1,6 @@
 export type Entry = {
   slug: string;
+  icon: string;
   name: string;
   summary: string;
   tags: string[];
@@ -7,11 +8,13 @@ export type Entry = {
   tier: "global";
 } & (
   | { kind: "service"; binding: "TOMATO_NOVEL"; service: string }
+  | { kind: "remote"; origin: "BILIBILI" }
   | { kind: "inline"; handle: (r: Request) => Promise<Response> }
 );
 export const catalog: Entry[] = [
   {
     slug: "tomato-novel",
+    icon: "🍅",
     name: "番茄阅读",
     summary:
       "从热门榜单到章节正文，让 AI 帮你找书、读故事，探索漫画和有声世界。",
@@ -49,6 +52,30 @@ export const catalog: Entry[] = [
     kind: "service",
     binding: "TOMATO_NOVEL",
     service: "tomato-novel-mcp",
+  },
+  {
+    slug: "bilibili",
+    icon: "📺",
+    name: "哔哩哔哩",
+    kind: "remote",
+    origin: "BILIBILI",
+    tier: "global",
+    summary: "找视频、看热搜，按时间读弹幕，也能查番剧和直播间。",
+    tags: ["视频", "弹幕", "番剧", "直播"],
+    tools: [
+      { name: "bili_resolve", title: "解析链接与编号" },
+      { name: "bili_search", title: "搜索视频、用户和直播" },
+      { name: "bili_hot_search", title: "热搜词" },
+      { name: "bili_popular", title: "热门视频" },
+      { name: "bili_video", title: "视频详情与分 P" },
+      { name: "bili_related", title: "相关视频" },
+      { name: "bili_comments", title: "一级评论" },
+      { name: "bili_danmaku", title: "时间段弹幕" },
+      { name: "bili_user", title: "用户资料" },
+      { name: "bili_season", title: "番剧与剧集" },
+      { name: "bili_live_areas", title: "直播分区" },
+      { name: "bili_live_room", title: "直播间信息" },
+    ],
   },
 ];
 export const endpoint = (entry: Entry) =>

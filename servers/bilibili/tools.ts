@@ -1,0 +1,398 @@
+import { z } from "zod";
+import { catalog } from "../../catalog";
+import { api, Fault } from "./upstream";
+const id = z
+  .union([z.string().regex(/^[1-9]\d{0,19}$/), z.number().int().positive()])
+  .transform(String);
+const bv = /^BV[0-9A-Za-z]{10}$/;
+const video = z
+  .union([z.string().regex(bv), z.string().regex(/^av[1-9]\d{0,19}$/i), id])
+  .describe("BV、AV 或 aid");
+const limit = (max = 20, def = 10) => z.int().min(1).max(max).default(def);
+const page = {
+  page: z.int().min(1).max(10000).default(1),
+  limit: limit(50, 20),
+};
+const str = z.string(),
+  num = z.number(),
+  vid = z.object({ bvid: str, aid: str, title: str, author: str, views: num });
+const ids = z.object({
+  bvid: str.optional(),
+  aid: str.optional(),
+  uid: str.optional(),
+  cid: str.optional(),
+  ep: str.optional(),
+  ss: str.optional(),
+  md: str.optional(),
+  room: str.optional(),
+  fid: str.optional(),
+  p: str.optional(),
+});
+const inputs = {
+  resolve: {
+    input: z
+      .union([str.trim().min(1).max(512), id])
+      .describe("BV/AV/UID/CID/EP/SS/MD/直播间/收藏夹/完整链接，纯数字为 aid"),
+  },
+  search: {
+    keyword: str.trim().min(1).max(80),
+    type: z.enum(["video", "user", "live"]).default("video"),
+    limit: limit(),
+  },
+  hot_search: { limit: limit() },
+  popular: { limit: limit() },
+  video: { video, tags: z.boolean().default(false), limit: limit(50, 20) },
+  related: { video, limit: limit() },
+  comments: { aid: id, limit: limit() },
+  danmaku: {
+    cid: id,
+    start: z.int().min(0).max(86400).default(0),
+    duration: limit(300, 60),
+    limit: limit(100, 50),
+  },
+  user: {
+    uid: id,
+    stats: z.boolean().default(false),
+    profile: z.boolean().default(false),
+  },
+  season: { ss: id.optional(), ep: id.optional(), ...page },
+  live_areas: page,
+  live_room: { room: id, master: z.boolean().default(false) },
+};
+const outputs: Record<string, z.ZodObject> = {
+  resolve: ids,
+  search: z.object({
+    items: z.array(z.object({ id: str, title: str, author: str })),
+    type: z.enum(["video", "user", "live"]),
+  }),
+  hot_search: z.object({ items: z.array(str) }),
+  popular: z.object({ items: z.array(vid) }),
+  video: vid.extend({
+    pages: z.array(z.object({ cid: str, p: num, title: str })),
+    tags: z.array(str),
+  }),
+  comments: z.object({
+    items: z.array(
+      z.object({ rpid: str, uid: str, author: str, text: str.max(1000) }),
+    ),
+  }),
+  user: z.object({
+    uid: str,
+    name: str,
+    sign: str,
+    followers: num,
+    following: num.optional(),
+    level: num.optional(),
+  }),
+  season: z.object({
+    ss: str,
+    title: str,
+    total: num,
+    episodes: z.array(z.object({ ep: str, cid: str, title: str })),
+  }),
+  live_room: z.object({
+    room: str,
+    title: str,
+    uid: str,
+    description: str,
+    status: num,
+    online: num,
+    master: str.optional(),
+  }),
+};
+const defs = catalog
+  .find((e) => e.slug === "bilibili")!
+  .tools.map((t) => {
+    const key = t.name.slice(5) as keyof typeof inputs;
+    const input = z.strictObject(inputs[key]),
+      output = outputs[key];
+    return {
+      key,
+      input,
+      output,
+      schema: {
+        ...t,
+        inputSchema: z.toJSONSchema(input, { io: "input" }),
+        ...(output ? { outputSchema: z.toJSONSchema(output) } : {}),
+        annotations: {
+          title: t.title,
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: key !== "resolve",
+        },
+      },
+    };
+  });
+export const schemas = defs.map((d) => d.schema);
+function invalid(): never {
+  throw new Fault("请核对编号或完整链接，不支持短链");
+}
+export function resolve(input: string) {
+  const out: Record<string, string> = {};
+  if (/^https?:\/\//i.test(input)) {
+    const u = new URL(input);
+    if (!/(^|\.)bilibili\.com$/.test(u.hostname)) invalid();
+    const path = u.pathname.split("/").filter(Boolean);
+    if (u.hostname === "live.bilibili.com") out.room = path.at(-1) ?? "";
+    if (u.hostname === "space.bilibili.com") out.uid = path[0];
+    if (path.includes("favlist"))
+      out.fid = u.searchParams.get("fid") ?? path.at(-1) ?? "";
+    for (const k of ["aid", "bvid", "cid", "uid", "fid", "p"])
+      if (u.searchParams.has(k)) out[k] = u.searchParams.get(k)!;
+    input = path.find((s) => bv.test(s) || /^(av|ep|ss|md)\d+$/i.test(s)) ?? "";
+  }
+  const part = /[?&#\s]+p=?(\d+)$/i.exec(input);
+  if (part) {
+    out.p = part[1];
+    input = input.slice(0, part.index);
+  }
+  if (bv.test(input)) out.bvid = input;
+  else if (input) {
+    const m =
+      /^(av|aid|uid|cid|ep|ss|md|room|live|直播间|fid|收藏夹)?[:：\s]*(\d+)$/i.exec(
+        input,
+      ) ?? invalid();
+    const k = m[1]?.toLowerCase() ?? "aid";
+    out[
+      (
+        { av: "aid", live: "room", 直播间: "room", 收藏夹: "fid" } as Record<
+          string,
+          string
+        >
+      )[k] ?? k
+    ] = m[2];
+  }
+  if (
+    !Object.keys(out).some((k) => k !== "p") ||
+    Object.entries(out).some(
+      ([k, v]) => !(k === "bvid" ? bv : /^[1-9]\d{0,19}$/).test(v),
+    )
+  )
+    invalid();
+  return out;
+}
+const clip = (v: unknown, n = 160) =>
+  Array.from(String(v ?? "").slice(0, n * 2))
+    .slice(0, n)
+    .join("");
+const clean = (v: unknown, n = 160) =>
+  clip(String(v ?? "").replace(/<[^>]{0,1024}>/g, ""), n);
+const n = (v: any) => Number(v) || 0;
+const rows = (a: any): any[] => (Array.isArray(a) ? a : []);
+const card = (v: any) => ({
+  aid: clip(v?.aid),
+  bvid: clip(v?.bvid),
+  title: clean(v?.title),
+  author: clip(v?.owner?.name, 60),
+  views: n(v?.stat?.view),
+});
+export function danmaku(xml: string, a: any) {
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Fault("不支持的 XML");
+  const items = [];
+  for (const m of xml.matchAll(/<d\s+p="([\d.]+),[^"]*">([^<]*)<\/d>/g)) {
+    const time = Number(m[1]);
+    if (time >= a.start && time < a.start + a.duration)
+      items.push({
+        time,
+        text: clip(
+          m[2]
+            .replaceAll("&lt;", "<")
+            .replaceAll("&gt;", ">")
+            .replaceAll("&amp;", "&"),
+          300,
+        ),
+      });
+    if (items.length >= a.limit) break;
+  }
+  return { items };
+}
+type Api = typeof api;
+async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
+  const get = (path: string, p: Record<string, string | number> = {}) =>
+    fetcher(path, p, signal);
+  const web = "/x/web-interface/",
+    live = "https://api.live.bilibili.com/";
+  const v: Record<string, string> = bv.test(a.video)
+    ? { bvid: a.video }
+    : { aid: a.video?.replace(/^av/i, "") };
+  const take = (list: any) => rows(list).slice(0, a.limit);
+  const slice = (list: any) =>
+    rows(list).slice((a.page - 1) * a.limit, a.page * a.limit);
+  switch (key) {
+    case "resolve":
+      return resolve(a.input);
+    case "search": {
+      const d = await get(web + "wbi/search/type", {
+        search_type: (
+          { video: "video", user: "bili_user", live: "live_room" } as Record<
+            string,
+            string
+          >
+        )[a.type],
+        keyword: a.keyword,
+        page: 1,
+      });
+      return {
+        type: a.type,
+        items: take(d.result).map((x) => ({
+          id: clip(x?.bvid ?? x?.roomid ?? x?.mid),
+          title: clean(x?.title ?? x?.uname),
+          author: clean(x?.author ?? x?.uname, 60),
+        })),
+      };
+    }
+    case "hot_search": {
+      const d = await get(web + "search/square", { limit: a.limit }).catch(
+        (err) => {
+          if (
+            (err instanceof Fault && /^(412|-352|429) /.test(err.message)) ||
+            signal.aborted
+          )
+            throw err;
+          return {};
+        },
+      );
+      const list = rows(d.trending?.list);
+      return {
+        items: take(
+          list.length
+            ? list
+            : await get("https://s.search.bilibili.com/main/hotword"),
+        )
+          .map((x) => clip(x?.keyword ?? x?.show_name))
+          .filter(Boolean),
+      };
+    }
+    case "popular":
+      return {
+        items: take((await get(web + "popular", { pn: 1, ps: 20 })).list).map(
+          card,
+        ),
+      };
+    case "video": {
+      const d = await get(web + "wbi/view", v);
+      return {
+        ...card(d),
+        pages: take(d.pages).map((x) => ({
+          cid: clip(x?.cid),
+          p: n(x?.page),
+          title: clean(x?.part),
+        })),
+        tags: a.tags
+          ? rows(await get(web + "view/detail/tag", v))
+              .slice(0, 20)
+              .map((x) => clip(x?.tag_name, 60))
+          : [],
+      };
+    }
+    case "related":
+      return { items: take(await get(web + "archive/related", v)).map(card) };
+    case "comments":
+      return {
+        items: take(
+          (await get("/x/v2/reply", { type: 1, oid: a.aid, pn: 1, ps: 20 }))
+            .replies,
+        ).map((x) => ({
+          rpid: clip(x?.rpid_str ?? x?.rpid),
+          uid: clip(x?.member?.mid ?? x?.mid),
+          author: clip(x?.member?.uname, 60),
+          text: clip(x?.content?.message, 500),
+        })),
+      };
+    case "danmaku":
+      return danmaku(
+        await get("https://comment.bilibili.com/" + a.cid + ".xml"),
+        a,
+      );
+    case "user": {
+      const d = await get(web + "card", { mid: a.uid }),
+        s = a.stats ? await get("/x/relation/stat", { vmid: a.uid }) : {},
+        p = a.profile ? await get("/x/space/wbi/acc/info", { mid: a.uid }) : {};
+      return {
+        uid: a.uid,
+        name: clip(p.name ?? d.card?.name),
+        sign: clip(p.sign ?? d.card?.sign, 500),
+        followers: n(s.follower ?? d.follower),
+        ...(a.stats ? { following: n(s.following) } : {}),
+        ...(a.profile ? { level: n(p.level) } : {}),
+      };
+    }
+    case "season": {
+      if (!!a.ss === !!a.ep) throw new Fault("请仅提供 ss 或 ep");
+      const d = await get(
+        "/pgc/view/web/season",
+        a.ss ? { season_id: a.ss } : { ep_id: a.ep },
+      );
+      return {
+        ss: clip(d.season_id ?? a.ss),
+        title: clean(d.title),
+        total: rows(d.episodes).length,
+        episodes: slice(d.episodes).map((x) => ({
+          ep: clip(x?.id),
+          cid: clip(x?.cid),
+          title: clean(x?.share_copy ?? x?.long_title ?? x?.title),
+        })),
+      };
+    }
+    case "live_areas": {
+      const list = rows(await get(live + "room/v1/Area/getList")).flatMap((x) =>
+        rows(x?.list).map((y) => ({
+          id: clip(y?.id),
+          parent: clip(x?.name),
+          name: clip(y?.name),
+        })),
+      );
+      return { total: list.length, items: slice(list) };
+    }
+    case "live_room": {
+      const init = await get(live + "room/v1/Room/room_init", { id: a.room }),
+        room = clip(init.room_id),
+        uid = clip(init.uid);
+      const d = await get(live + "room/v1/Room/get_info", { room_id: room });
+      return {
+        room,
+        uid,
+        title: clean(d.title),
+        description: clean(d.description, 500),
+        status: n(d.live_status),
+        online: n(d.online),
+        ...(a.master
+          ? {
+              master: clip(
+                (await get(live + "live_user/v1/Master/info", { uid })).info
+                  ?.uname,
+              ),
+            }
+          : {}),
+      };
+    }
+  }
+}
+export async function invoke(name: string, args: unknown, fetcher: Api = api) {
+  try {
+    const def = defs.find((d) => d.schema.name === name);
+    const input = def?.input.safeParse(args);
+    if (!def || !input?.success)
+      throw new Fault("请核对工具名、必填编号和参数范围");
+    const signal = AbortSignal.timeout(18000);
+    const value = await call(def.key, input.data, signal, fetcher);
+    signal.throwIfAborted();
+    const result = def.output ? def.output.parse(value) : value;
+    return {
+      content: [{ type: "text", text: JSON.stringify(result) }],
+      ...(def.output ? { structuredContent: result } : {}),
+    };
+  } catch (e: any) {
+    const message =
+      e instanceof Fault
+        ? e.message
+        : e.name === "TimeoutError"
+          ? "超时，请稍后重试"
+          : "未能读取，请核对参数或稍后重试";
+    return {
+      isError: true,
+      content: [{ type: "text", text: JSON.stringify({ error: message }) }],
+    };
+  }
+}

@@ -48,6 +48,24 @@ for (const entry of catalog) {
         assert.equal(result.tools.length, 24);
         assert.equal(result.tools.filter((t) => t.outputSchema).length, 5);
       }
+      if (entry.slug === "bilibili") {
+        assert.equal(result.tools.length, 12);
+        assert.equal(result.tools.filter((t) => t.outputSchema).length, 9);
+        const response = await fetch(base + "/mcp/bilibili", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            method: "tools/call",
+            id: 2,
+            params: { name: "bili_resolve", arguments: { input: "av170001" } },
+          }),
+        });
+        assert.equal(
+          ((await response.json()) as any).result.structuredContent.aid,
+          "170001",
+        );
+      }
       assert.deepEqual(
         result.tools.map((t) => t.name).sort(),
         entry.tools.map((t) => t.name).sort(),

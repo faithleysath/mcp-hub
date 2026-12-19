@@ -7,6 +7,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "node --experimental-strip-types scripts/build.ts",
+    "build-bilibili": "node scripts/build-bilibili.ts",
     "dry": "wrangler deploy --dry-run -c servers/tomato-novel/wrangler.jsonc && wrangler deploy --dry-run -c apps/gateway/wrangler.jsonc"
   },
   "dependencies": {
@@ -17,6 +18,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^26.6.12",
+    "ajv": "^8.20.0",
     "esbuild": "^0.28.2",
     "prettier": "^3",
     "tsx": "^4.23.16",
