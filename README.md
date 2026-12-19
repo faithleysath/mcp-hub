@@ -2,7 +2,7 @@
 
 [服务目录](https://mcp.isok.dev/) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
 
-公开只读 MCP 网关。打开目录，选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
+公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。打开目录，选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
 
 ```sh
 npm ci --ignore-scripts
@@ -12,7 +12,15 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。静态页由 src/ 构建，不包含后台。网关只接受单条 JSON-RPC POST（64 KiB）；每个 IP 每分钟 600 次、每 10 秒 120 次，按边缘位置近似计数。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
-## 番茄阅读：24 个只读工具
+## 意见箱与详情页
+
+[番茄阅读](https://mcp.isok.dev/servers/tomato-novel) 与 [哔哩哔哩](https://mcp.isok.dev/servers/bilibili) 的参数表由 `scripts/tools.ts` 读取真实工具定义生成。新增独立后端时同步接入其构建期定义。首页和详情均为静态资源，展开意见箱才查询共享额度并加载 Turnstile。
+
+网关统一追加 `submit_feedback`，不依赖后端。仅在用户明确同意公开反馈后调用；请勿提交凭据、隐私和链接。网页另需 Turnstile 验证。过滤后由 Workers AI 审校（Qwen 3.8，调用失败时改用 Gemma 4），只接受分类与候选编号。固定模板新建 Issue 或为已有 Issue 附议，失败时请手动提交。网关专用 Worker Secrets `FEEDBACK_GITHUB_TOKEN`、`TURNSTILE_SECRET` 不进入 CI 或后端。
+
+限额见 `shared/policies.ts`。单例 SQLite Durable Object 按 UTC 日预扣审校与建单额度，降级另计一次，失败不返还；IP 使用加盐哈希，附议按 IP 和 Issue 滚动 24 小时去重。部署保留 `FeedbackLedger` 迁移记录。
+
+## 番茄阅读：25 个工具（24 个只读 + 意见箱）
 
 - 分类选书：`get_categories` 原参数和默认输出不变。传 `mode: "selection"`，将 `categories[].selection` 原样交给 `get_category_results`。返回的 `filters` 列出筛选组和选项；请求时传 `{组 id: 选项 id}`，最多 8 组。翻页将 `next_cursor` 原样传给 `cursor`，条件变化时从首页开始。`available: false` 表示上游未提供有效令牌，请更换频道或稍后重试，不要自行拼接。
 - 章节预览：从 `get_book_directory` 选 1–20 个 `item_id`，用 `get_chapter_summaries` 查询上游预览，不是 AI 摘要。只有章节 ID 时用 `get_item_info` 反查 `book_id`。
@@ -28,7 +36,7 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 - 例如传 `{"path":"/api/v1/series/{id}/comments"}` 查剧评参数。用真实系列 ID 替换 `{id}`，再将具体路径和 `query` 交给 `call_read_api`。只有前缀时列出匹配项。
 - 目录依据 PR #648 处理器和本仓库 WASM 离线分发结果维护。能分发不保证上游可用，先读 `caution`。不收录具名主路由、写入、账号、批量全文或 `/v1/*` 接口。
 
-## 哔哩哔哩：12 个只读工具
+## 哔哩哔哩：13 个工具（12 个只读 + 意见箱）
 
 [工具、参数和部署](servers/bilibili/README.md)。无需登录，不携带 Cookie。使用 `npm run build-bilibili` 构建并离线冒烟，产物在静态站目录之外。
 

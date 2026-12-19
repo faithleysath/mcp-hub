@@ -38,7 +38,7 @@ footer {
   padding: 24px 0;
   font-weight: 750;
 }
-header .status,
+header .inbox,
 footer a {
   margin-left: auto;
 }
@@ -401,6 +401,130 @@ footer {
   }
   .copy {
     padding: 6px 10px;
+  }
+}
+.inbox,
+.more {
+  font-weight: 850;
+  padding: 10px 0;
+  font-size: 15px;
+}
+.more {
+  grid-column: 1/-1;
+  border-top: 2px dashed;
+  display: block;
+}
+.paper,
+.tool {
+  background: white;
+  border: var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  padding: 18px 22px;
+  margin: 0 0 20px;
+  overflow-wrap: anywhere;
+}
+.protection {
+  background: #ffed9c;
+}
+#feedback {
+  background: #e1d7ff;
+  margin-bottom: 36px;
+  scroll-margin-top: 16px;
+}
+#feedback summary {
+  font-size: 21px;
+  padding: 6px 0;
+}
+#feedback small {
+  float: right;
+  font-size: 14px;
+  line-height: 32px;
+}
+form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  max-width: 720px;
+  margin: 16px auto;
+}
+form a {
+  text-decoration: underline;
+}
+input,
+textarea,
+select {
+  display: block;
+  margin-top: 5px;
+  width: 100%;
+  border: 2px solid;
+  border-radius: 12px;
+  padding: 10px;
+  font: 16px system-ui;
+  color: var(--ink);
+  background: white;
+  min-height: 44px;
+}
+button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.limits {
+  font-size: 14px;
+}
+.tool {
+  padding: 8px 18px;
+  margin-bottom: 14px;
+}
+.tool summary {
+  padding: 10px 0;
+}
+.tool code {
+  color: #573598;
+}
+.tool p {
+  margin: 10px 0;
+  max-width: none;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  table-layout: fixed;
+}
+th,
+td {
+  text-align: left;
+  padding: 8px;
+  border-top: 1px dashed;
+}
+th:first-child,
+th:nth-child(2) {
+  width: 24%;
+}
+@media (max-width: 650px) {
+  .paper,
+  .tool {
+    padding: 10px;
+  }
+  #feedback summary {
+    font-size: 17px;
+  }
+  #feedback small {
+    font-size: 12px;
+    line-height: 26px;
+  }
+  .inbox {
+    font-size: 13px;
+  }
+  th,
+  td {
+    padding: 4px;
+    font-size: 13px;
+  }
+  th:first-child,
+  th:nth-child(2) {
+    width: 28%;
   }
 }
 @media (prefers-reduced-motion: reduce) {

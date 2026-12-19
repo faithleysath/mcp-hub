@@ -2,7 +2,15 @@ import { catalog, type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
 import { remote } from "./remote";
+import { feedbackTool } from "../../shared/feedback";
+import { submit, web } from "./feedback";
+export { FeedbackLedger } from "./ledger";
 export interface Env extends AdminEnv {
+  LEDGER: DurableObjectNamespace;
+  AI: Ai;
+  FEEDBACK_MINUTE: RateLimit;
+  FEEDBACK_GITHUB_TOKEN: string;
+  TURNSTILE_SECRET: string;
   BILIBILI_ORIGIN_KEY: string;
   TOMATO_NOVEL: Fetcher;
   MINUTE: RateLimit;
@@ -164,7 +172,29 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
     });
     const protocol = r.headers.get("MCP-Protocol-Version");
     if (protocol) headers.set("MCP-Protocol-Version", protocol);
-    return await finish(
+    if (method === "tools/call" && data.params?.name === feedbackTool.name) {
+      if (id === null) return finish(error(400, "Request id required", null));
+      tool = feedbackTool.name;
+      const reply = await (
+        await submit(r, env, e.slug, data.params.arguments)
+      ).json<{ decision: string; message: string; url?: string }>();
+      const isError = !["create", "duplicate"].includes(reply.decision);
+      return finish(
+        Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              isError,
+              content: [{ type: "text", text: JSON.stringify(reply) }],
+            },
+          },
+          { headers: { "X-MCP-Outcome": isError ? "tool_error" : "ok" } },
+        ),
+      );
+    }
+    const list = method === "tools/list";
+    const res =
       e.kind === "remote"
         ? await remote(r, env.BILIBILI_ORIGIN_KEY, {
             data,
@@ -182,8 +212,24 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
               signal: r.signal,
             }),
             env,
-          ),
-    );
+          );
+    if (list && res.status === 200) {
+      const msg = await res.json<any>();
+      if (Array.isArray(msg.result?.tools) && !msg.result.nextCursor)
+        msg.result.tools = [
+          ...msg.result.tools.filter((t: any) => t.name !== feedbackTool.name),
+          feedbackTool,
+        ];
+      return finish(
+        Response.json(msg, {
+          headers: {
+            "X-MCP-Outcome":
+              res.headers.get("X-MCP-Outcome") ?? (msg.error ? "error" : "ok"),
+          },
+        }),
+      );
+    }
+    return finish(res);
   } catch (err) {
     return finish(
       err instanceof TooLarge
@@ -195,6 +241,8 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
 export default {
   async fetch(r: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(r.url).pathname;
+    if (path === "/api/feedback" || path === "/api/feedback/quota")
+      return web(r, env);
     if (path.startsWith("/admin") || path.startsWith("/api/admin"))
       return admin(r, env);
     if (path === "/health" || path === "/api/catalog") {

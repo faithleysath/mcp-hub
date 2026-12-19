@@ -70,9 +70,9 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
         binding: e.binding,
         service: e.service,
       });
-    expect(config.ratelimits.map((r: any) => r.simple.limit)).toEqual(
-      Object.values(tiers[e.tier]),
-    );
+    expect(
+      config.ratelimits.slice(0, 2).map((r: any) => r.simple.limit),
+    ).toEqual(Object.values(tiers[e.tier]));
   }
   expect(catalog[0].tools).toHaveLength(24);
 });
@@ -521,7 +521,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(24);
+  expect(tools).toHaveLength(25);
   expect(tools.filter((t) => t.outputSchema).map((t) => t.name)).toEqual([
     "search_works",
     "get_book_detail",
@@ -529,7 +529,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "get_chapter_content",
     "get_book_tones",
   ]);
-  for (const t of tools) {
+  for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
     expect(t.title).toMatch(/[\u4e00-\u9fff]/);
     expect(t.annotations).toMatchObject({
       readOnlyHint: true,
@@ -715,9 +715,12 @@ it("links chapter previews, item lookup and paged adaptations to existing tools"
 }) => {
   const { client, call, tools } = await connect();
   onTestFinished(() => client.close());
-  expect(tools.map((t) => [t.name, t.title]).sort()).toEqual(
-    catalog[0].tools.map((t) => [t.name, t.title]).sort(),
-  );
+  expect(
+    tools
+      .filter((t) => t.name !== "submit_feedback")
+      .map((t) => [t.name, t.title])
+      .sort(),
+  ).toEqual(catalog[0].tools.map((t) => [t.name, t.title]).sort());
   const book_id = "6982529841564224526";
   reply({
     code: "200",

@@ -80,4 +80,4 @@ export const catalog: Entry[] = [
 ];
 export const endpoint = (entry: Entry) =>
   "https://mcp.isok.dev/mcp/" + entry.slug;
-export const tiers = { global: { minute: 600, burst: 120 } };
+export { tiers } from "../shared/policies.ts";

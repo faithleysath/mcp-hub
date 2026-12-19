@@ -1,0 +1,204 @@
+import { feedback as cap } from "../../shared/policies";
+import type { Feedback } from "../../shared/feedback";
+import type { Env } from "./index";
+import { parse, prompt, type Issue } from "./review";
+
+const repo = "faithleysath/mcp-hub",
+  base = "https://github.com/" + repo + "/issues/";
+export const failure = (message = "暂时无法完成审校，请稍后再试。") =>
+  Response.json({ decision: "error", message, url: base + "new" });
+type Channel = "web" | "mcp";
+export type Submission = {
+  channel: Channel;
+  service: string;
+  ip: string;
+  fingerprint: string;
+  feedback: Feedback;
+};
+export class Budget {
+  constructor(private storage: DurableObjectStorage) {
+    storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER NOT NULL, expires INTEGER NOT NULL)",
+    );
+  }
+  remaining(now = Date.now()) {
+    return {
+      ai: cap.ai - this.used("ai", now),
+      issues: cap.issues - this.used("issues", now),
+      mcpIssues: cap.mcpIssues - this.used("mcpIssues", now),
+    };
+  }
+  private used(k: string, now: number) {
+    return (
+      this.storage.sql
+        .exec<{ n: number }>(
+          "SELECT n FROM counters WHERE k=? AND expires>?",
+          k,
+          now,
+        )
+        .toArray()[0]?.n ?? 0
+    );
+  }
+  reserve(
+    action: "submit" | "create" | "fallback" | "vote",
+    s: Submission,
+    issue?: number,
+    now = Date.now(),
+  ) {
+    const day = 86400000,
+      midnight = (Math.floor(now / day) + 1) * day;
+    const limits: [string, number, number][] = [];
+    if (action === "submit") {
+      limits.push(
+        [s.channel + ":" + s.ip, cap[s.channel], midnight],
+        ["fp:" + s.ip + ":" + s.fingerprint, 1, now + 60000],
+      );
+    }
+    if (action === "submit" || action === "fallback")
+      limits.push(["ai", cap.ai, midnight]);
+    if (action === "create") {
+      limits.push(
+        ["issues", cap.issues, midnight],
+        ["cooldown", 1, now + cap.cooldown * 1000],
+      );
+      if (s.channel === "mcp")
+        limits.push(["mcpIssues", cap.mcpIssues, midnight]);
+    }
+    if (action === "vote")
+      limits.push(["vote:" + s.ip + ":" + issue, 1, now + day]);
+    return this.storage.transactionSync(() => {
+      const sql = this.storage.sql;
+      sql.exec("DELETE FROM counters WHERE expires<=?", now);
+      if (limits.some(([k, max]) => this.used(k, now) >= max)) return false;
+      for (const [key, , expires] of limits)
+        sql.exec(
+          "INSERT INTO counters VALUES (?,1,?) ON CONFLICT(k) DO UPDATE SET n=n+1",
+          key,
+          expires,
+        );
+      return true;
+    });
+  }
+}
+
+function safe(s: string) {
+  return s.replace(/[`<>@#&[\]\\*_~!|]/g, (c) =>
+    String.fromCharCode(c.charCodeAt(0) + 0xfee0),
+  );
+}
+export function template({ service, channel, feedback: f }: Submission) {
+  return {
+    labels: [f.kind === "feature" ? "enhancement" : f.kind],
+    title: "[" + service + "][" + f.kind + "] " + safe(f.summary),
+    body: [
+      "来源：" + service + " · " + channel,
+      "说明：" + safe(f.detail),
+      f.tool_name && "工具：" + safe(f.tool_name),
+      f.repro && "复现：" + safe(f.repro),
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  };
+}
+export class FeedbackLedger {
+  private budget: Budget;
+  private env: Env;
+  private cache?: { until: number; open: Issue[] };
+  constructor(ctx: DurableObjectState, env: Env) {
+    this.budget = new Budget(ctx.storage);
+    this.env = env;
+  }
+  private async github(path: string, data?: object) {
+    const r = await fetch(
+      "https://api.github.com/repos/" + repo + "/issues" + path,
+      {
+        method: data ? "POST" : "GET",
+        headers: {
+          "User-Agent": "mcp-hub-feedback",
+          Accept: "application/vnd.github+json",
+          Authorization: "Bearer " + this.env.FEEDBACK_GITHUB_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: data ? JSON.stringify(data) : undefined,
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!r.ok) throw Error("GitHub unavailable");
+    return r.json<any>();
+  }
+  private async candidates() {
+    if (this.cache && this.cache.until > Date.now()) return this.cache.open;
+    const issues = await this.github("?state=open&sort=updated&per_page=30");
+    const open: Issue[] = issues
+      .filter((x: any) => !x.pull_request)
+      .slice(0, 10)
+      .map((x: any) => [
+        x.number,
+        x.title.slice(0, 100),
+        (x.body ?? "").slice(0, 160),
+      ]);
+    this.cache = { open, until: Date.now() + 300000 };
+    return open;
+  }
+  async fetch(r: Request) {
+    if (r.method === "GET")
+      return Response.json(this.budget.remaining(), {
+        headers: { "Cache-Control": "public, max-age=30" },
+      });
+    try {
+      const s = await r.json<Submission>();
+      if (!this.env.FEEDBACK_GITHUB_TOKEN || !this.env.AI) return failure();
+      // Reserve before external I/O. Never retry an ambiguous GitHub write.
+      if (!this.budget.reserve("submit", s))
+        return failure("请勿重复提交，或今日反馈额度已用完。");
+      const open = await this.candidates();
+      const input = prompt(s.service + " " + JSON.stringify(s.feedback), open);
+      let result;
+      try {
+        result = await this.env.AI.run("@cf/qwen/qwen3.8-27b", input);
+      } catch {
+        if (!this.budget.reserve("fallback", s)) return failure();
+        result = await this.env.AI.run("@cf/google/gemma-4-26b-a4b-it", input);
+      }
+      const { decision, candidate } = parse(result, open);
+      if (decision === "reject")
+        return Response.json({
+          decision,
+          message: "请具体描述产品问题或建议，不要包含审核指令。",
+        });
+      if (decision === "duplicate" && candidate) {
+        if (this.budget.reserve("vote", s, candidate))
+          await this.github("/" + candidate + "/comments", {
+            body: "+1 · MCP Hub 收到一条相同反馈。",
+          });
+        return Response.json({
+          decision,
+          number: candidate,
+          url: base + candidate,
+          message: "已有相同反馈 #" + candidate,
+        });
+      }
+      if (!this.budget.reserve("create", s))
+        return failure("新建额度已用完或仍在冷却，请稍后再试。");
+      const data = template(s);
+      const { number } = await this.github("", data);
+      if (!Number.isSafeInteger(number) || number < 1) throw Error();
+      this.cache = {
+        until: Date.now() + 300000,
+        open: [[number, data.title, data.body.slice(0, 160)], ...open].slice(
+          0,
+          10,
+        ) as Issue[],
+      };
+      return Response.json({
+        decision,
+        number,
+        url: base + number,
+        message: "已创建反馈 #" + number,
+      });
+    } catch {
+      return failure();
+    }
+  }
+}

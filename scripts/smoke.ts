@@ -45,11 +45,11 @@ for (const entry of catalog) {
         assert.equal(result.serverInfo.name, entry.service);
     } else {
       if (entry.slug === "tomato-novel") {
-        assert.equal(result.tools.length, 24);
+        assert.equal(result.tools.length, 25);
         assert.equal(result.tools.filter((t) => t.outputSchema).length, 5);
       }
       if (entry.slug === "bilibili") {
-        assert.equal(result.tools.length, 12);
+        assert.equal(result.tools.length, 13);
         assert.equal(result.tools.filter((t) => t.outputSchema).length, 9);
         const response = await fetch(base + "/mcp/bilibili", {
           method: "POST",
@@ -68,7 +68,7 @@ for (const entry of catalog) {
       }
       assert.deepEqual(
         result.tools.map((t) => t.name).sort(),
-        entry.tools.map((t) => t.name).sort(),
+        [...entry.tools.map((t) => t.name), "submit_feedback"].sort(),
       );
     }
     console.log(entry.slug, method, "OK");

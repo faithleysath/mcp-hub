@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "node --experimental-strip-types scripts/build.ts",
+    "build": "tsx scripts/build.ts",
     "build-bilibili": "node scripts/build-bilibili.ts",
     "dry": "wrangler deploy --dry-run -c servers/tomato-novel/wrangler.jsonc && wrangler deploy --dry-run -c apps/gateway/wrangler.jsonc"
   },
