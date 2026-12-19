@@ -7,7 +7,7 @@ const paths = {
   playlist: "v6/playlist/detail",
   songs: "song/detail",
   artist: "v1/artist/",
-  album: "album/",
+  album: "v1/album/",
   similarSongs: "discovery/simiSong",
   similarPlaylists: "discovery/simiPlaylist",
   lyrics: "song/lyric",

@@ -260,8 +260,12 @@ export const tools = [
     }),
     async ({ song_id, include_translation, offset, limit }, get) => {
       const data = await get("lyrics", { id: song_id, lv: -1, tv: -1 });
-      const original = lines(data.lrc?.lyric),
-        translated = lines(data.tlyric?.lyric);
+      const unavailable =
+        data.pureMusic === true ||
+        data.nolyric === true ||
+        data.uncollected === true;
+      const original = unavailable ? [] : lines(data.lrc?.lyric);
+      const translated = original.length ? lines(data.tlyric?.lyric) : [];
       const total = Math.max(
         original.length,
         include_translation ? translated.length : 0,

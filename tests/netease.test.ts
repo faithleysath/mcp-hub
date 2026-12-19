@@ -153,6 +153,51 @@ it("preserves duplicate and large song IDs, artist, album and both similar kinds
   ).toMatchObject({ results: [{ id: "10" }] });
 });
 
+it("uses v1 album tracks even when album.songs is empty", async () => {
+  const f = mock({
+    album: { ...album, id: 18905, songs: [] },
+    songs: [{ id: 186016, name: "歌曲", ar: [artist], al: album, dt: 123 }],
+  });
+  expect(await call("album", { album_id: "18905" })).toMatchObject({
+    id: "18905",
+    track_count: 1,
+    songs: [{ id: "186016", duration_ms: 123 }],
+    next_offset: null,
+  });
+  expect(f.mock.calls[0][0]).toBe("https://music.163.com/api/v1/album/18905");
+});
+
+it.each([
+  ["22707008", { pureMusic: true }],
+  ["139774", { pureMusic: true }],
+  ["1", { nolyric: true }],
+  ["2", { uncollected: true }],
+  ["3", {}],
+] as const)(
+  "suppresses non-lyric text and translations for %s",
+  async (song_id, flags) => {
+    mock({
+      ...flags,
+      lrc: {
+        lyric:
+          song_id === "3"
+            ? ""
+            : "[00:00]作曲：甲\n[00:01]编曲：乙\n[00:02]制作人：丙\n[00:03]纯音乐，请欣赏",
+      },
+      tlyric: { lyric: "[00:03]Instrumental" },
+    });
+    expect(await call("lyrics", { song_id, limit: 1 })).toMatchObject({
+      status: "unavailable",
+      has_lyrics: false,
+      has_translation: false,
+      total_lines: 0,
+      lines: [],
+      translation_lines: [],
+      next_offset: null,
+    });
+  },
+);
+
 it("pages original and translation independently without guessing why lyrics are unavailable", async () => {
   const lrc = { lyric: "[00:01]A\r\n[00:02]B\n" },
     tlyric = { lyric: "甲\n乙" };

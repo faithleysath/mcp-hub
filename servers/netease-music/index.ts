@@ -50,8 +50,10 @@ async function execute(
   if (!parsed.success)
     throw new Failure("参数无效，请检查十进制字符串 ID、类型和分页范围");
   const input = parsed.data;
+  const version =
+    name === "netease_album" || name === "netease_lyrics" ? "v2" : "v1";
   const key =
-    "https://mcp.isok.dev/_cache/netease/v1/" +
+    `https://mcp.isok.dev/_cache/netease/${version}/` +
     name +
     "?args=" +
     encodeURIComponent(JSON.stringify(input));
