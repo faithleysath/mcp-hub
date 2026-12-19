@@ -12,6 +12,14 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。静态页由 src/ 构建，不包含后台。网关只接受单条 JSON-RPC POST（64 KiB）；每个 IP 每分钟 600 次、每 10 秒 120 次，按边缘位置近似计数。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
+## 番茄阅读：24 个只读工具
+
+- 分类选书：`get_categories` 原参数和默认输出不变。传 `mode: "selection"`，将 `categories[].selection` 原样交给 `get_category_results`。返回的 `filters` 列出筛选组和选项；请求时传 `{组 id: 选项 id}`，最多 8 组。
+- 章节预览：从 `get_book_directory` 选 1–20 个 `item_id`，用 `get_chapter_summaries` 查询上游预览，不是 AI 摘要。只有章节 ID 时用 `get_item_info` 反查 `book_id`。
+- 段评：将 `get_chapter_reviews` 的 `paragraphs[].paragraph_index` 与 `book_id`、`item_id` 一起传给 `get_paragraph_reviews`。段评和分类结果翻页时把 `next_cursor` 原样传给 `cursor`，条件变化时重新从第一页开始。
+- 改编：`get_book_adaptation` 返回改编剧的 `series_id` 和分页章节映射。用 `get_series_detail` 分页获取剧集、时长和封面；需要目录条目 ID 时可将系列 ID 作为 `book_id` 传给 `get_book_directory`。
+- 长 ID 请使用字符串。通用工具仅允许 `/api/v1/*` 只读 GET，不提供账号、写入或批量全文接口。
+
 ## 发布与运营
 
 main 通过 CI 验证后依次发布 tomato-novel-mcp、mcp-hub，并校验线上握手和工具清单。自定义域名独立管理，不在应用部署中改写。两个 Worker 禁用 workers.dev 与预览 URL。网关通过 Service Binding 调用后端。后台 /admin 需要 Cloudflare Access 和 Worker JWT 双重校验。Worker Secret：ACCESS_ALLOWED_EMAIL、ACCESS_ISSUER、ACCESS_AUD、IP_SALT；未配置鉴权时拒绝访问。统计写入 Workers Analytics Engine，仅记录受控维度、时延、字节数和按日变化的短哈希，使用 Analytics SQL binding 查询。不要提交任何运行时凭据或个人身份信息。

@@ -39,6 +39,17 @@ const outputs = {
   get_book_tones: z.looseObject({ book_id: z.string(), tts_tones:z.array(named), audio_tones:z.array(named), offline_tts_tones:z.array(named) }),
 };
 
+function rows(value: unknown): N.JsonObject[] {
+  if (!Array.isArray(value) || value.some(row => !N.asObject(row)))
+    throw new N.ToolError('invalid_response', '上游未返回预期列表', '核对参数或稍后重试', true);
+  return value;
+}
+
+function cursorPage(data: N.JsonObject, items: N.JsonObject[]) {
+  const next_cursor = data.nextCursor ?? null;
+  return {items, returned:items.length, next_cursor, has_more:next_cursor !== null};
+}
+
 function paginate(value: N.JsonObject, key: string, args: {offset:number; limit:number}) {
   const all = N.asArray(value[key]);
   const start = Math.min(args.offset, all.length);
@@ -58,6 +69,16 @@ function fit(value: N.JsonObject, start: number, length: number) {
     if (excess <= 0) break;
     while (list.length && excess > 0) excess -= JSON.stringify(list.pop()).length + 1;
     value.truncated = true;
+    // Guest cursors identify upstream pages, not offsets into the clipped array.
+    if ('next_cursor' in value) {
+      if (key === 'items') value.returned = list.length;
+      continue;
+    }
+    if (key === 'summaries') {
+      value.returned = list.length;
+      value.message = '预览过长，请分批查询。';
+      continue;
+    }
     const primary = ['chapters','items','works','episodes','images','cues','comments'].includes(key)
       || (key === 'categories' && 'category_tab' in value);
     if (primary || !('has_more' in value)) {
@@ -70,7 +91,7 @@ function fit(value: N.JsonObject, start: number, length: number) {
   for (const field of [value, N.asObject(value.author)]) {
     if (!field) continue;
     for (const [key, v] of Object.entries(field))
-      if (key !== 'content' && typeof v === 'string' && v.length > 1000)
+      if (key !== 'content' && key !== 'next_cursor' && typeof v === 'string' && v.length > 1000)
         field[key] = N.truncate(v, 1000);
   }
   if (typeof value.content === 'string') {
@@ -102,9 +123,9 @@ export function fail(error: unknown) {
   if (error instanceof N.ToolError) problem = error;
   else if (error instanceof UpstreamError) {
     if (error.status === 413) problem = new N.ToolError('too_large',error.message.startsWith('上游完整目录') ? '上游完整目录超过 4 MiB，非分页参数问题' : '上游响应过大','改查单章或其他作品，调整分页参数无效');
-    else if (error.upstreamCode !== undefined) problem = new N.ToolError('business_' + error.upstreamCode,'上游业务请求失败','核对作品、章节和音色 ID');
+    else if (error.upstreamCode !== undefined) problem = new N.ToolError('business_' + error.upstreamCode,'上游业务请求失败','核对作品或章节 ID、分类和筛选条件');
     else if (error.status && error.status < 500 && error.status !== 429)
-      problem = new N.ToolError('invalid_request','上游不支持此请求','核对路径与参数，优先使用具名工具');
+      problem = new N.ToolError('invalid_request','上游不支持此请求','核对 ID、分类令牌和参数；翻页失败时去掉游标重试');
   }
   const {code,message,retryable,next_action} = problem;
   return {isError:true, ...result({code,message,retryable,next_action})};
@@ -322,8 +343,9 @@ export function createNovelSoundServer(
     'get_categories',
     {
       title: '分类页（频道分类）',
-      description: '获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。分类较多，用 offset/limit 分页。',
+      description: '获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。用 offset/limit 分页；分类选书时传 mode="selection"，将返回的 categories[].selection 原样传给 get_category_results。',
       inputSchema: {
+        mode: z.enum(['default', 'selection']).default('default'),
         category_tab: z.number().int().min(1).max(10).optional().default(1).describe('分类页 tab：1 男生，2 女生，默认 1'),
         offset: offset.describe('分类偏移，默认 0'),
         limit: z.int().min(1).max(100).default(30),
@@ -332,6 +354,13 @@ export function createNovelSoundServer(
     },
     async (args) =>
       run(async () => {
+        if (args.mode === 'selection') {
+          const data = await client.getObject('/v1/categories', { tab: args.category_tab });
+          const categories = rows(data.tiles).filter(tile => tile.selection).map(tile => ({
+            id: N.text(tile.id), name: tile.name, dim: tile.dim, hot: tile.hot, selection: tile.selection,
+          }));
+          return paginate({ category_tab: args.category_tab, categories, tabs: data.tabs, dims: data.dims }, 'categories', args);
+        }
         const payload = await client.getObject('/api/v1/category', { category_tab: args.category_tab });
         const normalized = N.normalizeCategory(payload);
         return paginate({ ...normalized, category_tab: args.category_tab }, 'categories', args);
@@ -701,7 +730,7 @@ export function createNovelSoundServer(
       description:
         '获取某章的章评/段评汇总（按段落 index 的评论数量与 comment_ids）。默认 comment_source=3 取段评；' +
         'item_version 可从 get_book_directory 的章节 version 拿到（可选）。返回只看有评论的段落（最多 120 条）。' +
-        '评论正文不在这个接口里；本服务也可用 call_read_api 调 /api/v1/books/{book_id}/reviews 回填。',
+        '将 paragraphs[].paragraph_index 原样传给 get_paragraph_reviews 读取正文。',
       inputSchema: {
         item_id: id.describe('章节 item_id'),
         comment_source: z.int().min(0).max(2147483647).optional().default(3).describe('评论来源，默认 3（段评）'),
@@ -757,6 +786,179 @@ export function createNovelSoundServer(
   );
 
   // -------------------------------------------------------------------------
+  // Chapter, adaptation and category lookups
+  // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'get_chapter_summaries',
+    {
+      title: '批量章节预览与摘要',
+      description:
+        '按目录中的 item_id 请求上游章节预览/摘要（非 AI 生成，不返回全文）。每次 1–20 章；missing_item_ids 表示暂无预览。',
+      inputSchema: { book_id: id, item_ids: z.array(id).min(1).max(20) },
+      annotations: READ_ONLY,
+    },
+    async ({ book_id, item_ids }) =>
+      run(async () => {
+        const payload = await client.getObject(`/api/v1/books/${book_id}/chapters/summary`, { item_ids });
+        const entries = rows(N.asObject(payload.data)?.summary_item_data);
+        const summaries = entries.flatMap((row) => {
+          const item_id = N.text(row.item_id);
+          const summary = N.text(row.summary);
+          return item_ids.includes(item_id) && summary
+            ? [{ item_id, summary: N.truncate(summary, 2000), truncated: summary.length > 2000 }]
+            : [];
+        });
+        return {
+          book_id,
+          summaries,
+          returned: summaries.length,
+          missing_item_ids: item_ids.filter((key) => !summaries.some((row) => row.item_id === key)),
+        };
+      }),
+  );
+
+  server.registerTool(
+    'get_item_info',
+    {
+      title: '章节反查所属作品',
+      description:
+        '用章节 item_id 反查作品、标题和章节信息。book_id 可传 get_book_detail，item_id 可传 get_chapter_content。',
+      inputSchema: { item_id: id },
+      annotations: READ_ONLY,
+    },
+    async ({ item_id }) =>
+      run(async () => {
+        const payload = await client.getObject(`/api/v1/items/${item_id}`);
+        const item = rows(payload.data).find((row) => N.text(row.item_id_str ?? row.item_id ?? item_id) === item_id);
+        const book_id = N.text(item?.book_id_str ?? item?.book_id);
+        if (!item || !/^\d{1,20}$/.test(book_id))
+          throw new N.ToolError('item_unavailable', '未找到所属作品', '从 get_book_directory 核对章节 item_id');
+        return {
+          item_id,
+          book_id,
+          book_title: N.text(item.book_name),
+          author: N.text(item.author),
+          title: N.text(item.title ?? item.chapter_title ?? item.item_title),
+          chapter_number: N.int(item.chapter_number),
+          word_count: N.int(item.chapter_word_number ?? item.word_number),
+          version: N.text(item.version ?? item.item_version),
+        };
+      }),
+  );
+
+  server.registerTool(
+    'get_book_adaptation',
+    {
+      title: '小说改编剧与章节映射',
+      description:
+        '查询改编短剧或漫剧。matched=false 表示暂无匹配；series_id 可原样传给 get_series_detail。offset/limit 分页查看章节与单集映射。',
+      inputSchema: { book_id: id, ...page(20) },
+      annotations: READ_ONLY,
+    },
+    async (args) =>
+      run(
+        async () => {
+          const data = await client.getObject(`/v1/books/${args.book_id}/adaptation`);
+          if (data.seriesId !== '' && !/^\d{1,20}$/.test(N.text(data.seriesId)))
+            throw new N.ToolError('invalid_response', '改编结果缺少有效系列 ID', '核对作品 ID 或稍后重试', true);
+          const series_id = N.text(data.seriesId) || null;
+          const chapters = rows(data.chapters).map((row) => ({
+            item_id: N.text(row.chapterId),
+            series_id: N.text(row.seriesId),
+            video_id: N.text(row.videoId),
+          }));
+          return paginate(
+            {
+              book_id: args.book_id,
+              matched: !!series_id,
+              series_id,
+              last_matched_item_id: N.text(data.lastMatchedChapterId) || null,
+              chapters,
+            },
+            'chapters',
+            args,
+          );
+        },
+        undefined,
+        args.offset,
+      ),
+  );
+
+  server.registerTool(
+    'get_paragraph_reviews',
+    {
+      title: '段评正文',
+      description:
+        '用作品 ID、章节 item_id 和 get_chapter_reviews 返回的 paragraphs[].paragraph_index 读取段评。下一页原样回传 next_cursor。',
+      inputSchema: {
+        book_id: id,
+        item_id: id,
+        paragraph_index: z.int().min(0).max(100000),
+        cursor: z.string().min(1).max(512).optional(),
+      },
+      annotations: READ_ONLY,
+    },
+    async ({ book_id, item_id, paragraph_index, cursor }) =>
+      run(async () => {
+        const data = await client.getObject(
+          `/v1/books/${book_id}/chapters/${item_id}/paragraphs/${paragraph_index}/reviews`,
+          { cursor },
+        );
+        const items = rows(data.items).map((row) => ({
+          id: N.text(row.id),
+          text: N.text(row.text),
+          user_name: N.text(row.userName),
+          image_urls: N.asArray(row.imageUrls),
+          digg_count: row.diggCount,
+          reply_count: row.replyCount,
+          is_author: row.isAuthor,
+          created_at: row.createdAt,
+        }));
+        return { book_id, item_id, paragraph_index, total_count: data.totalCount, ...cursorPage(data, items) };
+      }),
+  );
+
+  server.registerTool(
+    'get_category_results',
+    {
+      title: '分类选书与筛选',
+      description:
+        '传 get_categories(mode="selection") 的 categories[].selection（不是分类 ID）。filters 为筛选组 id 到 options[].id 的对象；翻页保持筛选条件并原样传 next_cursor，改筛选时清空 cursor。',
+      inputSchema: {
+        selection: z.string().min(1).max(1024),
+        filters: z
+          .record(z.string().min(1).max(64), z.string().regex(/^[oi]h?_[A-Za-z0-9_-]{1,30}$/))
+          .refine((v) => Object.keys(v).length <= 8)
+          .optional(),
+        cursor: z
+          .string()
+          .regex(/^(?:\d{1,6}|1000000)$/)
+          .optional(),
+      },
+      annotations: READ_ONLY,
+    },
+    async ({ selection, filters, cursor }) =>
+      run(async () => {
+        const data = await client.getObject('/v1/category-results', {
+          selection,
+          filters: JSON.stringify(filters),
+          cursor,
+        });
+        const items = rows(data.items).map((row) => ({
+          book_id: N.text(row.bookId),
+          title: N.text(row.title),
+          author: N.text(row.author),
+          author_id: N.text(row.authorId),
+          abstract: N.truncate(N.text(row.intro), 160),
+          score: row.score,
+          tags: row.tags,
+          word_count: row.wordNumber,
+        }));
+        return { ...cursorPage(data, items), filters: data.filters ?? [] };
+      }),
+  );
+
   // Escape hatch
   // -------------------------------------------------------------------------
 
@@ -765,8 +967,8 @@ export function createNovelSoundServer(
     {
       title: '通用只读 API 调用（/api/v1/*）',
       description:
-        '优先调用具名工具，仅在具名工具无法满足时使用此只读 GET 接口，仅允许 /api/v1/ 开头的路径。用于上面未单独封装的路由，' +
-        '例如 /api/v1/books/{id}/reviews（书评/段评正文）、/api/v1/series/batch、/api/v1/recommend/channels、/api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。' +
+        '优先调用具名工具，仅在具名工具无法满足时使用此只读 GET 接口，仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，' +
+        '例如 /api/v1/books/{id}/reviews（书评/段评正文）、/api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。' +
         'path 只接受字母数字和 - _ . /；query 为键值对象。返回原始 JSON（过长会截断）。',
       inputSchema: {
         path: z.string().min(1).max(512).describe('以 /api/v1/ 开头的只读路径，例如 /api/v1/books/123/reviews'),
@@ -783,6 +985,10 @@ export function createNovelSoundServer(
         const path = args.path.trim();
         if (!/^\/api\/v1\/[A-Za-z0-9_\-/.]+$/.test(path) || path.includes('..') || path.includes('//')) {
           throw new N.ToolError('invalid_path','只允许 /api/v1/ 只读路径','移除 ..、双斜线与特殊字符');
+        }
+        if (/^\/api\/v1\/(?:account|auth|chapters\/(?:batch|full))(?:\/|$)/.test(path)
+          || /\/(?:add|digg|reply)\/?$/.test(path)) {
+          throw new N.ToolError('invalid_path','不提供账号、写入或批量全文接口','请使用具名只读工具');
         }
         const payload = await client.get(path, args.query, { allowCodes: args.allow_codes });
         return payload;
