@@ -69,22 +69,21 @@ if (box) {
       "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.onerror = () =>
       (output.textContent = "验证组件加载失败，请刷新重试。");
-    script.onload = () =>
-      turnstile.ready(() => {
-        widget = turnstile.render("#challenge", {
-          sitekey: "0x4AAAAAAG3bnXcGNc081v37",
-          size: "flexible",
-          callback: (value) => {
-            token = value;
-            send.disabled = false;
-          },
-          "expired-callback": clear,
-          "error-callback": () => {
-            clear();
-            output.textContent = "验证失败，请刷新重试。";
-          },
-        });
+    script.onload = () => {
+      widget = turnstile.render("#challenge", {
+        sitekey: "0x4AAAAAAG3bnXcGNc081v37",
+        size: "flexible",
+        callback: (value) => {
+          token = value;
+          send.disabled = false;
+        },
+        "expired-callback": clear,
+        "error-callback": () => {
+          clear();
+          output.textContent = "验证失败，请刷新重试。";
+        },
       });
+    };
     document.head.append(script);
   });
   expand();

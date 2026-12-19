@@ -44,7 +44,7 @@ export async function submit(
             secret: env.TURNSTILE_SECRET,
             response: token,
           }),
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(8000),
         },
       );

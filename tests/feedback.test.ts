@@ -131,8 +131,8 @@ it("reserves daily limits, cooldown, fingerprints and rolling votes", () => {
           day,
         ),
       ).toBe(i < feedback[channel]);
-  for (let i = 7; i <= 50; i++)
-    expect(b.reserve("fallback", s, undefined, day)).toBe(i < 50);
+  for (let i = 0; i <= 50; i++)
+    expect(b.reserve("review", s, undefined, day)).toBe(i < 50);
   expect(b.remaining(day).ai).toBe(0);
   for (let i = 0; i < 10; i++) {
     const now = day + i * 60000;
@@ -204,6 +204,10 @@ it("fails closed without retrying malformed decisions; counts fallback", async (
   }
   expect(run).toHaveBeenCalledTimes(3);
   expect(github).toHaveBeenCalledTimes(1);
+  expect(github).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ redirect: "manual" }),
+  );
   expect(
     (await (await ledger.fetch(new Request("https://ledger"))).json<any>()).ai,
   ).toBe(47);

@@ -40,7 +40,7 @@ export class Budget {
     );
   }
   reserve(
-    action: "submit" | "create" | "fallback" | "vote",
+    action: "submit" | "create" | "review" | "vote",
     s: Submission,
     issue?: number,
     now = Date.now(),
@@ -54,8 +54,7 @@ export class Budget {
         ["fp:" + s.ip + ":" + s.fingerprint, 1, now + 60000],
       );
     }
-    if (action === "submit" || action === "fallback")
-      limits.push(["ai", cap.ai, midnight]);
+    if (action === "review") limits.push(["ai", cap.ai, midnight]);
     if (action === "create") {
       limits.push(
         ["issues", cap.issues, midnight],
@@ -120,7 +119,7 @@ export class FeedbackLedger {
           "Content-Type": "application/json",
         },
         body: data ? JSON.stringify(data) : undefined,
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(10000),
       },
     );
@@ -150,15 +149,17 @@ export class FeedbackLedger {
       const s = await r.json<Submission>();
       if (!this.env.FEEDBACK_GITHUB_TOKEN || !this.env.AI) return failure();
       // Reserve before external I/O. Never retry an ambiguous GitHub write.
-      if (!this.budget.reserve("submit", s))
+      if (!this.budget.remaining().ai || !this.budget.reserve("submit", s))
         return failure("请勿重复提交，或今日反馈额度已用完。");
-      const open = await this.candidates();
+      const open = await this.candidates().catch(() => null);
+      if (!open) return failure("暂时无法查询已有反馈，请稍后再试。");
       const input = prompt(s.service + " " + JSON.stringify(s.feedback), open);
+      if (!this.budget.reserve("review", s)) return failure();
       let result;
       try {
         result = await this.env.AI.run("@cf/qwen/qwen3.8-27b", input);
       } catch {
-        if (!this.budget.reserve("fallback", s)) return failure();
+        if (!this.budget.reserve("review", s)) return failure();
         result = await this.env.AI.run("@cf/google/gemma-4-26b-a4b-it", input);
       }
       const { decision, candidate } = parse(result, open);
