@@ -161,6 +161,9 @@ hr {
   border: 0;
   border-top: 2px dashed;
 }
+article[data-slug="netease-music"] {
+  background: #b9f2d7;
+}
 article[data-slug="bilibili"] {
   background: #99e5ff;
 }

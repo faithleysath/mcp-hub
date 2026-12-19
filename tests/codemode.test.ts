@@ -61,7 +61,7 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
 });
 it("discovers all business tools, limits attachments and clips long text", () => {
   const found = JSON.parse(search({ detail: true })).tools;
-  expect(found).toHaveLength(41);
+  expect(found).toHaveLength(50);
   expect(found.map((t: any) => t.name).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
   );

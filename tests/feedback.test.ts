@@ -124,9 +124,12 @@ it("uses the deployed edge budgets and static routes", async () => {
     const page = files["servers/" + e.slug + ".html"];
     expect(page.match(/class="tool"/g)).toHaveLength(e.tools.length + 1);
     expect(page).toContain("<code>tool_name</code>");
-    expect(page).toContain(
-      e.slug === "bilibili" ? "<code>aid</code>" : "<code>book_id</code>",
-    );
+    const sample: Record<string, string> = {
+      bilibili: "aid",
+      "tomato-novel": "book_id",
+      "netease-music": "song_id",
+    };
+    expect(page).toContain(`<code>${sample[e.slug]}</code>`);
   }
 });
 it("reserves daily limits, cooldown, fingerprints and rolling votes", () => {

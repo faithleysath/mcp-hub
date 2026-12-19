@@ -1,3 +1,6 @@
+import { handle } from "../servers/netease-music/index.ts";
+import { schemas } from "../servers/netease-music/tools.ts";
+
 export type Entry = {
   slug: string;
   icon: string;
@@ -81,6 +84,17 @@ export const catalog: Entry[] = [
       { name: "bili_live_areas", title: "直播分区" },
       { name: "bili_live_room", title: "直播间信息" },
     ],
+  },
+  {
+    slug: "netease-music",
+    icon: "🎵",
+    name: "网易云音乐",
+    summary: "搜歌曲、歌手和歌单，浏览榜单、专辑、歌词与公开评论。",
+    tags: ["音乐", "歌单", "歌词", "榜单"],
+    tools: schemas.map(({ name, title }) => ({ name, title })),
+    tier: "global",
+    kind: "inline",
+    handle,
   },
 ];
 export const endpoint = (entry: Entry) =>

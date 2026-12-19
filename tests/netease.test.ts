@@ -1,0 +1,396 @@
+import { it, expect, vi, afterEach } from "vitest";
+import Ajv from "ajv/dist/2020";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import gateway, { type Env } from "../apps/gateway";
+import { invoke } from "../servers/netease-music";
+import { schemas } from "../servers/netease-music/tools";
+import { catalog, endpoint } from "../catalog";
+
+const artist = { id: 8, name: "歌手" };
+const album = { id: 9, name: "专辑", artists: [artist] };
+const song = (id: number) => ({
+  id,
+  name: "歌曲" + id,
+  artists: [artist],
+  album,
+  duration: 123,
+  privileges: [1],
+  mp3Url: "private",
+});
+const playlist = {
+  id: 10,
+  name: "榜单",
+  trackCount: 5,
+  trackIds: [1, 2, 3, 4, 5].map((id) => ({ id })),
+  tracks: [{ id: 1, name: "第一", ar: [artist], al: album, dt: 123 }],
+};
+const ajv = new Ajv({ strict: false });
+const mock = (...data: object[]) => {
+  const fn = vi.fn();
+  for (const x of data)
+    fn.mockResolvedValueOnce(
+      x instanceof Response ? x : Response.json({ code: 200, ...x }),
+    );
+  vi.stubGlobal("fetch", fn);
+  return fn;
+};
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+async function call(key: string, args: object = {}) {
+  const name = "netease_" + key;
+  const result = await invoke(name, args);
+  expect(result).not.toHaveProperty("isError");
+  if (!("structuredContent" in result)) throw Error(result.content[0].text);
+  const data = result.structuredContent;
+  expect(result.content[0].text).toBe(JSON.stringify(data));
+  expect(JSON.stringify(result)).not.toMatch(/privileges|mp3Url|private/);
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(32768);
+  const validate = ajv.compile(
+    schemas.find((t) => t.name === name)!.outputSchema,
+  );
+  expect(validate(data), JSON.stringify(validate.errors)).toBe(true);
+  return data;
+}
+
+it("searches each type and follows only fixed public GET routes", async () => {
+  const fetch = mock(
+    { result: { songs: [song(1)], hasMore: true } },
+    { result: { artists: [artist], artistCount: 1 } },
+    { result: { playlists: [playlist], playlistCount: 1 } },
+    { list: [playlist, playlist] },
+  );
+  const query = "a&cookie=bad";
+  expect(await call("search", { query })).toMatchObject({
+    results: [{ id: "1", duration_ms: 123 }],
+    next_offset: 1,
+  });
+  expect((await call("search", { query, type: "artist" })).results).toEqual([
+    { ...artist, id: "8" },
+  ]);
+  expect(
+    (await call("search", { query, type: "playlist" })).results[0],
+  ).toMatchObject({ track_count: 5 });
+  expect(await call("charts", { offset: 1 })).toMatchObject({
+    next_offset: null,
+    charts: [{ id: "10" }],
+  });
+  for (const [url, init] of fetch.mock.calls) {
+    expect(new URL(url).origin).toBe("https://music.163.com");
+    expect(init).toMatchObject({
+      method: "GET",
+      redirect: "manual",
+      credentials: "omit",
+    });
+    expect(init.headers).toBeUndefined();
+  }
+  expect(new URL(fetch.mock.calls[0][0]).searchParams.get("s")).toBe(query);
+});
+
+it("reuses embedded tracks, batches only missing IDs and advances past missing songs", async () => {
+  const f = mock(
+    { playlist },
+    { playlist },
+    { songs: [song(3), song(2)] },
+    { playlist },
+    { songs: [song(5)] },
+  );
+  const base = { playlist_id: "10" };
+  expect(await call("playlist", { ...base, limit: 1 })).toMatchObject({
+    songs: [{ id: "1", duration_ms: 123 }],
+    partial: false,
+    next_offset: 1,
+  });
+  expect(f).toHaveBeenCalledTimes(1);
+  expect(await call("playlist", { ...base, limit: 3 })).toMatchObject({
+    songs: [{ id: "1" }, { id: "2" }, { id: "3" }],
+    track_count: 5,
+    missing_ids: [],
+    partial: false,
+    next_offset: 3,
+  });
+  expect(new URL(f.mock.calls[2][0]).searchParams.get("ids")).toBe("[2,3]");
+  expect(await call("playlist", { ...base, offset: 3 })).toMatchObject({
+    songs: [{ id: "5" }],
+    track_count: 5,
+    missing_ids: ["4"],
+    partial: true,
+    next_offset: null,
+  });
+  expect(f).toHaveBeenCalledTimes(5);
+});
+
+it("preserves duplicate and large song IDs, artist, album and both similar kinds", async () => {
+  mock(
+    new Response(
+      '{"code":200,"songs":[{"id":99999999999999999999,"name":"大"},{"id":2,"name":"二"}]}',
+    ),
+    { artist, hotSongs: [song(1), song(2)] },
+    { album: { ...album, songs: [song(1), song(2)] } },
+    { songs: [song(3)] },
+    { playlists: [playlist] },
+  );
+  const big = "9".repeat(20);
+  expect(await call("songs", { song_ids: ["2", big, "2", "4"] })).toMatchObject(
+    { songs: [{ id: "2" }, { id: big }, { id: "2" }], missing_ids: ["4"] },
+  );
+  expect(await call("artist", { artist_id: "8", limit: 1 })).toMatchObject({
+    id: "8",
+    hot_songs: [{ id: "1" }],
+  });
+  expect(await call("album", { album_id: "9", offset: 1 })).toMatchObject({
+    id: "9",
+    songs: [{ id: "2" }],
+    next_offset: null,
+  });
+  expect(await call("similar", { song_id: "1", kind: "songs" })).toMatchObject({
+    results: [{ id: "3" }],
+  });
+  expect(
+    await call("similar", { song_id: "1", kind: "playlists" }),
+  ).toMatchObject({ results: [{ id: "10" }] });
+});
+
+it("pages original and translation independently without guessing why lyrics are unavailable", async () => {
+  const lrc = { lyric: "[00:01]A\r\n[00:02]B\n" },
+    tlyric = { lyric: "甲\n乙" };
+  mock({ lrc, tlyric }, { lrc, tlyric }, { lrc }, { lrc: { lyric: "" } });
+  const args = { song_id: "1" };
+  expect(await call("lyrics", { ...args, limit: 1 })).toMatchObject({
+    status: "ok",
+    has_lyrics: true,
+    has_translation: true,
+    total_lines: 2,
+    lines: ["[00:01]A"],
+    translation_lines: ["甲"],
+    next_offset: 1,
+    url: "https://music.163.com/song?id=1",
+  });
+  expect(
+    await call("lyrics", { ...args, offset: 1, include_translation: false }),
+  ).toMatchObject({
+    lines: ["[00:02]B"],
+    translation_lines: [],
+    next_offset: null,
+  });
+  expect(await call("lyrics", args)).toMatchObject({
+    has_translation: false,
+    status: "ok",
+  });
+  expect(await call("lyrics", args)).toMatchObject({
+    status: "unavailable",
+    has_lyrics: false,
+    total_lines: 0,
+    lines: [],
+    next_offset: null,
+  });
+});
+
+it("shortens oversized pages without losing the next LRC line", async () => {
+  const lyric = Array.from(
+    { length: 100 },
+    (_, i) => i + "中".repeat(500),
+  ).join("\n");
+  mock({ lrc: { lyric } });
+  const page = await call("lyrics", { song_id: "1", limit: 100 });
+  expect(page.lines.length).toBeGreaterThan(0);
+  expect(page.next_offset).toBe(page.lines.length);
+  expect(page.next_offset).toBeLessThan(100);
+});
+
+it("only projects four comment fields and pages the public hot sample locally", async () => {
+  const hotComments = Array.from({ length: 15 }, (_, i) => ({
+    commentId: i,
+    content: "评".repeat(999),
+    likedCount: 9,
+    time: 123,
+    user: {
+      userId: 123456,
+      nickname: "private",
+      avatarUrl: "private",
+      homepage: "private",
+    },
+    ipLocation: { location: "private" },
+    beReplied: [{ userId: 123456 }],
+  }));
+  mock(
+    { hotComments },
+    { hotComments },
+    { comments: hotComments.slice(1, 2), more: false },
+  );
+  const args = { song_id: "1" };
+  const { comments, next_offset } = await call("comments", args);
+  expect(comments).toHaveLength(5);
+  expect(next_offset).toBe(5);
+  expect(comments[0]).toEqual({
+    comment_id: "0",
+    content: "评".repeat(300),
+    likes: 9,
+    time: 123,
+  });
+  expect(JSON.stringify(comments)).not.toMatch(
+    /user|123456|nickname|avatar|homepage|ipLocation|private/i,
+  );
+  const last = await call("comments", { ...args, limit: 10, offset: 5 });
+  expect(last.comments).toHaveLength(10);
+  expect(last.next_offset).toBeNull();
+  expect(
+    await call("comments", { ...args, sort: "latest", offset: 1 }),
+  ).toMatchObject({ comments: [{ comment_id: "1" }], next_offset: null });
+});
+
+it("rejects invalid IDs, extra fields and invalid limits before fetch", async () => {
+  const f = mock();
+  for (const args of [
+    { song_id: "1", limit: 11 },
+    { song_id: 1 },
+    { song_id: "../2" },
+    { song_id: "1&x=1" },
+    { song_id: "1".repeat(21) },
+    { song_id: "1", cookie: "bad" },
+    { song_id: "1", offset: -1 },
+  ])
+    expect(await invoke("netease_comments", args)).toMatchObject({
+      isError: true,
+    });
+  expect(
+    await invoke("netease_songs", { song_ids: Array(21).fill("1") }),
+  ).toMatchObject({ isError: true });
+  expect(f).not.toHaveBeenCalled();
+});
+
+it.each([403, 429, 503, -460, -462, 4000001])(
+  "does not retry or cache upstream failure %i",
+  async (code) => {
+    const f = mock(
+      code === 4000001
+        ? new Response(new Uint8Array(4194305))
+        : code < 0
+          ? { code }
+          : new Response(null, { status: code }),
+    );
+    const cache = { match: vi.fn(async () => undefined), put: vi.fn() };
+    const r = await invoke("netease_charts", {}, cache);
+    expect(r).toMatchObject({ isError: true });
+    expect(r.content[0].text).toContain(
+      code === 4000001 ? "4 MiB" : String(code),
+    );
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(cache.put).not.toHaveBeenCalled();
+  },
+);
+
+it("aborts after 6 seconds and bounds a two-request playlist to 10 seconds", async () => {
+  vi.useFakeTimers();
+  const hang = (_: string, { signal }: RequestInit) =>
+    new Promise((_, reject) =>
+      signal!.addEventListener("abort", () => reject(signal!.reason)),
+    );
+  const f = vi.fn(hang);
+  vi.stubGlobal("fetch", f);
+  const first = invoke("netease_charts", {});
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(await first).toMatchObject({ isError: true });
+  expect(f).toHaveBeenCalledTimes(1);
+  f.mockImplementationOnce(
+    () =>
+      new Promise((resolve) =>
+        setTimeout(() => resolve(Response.json({ playlist, code: 200 })), 5000),
+      ),
+  );
+  const second = invoke("netease_playlist", { playlist_id: "10" });
+  await vi.advanceTimersByTimeAsync(10000);
+  expect((await second).content[0].text).toContain("10 秒");
+  expect(f).toHaveBeenCalledTimes(3);
+});
+
+const limit = { limit: async () => ({ success: true }) };
+const env = {
+  MINUTE: limit,
+  BURST: limit,
+  EVENTS: { writeDataPoint: vi.fn() },
+} as unknown as Env;
+const ctx = { waitUntil: (p: Promise<unknown>) => void p } as ExecutionContext;
+const entry = catalog.find((e) => e.slug === "netease-music")!;
+const url = endpoint(entry);
+it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
+  const records = new Map<string, Response>();
+  const cache = {
+    match: async (k: string) => records.get(k)?.clone(),
+    put: async (k: string, v: Response) => {
+      records.set(k, v);
+    },
+  };
+  vi.stubGlobal("caches", { default: cache });
+  const f = mock({ list: [playlist] }, { list: [] });
+  for (const [id, args] of [
+    ["rpc-A", {}],
+    ["rpc-B", { limit: 10, offset: 0 }],
+    ["rpc-C", { offset: 1 }],
+  ]) {
+    const res = await gateway.fetch(
+      new Request(url, {
+        method: "POST",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "tools/call",
+          params: { name: "netease_charts", arguments: args },
+        }),
+      }),
+      env,
+      ctx,
+    );
+    expect(res.headers.get("X-MCP-Cache")).toBe(
+      id === "rpc-B" ? "hit" : "miss",
+    );
+    expect(await res.json()).toMatchObject({
+      id,
+      result: {
+        structuredContent: { charts: id === "rpc-C" ? [] : [{ id: "10" }] },
+      },
+    });
+  }
+  expect(f).toHaveBeenCalledTimes(2);
+  expect(records.size).toBe(2);
+  for (const [key, v] of records) {
+    expect(v.headers.get("Cache-Control")).toContain("max-age=3600");
+    expect(key + (await v.text())).not.toMatch(
+      /rpc-|jsonrpc|structuredContent/,
+    );
+  }
+});
+
+it("negotiates official SDK Streamable HTTP and calls through the gateway", async () => {
+  mock({ list: [playlist] });
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      fetch: async (input, init) =>
+        gateway.fetch(new Request(String(input), init as any), env, ctx) as any,
+    }),
+  );
+  try {
+    const { tools } = await client.listTools();
+    const music = tools.filter((t) => t.name.startsWith("netease_"));
+    expect(music).toHaveLength(9);
+    for (const t of music) {
+      expect(t.title).toMatch(/[一-龥]/);
+      expect(t.annotations).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      });
+      expect(t.inputSchema.properties).toBeDefined();
+      expect(t.outputSchema?.properties).toBeDefined();
+    }
+    expect(
+      await client.callTool({ name: "netease_charts", arguments: {} }),
+    ).toMatchObject({ structuredContent: { charts: [{ id: "10" }] } });
+  } finally {
+    await client.close();
+  }
+});
