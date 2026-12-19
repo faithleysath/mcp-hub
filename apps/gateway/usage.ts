@@ -78,9 +78,15 @@ export async function usage(r: Request, env: Env, ctx: ExecutionContext) {
     return new Response(null, { status: 405, headers: { Allow: "GET" } });
   if (r.url.includes("?")) return new Response(null, { status: 400 });
   const key = "https://mcp.isok.dev/api/usage";
+  const policy = "public, max-age=300, s-maxage=600";
   try {
     const hit = await caches.default.match(key);
-    if (hit) return hit;
+    if (hit) {
+      // Cache API may substitute the zone's four-hour browser TTL on reads.
+      const response = new Response(hit.body, hit);
+      response.headers.set("Cache-Control", policy);
+      return response;
+    }
     const snapshot = await env.LEDGER.get(
       env.LEDGER.idFromName("global"),
     ).fetch("https://internal/usage");
@@ -88,7 +94,7 @@ export async function usage(r: Request, env: Env, ctx: ExecutionContext) {
     const response = new Response(snapshot.body, {
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=300, s-maxage=600",
+        "Cache-Control": policy,
       },
     });
     ctx.waitUntil(caches.default.put(key, response.clone()).catch(() => {}));

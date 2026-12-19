@@ -77,8 +77,10 @@ function parameters(schema: any) {
     ]
       .filter(Boolean)
       .join(" · ");
-    const type =
-      p.type ?? p.anyOf?.map((v: any) => v.type).join(" / ") ?? "见定义";
+    function types(v: any): string[] {
+      return v.anyOf ? v.anyOf.flatMap(types) : [v.type ?? "见定义"];
+    }
+    const type = [...new Set(types(p))].join(" / ");
     return `<tr><th scope="row"><code>${escape(key)}</code></th><td><span class="type">${escape(type)}</span> ${schema.required?.includes(key) ? '<span class="required">必填</span>' : "<span>可选</span>"}</td><td>${escape(info || "—")}</td></tr>`;
   });
   return rows.length

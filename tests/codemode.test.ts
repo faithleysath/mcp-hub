@@ -265,4 +265,14 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
     "s-maxage=600",
   );
   expect(put).toHaveBeenCalledTimes(1);
+  match.mockResolvedValueOnce(
+    Response.json(
+      {},
+      { headers: { "Cache-Control": "public, max-age=14400, s-maxage=600" } },
+    ),
+  );
+  expect((await get("")).headers.get("Cache-Control")).toBe(
+    "public, max-age=300, s-maxage=600",
+  );
+  expect(put).toHaveBeenCalledTimes(1);
 });
