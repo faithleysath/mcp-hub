@@ -32,11 +32,9 @@ function setup() {
       put: async (k: string, v: Response) => cache.set(k, v),
     },
   });
-  const run = vi
-    .fn()
-    .mockResolvedValue({
-      choices: [{ message: { content: JSON.stringify(plot) } }],
-    });
+  const run = vi.fn().mockResolvedValue({
+    choices: [{ message: { content: JSON.stringify(plot) } }],
+  });
   const limit = async () => ({ success: true });
   const fetch = vi.fn(async (r: Request) => {
     const { id, params } = await r.json<any>();
@@ -169,10 +167,18 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   expect(run.mock.calls[0][0]).toBe(models.digest);
   expect(run.mock.calls[0][1]).toMatchObject({
     temperature: 0,
-    max_tokens: 200,
+    max_tokens: 320,
     chat_template_kwargs: { enable_thinking: false },
     response_format: { json_schema: { strict: true } },
   });
+  const input = run.mock.calls[0][1];
+  expect(input.response_format.json_schema.schema.properties.summary).toEqual({
+    type: "string",
+  });
+  const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
+  expect(
+    db.prepare("SELECT n FROM media_usage WHERE k='digest'").get()?.n,
+  ).toBe(Math.ceil((bytes * 5500 + 320 * 36400) / 1e6));
   expect(await digest("123")).toEqual({ ...first, cached: true });
   cache.clear();
   expect(await digest(123)).toEqual({ ...first, cached: true });
@@ -181,6 +187,50 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   expect(
     db.prepare("SELECT n FROM media_usage WHERE k LIKE 'digest:%'").get()?.n,
   ).toBe(1);
+});
+it("rejects length stops and completes short valid summaries with attributed chapter text", async () => {
+  const { run, digest, fetch } = setup();
+  const summary = "小王出门散步遇雨归家。".repeat(6);
+  const ending = "小王坐在窗前，望着雨中的院子。".repeat(3);
+  const content = "小王出门。\n下雨了。\n" + ending;
+  fetch.mockResolvedValueOnce(
+    Response.json(
+      {
+        id: 1,
+        jsonrpc: "2.0",
+        result: {
+          content: [{ type: "text", text: JSON.stringify({ content }) }],
+          structuredContent: { item_id: "7", content, content_decrypted: true },
+        },
+      },
+      { headers: { "X-MCP-Outcome": "ok" } },
+    ),
+  );
+  run
+    .mockResolvedValueOnce({
+      choices: [
+        { finish_reason: "length", message: { content: JSON.stringify(plot) } },
+      ],
+    })
+    .mockResolvedValueOnce({
+      response: { ...plot, summary, characters: ["小李"] },
+    })
+    .mockResolvedValueOnce({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: { content: JSON.stringify({ ...plot, summary }) },
+        },
+      ],
+    });
+  expect((await digest(7)).source).toBe("fallback");
+  expect((await digest(7)).source).toBe("fallback");
+  expect(await digest(7)).toMatchObject({
+    source: "ai",
+    cached: false,
+    summary: summary + " 章末原文：" + ending,
+  });
+  expect((await digest(7)).cached).toBe(true);
 });
 it("never stores invalid generations or timeout fallbacks; reuses chapter cache", async () => {
   const { run, digest, fetch, db } = setup();

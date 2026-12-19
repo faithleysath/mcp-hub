@@ -40,7 +40,7 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 直连和 Code Mode（全站 41 个业务工具）共用网关缓存。搜索、榜单内容、首页、热搜、分类选书缓存 150 秒；书详、目录、评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时。不缓存通用 API、音频地址和本地接口目录。
 
-- 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash 提炼剧情、事件、人物和悬念，长章取前 4,500 字与末 1,500 字。AI 成功结果缓存 30 天，命中不扣额度。UTC 日每 IP 最多生成 10 章，全站最多 1,500 Neurons；按输入字节上界和 200 输出 token 预扣，失败不退。限额、超时或校验失败时返回首尾原句（fallback），不缓存。
+- 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash 提炼剧情、事件、人物和悬念，长章取前 4,500 字与末 1,500 字。较短的 AI 梗概可补入标明出处的章末原文。AI 成功结果缓存 30 天，命中不扣额度。UTC 日每 IP 最多生成 10 章，全站最多 1,500 Neurons；按输入字节上界和 320 输出 token 预扣，失败不退。限额、超时或校验失败时返回首尾原句（fallback），不缓存。
 
 - 链接解析：`resolve_link({ url })` 本地解析 `fanqienovel.com` 书页或最多请求 3 次 `changdunovel.com/t/` 短链，不进入 WASM 队列。将返回的字符串 `book_id` 传给 `get_book_detail`。
 
