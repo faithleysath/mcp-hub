@@ -208,7 +208,7 @@ async function exchange(
   const response = await server.fetch(
     new Request(origin + "/oauth/token", {
       method: "POST",
-      headers: r.headers,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: params.toString(),
     }),
     env,
@@ -291,6 +291,7 @@ export async function oauth(
       {
         ...(await res.json<object>()),
         protected_resources: [resource],
+        token_endpoint_auth_methods_supported: ["none"],
         revocation_endpoint: origin + "/oauth/revoke",
       },
       { headers: { "Access-Control-Allow-Origin": "*" } },
