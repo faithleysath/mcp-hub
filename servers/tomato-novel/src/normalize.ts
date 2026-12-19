@@ -277,13 +277,15 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
     raw.series_id_str,
     raw.pseries_id,
     raw.series_id,
+    bd.series_id_str,
+    bd.series_id,
     Array.isArray(raw.video_data) ? raw.book_id : undefined,
   );
   const episodeId = firstText(raw.episodeId, raw.video_id, raw.vid, raw.item_id, raw.id);
 
   const id =
     kind === 'video' || kind === 'manju'
-      ? firstText(seriesId, episodeId, bd.series_id_str, bd.series_id)
+      ? firstText(seriesId, episodeId)
       : firstText(raw.book_id, bd.book_id, raw.media_id, raw.id, raw.item_id, raw.album_id, raw.audio_book_id);
 
   if (!id) return null;
@@ -370,7 +372,7 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
     read_label: readLabel,
     status,
     episode_count: kind === 'video' || kind === 'manju' ? (firstInt(raw.episode_cnt, bd.episode_cnt, bd.serial_count) ?? undefined) : undefined,
-    episode_id: kind === 'video' || kind === 'manju' ? firstText(raw.vid, raw.video_id, bd.vid, bd.video_id) : undefined,
+    episode_id: kind === 'video' || kind === 'manju' ? firstText(raw.episodeId, raw.vid, raw.video_id, bd.vid, bd.video_id) : undefined,
     duration_seconds: kind === 'video' || kind === 'manju' ? (firstNumber(raw.duration, bd.duration) ?? undefined) : undefined,
     source: firstText(raw.source, bd.source),
   });
@@ -381,7 +383,7 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
 /** Does this search cell carry a media identity? (not an author/user card) */
 function isSearchMediaNode(cell: JsonObject): boolean {
   if (asObject(cell.author_info) || cell.author_info) return false;
-  const idKeys = ['book_id', 'video_id', 'vid', 'series_id', 'series_id_str', 'pseries_id', 'manga_id', 'comic_id', 'audio_book_id', 'audio_id', 'id', 'item_id'];
+  const idKeys = ['seriesId', 'episodeId', 'book_id', 'video_id', 'vid', 'series_id', 'series_id_str', 'pseries_id', 'manga_id', 'comic_id', 'audio_book_id', 'audio_id', 'id', 'item_id'];
   return idKeys.some((key) => text(cell[key]) !== '');
 }
 
@@ -482,6 +484,12 @@ export function collectMediaFromTree(payload: unknown, hint?: MediaKind): MediaS
   return out;
 }
 
+export class ToolError extends Error {
+  constructor(readonly code: string, message: string, readonly next_action: string, readonly retryable = false) {
+    super(message);
+  }
+}
+
 export interface SearchSummary {
   tab_type: number;
   tab_title: string;
@@ -511,17 +519,7 @@ export function normalizeSearchResponse(payload: JsonObject, tabType: number, qu
   const selected = tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && int(tab.tab_type) === tabType)
     ?? tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && text(tab.title) === SEARCH_TAB_TITLE[tabType]);
 
-  if (!selected) {
-    return {
-      tab_type: tabType,
-      tab_title: SEARCH_TAB_TITLE[tabType] ?? '',
-      query,
-      items: [],
-      has_more: false,
-      next_offset: null,
-      tabs,
-    };
-  }
+  if (!selected) throw new ToolError('tab_unavailable', '搜索分类不可用', '改用 all 或 book 分类');
 
   const hint = SEARCH_TAB_KIND[tabType];
   const items = collectSearchItems(selected.data, hint);
@@ -631,19 +629,23 @@ export interface DirectorySummary {
   offset: number;
   returned: number;
   has_more: boolean;
+  next_offset: number | null;
   chapters: DirectoryChapter[];
 }
 
-export function normalizeDirectory(payload: JsonObject, bookId: string, offset = 0, limit = 200): DirectorySummary {
+export function normalizeDirectory(payload: JsonObject, bookId: string, offset = 0, limit = 25): DirectorySummary {
   const data = asObject(payload.data) ?? {};
   const rawList = asArray(data.item_data_list);
   const bookInfo = asObject(data.book_info) ?? {};
   const chapters: DirectoryChapter[] = [];
-  let index = 0;
-  for (const entry of rawList) {
+  const total = rawList.length;
+  const start = Math.max(0, Math.min(offset, total));
+  const end = Math.min(total, start + limit);
+  let index = start;
+  for (const entry of rawList.slice(start, end)) {
+    index++;
     const ch = asObject(entry);
     if (!ch) continue;
-    index += 1;
     chapters.push(
       compact({
         index,
@@ -655,10 +657,7 @@ export function normalizeDirectory(payload: JsonObject, bookId: string, offset =
       }),
     );
   }
-  const total = chapters.length;
-  const start = Math.max(0, Math.min(offset, total));
-  const end = Math.min(total, start + Math.max(1, limit));
-  const page = chapters.slice(start, end);
+
   return {
     book_id: bookId,
     book_title: text(bookInfo.book_name),
@@ -666,9 +665,10 @@ export function normalizeDirectory(payload: JsonObject, bookId: string, offset =
     cover: firstText(bookInfo.detail_page_thumb_url, bookInfo.thumb_url),
     total_chapters: total,
     offset: start,
-    returned: page.length,
+    returned: chapters.length,
     has_more: end < total,
-    chapters: page,
+    next_offset: end < total ? end : null,
+    chapters,
   };
 }
 
@@ -711,23 +711,22 @@ export function htmlToText(html: string, includeImages = false): string {
     .trim();
 }
 
-export function normalizeChapterContent(payload: JsonObject, itemId: string, maxChars: number, includeImages: boolean, format: 'text' | 'html'): JsonObject {
+export function normalizeChapterContent(payload: JsonObject, itemId: string, maxChars: number, includeImages: boolean, format: 'text' | 'html', offset = 0): JsonObject {
   const data = asObject(payload.data) ?? {};
   const title = text(data.title);
   const raw = text(data.content);
   const decrypted = data.content_decrypted === true;
   const full = format === 'html' ? raw : htmlToText(raw, includeImages);
-  const clipped = full.length > maxChars;
-  return compact({
-    item_id: firstText(data.item_id, itemId),
-    title,
-    content_decrypted: decrypted,
-    format,
-    content: clipped ? full.slice(0, maxChars) : full,
-    total_chars: full.length,
-    truncated: clipped,
-    ...(clipped ? { hint: `内容被截断。可调大 max_chars（最大 50000）或传 format="html" / 读取下一章。` } : {}),
-  });
+  return { item_id: firstText(data.item_id, itemId), title, content_decrypted: decrypted, format,
+    ...contentPage(full, offset, maxChars) };
+}
+
+export function contentPage(full: string, offset: number, limit: number) {
+  const content = full.slice(offset, offset + limit);
+  const end = offset + content.length;
+  const more = end < full.length;
+  return { content, offset, returned_chars: content.length, total_chars: full.length,
+    truncated: more, has_more: more, next_offset: more ? end : null };
 }
 
 export interface SubtitleCue {
@@ -756,22 +755,22 @@ export function normalizeTones(payload: JsonObject): JsonObject {
   const normalizeTone = (entry: unknown) => {
     const tone = asObject(entry) ?? {};
     return compact({
-      id: firstInt(tone.id, tone.tone_id) ?? undefined,
+      id: firstText(tone.id, tone.tone_id),
       title: firstText(tone.title, tone.name),
       description: text(tone.description),
       badge: text(tone.badge),
       is_multi_tone: tone.is_multi_tone === true ? true : undefined,
-      parent_tone_id: int(tone.parent_tone_id) ?? undefined,
+      parent_tone_id: text(tone.parent_tone_id),
       tone_gender: int(tone.tone_gender) ?? undefined,
     });
   };
-  return compact({
-    tts_tones: asArray(data.tts_tones).map(normalizeTone),
-    audio_tones: asArray(data.audio_tones).map(normalizeTone),
-    offline_tts_tones: asArray(data.offline_tts_tones).map(normalizeTone),
-    recommend_tone: int(data.recommend_tone) ?? undefined,
+  return {
+    tts_tones: asArray(data.tts_tones).map(normalizeTone).filter(t => t.id),
+    audio_tones: asArray(data.audio_tones).map(normalizeTone).filter(t => t.id),
+    offline_tts_tones: asArray(data.offline_tts_tones).map(normalizeTone).filter(t => t.id),
+    recommend_tone: text(data.recommend_tone),
     novel_book_status: int(data.novel_book_status) ?? undefined,
-  });
+  };
 }
 
 export function normalizeAudioSource(payload: JsonObject, bookId: string, itemId: string, toneId: string): JsonObject {
@@ -946,6 +945,7 @@ export function normalizeChapterReviews(payload: JsonObject): JsonObject {
     item_version: text(data.item_version),
     total,
     paragraphs: paragraphs.slice(0, 120),
+    ...(paragraphs.length > 120 ? {truncated:true, returned:120, has_more:false, next_offset:null} : {}),
     paragraphs_truncated: paragraphs.length > 120 ? true : undefined,
   });
 }
@@ -1001,7 +1001,7 @@ export function normalizeRankCatalog(payload: JsonObject): JsonObject {
   const categories = asArray(card.rankData.sub_info_list)
     .map((entry) => {
       const c = asObject(entry) ?? {};
-      return { id: int(c.info_id) ?? 0, name: text(c.info_name) };
+      return { id: text(c.info_id) || '0', name: text(c.info_name) };
     })
     .filter((c) => c.name);
   return { available: true, rank_id: card.rankId, ranks, categories };
@@ -1027,7 +1027,7 @@ export function normalizeCategory(payload: JsonObject): JsonObject {
   const down = asArray(data.down_category).map((entry) => {
     const c = asObject(entry) ?? {};
     return compact({
-      id: int(c.id) ?? undefined,
+      id: text(c.id),
       name: text(c.name),
       book_num: int(c.book_num) ?? undefined,
       cover: text(c.cover),
@@ -1053,7 +1053,7 @@ export function normalizeCategory(payload: JsonObject): JsonObject {
         if (!name) continue;
         categories.push(
           compact({
-            id: int(cd.category_id) ?? undefined,
+            id: text(cd.category_id),
             name,
             group,
             category_type: int(cd.category_type) ?? undefined,
@@ -1065,7 +1065,7 @@ export function normalizeCategory(payload: JsonObject): JsonObject {
 
   const hot = asArray(data.hot_category).map((entry) => {
     const c = asObject(entry) ?? {};
-    return compact({ id: int(c.id) ?? undefined, name: text(c.name) });
+    return compact({ id: text(c.id), name: text(c.name) });
   });
   const tabConfig = asObject(data.category_tab_config) ?? {};
   const tabs = asArray(tabConfig.tab_list).map((entry) => {

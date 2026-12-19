@@ -14,39 +14,105 @@ export interface ServerInfo {
 /** Keep textual tool results within a context-friendly size. */
 const MAX_RESULT_CHARS = 60_000;
 
-type ToolTextResult = {
-  content: Array<{ type: 'text'; text: string }>;
-  isError?: boolean;
+const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]).transform(String);
+const offset = z.int().min(0).max(10_000_000).default(0);
+const page = (size: number) => ({ offset, limit: z.int().min(1).max(200).default(size) });
+const tabCodes = {
+  search: { all: 1, audio: 2, book: 3, community: 4, fulltext: 5, user: 6, manga: 8, video: 11, shop: 13 },
+  home: { book: 2, audio: 5, drama: 8, manga: 9, video: 16, manju: 24 },
+};
+function tab(map: Record<string, number>, fallback: string) {
+  return z.union([z.enum(Object.keys(map)), z.literal(Object.values(map))])
+    .default(fallback).transform(v => typeof v === 'number' ? v : map[v])
+    .describe(Object.entries(map).map(([key, value]) => key + '=' + value).join('，'));
+}
+
+const cursor = { has_more: z.boolean(), next_offset: z.int().nullable() };
+const named = z.looseObject({ id: z.string(), title: z.string().optional() });
+const outputs = {
+  search_works: z.looseObject({ query: z.string(), tab_type: z.int(), items: z.array(named.extend({kind: z.string()})), ...cursor }),
+  get_book_detail: z.looseObject({ id: z.string(), title: z.string().optional(), author: z.looseObject({name:z.string(), id:z.string()}) }),
+  get_book_directory: z.looseObject({ book_id: z.string(), total_chapters: z.int(), offset: z.int(), returned: z.int(),
+    chapters: z.array(z.looseObject({index:z.int(), item_id:z.string().optional(), title:z.string().optional()})), ...cursor }),
+  get_chapter_content: z.looseObject({ item_id: z.string(), format:z.enum(['text','html']), content: z.string(), offset: z.int(),
+    returned_chars: z.int(), total_chars: z.int(), truncated:z.boolean(), ...cursor }),
+  get_book_tones: z.looseObject({ book_id: z.string(), tts_tones:z.array(named), audio_tones:z.array(named), offline_tts_tones:z.array(named) }),
 };
 
-function ok(value: unknown): ToolTextResult {
-  let body: string;
-  if (typeof value === 'string') body = value;
-  else body = JSON.stringify(value, null, 2);
+function paginate(value: N.JsonObject, key: string, args: {offset:number; limit:number}) {
+  const all = N.asArray(value[key]);
+  const start = Math.min(args.offset, all.length);
+  const entries = all.slice(start, start + args.limit);
+  const end = start + entries.length;
+  return { ...value, [key]: entries, total: all.length, offset:start, returned:entries.length,
+    has_more:end < all.length, next_offset:end < all.length ? end : null };
+}
+
+function fit(value: N.JsonObject, start: number, length: number) {
+  // Keep whole entries. Reserve space for the continuation metadata.
+  const arrays = Object.entries(value).filter(([, v]) => Array.isArray(v))
+    .map(([key, v]) => ({key, list:v as unknown[], size:JSON.stringify(v).length}))
+    .sort((a,b) => b.size - a.size);
+  let excess = length - MAX_RESULT_CHARS + 256;
+  for (const {key, list} of arrays) {
+    if (excess <= 0) break;
+    while (list.length && excess > 0) excess -= JSON.stringify(list.pop()).length + 1;
+    value.truncated = true;
+    const primary = ['chapters','items','works','episodes','images','cues','comments'].includes(key)
+      || (key === 'categories' && 'category_tab' in value);
+    if (primary || !('has_more' in value)) {
+      const more = primary && list.length > 0;
+      Object.assign(value, { returned:list.length, has_more:more, next_offset:more ? start + list.length : null });
+      if (primary && !more) value.message = '首条数据过大，请缩小查询范围。';
+    }
+  }
+  if (excess <= 0) return;
+  for (const field of [value, N.asObject(value.author)]) {
+    if (!field) continue;
+    for (const [key, v] of Object.entries(field))
+      if (key !== 'content' && typeof v === 'string' && v.length > 1000)
+        field[key] = N.truncate(v, 1000);
+  }
+  if (typeof value.content === 'string') {
+    const chunk = value.content;
+    const budget = MAX_RESULT_CHARS - JSON.stringify({...value,content:''}).length - 64;
+    let end = chunk.length;
+    while (end && JSON.stringify(chunk.slice(0,end)).length > budget) end = Math.floor(end * 0.9);
+    if (end < chunk.length)
+      Object.assign(value, {content:chunk.slice(0,end), returned_chars:end, next_offset:start+end, has_more:true});
+  }
+  value.truncated = true;
+}
+
+function result(value: unknown, structured = false, start = 0, raw = false) {
+  let body = JSON.stringify(value ?? null);
+  if (body.length > MAX_RESULT_CHARS && !raw) {
+    fit(value as N.JsonObject, start, body.length);
+    body = JSON.stringify(value);
+  }
   if (body.length > MAX_RESULT_CHARS) {
-    body = `${body.slice(0, MAX_RESULT_CHARS)}\n…（结果过长已截断，共 ${body.length} 字符）`;
+    value = { truncated:true, message:'结果过大，仅展示预览，请缩小查询范围。', preview:body.slice(0,8000) };
+    body = JSON.stringify(value);
   }
-  return { content: [{ type: 'text', text: body }] };
+  return {content:[{type:'text' as const, text:body}], ...(structured ? {structuredContent:value as N.JsonObject} : {})};
 }
 
-function fail(error: unknown): ToolTextResult {
-  let message: string;
-  if (error instanceof UpstreamError) {
-    message = error.message;
-  } else if (error instanceof Error) {
-    message = error.message;
-  } else {
-    message = String(error);
+export function fail(error: unknown) {
+  let problem = new N.ToolError('upstream_error','上游暂不可用','稍后重试',true);
+  if (error instanceof N.ToolError) problem = error;
+  else if (error instanceof UpstreamError) {
+    if (error.status === 413) problem = new N.ToolError('too_large',error.message.startsWith('上游完整目录') ? '上游完整目录超过 4 MiB，非分页参数问题' : '上游响应过大','改查单章或其他作品，调整分页参数无效');
+    else if (error.upstreamCode !== undefined) problem = new N.ToolError('business_' + error.upstreamCode,'上游业务请求失败','核对作品、章节和音色 ID');
+    else if (error.status && error.status < 500 && error.status !== 429)
+      problem = new N.ToolError('invalid_request','上游不支持此请求','核对路径与参数，优先使用具名工具');
   }
-  return {
-    isError: true,
-    content: [{ type: 'text', text: JSON.stringify({ error: message }, null, 2) }],
-  };
+  const {code,message,retryable,next_action} = problem;
+  return {isError:true, ...result({code,message,retryable,next_action})};
 }
 
-async function run(fn: () => Promise<unknown>): Promise<ToolTextResult> {
+async function run(fn: () => Promise<unknown>, mode?: keyof typeof outputs | 'raw', start = 0) {
   try {
-    return ok(await fn());
+    return result(await fn(), !!mode && mode !== 'raw', start, mode === 'raw');
   } catch (error) {
     return fail(error);
   }
@@ -59,19 +125,8 @@ const READ_ONLY = {
   openWorldHint: true,
 } as const;
 
-function asString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
-}
 
 const SERIES_TABS = new Set([5, 8, 16, 24]);
-const HOMEPAGE_HINTS: Record<number, N.MediaKind | undefined> = {
-  2: 'book',
-  5: 'audio',
-  8: 'video',
-  9: 'manga',
-  16: 'video',
-  24: 'manju',
-};
 
 /** Deep-find the first non-empty `cell_id_str` (or `cell_id`) string. */
 function deepFindCellId(node: unknown, depth = 0): string {
@@ -109,15 +164,11 @@ function seriesFeedQuery(tabType: number, cellId: string, offset: number, sessio
   };
 }
 
-export interface ServerOptions {
-  /** Register the Shuqi source tools. The wasm (fanqie-only) build has no Shuqi. */
-  shuqi?: boolean;
-}
 
 export function createNovelSoundServer(
   client: NovelSoundReader,
   info: ServerInfo = { name: 'tomato-novel-mcp', version: '1.0.0' },
-  options: ServerOptions = {},
+
 ): McpServer {
   const server = new McpServer(info, {
     instructions: [
@@ -137,20 +188,16 @@ export function createNovelSoundServer(
     {
       title: '搜索作品（小说/短剧/漫剧/漫画/听书）',
       description:
-        '按关键词搜索 novel-sound 的五类内容。tab_type：1=综合（默认），3=书籍/小说，11=短剧（含漫剧），8=漫画，2=听书，4=社区，5=全文。' +
+        '按关键词搜索 novel-sound 的五类内容。搜索默认 all，video 含短剧和漫剧。' +
         '返回归一化后的条目（kind/id/title/author/cover 等）、has_more 与 next_offset；翻页时把 next_offset 传给下一次的 offset。' +
-        '注意：11 返回的条目里 kind=manju 表示漫剧，id 是 series_id；kind=video 的 id 也是 series_id，episode_id 是当前集 vid。',
+        '注意：video 返回的条目里 kind=manju 表示漫剧，id 是 series_id；kind=video 的 id 也是 series_id，episode_id 是当前集 vid。',
       inputSchema: {
-        query: z.string().min(1).describe('搜索关键词，例如“剑来”'),
-        tab_type: z
-          .number()
-          .int()
-          .optional()
-          .default(1)
-          .describe('搜索分类：1 综合，3 书籍，11 短剧/漫剧，8 漫画，2 听书，4 社区，5 全文，13 买书。默认 1'),
-        offset: z.number().int().min(0).optional().default(0).describe('结果偏移量（取自上一页 next_offset），默认 0'),
+        query: z.string().trim().min(1).max(100).describe('搜索关键词，例如“剑来”'),
+        tab_type: tab(tabCodes.search, 'all'),
+        offset: offset.describe('结果偏移量（取自上一页 next_offset），默认 0'),
         count: z.number().int().min(1).max(20).optional().default(10).describe('每页数量，1–20，默认 10'),
       },
+      outputSchema: outputs.search_works,
       annotations: READ_ONLY,
     },
     async (args) =>
@@ -162,7 +209,7 @@ export function createNovelSoundServer(
           count: args.count,
         });
         return N.normalizeSearchResponse(payload, args.tab_type, args.query);
-      }),
+      }, 'search_works', args.offset),
   );
 
   server.registerTool(
@@ -170,16 +217,16 @@ export function createNovelSoundServer(
     {
       title: '首页推荐流 / 频道列表',
       description:
-        '获取首页分类推荐流。tab_type：2=推荐/小说（默认），5=听书，8=看剧（短剧），16=视频，24=漫剧，9=漫画。' +
+        '获取首页分类推荐流。默认 book，drama 为短剧，video 为视频。' +
         '返回归一化条目 items、频道列表 channels 以及翻页游标 next_offset / session_id / cell_id（翻页时原样带回）。' +
         '听书/看剧/视频/漫剧频道内部走两段式 series-feed；首次调用会返回 cell_id。若 offset>0 且带上了 cell_id，会直接续页。',
       inputSchema: {
-        tab_type: z.number().int().optional().default(2).describe('频道 tab_type：2 推荐，5 听书，8 看剧，16 视频，24 漫剧，9 漫画'),
-        offset: z.number().int().min(0).optional().default(0).describe('翻页偏移，取自上一页 next_offset'),
-        session_id: z.string().optional().describe('翻页 session_id（上一页返回，原样带回）'),
-        cell_id: z.string().optional().describe('两段式频道的 cell_id（上一页返回，原样带回）'),
-        tab_index: z.number().int().optional().describe('官方 tab_index（可选，默认不传）'),
-        last_tab_index: z.number().int().optional().describe('官方 last_tab_index（可选，默认不传）'),
+        tab_type: tab(tabCodes.home, 'book'),
+        offset: offset.describe('翻页偏移，取自上一页 next_offset'),
+        session_id: z.string().max(1024).optional().describe('翻页 session_id（上一页返回，原样带回）'),
+        cell_id: id.optional().describe('两段式频道的 cell_id（上一页返回，原样带回）'),
+        tab_index: z.int().min(0).max(2147483647).optional().describe('官方 tab_index（可选，默认不传）'),
+        last_tab_index: z.int().min(0).max(2147483647).optional().describe('官方 last_tab_index（可选，默认不传）'),
       },
       annotations: READ_ONLY,
     },
@@ -187,7 +234,7 @@ export function createNovelSoundServer(
       run(async () => {
         const tabType = args.tab_type;
         const offset = args.offset;
-        const hint = HOMEPAGE_HINTS[tabType];
+        const hint = N.HOMEPAGE_TAB_KIND[tabType];
         const seriesTab = SERIES_TABS.has(tabType);
 
         let items: N.MediaSummary[] = [];
@@ -221,7 +268,7 @@ export function createNovelSoundServer(
 
         if (seriesTab && offset > 0 && cellId) {
           // 已经拿到 cell_id：直接续 series-feed（与 App 的续页路径一致）。
-          await applySeriesFeed(cellId);
+          if (!await applySeriesFeed(cellId)) throw new N.ToolError('feed_failed','推荐续页失败','重试或从首页重新获取游标',true);
         } else {
           const home = await client.getObject('/api/v1/recommend/homepage', {
             tab_type: tabType,
@@ -240,9 +287,7 @@ export function createNovelSoundServer(
             .map((entry) => N.asObject(entry))
             .find((entry) => entry !== null && N.int(entry.tab_type) === tabType);
           if (!selected) {
-            throw new Error(
-              `未知的 tab_type=${tabType}。可用值：${tabs.map((t) => `${t.tab_type}=${t.title}`).join('，')}`,
-            );
+            throw new N.ToolError('tab_unavailable','首页频道不可用','改用 book 频道');
           }
           tabTitle = N.text(selected.title);
           items = N.collectMediaFromTree(selected, hint);
@@ -252,7 +297,7 @@ export function createNovelSoundServer(
           cellId = cellId || deepFindCellId(selected);
 
           if (seriesTab && cellId) {
-            await applySeriesFeed(cellId);
+            if (!await applySeriesFeed(cellId) && offset > 0) throw new N.ToolError('feed_failed','推荐续页失败','重新获取首页游标',true);
           }
         }
 
@@ -270,7 +315,7 @@ export function createNovelSoundServer(
             ? '把 next_offset 作为 offset，并把 session_id / cell_id 原样传入下一次 get_homepage。'
             : undefined,
         };
-      }),
+      }, undefined, args.offset),
   );
 
   server.registerTool(
@@ -280,8 +325,8 @@ export function createNovelSoundServer(
       description: '获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。分类较多，用 offset/limit 分页。',
       inputSchema: {
         category_tab: z.number().int().min(1).max(10).optional().default(1).describe('分类页 tab：1 男生，2 女生，默认 1'),
-        offset: z.number().int().min(0).optional().default(0).describe('分类偏移，默认 0'),
-        limit: z.number().int().min(1).max(300).optional().default(100).describe('最多返回多少分类，默认 100'),
+        offset: offset.describe('分类偏移，默认 0'),
+        limit: z.int().min(1).max(100).default(30),
       },
       annotations: READ_ONLY,
     },
@@ -289,20 +334,8 @@ export function createNovelSoundServer(
       run(async () => {
         const payload = await client.getObject('/api/v1/category', { category_tab: args.category_tab });
         const normalized = N.normalizeCategory(payload);
-        const all = N.asArray(normalized.categories);
-        const start = Math.min(args.offset, all.length);
-        const end = Math.min(all.length, start + args.limit);
-        return {
-          category_tab: args.category_tab,
-          total: all.length,
-          offset: start,
-          has_more: end < all.length,
-          categories: all.slice(start, end),
-          hot_categories: normalized.hot_categories,
-          rule: normalized.rule,
-          tabs: normalized.tabs,
-        };
-      }),
+        return paginate({ ...normalized, category_tab: args.category_tab }, 'categories', args);
+      }, undefined, args.offset),
   );
 
   server.registerTool(
@@ -345,11 +378,11 @@ export function createNovelSoundServer(
         '获取指定榜单的一页内容。rank_name 例如“推荐榜”“完本榜”“巅峰榜”“新书榜”“漫剧榜”“短剧榜”；也可直接给 algo_type 或 rank_id。' +
         'category_id 用 get_rank_catalog 的 categories[].id（0=全部）。返回带 rank 序号的条目、has_more 与 next_offset。',
       inputSchema: {
-        rank_name: z.string().optional().describe('榜单名称，默认“推荐榜”'),
-        algo_type: z.number().int().optional().describe('榜单 algo_type（可选；给了就忽略 rank_name 匹配）'),
-        rank_id: z.string().optional().describe('榜单 rank_id（可选；默认自动从首页目录获取）'),
-        category_id: z.number().int().min(0).optional().default(0).describe('榜单分类 id，0=全部，默认 0'),
-        offset: z.number().int().min(0).optional().default(0).describe('偏移量，取自上一页 next_offset'),
+        rank_name: z.string().trim().min(1).max(60).optional().describe('榜单名称，默认“推荐榜”'),
+        algo_type: z.int().min(0).max(2147483647).optional().describe('榜单 algo_type（可选；给了就忽略 rank_name 匹配）'),
+        rank_id: id.optional().describe('榜单 rank_id（可选；默认自动从首页目录获取）'),
+        category_id: id.default('0').describe('榜单分类 id，0=全部，默认 0'),
+        offset: offset.describe('偏移量，取自上一页 next_offset'),
       },
       annotations: READ_ONLY,
     },
@@ -357,7 +390,7 @@ export function createNovelSoundServer(
       run(async () => {
         let rankId = args.rank_id ?? '';
         let algo = args.algo_type;
-        let matchedName = args.rank_name ?? '推荐榜';
+        let matchedName = algo === undefined ? (args.rank_name ?? '推荐榜') : '';
 
         if (!rankId || algo === undefined) {
           const home = await client.getObject('/api/v1/recommend/homepage', { tab_type: 2, offset: 0 });
@@ -368,15 +401,13 @@ export function createNovelSoundServer(
             const exact = ranks.find((r) => r.name === args.rank_name || r.name === matchedName);
             const fuzzy = exact ?? ranks.find((r) => r.name.includes(args.rank_name ?? matchedName) || args.rank_name?.includes(r.name) === true);
             if (!fuzzy) {
-              throw new Error(
-                `找不到榜单“${args.rank_name ?? matchedName}”。可用榜单：${ranks.map((r) => `${r.name}(algo_type=${r.algo_type})`).join('，')}`,
-              );
+              throw new N.ToolError('rank_unavailable','榜单不存在','用 get_rank_catalog 查询可用榜单');
             }
             algo = N.int(fuzzy.algo_type) ?? undefined;
             matchedName = fuzzy.name;
-          }
+          } else matchedName = ranks.find(r => r.algo_type === algo)?.name ?? '';
         }
-        if (!rankId) throw new Error('无法从首页获取 rank_id，请显式传入 rank_id 或 algo_type。');
+        if (!rankId) throw new N.ToolError('rank_unavailable','无法获取榜单 ID','用 get_rank_catalog 查询可用榜单');
 
         const payload = await client.getObject(`/api/v1/rank/${encodeURIComponent(rankId)}`, {
           algo_type: algo,
@@ -384,8 +415,8 @@ export function createNovelSoundServer(
           offset: args.offset > 0 ? args.offset : undefined,
         });
         const board = N.normalizeRankBoard(payload, args.offset);
-        return { rank_id: rankId, rank_name: matchedName, algo_type: algo, category_id: args.category_id, ...board };
-      }),
+        return { rank_id: rankId, rank_name: matchedName || null, algo_type: algo, category_id: args.category_id, ...board };
+      }, undefined, args.offset),
   );
 
   // -------------------------------------------------------------------------
@@ -400,15 +431,18 @@ export function createNovelSoundServer(
         '按作品 ID 获取归一化详情：标题、作者、简介、封面、分类/标签、评分、字数、章节数、状态、首末章 item_id、阅读人数等。' +
         'book_id 必须来自 search_works / get_homepage / get_rank_board 等返回的 id（纯数字，1–20 位）。',
       inputSchema: {
-        book_id: z.string().min(1).describe('作品 ID（book_id），如 search_works 返回的 id'),
+        book_id: id.describe('作品 ID（book_id），如 search_works 返回的 id'),
       },
+      outputSchema: outputs.get_book_detail,
       annotations: READ_ONLY,
     },
     async (args) =>
       run(async () => {
         const payload = await client.getObject(`/api/v1/books/${encodeURIComponent(args.book_id)}/detail`);
-        return N.normalizeBookDetail(payload);
-      }),
+        const detail = N.normalizeBookDetail(payload);
+        if (!detail.id) throw new N.ToolError('book_unavailable','未找到作品','从 search_works 重新选择作品 ID');
+        return detail;
+      }, 'get_book_detail'),
   );
 
   server.registerTool(
@@ -419,17 +453,18 @@ export function createNovelSoundServer(
         '获取作品的分卷/章节目录。返回 chapters[].item_id（读正文/字幕/评论要用）、title、word_count、version（段评需要）。' +
         '目录可能很长：用 offset/limit 分页，has_more 指示是否还有更多。',
       inputSchema: {
-        book_id: z.string().min(1).describe('作品 ID（book_id）'),
-        offset: z.number().int().min(0).optional().default(0).describe('章节偏移，默认 0'),
-        limit: z.number().int().min(1).max(500).optional().default(100).describe('最多返回多少章，1–500，默认 100'),
+        book_id: id.describe('作品 ID（book_id）'),
+        offset: offset.describe('章节偏移，默认 0'),
+        limit: z.int().min(1).max(200).default(25),
       },
+      outputSchema: outputs.get_book_directory,
       annotations: READ_ONLY,
     },
     async (args) =>
       run(async () => {
         const payload = await client.getObject(`/api/v1/books/${encodeURIComponent(args.book_id)}/directory`);
         return N.normalizeDirectory(payload, args.book_id, args.offset, args.limit);
-      }),
+      }, 'get_book_directory', args.offset),
   );
 
   server.registerTool(
@@ -439,13 +474,15 @@ export function createNovelSoundServer(
       description:
         '读取一个章节的正文。item_id 是章节目录里的 item_id（不是 book_id）。默认返回去 HTML 后的纯文本；format="html" 返回带 <p>/<img> 的原文。' +
         '优先走 /api/v1/chapters/{item_id}/novel 的已解密图文正文，失败时回退旧的纯文字章节接口。' +
-        'max_chars 默认 12000（最大 50000），超过会截断并给出 total_chars。',
+        'max_chars 默认 6000（最大 50000），用 next_offset 续读。',
       inputSchema: {
-        item_id: z.string().min(1).describe('章节 item_id（来自 get_book_directory）'),
+        item_id: id.describe('章节 item_id（来自 get_book_directory）'),
         format: z.enum(['text', 'html']).optional().default('text').describe('text=纯文本（默认），html=保留段落与插图标签的原文'),
-        max_chars: z.number().int().min(500).max(50000).optional().default(12000).describe('最大返回字符数，默认 12000，最大 50000'),
+        offset,
+        max_chars: z.number().int().min(1).max(50000).optional().default(6000).describe('最大返回字符数，默认 6000，最大 50000'),
         include_images: z.boolean().optional().default(true).describe('text 模式下是否把插图 URL 标成“[插图] url”，默认 true'),
       },
+      outputSchema: outputs.get_chapter_content,
       annotations: READ_ONLY,
     },
     async (args) =>
@@ -458,7 +495,7 @@ export function createNovelSoundServer(
           if (data.content_decrypted !== true || !N.text(data.content)) {
             primaryError = new Error('图文正文尚未解密（content_decrypted != true）');
           } else {
-            return { source: 'novel', ...N.normalizeChapterContent(payload, args.item_id, args.max_chars, args.include_images, args.format) };
+            return { source: 'novel', ...N.normalizeChapterContent(payload, args.item_id, args.max_chars, args.include_images, args.format, args.offset) };
           }
         } catch (error) {
           primaryError = error;
@@ -475,9 +512,7 @@ export function createNovelSoundServer(
               title: '',
               content_decrypted: true,
               format: 'text',
-              content: raw.length > args.max_chars ? raw.slice(0, args.max_chars) : raw,
-              total_chars: raw.length,
-              truncated: raw.length > args.max_chars,
+              ...N.contentPage(raw, args.offset, args.max_chars),
               note: '图文接口不可用，已回退纯文字接口。',
             };
           }
@@ -485,7 +520,7 @@ export function createNovelSoundServer(
           // Report the primary illustrated-content error below.
         }
         throw primaryError instanceof Error ? primaryError : new Error(String(primaryError ?? '章节正文获取失败'));
-      }),
+      }, 'get_chapter_content', args.offset),
   );
 
   // -------------------------------------------------------------------------
@@ -500,15 +535,16 @@ export function createNovelSoundServer(
         '获取一本书可用的朗读音色：tts_tones（智能朗读，id/title/description/badge）、audio_tones（真人讲书）、offline_tts_tones、recommend_tone。' +
         '拿到 tone_id 后可用于 get_audio_source 与 get_chapter_timeline。',
       inputSchema: {
-        book_id: z.string().min(1).describe('作品 ID（book_id）'),
+        book_id: id.describe('作品 ID（book_id）'),
       },
+      outputSchema: outputs.get_book_tones,
       annotations: READ_ONLY,
     },
     async (args) =>
       run(async () => {
         const payload = await client.getObject(`/api/v1/books/${encodeURIComponent(args.book_id)}/tones`);
         return { book_id: args.book_id, ...N.normalizeTones(payload) };
-      }),
+      }, 'get_book_tones'),
   );
 
   server.registerTool(
@@ -520,9 +556,9 @@ export function createNovelSoundServer(
         'tone_id 默认 0（可能对纯 TTS 书报 NO_THIS_TONE）；拿不到时先用 get_book_tones 选一个音色再传，例如 97。' +
         'URL 是上游签名地址，会过期；重新调用可刷新。',
       inputSchema: {
-        book_id: z.string().min(1).describe('作品 ID（book_id）'),
-        item_id: z.string().min(1).describe('章节 item_id（目录里的一章）'),
-        tone_id: z.string().optional().default('0').describe('音色 id，默认 "0"；可从 get_book_tones 的 tts_tones[].id 获取'),
+        book_id: id.describe('作品 ID（book_id）'),
+        item_id: id.describe('章节 item_id（目录里的一章）'),
+        tone_id: id.default('0').describe('默认 0；建议从 get_book_tones 选取有效音色'),
       },
       annotations: READ_ONLY,
     },
@@ -541,12 +577,12 @@ export function createNovelSoundServer(
     {
       title: '边听边读字幕轨（时间轴）',
       description:
-        '获取某一章的边听边读字幕轨，返回 cues: [{start_ms, text}]。必须显式传 genre 与有效 tone_id（默认 genre=1, tone_id="1" 经常无字幕；' +
-        '请先用 get_book_tones 拿音色 id；genre 推荐 1）。没有字幕是正常情况，会返回 available=false（对应上游 code 1301008）。',
+        '获取某一章的边听边读字幕轨，返回 cues: [{start_ms, text}]。默认 genre=1、tone_id=0，建议先用 get_book_tones 选择音色。没有字幕是正常情况，会返回 available=false（对应上游 code 1301008）。',
       inputSchema: {
-        item_id: z.string().min(1).describe('章节 item_id'),
-        tone_id: z.string().optional().default('1').describe('音色 id，必须显式传有效值（来自 get_book_tones）'),
-        genre: z.number().int().min(0).optional().default(1).describe('书籍 genre，默认 1（通常小说=1）'),
+        ...page(100),
+        item_id: id.describe('章节 item_id'),
+        tone_id: id.default('0').describe('默认 0；建议从 get_book_tones 选取有效音色'),
+        genre: z.int().min(0).max(2147483647).optional().default(1).describe('书籍 genre，默认 1（通常小说=1）'),
       },
       annotations: READ_ONLY,
     },
@@ -571,10 +607,9 @@ export function createNovelSoundServer(
           ...(cues.length === 0
             ? { message: code === 1301008 ? '该章节没有可用的字幕轨（上游 code 1301008）。' : '未返回字幕数据。' }
             : {}),
-          cues: cues.slice(0, 500),
-          cues_truncated: cues.length > 500 ? true : undefined,
+          ...paginate({cues}, 'cues', args),
         };
-      }),
+      }, undefined, args.offset),
   );
 
   // -------------------------------------------------------------------------
@@ -586,18 +621,19 @@ export function createNovelSoundServer(
     {
       title: '短剧 / 漫剧系列详情',
       description:
-        '获取短剧或漫剧系列的详情：标题、简介、封面、集数、播放量、演员表 cast、分类、原著书卡 original_book，以及全部剧集 episodes（vid/index/title/duration）。' +
-        'series_id 来自 search_works(tab_type=11) 或 get_homepage 条目的 id。',
+        '获取短剧或漫剧系列的详情：标题、简介、封面、集数、播放量、演员表 cast、分类、原著书卡 original_book，以及分页剧集 episodes（vid/index/title/duration）。' +
+        'series_id 来自 search_works(tab_type=video) 或 get_homepage 条目的 id。',
       inputSchema: {
-        series_id: z.string().min(1).describe('系列 ID（series_id）'),
+        ...page(20),
+        series_id: id.describe('系列 ID（series_id）'),
       },
       annotations: READ_ONLY,
     },
     async (args) =>
       run(async () => {
         const payload = await client.getObject(`/api/v1/series/${encodeURIComponent(args.series_id)}`);
-        return N.normalizeSeriesDetail(payload, args.series_id);
-      }),
+        return paginate(N.normalizeSeriesDetail(payload, args.series_id), 'episodes', args);
+      }, undefined, args.offset),
   );
 
   server.registerTool(
@@ -608,8 +644,9 @@ export function createNovelSoundServer(
         '获取漫画某一话的图片 URL 列表（图片是公开 CDN 地址）。item_id 是漫画章节目录里的 item_id（用 get_book_directory 取，传入漫画的 book_id）。' +
         'book_id 必填：本机实测不传时上游会 500 解析失败。',
       inputSchema: {
-        item_id: z.string().min(1).describe('漫画章节 item_id（来自 get_book_directory）'),
-        book_id: z.string().min(1).describe('漫画作品 ID（book_id，必填）'),
+        ...page(20),
+        item_id: id.describe('漫画章节 item_id（来自 get_book_directory）'),
+        book_id: id.describe('漫画作品 ID（book_id，必填）'),
       },
       annotations: READ_ONLY,
     },
@@ -625,8 +662,8 @@ export function createNovelSoundServer(
           const data = N.asObject(obj.data) ?? {};
           images = N.asArray(data.images).map((v) => N.text(v)).filter(Boolean);
         }
-        return { item_id: args.item_id, book_id: args.book_id, count: images.length, images };
-      }),
+        return { item_id: args.item_id, book_id: args.book_id, count: images.length, ...paginate({images}, "images", args) };
+      }, undefined, args.offset),
   );
 
   // -------------------------------------------------------------------------
@@ -641,9 +678,9 @@ export function createNovelSoundServer(
         '获取一本书的书评列表与统计：total_count（评论数）、score_count（打分人数）、score_context（如“982人点评”）、comments（id/text/score/点赞/回复数/作者名/时间）。' +
         '用 count/offset 分页（next_offset 取自响应）。',
       inputSchema: {
-        book_id: z.string().min(1).describe('作品 ID（book_id）'),
+        book_id: id.describe('作品 ID（book_id）'),
         count: z.number().int().min(1).max(50).optional().default(10).describe('每页条数，1–50，默认 10'),
-        offset: z.number().int().min(0).optional().default(0).describe('偏移量，取自上一页 next_offset 或 0'),
+        offset: offset.describe('偏移量，取自上一页 next_offset 或 0'),
       },
       annotations: READ_ONLY,
     },
@@ -654,7 +691,7 @@ export function createNovelSoundServer(
           offset: args.offset,
         });
         return { book_id: args.book_id, ...N.normalizeBookComments(payload, args.count, args.offset) };
-      }),
+      }, undefined, args.offset),
   );
 
   server.registerTool(
@@ -666,9 +703,9 @@ export function createNovelSoundServer(
         'item_version 可从 get_book_directory 的章节 version 拿到（可选）。返回只看有评论的段落（最多 120 条）。' +
         '评论正文不在这个接口里；本服务也可用 call_read_api 调 /api/v1/books/{book_id}/reviews 回填。',
       inputSchema: {
-        item_id: z.string().min(1).describe('章节 item_id'),
-        comment_source: z.number().int().optional().default(3).describe('评论来源，默认 3（段评）'),
-        item_version: z.string().optional().describe('章节 version（来自 get_book_directory，可选）'),
+        item_id: id.describe('章节 item_id'),
+        comment_source: z.int().min(0).max(2147483647).optional().default(3).describe('评论来源，默认 3（段评）'),
+        item_version: z.string().max(64).optional().describe('章节 version（来自 get_book_directory，可选）'),
       },
       annotations: READ_ONLY,
     },
@@ -688,7 +725,7 @@ export function createNovelSoundServer(
       title: '关联作品（原著小说 / 改编短剧）',
       description: '获取与作品关联的其它作品：原著小说（kind=book）或改编短剧（kind=video）。可能为空。',
       inputSchema: {
-        book_id: z.string().min(1).describe('作品 ID（book_id）'),
+        book_id: id.describe('作品 ID（book_id）'),
       },
       annotations: READ_ONLY,
     },
@@ -705,155 +742,19 @@ export function createNovelSoundServer(
       title: '作者主页',
       description: '按作者 user_id 获取作者资料（昵称、头像、简介、粉丝数、作品数、等级）及其作品列表。',
       inputSchema: {
-        author_id: z.string().min(1).describe('作者 user_id（如 book detail 的 author.id / author_id）'),
+        ...page(10),
+        author_id: id.describe('作者 user_id（如 book detail 的 author.id / author_id）'),
       },
       annotations: READ_ONLY,
     },
     async (args) =>
       run(async () => {
         const payload = await client.getObject(`/api/v1/authors/${encodeURIComponent(args.author_id)}`);
-        return N.normalizeAuthor(payload);
-      }),
+        const author = N.normalizeAuthor(payload);
+        if (!author.user_id && !author.name && !author.works) throw new N.ToolError('author_unavailable','未找到作者','核对作者 ID');
+        return paginate(author, 'works', args);
+      }, undefined, args.offset),
   );
-
-  // -------------------------------------------------------------------------
-  // Shuqi source
-  // -------------------------------------------------------------------------
-
-  if (options.shuqi !== false) {
-
-  server.registerTool(
-    'shuqi_search',
-    {
-      title: '书旗书源：搜索',
-      description: '使用 novel-sound 内置的“书旗”书源搜索作品（单次返回，不支持分页）。返回 bookId、书名、作者、简介等，可用于 shuqi_book/shuqi_toc/shuqi_chapter。',
-      inputSchema: {
-        key: z.string().min(1).describe('搜索关键词'),
-      },
-      annotations: READ_ONLY,
-    },
-    async (args) =>
-      run(async () => {
-        const payload = (await client.getObject('/api/v1/shuqi/search', { key: args.key })) as N.JsonObject;
-        const data = N.asArray(payload.data).map((entry) => {
-          const b = N.asObject(entry) ?? {};
-          return {
-            book_id: N.text(b.bookId),
-            name: N.text(b.name),
-            author: N.text(b.author),
-            kind: N.text(b.kind),
-            status: N.text(b.status),
-            word_count: N.text(b.wordCount),
-            last_chapter: N.text(b.lastChapter),
-            cover: N.text(b.coverUrl),
-            intro: N.truncate(N.text(b.intro), 300),
-          };
-        });
-        return { source: N.text(payload.source) || 'shuqi', count: data.length, items: data };
-      }),
-  );
-
-  server.registerTool(
-    'shuqi_book',
-    {
-      title: '书旗书源：书籍详情',
-      description: '获取书旗书源的书籍详情（书名、作者、简介、总章数、状态、字数等）。',
-      inputSchema: {
-        book_id: z.string().min(1).describe('书旗 bookId（来自 shuqi_search）'),
-      },
-      annotations: READ_ONLY,
-    },
-    async (args) =>
-      run(async () => {
-        const payload = (await client.getObject('/api/v1/shuqi/book', { book_id: args.book_id })) as N.JsonObject;
-        const b = N.asObject(payload.data) ?? {};
-        return {
-          book_id: N.text(b.bookId),
-          name: N.text(b.name),
-          author: N.text(b.author),
-          kind: N.text(b.kind),
-          status: N.text(b.status),
-          word_count: N.text(b.wordCount),
-          chapter_count: N.int(b.chapterTotalNum) ?? undefined,
-          last_chapter: N.text(b.lastChapter),
-          cover: N.text(b.coverUrl),
-          intro: N.text(b.intro),
-        };
-      }),
-  );
-
-  server.registerTool(
-    'shuqi_toc',
-    {
-      title: '书旗书源：目录',
-      description: '获取书旗书源的章节目录（chapterId、标题、是否 VIP）。目录可能上千章，用 offset/limit 分页。',
-      inputSchema: {
-        book_id: z.string().min(1).describe('书旗 bookId'),
-        offset: z.number().int().min(0).optional().default(0).describe('偏移量，默认 0'),
-        limit: z.number().int().min(1).max(500).optional().default(200).describe('最多返回多少章，默认 200'),
-      },
-      annotations: READ_ONLY,
-    },
-    async (args) =>
-      run(async () => {
-        const payload = (await client.getObject('/api/v1/shuqi/toc', { book_id: args.book_id })) as N.JsonObject;
-        const data = N.asObject(payload.data) ?? {};
-        const all = N.asArray(data.chapters);
-        const start = Math.min(args.offset, all.length);
-        const end = Math.min(all.length, start + args.limit);
-        const chapters = all.slice(start, end).map((entry) => {
-          const c = N.asObject(entry) ?? {};
-          return {
-            chapter_id: N.text(c.chapterId),
-            title: N.text(c.title),
-            is_vip: c.isVip === true,
-            is_pay: c.isPay === true,
-          };
-        });
-        return {
-          book_id: args.book_id,
-          path: N.text(data.path),
-          total: N.int(data.total) ?? all.length,
-          offset: start,
-          returned: chapters.length,
-          has_more: end < all.length,
-          chapters,
-        };
-      }),
-  );
-
-  server.registerTool(
-    'shuqi_chapter',
-    {
-      title: '书旗书源：章节正文',
-      description: '读取书旗书源的一章正文（纯文本）。book_id 与 chapter_id 来自 shuqi_search / shuqi_toc。',
-      inputSchema: {
-        book_id: z.string().min(1).describe('书旗 bookId'),
-        chapter_id: z.string().min(1).describe('书旗 chapterId（来自 shuqi_toc）'),
-        max_chars: z.number().int().min(500).max(50000).optional().default(20000).describe('最大返回字符数，默认 20000'),
-      },
-      annotations: READ_ONLY,
-    },
-    async (args) =>
-      run(async () => {
-        const payload = (await client.getObject('/api/v1/shuqi/chapter', {
-          book_id: args.book_id,
-          chapter_id: args.chapter_id,
-        })) as N.JsonObject;
-        const data = N.asObject(payload.data) ?? {};
-        const content = N.text(data.content);
-        return {
-          book_id: N.text(data.bookId) || args.book_id,
-          chapter_id: N.text(data.chapterId) || args.chapter_id,
-          path: N.text(data.path),
-          total_chars: content.length,
-          truncated: content.length > args.max_chars,
-          content: content.length > args.max_chars ? content.slice(0, args.max_chars) : content,
-        };
-      }),
-  );
-
-  }
 
   // -------------------------------------------------------------------------
   // Escape hatch
@@ -864,16 +765,16 @@ export function createNovelSoundServer(
     {
       title: '通用只读 API 调用（/api/v1/*）',
       description:
-        '调用 novel-sound 适配器的任意只读 GET 接口，仅允许 /api/v1/ 开头的路径。用于上面未单独封装的路由，' +
+        '优先调用具名工具，仅在具名工具无法满足时使用此只读 GET 接口，仅允许 /api/v1/ 开头的路径。用于上面未单独封装的路由，' +
         '例如 /api/v1/books/{id}/reviews（书评/段评正文）、/api/v1/series/batch、/api/v1/recommend/channels、/api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。' +
-        'path 自己做 URL encode；query 为键值对象。返回原始 JSON（过长会截断）。',
+        'path 只接受字母数字和 - _ . /；query 为键值对象。返回原始 JSON（过长会截断）。',
       inputSchema: {
-        path: z.string().min(1).describe('以 /api/v1/ 开头的只读路径，例如 /api/v1/books/123/reviews'),
+        path: z.string().min(1).max(512).describe('以 /api/v1/ 开头的只读路径，例如 /api/v1/books/123/reviews'),
         query: z
-          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+          .record(z.string().max(64), z.union([z.string().max(2048), z.number(), z.boolean()]))
           .optional()
           .describe('查询参数对象，例如 {"count": 10, "offset": 0}'),
-        allow_codes: z.array(z.number().int()).optional().describe('视为成功的业务 code（可选，例如 [1301008]）'),
+        allow_codes: z.array(z.int()).max(32).optional().describe('视为成功的业务 code（可选，例如 [1301008]）'),
       },
       annotations: READ_ONLY,
     },
@@ -881,11 +782,11 @@ export function createNovelSoundServer(
       run(async () => {
         const path = args.path.trim();
         if (!/^\/api\/v1\/[A-Za-z0-9_\-/.]+$/.test(path) || path.includes('..') || path.includes('//')) {
-          throw new Error('只允许 /api/v1/ 开头、由字母数字和 - _ . / 组成的只读路径（不允许 .. 或 //）。');
+          throw new N.ToolError('invalid_path','只允许 /api/v1/ 只读路径','移除 ..、双斜线与特殊字符');
         }
         const payload = await client.get(path, args.query, { allowCodes: args.allow_codes });
         return payload;
-      }),
+      }, 'raw'),
   );
 
   return server;

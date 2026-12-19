@@ -19,6 +19,8 @@
  * A single wasm instance is shared per isolate, so calls are serialized by a
  * small promise mutex.
  */
+import { metrics } from "./guard";
+import { boundedBody, TooLarge } from "../../../shared/body";
 import wasmModule from "./wasm/fqapi_core.wasm";
 import { UpstreamError, type QueryValue } from "./client";
 
@@ -145,7 +147,9 @@ async function readStorage(name: string): Promise<Uint8Array | null> {
         storage.set(name, bytes);
         return bytes;
       }
-    } catch (error) {}
+    } catch {
+      stats.readsFailed++;
+    }
   }
   return null;
 }
@@ -155,7 +159,9 @@ async function writeStorage(name: string, value: Uint8Array): Promise<void> {
   if (kvStore) {
     try {
       await kvStore.put(`wasm:${name}`, value);
-    } catch (error) {}
+    } catch {
+      stats.writesFailed++;
+    }
   }
 }
 
@@ -164,7 +170,9 @@ async function deleteStorage(name: string): Promise<void> {
   if (kvStore) {
     try {
       await kvStore.delete(`wasm:${name}`);
-    } catch (error) {}
+    } catch {
+      stats.writesFailed++;
+    }
   }
 }
 
@@ -227,6 +235,7 @@ async function invoke(
 
     return -1;
   } catch (error) {
+    if (error instanceof TooLarge) stats.oversized++;
     return -1;
   }
 }
@@ -240,7 +249,7 @@ const fqCapability = {
   },
 };
 
-async function initWasm(): Promise<void> {
+export async function initWasm(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     const instance = await WebAssembly.instantiate(
@@ -269,9 +278,13 @@ async function initWasm(): Promise<void> {
 }
 
 /** Serialize guest calls: one wasm instance (one memory/reply buffer) per isolate. */
-import { boundedBody } from "../../../shared/body";
+let stats = metrics();
 let active: AbortSignal;
-export function setSignal(signal: AbortSignal) {
+export function setSignal(
+  signal: AbortSignal,
+  current: ReturnType<typeof metrics>,
+) {
+  stats = current;
   active = signal;
 }
 export function encodeQuery(query?: Record<string, QueryValue>): string {
@@ -309,6 +322,7 @@ export async function wasmCall(
     }),
   );
   const ptr = novelAlloc!(input.length);
+  const previous = stats.oversized;
   let ret: bigint;
   try {
     u8(ptr, input.length).set(input);
@@ -319,6 +333,15 @@ export async function wasmCall(
 
   const len = Number(ret & 0xffffffffn);
   const hi = Number(ret >> 32n);
+  if (stats.oversized > previous) {
+    if (hi && len) novelFree!(hi, len);
+    throw new UpstreamError(
+      path.endsWith("/directory")
+        ? "上游完整目录超过 4 MiB，非分页参数问题"
+        : "上游响应超过 4 MiB",
+      { status: 413 },
+    );
+  }
   if (!hi || !len) throw new UpstreamError(`wasm guest 返回空响应（${path}）`);
   const frame = u8(hi, len).slice();
   novelFree!(hi, len);
@@ -329,48 +352,7 @@ export async function wasmCall(
   try {
     json = JSON.parse(jsonText);
   } catch {
-    json = {
-      error: `wasm guest 返回了非 JSON 响应（${jsonText.slice(0, 200)}）`,
-    };
+    throw new UpstreamError("上游响应格式异常");
   }
   return { status, json };
-}
-
-export interface WasmHealth {
-  configured: boolean;
-  mode: "wasm";
-  ok: boolean;
-  status?: number;
-  engine?: string;
-  source_id?: string;
-  channels?: number;
-  error?: string;
-}
-
-/** Lightweight wasm health check: calls the guest's /v1/meta (no network). */
-export async function wasmHealth(): Promise<WasmHealth> {
-  try {
-    const { status, json } = await wasmCall("/v1/meta");
-    const meta = (json ?? {}) as Record<string, unknown>;
-    return {
-      configured: true,
-      mode: "wasm",
-      ok: status === 200,
-      status,
-      engine:
-        "fqapi_core.wasm (fanqie-category 1.0.34, wasm32-wasip1, PR #648)",
-      source_id: typeof meta.sourceId === "string" ? meta.sourceId : undefined,
-      channels: Array.isArray(meta.channels) ? meta.channels.length : undefined,
-      ...(status === 200 ? {} : { error: `wasm guest meta status ${status}` }),
-    };
-  } catch (error) {
-    return {
-      configured: true,
-      mode: "wasm",
-      ok: false,
-      engine:
-        "fqapi_core.wasm (fanqie-category 1.0.34, wasm32-wasip1, PR #648)",
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
 }

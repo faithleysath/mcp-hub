@@ -4,12 +4,17 @@ const base = process.env.SMOKE_BASE ?? "https://mcp.isok.dev";
 const health = await fetch(base + "/health");
 assert.equal(health.status, 200);
 assert.equal(((await health.json()) as { ok: boolean }).ok, true);
+assert.equal((await fetch(base + "/mcp/fq")).status, 404);
 for (const entry of catalog) {
+  const probe = await fetch(base + new URL(endpoint(entry)).pathname);
+  assert.equal(probe.status, 405);
+  assert.equal(probe.headers.get("Allow"), "POST");
   for (const method of ["initialize", "tools/list"]) {
     const r = await fetch(base + new URL(endpoint(entry)).pathname, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
         Accept: "application/json, text/event-stream",
       },
       body: JSON.stringify({
@@ -19,7 +24,7 @@ for (const entry of catalog) {
         params:
           method === "initialize"
             ? {
-                protocolVersion: "2025-06-18",
+                protocolVersion: "2025-11-25",
                 capabilities: {},
                 clientInfo: { name: "smoke", version: "1" },
               }
@@ -30,19 +35,24 @@ for (const entry of catalog) {
     const { result } = (await r.json()) as {
       result: {
         serverInfo: { name: string };
-        tools: { name: string }[];
+        tools: { name: string; outputSchema?: unknown }[];
         protocolVersion: string;
       };
     };
     if (method === "initialize") {
-      assert.ok(result.protocolVersion);
+      assert.equal(result.protocolVersion, "2025-11-25");
       if (entry.kind === "service")
         assert.equal(result.serverInfo.name, entry.service);
-    } else
+    } else {
+      if (entry.slug === "tomato-novel") {
+        assert.equal(result.tools.length, 19);
+        assert.equal(result.tools.filter((t) => t.outputSchema).length, 5);
+      }
       assert.deepEqual(
         result.tools.map((t) => t.name).sort(),
         entry.tools.map((t) => t.name).sort(),
       );
+    }
     console.log(entry.slug, method, "OK");
   }
 }

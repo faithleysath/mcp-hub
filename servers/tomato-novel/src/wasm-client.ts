@@ -8,16 +8,15 @@ import { UpstreamError, type QueryValue, type RequestOptions, type NovelSoundRea
 import { wasmCall } from './wasm-core';
 
 export class WasmNovelClient implements NovelSoundReader {
-  async get(
-    path: string,
-    query?: Record<string, QueryValue>,
-    _options: RequestOptions = {},
-  ): Promise<unknown> {
+  async get(path: string, query?: Record<string, QueryValue>, options: RequestOptions = {}): Promise<unknown> {
     const { status, json } = await wasmCall(path, query);
-    if (status < 200 || status >= 300) {
-      const obj = json && typeof json === 'object' ? (json as Record<string, unknown>) : null;
-      const message = String(obj?.error ?? obj?.message ?? '').trim();
-      throw new UpstreamError(`wasm guest HTTP ${status} · ${path}${message ? ` · ${message}` : ''}`, { status });
+    if (status < 200 || status >= 300) throw new UpstreamError('上游请求失败', { status });
+    const raw = (json as { code?: unknown } | null)?.code;
+    if (raw != null) {
+      const code = Number(raw);
+      if (!Number.isSafeInteger(code)) throw new UpstreamError('无效业务码');
+      if (code !== 0 && !options.allowCodes?.includes(code))
+        throw new UpstreamError('上游业务失败', { upstreamCode: code });
     }
     return json;
   }

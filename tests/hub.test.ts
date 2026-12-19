@@ -1,3 +1,18 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import worker from "../servers/tomato-novel/src";
+import { wasmCall, initWasm } from "../servers/tomato-novel/src/wasm-core";
+import { UpstreamError } from "../servers/tomato-novel/src/client";
+import {
+  normalizeDirectory,
+  normalizeMediaItem,
+} from "../servers/tomato-novel/src/normalize";
+vi.mock("../servers/tomato-novel/src/wasm-core", () => ({
+  wasmCall: vi.fn(),
+  initWasm: vi.fn(),
+  setSignal: vi.fn(),
+  setWasmStorage: vi.fn(),
+}));
 import { it, expect, vi } from "vitest";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import gateway, { type Env } from "../apps/gateway";
@@ -10,7 +25,11 @@ const env = {
   MINUTE: { limit: ok },
   BURST: { limit: ok },
   TOMATO_NOVEL: {
-    fetch: async () => Response.json({ result: { isError: true } }),
+    fetch: async () =>
+      Response.json(
+        { result: { isError: true } },
+        { headers: { "X-MCP-Outcome": "tool_error" } },
+      ),
   },
   EVENTS: { writeDataPoint: vi.fn() },
   IP_SALT: "test-only",
@@ -82,7 +101,7 @@ it("ignores forwarded IP, records low-cardinality tool errors only", async () =>
     "tomato-novel",
     "tools/call",
     "search_works",
-    "error",
+    "tool_error",
   ]);
   expect(point.blobs[6]).toMatch(/^[a-f0-9]{8}$/);
   expect(JSON.stringify(point)).not.toMatch(/private words|127\.0\.0\.1/);
@@ -111,7 +130,13 @@ it("fails closed and checks signature, audience, issuer, expiry and identity", a
     ACCESS_ALLOWED_EMAIL: email,
     ACCESS_ISSUER: issuer,
     ACCESS_AUD: "test",
-    SQL: { query: vi.fn(async () => ({ data: [] })) },
+    SQL: {
+      query: vi.fn(async () => ({
+        data: ["busy", "rate_limited", "error", "tool_error", "timeout"].map(
+          (outcome) => ({ outcome }),
+        ),
+      })),
+    },
   } as unknown as Env;
   const get = (path: string, jwt = "", config = e) =>
     gateway.fetch(
@@ -143,7 +168,11 @@ it("fails closed and checks signature, audience, issuer, expiry and identity", a
     const jwt = await sign();
     expect((await get("/admin", jwt, env)).status).toBe(403);
     expect((await get("/admin", jwt)).status).toBe(200);
-    expect((await get("/api/admin/metrics", jwt)).status).toBe(200);
+    expect(await (await get("/api/admin/metrics", jwt)).json()).toEqual(
+      ["busy", "rate_limited", "error", "tool_error", "timeout"].map(
+        (outcome, i) => ({ outcome, group: i > 2 ? "error" : outcome }),
+      ),
+    );
     for (const claims of [
       { email: "bad" },
       { iss: "bad" },
@@ -184,4 +213,371 @@ it("bounds queued calls to eight, expires and propagates cancellation", async ()
   await expect(first).rejects.toThrow(Expired);
   await Promise.all(queue);
   expect(aborted).toBe(true);
+});
+
+const url = endpoint(catalog[0]);
+const backend = (r: Request) =>
+  worker.fetch(r, { TOMATO_NOVEL_CONFIG: {} as KVNamespace });
+it("handles browser origins and SDK probes outside quotas and analytics", async () => {
+  const limit = vi.fn(ok),
+    writeDataPoint = vi.fn();
+  const send = (method: string, origin?: string) =>
+    gateway.fetch(
+      new Request(url, { method, headers: origin ? { Origin: origin } : {} }),
+      { ...env, MINUTE: { limit }, EVENTS: { writeDataPoint } },
+      ctx,
+    );
+  for (const method of ["GET", "DELETE"]) {
+    const r = await send(method);
+    expect(r.status).toBe(405);
+    expect(r.headers.get("Allow")).toBe("POST");
+  }
+  for (const origin of [
+    "https://mcp.isok.dev",
+    "http://localhost:6274",
+    "http://127.0.0.1:8000",
+  ]) {
+    const r = await send("OPTIONS", origin);
+    expect(r.status).toBe(204);
+    expect(r.headers.get("Vary")).toBe("Origin");
+    expect(r.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+    expect(
+      (await send("GET", origin)).headers.get("Access-Control-Allow-Origin"),
+    ).toBe(origin);
+  }
+  for (const origin of [
+    "null",
+    "https://else.invalid",
+    "http://localhost.attacker.invalid",
+  ])
+    expect((await send("POST", origin)).status).toBe(403);
+  await Promise.all(waits);
+  expect(limit).not.toHaveBeenCalled();
+  expect(writeDataPoint).not.toHaveBeenCalled();
+  expect(await (await post("{")).json()).toMatchObject({
+    id: null,
+    error: { code: -32700 },
+  });
+  expect(await (await post('{"id":"x"}')).json()).toMatchObject({
+    id: "x",
+    error: { code: -32600 },
+  });
+});
+it.each([
+  ["busy", 429],
+  ["timeout", 504],
+  ["error", 502],
+] as const)(
+  "trusts internal outcome %s and strips diagnostics",
+  async (outcome, status) => {
+    const writeDataPoint = vi.fn();
+    const r = await post('{"jsonrpc":"2.0","method":"ping","id":1}', {
+      ...env,
+      EVENTS: { writeDataPoint },
+      TOMATO_NOVEL: {
+        fetch: async () =>
+          new Response(null, {
+            status,
+            headers: { "X-MCP-Outcome": outcome, "X-MCP-Kv-Err": "1,0" },
+          }),
+      } as unknown as Fetcher,
+    });
+    await Promise.all(waits);
+    expect(writeDataPoint.mock.calls[0][0].blobs[3]).toBe(outcome);
+    expect(r.headers.has("X-MCP-Kv-Err")).toBe(false);
+  },
+);
+it("slices before reading chapters and prefers series identity", () => {
+  const skip = {
+    get title() {
+      throw Error("off-page");
+    },
+  };
+  expect(
+    normalizeDirectory(
+      { data: { item_data_list: [skip, { item_id: 7 }, skip] } },
+      "1",
+      1,
+      1,
+    ),
+  ).toMatchObject({ chapters: [{ index: 2, item_id: "7" }], next_offset: 2 });
+  for (const kind of ["manju", "video"])
+    expect(
+      normalizeMediaItem({
+        kind,
+        episodeId: "4",
+        book_data: { series_id_str: "3", series_id: 2 },
+      }),
+    ).toMatchObject({ id: "3", episode_id: "4" });
+});
+it("readiness bypasses the saturated queue", async () => {
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  const queue = Array.from({ length: 9 }, () =>
+    serialize(new AbortController().signal, () => hold),
+  );
+  try {
+    const r = await backend(new Request("https://internal/health"));
+    expect(r.status).toBe(200);
+    expect(initWasm).toHaveBeenCalled();
+    const busy = await backend(
+      new Request("https://internal/mcp", {
+        method: "POST",
+        body: '{"method":"tools/call"}',
+      }),
+    );
+    expect(busy.status).toBe(429);
+    expect(busy.headers.get("X-MCP-Queue-Ms")).toBe("0");
+    expect(busy.headers.get("X-MCP-Exec-Ms")).toBe("0");
+    expect(busy.headers.get("X-MCP-Kv-Err")).toBe("0,0");
+    expect(busy.headers.get("X-MCP-Outcome")).toBe("busy");
+  } finally {
+    release();
+    await Promise.all(queue);
+  }
+});
+const mock = vi.mocked(wasmCall);
+function reply(json: unknown, status = 200) {
+  mock.mockResolvedValueOnce({ status, json });
+}
+async function connect() {
+  const trace: string[] = [];
+  const e = { ...env, TOMATO_NOVEL: { fetch: backend } as unknown as Fetcher };
+  const client = new Client({ name: "sdk-test", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL(url), {
+    fetch: async (input, init) => {
+      const req = new Request(input as string, init as RequestInit);
+      const method =
+        req.method === "POST"
+          ? (await req.clone().json<{ method: string }>()).method
+          : req.method;
+      const res = await gateway.fetch(req, e, ctx);
+      trace.push(method + ":" + res.status);
+      return res;
+    },
+  });
+  await client.connect(transport);
+  const { tools } = await client.listTools();
+  async function call(
+    name: string,
+    args: Record<string, unknown>,
+    error = false,
+  ) {
+    const r = await client.callTool({ name, arguments: args });
+    const body = (r.content as { text: string }[])[0].text;
+    const data = JSON.parse(body);
+    expect(body).toBe(JSON.stringify(data));
+    expect(body.length).toBeLessThanOrEqual(60000);
+    expect(!!r.isError, name + " " + data.code).toBe(error);
+    if (error)
+      expect(data).toMatchObject({
+        code: expect.any(String),
+        message: expect.any(String),
+        retryable: expect.any(Boolean),
+        next_action: expect.any(String),
+      });
+    else if (tools.find((t) => t.name === name)?.outputSchema)
+      expect(r.structuredContent).toEqual(data);
+    return data;
+  }
+  return { client, tools, trace, call };
+}
+it("uses real Streamable HTTP including GET downgrade and validates five output schemas", async ({
+  onTestFinished,
+}) => {
+  const { client, tools, trace, call } = await connect();
+  onTestFinished(() => client.close());
+  expect(trace).toEqual([
+    "initialize:200",
+    "notifications/initialized:202",
+    "GET:405",
+    "tools/list:200",
+  ]);
+  expect(tools).toHaveLength(19);
+  expect(tools.filter((t) => t.outputSchema).map((t) => t.name)).toEqual([
+    "search_works",
+    "get_book_detail",
+    "get_book_directory",
+    "get_chapter_content",
+    "get_book_tones",
+  ]);
+  for (const t of tools) {
+    expect(t.title).toMatch(/[\u4e00-\u9fff]/);
+    expect(t.annotations).toMatchObject({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    });
+  }
+  const book = { book_id: 1 };
+  for (const mode of ["normal", "empty", "big"]) {
+    const empty = mode === "empty",
+      big = mode === "big";
+    const value = big ? "x".repeat(70000) : empty ? "" : "标题";
+    reply({
+      search_tabs: [
+        { tab_type: 3, data: empty ? [] : [{ book_id: 1, book_name: value }] },
+      ],
+    });
+    const search = await call("search_works", {
+      query: "书",
+      tab_type: big ? 3 : "book",
+    });
+    expect(search.items.length).toBe(empty || big ? 0 : 1);
+    reply({ data: { book_id: 1, book_name: value } });
+    const detail = await call("get_book_detail", book);
+    expect(detail.id).toBe("1");
+    reply({
+      data: { item_data_list: empty ? [] : [{ item_id: 1, title: value }] },
+    });
+    const dir = await call("get_book_directory", book);
+    reply({
+      data: { content_decrypted: true, content: empty ? "<p></p>" : value },
+    });
+    const chapter = await call("get_chapter_content", { item_id: 1 });
+    expect(chapter.returned_chars).toBe(big ? 6000 : empty ? 0 : 2);
+    reply({ data: { tts_tones: empty ? [] : [{ id: 97, title: value }] } });
+    const tones = await call("get_book_tones", book);
+    if (mode === "normal") expect(tones.tts_tones[0].id).toBe("97");
+    if (big)
+      for (const data of [search, detail, dir, chapter, tones])
+        expect(data.truncated).toBe(true);
+  }
+});
+it("checks business codes, continuation failures, semantic tabs and bounded raw output", async ({
+  onTestFinished,
+}) => {
+  const { client, call } = await connect();
+  onTestFinished(() => client.close());
+  for (const [name, args] of [
+    ["get_book_detail", { book_id: 1 }],
+    ["get_author_profile", { author_id: 2 }],
+    ["call_read_api", { path: "/api/v1/test" }],
+  ] as const) {
+    reply({ code: "42", message: "private detail" });
+    expect((await call(name, args, true)).code).toBe("business_42");
+  }
+  reply({ code: 42 });
+  expect(
+    (await call("call_read_api", { path: "/api/v1/test", allow_codes: [42] }))
+      .code,
+  ).toBe(42);
+  reply({ long: '"'.repeat(70000) });
+  expect(await call("call_read_api", { path: "/api/v1/test" })).toMatchObject({
+    truncated: true,
+    preview: expect.any(String),
+  });
+  reply({ code: 1301008 });
+  expect(
+    await call("get_chapter_timeline", { item_id: 3, tone_id: 97 }),
+  ).toMatchObject({ available: false, tone_id: "97" });
+  reply({ data: {} });
+  await call("get_audio_source", { book_id: 1, item_id: 2, tone_id: 97 });
+  expect(mock).toHaveBeenLastCalledWith("/api/v1/audio/books/1/chapters/2", {
+    tone_id: "97",
+  });
+  reply({});
+  expect(
+    (await call("get_rank_board", { rank_id: 1, algo_type: 2 })).rank_name,
+  ).toBeNull();
+  reply({ search_tabs: [{ tab_type: 2 }] });
+  expect(
+    (await call("search_works", { query: "a", tab_type: "book" }, true)).code,
+  ).toBe("tab_unavailable");
+  for (const tab_type of ["drama", 8]) {
+    reply({ code: 99 });
+    expect(
+      (await call("get_homepage", { tab_type, cell_id: 123, offset: 1 }, true))
+        .code,
+    ).toBe("feed_failed");
+  }
+  mock.mockRejectedValueOnce(
+    new UpstreamError("上游完整目录超过 4 MiB，非分页参数问题", {
+      status: 413,
+    }),
+  );
+  expect(
+    (await call("get_book_directory", { book_id: 1 }, true)).message,
+  ).toContain("非分页");
+  for (const args of [
+    { book_id: "abc" },
+    { book_id: 1, limit: 201 },
+    { book_id: 1e18 },
+  ])
+    await call("get_book_directory", args, true);
+});
+it("pages local collections and both chapter sources", async ({
+  onTestFinished,
+}) => {
+  const { client, call } = await connect();
+  onTestFinished(() => client.close());
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    item_id: i + 1,
+    id: i + 1,
+    book_id: i + 1,
+    vid: i + 1,
+  }));
+  for (const [name, args, data, count] of [
+    ["get_book_directory", { book_id: 1 }, { item_data_list: rows }, 25],
+    ["get_categories", {}, { down_category: rows }, 30],
+    [
+      "get_series_detail",
+      { series_id: 1 },
+      { video_data: { series_id: 1, video_list: rows } },
+      20,
+    ],
+    [
+      "get_manga_images",
+      { item_id: 1, book_id: 2 },
+      { images: rows.map((x) => String(x.id)) },
+      20,
+    ],
+    [
+      "get_author_profile",
+      { author_id: 1 },
+      { user_id: 1, author_book_info: rows },
+      10,
+    ],
+    [
+      "get_chapter_timeline",
+      { item_id: 1 },
+      { speech_text: rows.map(() => "[1,1]<1,1,1>词").join("\n") },
+      100,
+    ],
+  ] as const) {
+    reply({ data });
+    expect(await call(name, { ...args, offset: 1 })).toMatchObject({
+      offset: 1,
+      returned: count,
+      has_more: true,
+      next_offset: count + 1,
+    });
+  }
+  reply({
+    data: {
+      item_data_list: rows.map((r) => ({ ...r, title: "章".repeat(4000) })),
+    },
+  });
+  const clipped = await call("get_book_directory", { book_id: 1, offset: 2 });
+  expect(clipped.truncated).toBe(true);
+  expect(clipped.next_offset).toBe(2 + clipped.chapters.length);
+  reply({ data: { content_decrypted: true, content: '"'.repeat(50000) } });
+  const escaped = await call("get_chapter_content", {
+    item_id: 1,
+    max_chars: 50000,
+  });
+  expect(escaped.next_offset).toBe(escaped.content.length);
+  expect(escaped.has_more).toBe(true);
+  for (const legacy of [false, true]) {
+    if (legacy) reply({}, 500);
+    reply({ data: { content_decrypted: true, content: "abcdef" } });
+    expect(
+      await call("get_chapter_content", {
+        item_id: 1,
+        offset: 2,
+        max_chars: 2,
+      }),
+    ).toMatchObject({ content: "cd", total_chars: 6, next_offset: 4 });
+  }
 });

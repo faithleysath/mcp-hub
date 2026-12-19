@@ -41,6 +41,7 @@ export async function authorized(r: Request, env: AdminEnv) {
     return false;
   }
 }
+// blob4 保留原始分类，旧 error 数据不追溯拆分。
 export function queryFor(days: number) {
   if (![1, 7, 30].includes(days)) throw Error("range");
   return `SELECT toStartOf${days === 1 ? "Hour" : "Day"}(timestamp) AS bucket, blob1 AS slug, blob3 AS tool, blob4 AS outcome, COUNT(*) AS calls FROM events.analyticsEngine.mcp_hub WHERE timestamp >= NOW() - INTERVAL '${days}' DAY GROUP BY bucket, slug, tool, outcome`;
@@ -65,8 +66,16 @@ export async function admin(r: Request, env: AdminEnv) {
   if (![1, 7, 30].includes(days))
     return new Response(null, { status: 400, headers });
   try {
+    const rows = (
+      await env.SQL.query<{ outcome: string }>({ query: queryFor(days) })
+    ).data;
     return Response.json(
-      (await env.SQL.query({ query: queryFor(days) })).data,
+      rows.map((row) => ({
+        ...row,
+        group: ["tool_error", "timeout"].includes(row.outcome)
+          ? "error"
+          : row.outcome,
+      })),
       { headers },
     );
   } catch {
