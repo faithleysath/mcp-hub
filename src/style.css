@@ -855,3 +855,26 @@ form button {
     transform: none !important;
   }
 }
+
+.account {
+  margin: 28px 0;
+  padding: clamp(16px, 4vw, 32px);
+  overflow-wrap: anywhere;
+  background: #fff4ce;
+}
+.account #login[hidden] {
+  display: none;
+}
+.account button {
+  background: var(--lime);
+  min-height: 44px;
+  margin: 6px;
+}
+.account small {
+  display: block;
+  font-weight: bold;
+}
+.account #grants p {
+  border-top: 2px dashed var(--ink);
+  padding-top: 8px;
+}

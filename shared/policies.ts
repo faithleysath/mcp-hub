@@ -1,3 +1,5 @@
+export const account = { minute: 1200, burst: 240 };
+export const perimeter = { auth: 3000, login: 60, register: 10 };
 export const tiers = { global: { minute: 600, burst: 120 } };
 export const codeMode = {
   minute: 10,

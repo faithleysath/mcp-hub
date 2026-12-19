@@ -10,7 +10,7 @@ import {
 } from "../apps/gateway/ledger";
 import { clean, parse, prompt } from "../apps/gateway/review";
 import { pages } from "../scripts/build";
-import { feedback, tiers } from "../shared/policies";
+import { feedback, tiers, perimeter } from "../shared/policies";
 import { catalog } from "../catalog";
 
 const valid = {
@@ -98,10 +98,14 @@ it("uses the deployed edge budgets and static routes", async () => {
     ["MINUTE", tiers.global.minute, 60],
     ["BURST", tiers.global.burst, 10],
     ["FEEDBACK_MINUTE", feedback.minute, 60],
+    ["AUTH_MINUTE", perimeter.auth, 60],
+    ["LOGIN_MINUTE", perimeter.login, 60],
+    ["REGISTER_MINUTE", perimeter.register, 60],
   ]);
   expect(config.assets.run_worker_first).not.toContain("/servers/*");
   expect(config.durable_objects.bindings).toEqual([
     { name: "LEDGER", class_name: "FeedbackLedger" },
+    { name: "USERS", class_name: "UserDO" },
   ]);
   expect(config.ai.binding).toBe("AI");
   const files = await pages();

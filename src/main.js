@@ -221,3 +221,68 @@ if (box) {
     }
   };
 }
+
+async function showAccount(panel) {
+  const status = panel.querySelector("small");
+  const fail = () => (status.textContent = "操作没有完成，请刷新后重试。");
+  try {
+    const res = await fetch("/api/me", { cache: "no-store" });
+    if (res.status === 401) return;
+    if (!res.ok) throw Error();
+    const { login, remaining, csrf } = await res.json();
+    panel.querySelector("#login").hidden = true;
+    panel.querySelector("#member").hidden = false;
+    panel.querySelector("#balance").textContent =
+      `@${login} · 本分钟剩余 ${remaining.minute} 次 · 本 10 秒剩余 ${remaining.burst} 次`;
+    const action = (button, path, method) =>
+      (button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const result = await fetch(path, {
+            method,
+            headers: { "X-CSRF-Token": csrf },
+          });
+          if (!result.ok) throw Error();
+          location.reload();
+        } catch {
+          button.disabled = false;
+          fail();
+        }
+      });
+    action(panel.querySelector("#logout"), "/auth/logout", "POST");
+    panel.querySelector("#copy-endpoint").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(
+          panel.querySelector("#endpoint").textContent,
+        );
+        status.textContent = "已复制，粘贴到 MCP 客户端后按提示授权。";
+      } catch {
+        status.textContent = "请手动复制上方地址。";
+      }
+    };
+    const grants = await fetch("/api/me/grants", { cache: "no-store" });
+    if (!grants.ok) throw Error();
+    const rows = await grants.json(),
+      box = panel.querySelector("#grants");
+    if (!rows.length) box.textContent = "还没有授权应用。";
+    for (const grant of rows) {
+      const row = document.createElement("p"),
+        button = document.createElement("button");
+      button.textContent = "撤销";
+      action(
+        button,
+        "/api/me/grants/" + encodeURIComponent(grant.id),
+        "DELETE",
+      );
+      row.append(
+        grant.client_id + " · " + new Date(grant.created_at).toLocaleString(),
+        button,
+      );
+      box.append(row);
+    }
+  } catch {
+    fail();
+  }
+}
+const accountPanel = document.querySelector("#account");
+if (accountPanel) void showAccount(accountPanel);

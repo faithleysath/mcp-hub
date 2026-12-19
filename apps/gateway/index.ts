@@ -9,8 +9,18 @@ import { hub, run, search, handshake } from "./codemode";
 import { usage } from "./usage";
 import { mediaCall } from "./media";
 import { submit, web, digest } from "./feedback";
+import { starterRpc } from "./platform/mounts";
+export { UserDO } from "./platform/quota";
 export { FeedbackLedger } from "./ledger";
 export interface Env extends AdminEnv {
+  DB: D1Database;
+  OAUTH_KV: KVNamespace;
+  USERS: DurableObjectNamespace;
+  AUTH_MINUTE: RateLimit;
+  LOGIN_MINUTE: RateLimit;
+  REGISTER_MINUTE: RateLimit;
+  GITHUB_CLIENT_ID: string;
+  GITHUB_CLIENT_SECRET: string;
   LEDGER: DurableObjectNamespace;
   AI: Ai;
   FEEDBACK_MINUTE: RateLimit;
@@ -78,6 +88,7 @@ type Trusted = {
   ip: string;
   headers: Headers;
   id: string | number | null;
+  mountName?: string;
   direct?: { data: any; body: Uint8Array };
   finish: (
     res: Response,
@@ -88,6 +99,38 @@ type Trusted = {
     start: number,
   ) => Promise<Response>;
 };
+async function invokeStarter(r: Request, env: Env, ctx: ExecutionContext) {
+  return starterRpc(r, async (entry, id, name, tool, args) => {
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    });
+    const clean = new Request("https://internal/mcp", {
+      method: "POST",
+      signal: r.signal,
+      headers,
+    });
+    return invokeTool(
+      {
+        env,
+        ctx,
+        headers,
+        id,
+        ip: "",
+        r: clean,
+        mountName: name,
+        finish: async (res) =>
+          new Response(res.body, {
+            status: res.status,
+            headers: { "Content-Type": "application/json" },
+          }),
+      },
+      entry,
+      tool,
+      args,
+    );
+  });
+}
 async function invokeTool(
   trusted: Trusted,
   e: Entry,
@@ -99,7 +142,7 @@ async function invokeTool(
   const done = (res: Response, limited = false) =>
     trusted.finish(res, limited, e, tool, id, start);
   try {
-    if (!direct) {
+    if (!direct && !trusted.mountName) {
       const retry = await throttle(env, ip);
       if (retry) return done(error(429, "Rate limited", id, retry), true);
       r.signal.throwIfAborted();
@@ -112,7 +155,12 @@ async function invokeTool(
     };
     const body = direct?.body ?? new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
-    if (e.slug === "tomato-novel" && id !== null && data.id === id)
+    if (
+      !trusted.mountName &&
+      e.slug === "tomato-novel" &&
+      id !== null &&
+      data.id === id
+    )
       return done(
         await tomato(
           env,
@@ -151,7 +199,8 @@ async function invokeTool(
             data,
             body,
             id,
-            tool,
+            // Only unqualified names may hit the public cache allowlist.
+            tool: trusted.mountName ?? tool,
             ctx,
           })
         : await dispatch(
@@ -434,6 +483,23 @@ async function rpc(
 export default {
   async fetch(r: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(r.url).pathname;
+    if (
+      path === "/mcp/code" ||
+      path === "/mcp/me" ||
+      path.startsWith("/mcp/code/")
+    )
+      return new Response(null, {
+        status: 404,
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    if (
+      /^\/(?:auth\/|oauth\/|\.well-known\/|api\/me(?:\/|$)|mcp\/me\/)/.test(
+        path,
+      )
+    ) {
+      const { platform } = await import("./platform/routes");
+      return platform(r, env, ctx, () => invokeStarter(r, env, ctx));
+    }
     if (path === "/api/usage") return usage(r, env, ctx);
     if (path === "/mcp") return rpc(r, env, ctx, hub);
     if (path === "/api/feedback" || path === "/api/feedback/quota")

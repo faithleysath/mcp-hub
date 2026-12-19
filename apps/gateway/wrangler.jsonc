@@ -1,6 +1,6 @@
 {
   "compatibility_date": "2026-12-19",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": false },
@@ -11,15 +11,41 @@
     "directory": "../../dist",
     "html_handling": "drop-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/mcp", "/mcp/*", "/api/*", "/health", "/admin", "/admin/*"]
+    "run_worker_first": [
+      "/mcp",
+      "/mcp/*",
+      "/.well-known/*",
+      "/auth/*",
+      "/oauth/*",
+      "/api/*",
+      "/health",
+      "/admin",
+      "/admin/*"
+    ]
   },
   "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "mcp_hub" }],
   "analytics": { "binding": "SQL" },
   "ai": { "binding": "AI" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mcp-hub-identity",
+      "database_id": "0fcd11ff-5470-4cfa-9787-34683f29ab3a"
+    }
+  ],
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "1a347da6ce7a4291bc395cf2a9886e46" }
+  ],
   "durable_objects": {
-    "bindings": [{ "name": "LEDGER", "class_name": "FeedbackLedger" }]
+    "bindings": [
+      { "name": "LEDGER", "class_name": "FeedbackLedger" },
+      { "name": "USERS", "class_name": "UserDO" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FeedbackLedger"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["FeedbackLedger"] },
+    { "tag": "v2", "new_sqlite_classes": ["UserDO"] }
+  ],
   "ratelimits": [
     {
       "name": "MINUTE",
@@ -35,6 +61,21 @@
       "name": "FEEDBACK_MINUTE",
       "namespace_id": "160003",
       "simple": { "limit": 2, "period": 60 }
+    },
+    {
+      "name": "AUTH_MINUTE",
+      "namespace_id": "160004",
+      "simple": { "limit": 3000, "period": 60 }
+    },
+    {
+      "name": "LOGIN_MINUTE",
+      "namespace_id": "160005",
+      "simple": { "limit": 60, "period": 60 }
+    },
+    {
+      "name": "REGISTER_MINUTE",
+      "namespace_id": "160006",
+      "simple": { "limit": 10, "period": 60 }
     }
   ]
 }

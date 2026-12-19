@@ -95,6 +95,24 @@
           />
         </svg>
       </section>
+      <aside class="paper account" id="account">
+        <b class="sticker">✦ 我的只读包 · starter-v1</b>
+        <p>
+          一条链接接入番茄热搜、作品详情和 B
+          站热搜、视频信息。登录后使用独立账户额度。
+        </p>
+        <a class="more" id="login" href="/auth/github">用 GitHub 登录 →</a>
+        <div id="member" hidden>
+          <b id="balance"></b> <button id="logout">退出登录</button>
+          <p>
+            <code id="endpoint">https://mcp.isok.dev/mcp/me/starter-v1</code>
+            <button id="copy-endpoint">复制地址</button>
+          </p>
+          <strong>已授权应用</strong>
+          <div id="grants"></div>
+        </div>
+        <small role="status"></small>
+      </aside>
       <div class="directory">
         <h2>服务目录</h2>
         <b><!--count--></b>
