@@ -6,12 +6,12 @@ export type Entry = {
   tools: { name: string; title: string }[];
   tier: "global";
 } & (
-  | { kind: "service"; binding: "FQ" }
+  | { kind: "service"; binding: "TOMATO_NOVEL"; service: string }
   | { kind: "inline"; handle: (r: Request) => Promise<Response> }
 );
 export const catalog: Entry[] = [
   {
-    slug: "fq",
+    slug: "tomato-novel",
     name: "番茄阅读",
     summary:
       "从热门榜单到章节正文，让 AI 帮你找书、读故事，探索漫画和有声世界。",
@@ -42,7 +42,8 @@ export const catalog: Entry[] = [
     ],
     tier: "global",
     kind: "service",
-    binding: "FQ",
+    binding: "TOMATO_NOVEL",
+    service: "tomato-novel-mcp",
   },
 ];
 export const endpoint = (entry: Entry) =>

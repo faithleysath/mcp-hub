@@ -3,13 +3,15 @@ import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import gateway, { type Env } from "../apps/gateway";
 import { catalog, endpoint, tiers } from "../catalog";
 import { readFileSync } from "node:fs";
-import { Busy, Expired, serialize } from "../servers/fq/src/guard";
+import { Busy, Expired, serialize } from "../servers/tomato-novel/src/guard";
 import { boundedBody, TooLarge } from "../shared/body";
 const ok = async () => ({ success: true });
 const env = {
   MINUTE: { limit: ok },
   BURST: { limit: ok },
-  FQ: { fetch: async () => Response.json({ result: { isError: true } }) },
+  TOMATO_NOVEL: {
+    fetch: async () => Response.json({ result: { isError: true } }),
+  },
   EVENTS: { writeDataPoint: vi.fn() },
   IP_SALT: "test-only",
 } as unknown as Env;
@@ -17,6 +19,14 @@ const waits: Promise<unknown>[] = [];
 const ctx = {
   waitUntil: (p: Promise<unknown>) => waits.push(p),
 } as unknown as ExecutionContext;
+it("returns 404 for the retired endpoint", async () => {
+  const request = new Request("https://mcp.isok.dev/mcp/fq", {
+    method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+  });
+  expect((await gateway.fetch(request, env, ctx)).status).toBe(404);
+});
+
 function post(body: string, e = env) {
   return gateway.fetch(
     new Request(endpoint(catalog[0]), {
@@ -37,7 +47,10 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
     expect(e.slug).toMatch(/^[a-z0-9-]+$/);
     expect(new Set(e.tools.map((t) => t.name)).size).toBe(e.tools.length);
     if (e.kind === "service")
-      expect(config.services.map((s: any) => s.binding)).toContain(e.binding);
+      expect(config.services).toContainEqual({
+        binding: e.binding,
+        service: e.service,
+      });
     expect(config.ratelimits.map((r: any) => r.simple.limit)).toEqual(
       Object.values(tiers[e.tier]),
     );
@@ -66,7 +79,7 @@ it("ignores forwarded IP, records low-cardinality tool errors only", async () =>
   expect(limit).toHaveBeenCalledWith({ key: "127.0.0.1" });
   const point = writeDataPoint.mock.calls[0][0];
   expect(point.blobs.slice(0, 4)).toEqual([
-    "fq",
+    "tomato-novel",
     "tools/call",
     "search_works",
     "error",

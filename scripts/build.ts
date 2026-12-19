@@ -24,7 +24,7 @@ const cards = catalog
         "'",
     };
     return `<article data-slug="${e.slug}">
-<div class="about"><div class="badge" aria-hidden="true">🍅</div><div><h2>${escape(e.name)} <small>/ ${e.slug}</small></h2><span class="status">检测中</span></div></div>
+<div class="about"><div class="badge" aria-hidden="true">🍅</div><div><h2>${escape(e.name)} <small>${escape(e.kind === "service" ? e.service : e.slug)}</small></h2><span class="status">检测中</span></div></div>
 <p>${escape(e.summary)}</p><div class="tags">${e.tags.map((t) => "<span># " + escape(t) + "</span>").join("")}</div>
 <div class="limit">每个 IP · ${limits.minute} 次 / 分钟 · ${limits.burst} 次 / 10 秒</div>
 <div class="setup"><label>服务端点</label><div class="url"><code>${url}</code><button class="copy" aria-label="复制端点">复制</button></div>

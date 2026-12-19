@@ -4,7 +4,7 @@ import { WasmNovelClient } from "./wasm-client";
 import { setWasmStorage, setSignal, wasmHealth } from "./wasm-core";
 import { Busy, Expired, serialize } from "./guard";
 export default {
-  async fetch(request: Request, env: { FQ_CONFIG: KVNamespace }) {
+  async fetch(request: Request, env: { TOMATO_NOVEL_CONFIG: KVNamespace }) {
     const path = new URL(request.url).pathname;
     if (path != "/health" && (path != "/mcp" || request.method !== "POST"))
       return new Response(null, { status: 404 });
@@ -15,7 +15,7 @@ export default {
     async function handle(signal: AbortSignal) {
       if (!rpc || rpc.method === "tools/call") {
         setSignal(signal);
-        setWasmStorage(env.FQ_CONFIG);
+        setWasmStorage(env.TOMATO_NOVEL_CONFIG);
       }
       if (!rpc) {
         const h = await wasmHealth();

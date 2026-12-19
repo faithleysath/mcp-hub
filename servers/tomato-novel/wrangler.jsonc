@@ -4,9 +4,9 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": false },
-  "name": "fq-mcp",
+  "name": "tomato-novel-mcp",
   "main": "src/index.ts",
   "kv_namespaces": [
-    { "binding": "FQ_CONFIG", "id": "9d8de1c86c12488d8e7588bdad341f69" }
+    { "binding": "TOMATO_NOVEL_CONFIG", "id": "9d8de1c86c12488d8e7588bdad341f69" }
   ]
 }

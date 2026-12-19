@@ -6,7 +6,7 @@
   "observability": { "enabled": false },
   "name": "mcp-hub",
   "main": "index.ts",
-  "services": [{ "binding": "FQ", "service": "fq-mcp" }],
+  "services": [{ "binding": "TOMATO_NOVEL", "service": "tomato-novel-mcp" }],
   "assets": {
     "directory": "../../dist",
     "run_worker_first": ["/mcp/*", "/api/*", "/health", "/admin", "/admin/*"]

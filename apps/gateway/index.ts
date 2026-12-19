@@ -2,7 +2,7 @@ import { catalog, type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
 export interface Env extends AdminEnv {
-  FQ: Fetcher;
+  TOMATO_NOVEL: Fetcher;
   MINUTE: RateLimit;
   BURST: RateLimit;
   EVENTS: AnalyticsEngineDataset;

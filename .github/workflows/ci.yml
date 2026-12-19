@@ -39,7 +39,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: |
           set -eu
-          for worker in servers/fq apps/gateway; do
+          for worker in servers/tomato-novel apps/gateway; do
             if ! ./node_modules/.bin/wrangler deploy --config "$worker/wrangler.jsonc" >/dev/null 2>&1; then
               echo "::error::Failed to deploy $worker"
               exit 1

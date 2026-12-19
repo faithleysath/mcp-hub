@@ -7,7 +7,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "node --experimental-strip-types scripts/build.ts",
-    "dry": "wrangler deploy --dry-run -c servers/fq/wrangler.jsonc && wrangler deploy --dry-run -c apps/gateway/wrangler.jsonc"
+    "dry": "wrangler deploy --dry-run -c servers/tomato-novel/wrangler.jsonc && wrangler deploy --dry-run -c apps/gateway/wrangler.jsonc"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

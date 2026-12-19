@@ -28,10 +28,17 @@ for (const entry of catalog) {
     });
     assert.equal(r.status, 200);
     const { result } = (await r.json()) as {
-      result: { tools: { name: string }[]; protocolVersion: string };
+      result: {
+        serverInfo: { name: string };
+        tools: { name: string }[];
+        protocolVersion: string;
+      };
     };
-    if (method === "initialize") assert.ok(result.protocolVersion);
-    else
+    if (method === "initialize") {
+      assert.ok(result.protocolVersion);
+      if (entry.kind === "service")
+        assert.equal(result.serverInfo.name, entry.service);
+    } else
       assert.deepEqual(
         result.tools.map((t) => t.name).sort(),
         entry.tools.map((t) => t.name).sort(),
