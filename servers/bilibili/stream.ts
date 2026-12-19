@@ -116,7 +116,7 @@ export class Reader {
       });
     } finally {
       this.remaining -= size;
-      save(day, used + Math.min(size, max));
+      save(day, used + size);
     }
   }
   async api(path: string, query: Record<string, string>) {

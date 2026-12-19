@@ -185,6 +185,7 @@ export class MediaLedger {
     const output: any = await this.env.AI.run(
       "@cf/openai/whisper-large-v3-turbo",
       { audio, language: m.language, vad_filter: true },
+      { signal: AbortSignal.timeout(45_000) },
     );
     const segments: Segment[] = output.segments
       .map((s: any) => ({

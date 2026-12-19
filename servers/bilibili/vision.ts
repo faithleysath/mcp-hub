@@ -94,6 +94,8 @@ export function analyse(f: Frame[], count: number) {
   const n = f.length;
   for (let i = 1; i < n; i++) {
     Object.assign(f[i], diff(f[i - 1], f[i]));
+  }
+  for (let i = 1; i < n; i++) {
     // Two frames on each side: reward cross-boundary contrast, penalize within-side motion.
     const a = f[Math.max(0, i - 2)],
       b = f[i - 1],
