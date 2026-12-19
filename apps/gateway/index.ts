@@ -1,6 +1,8 @@
 import { catalog, type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
+import { tomato } from "./tomato";
+import { digestTool } from "../../shared/digest";
 import { remote } from "./remote";
 import { feedbackTool } from "../../shared/feedback";
 import { hub, run, search, handshake } from "./codemode";
@@ -110,6 +112,20 @@ async function invokeTool(
     };
     const body = direct?.body ?? new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
+    if (e.slug === "tomato-novel" && id !== null && data.id === id)
+      return done(
+        await tomato(
+          env,
+          ctx,
+          headers,
+          r.signal,
+          id,
+          tool,
+          data.params?.arguments,
+          body,
+          ip,
+        ),
+      );
     if (
       e.slug === "bilibili" &&
       ["bili_frames", "bili_overview", "bili_transcript"].includes(tool)
@@ -229,7 +245,7 @@ async function rpc(
     });
     if (entry.kind === "remote") headers.set("X-MCP-Outcome", outcome);
     cors.forEach((v, k) => headers.set(k, v));
-    for (const k of ["Retry-After", "Allow"])
+    for (const k of ["Retry-After", "Allow", "X-MCP-Cache"])
       if (res.headers.has(k)) headers.set(k, res.headers.get(k)!);
     return new Response(bytes.byteLength ? bytes : null, {
       status: res.status,
@@ -394,6 +410,7 @@ async function rpc(
       if (Array.isArray(msg.result?.tools) && !msg.result.nextCursor)
         msg.result.tools = [
           ...msg.result.tools.filter((t: any) => t.name !== feedbackTool.name),
+          ...(e.slug === "tomato-novel" ? [digestTool] : []),
           feedbackTool,
         ];
       return finish(

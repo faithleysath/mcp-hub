@@ -32,6 +32,7 @@ export const catalog: Entry[] = [
         name: "get_chapter_content",
         title: "章节正文（含插图的小说图文正文）",
       },
+      { name: "get_chapter_digest", title: "章节梗概" },
       { name: "get_book_tones", title: "听书音色列表" },
       { name: "get_audio_source", title: "听书音频地址（单章）" },
       { name: "get_chapter_timeline", title: "边听边读字幕轨（时间轴）" },

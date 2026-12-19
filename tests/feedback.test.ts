@@ -106,7 +106,9 @@ it("uses the deployed edge budgets and static routes", async () => {
   expect(config.ai.binding).toBe("AI");
   const files = await pages();
   const tomato = files["servers/tomato-novel.html"];
-  expect(tomato).toContain("26 个工具");
+  expect(tomato).toContain("27 个工具");
+  expect(tomato).toContain("get_chapter_digest");
+  expect(tomato).toContain("1500 Neurons");
   expect(tomato).toContain('data-tool="resolve_link"');
   for (const page of [files["index.html"], tomato])
     expect(page).toContain(
@@ -218,6 +220,8 @@ it("fails closed without retrying malformed decisions; counts fallback", async (
     expect((await r.json<any>()).url).toMatch(/issues\/new$/);
   }
   expect(run).toHaveBeenCalledTimes(3);
+  for (const [, input] of run.mock.calls)
+    expect(input.chat_template_kwargs).toEqual({ enable_thinking: false });
   expect(github).toHaveBeenCalledTimes(1);
   expect(github).toHaveBeenCalledWith(
     expect.any(String),

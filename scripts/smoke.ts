@@ -45,8 +45,8 @@ for (const entry of catalog) {
         assert.equal(result.serverInfo.name, entry.service);
     } else {
       if (entry.slug === "tomato-novel") {
-        assert.equal(result.tools.length, 26);
-        assert.equal(result.tools.filter((t) => t.outputSchema).length, 6);
+        assert.equal(result.tools.length, 27);
+        assert.equal(result.tools.filter((t) => t.outputSchema).length, 7);
       }
       if (entry.slug === "bilibili") {
         assert.equal(result.tools.length, 16);

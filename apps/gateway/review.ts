@@ -1,4 +1,5 @@
 import { kinds, type Feedback } from "../../shared/feedback";
+import { generation, output } from "./ai";
 const rules = [
   /gh[pousr]_|github_pat_|sk-|bearer\s+|(?:sessdata|bili_jct|access_token|api[_-]?key|password|cookie|authorization)\s*[:=]|eyJ[\w-]+\.[\w-]+\./isu,
   /(?:https?|ftp|javascript|data|mailto):|\/\/[a-z0-9]|\bwww\.|[a-z0-9-]+\.(?:com|net|org|dev|cn|io|xyz|cc|top|me)(?![a-z0-9])|@[\w-]+|<\s*\/?[a-z][^>]*>|<!--/isu,
@@ -57,9 +58,8 @@ export function prompt(feedback: string, open: Issue[]) {
       { role: "system", content: system },
       { role: "user", content: JSON.stringify({ feedback, open }) },
     ],
-    temperature: 0,
+    ...generation,
     max_tokens: 96,
-    chat_template_kwargs: { enable_thinking: false },
     response_format: {
       type: "json_schema",
       json_schema: {
@@ -87,8 +87,7 @@ export function parse(
   result: any,
   open: Issue[],
 ): { decision: "reject" | "duplicate" | "create"; candidate: number | null } {
-  const value = result.response ?? result.choices?.[0]?.message?.content;
-  const x = typeof value === "string" ? JSON.parse(value) : value;
+  const x = output(result);
   if (
     x &&
     Object.keys(x).length === 2 &&

@@ -74,7 +74,7 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
       config.ratelimits.slice(0, 2).map((r: any) => r.simple.limit),
     ).toEqual(Object.values(tiers[e.tier]));
   }
-  expect(catalog[0].tools).toHaveLength(25);
+  expect(catalog[0].tools).toHaveLength(26);
 });
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {
   expect((await post("[]")).status).toBe(400);
@@ -610,7 +610,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(26);
+  expect(tools).toHaveLength(27);
   expect(tools.filter((t) => t.outputSchema).map((t) => t.name)).toEqual([
     "search_works",
     "get_book_detail",
@@ -618,6 +618,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "get_chapter_content",
     "get_book_tones",
     "resolve_link",
+    "get_chapter_digest",
   ]);
   for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
     expect(t.title).toMatch(/[\u4e00-\u9fff]/);

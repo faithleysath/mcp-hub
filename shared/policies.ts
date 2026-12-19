@@ -7,6 +7,7 @@ export const codeMode = {
   parallel: 2,
 };
 export const aiBudget = { total: 9000, review: 3000 };
+export const digestLimits = { ip: 10, neurons: 1500 };
 export const feedback = {
   minute: 2,
   web: 5,
@@ -31,8 +32,7 @@ export const media = {
 };
 export const mediaSummary = `导览每 IP ${media.overview.minute} 次/分、${media.overview.ip} 次/日，全站 ${media.overview.total} 次/日；截帧每 IP ${media.frames.ip} 次/日，全站 ${media.frames.total} 次/日；转写按整分钟分块，每日每 IP ${media.asr.ip} 分钟、每视频 ${media.asr.video} 分钟、全站 ${media.asr.total} 分钟（${media.asr.neurons} Neurons）。香港媒体每日 ${media.bytes / 1024 ** 3} GiB，UTC 零点重置。`;
 export const protection: Record<string, string> = {
-  "tomato-novel":
-    "单实例串行，最多排队 8 个请求。含排队总时限 27 秒，上游响应不超过 4 MiB。",
+  "tomato-novel": `正文等上游请求单实例串行，最多排队 8 个，含排队 27 秒，上游响应不超过 4 MiB。章节梗概每 IP 每日最多生成 ${digestLimits.ip} 章，全站 ${digestLimits.neurons} Neurons/日，与转写共享 ${aiBudget.total - aiBudget.review} Neurons/日，UTC 零点重置。缓存命中不扣费，额度不足时摘录首尾。`,
   bilibili:
     "香港出口并发 3，发起间隔至少 350 ms，每分钟最多 100 次，排队上限 16。部分成功结果缓存 30–60 秒，触发风控后冷却 5 分钟。" +
     mediaSummary,

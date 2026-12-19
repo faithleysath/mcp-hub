@@ -1,6 +1,8 @@
 import type { Env } from "./index";
 import { media as limits, aiBudget } from "../../shared/policies";
 import { boundedBody } from "../../shared/body";
+import { models } from "./ai";
+import { digestLimits } from "../../shared/policies";
 const day = 86400000;
 class Notice extends Error {}
 async function origin(env: Env, body: object, audio = false) {
@@ -115,6 +117,47 @@ export class MediaLedger {
       "CREATE TABLE IF NOT EXISTS transcript_cache (k TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)",
     );
   }
+  // Use the existing ASR minute counter so deploys and audio refunds preserve today's balance.
+  private fits(extra: number) {
+    const rows = this.store.sql
+      .exec<{ k: string; n: number }>(
+        "SELECT k,n FROM media_usage WHERE k IN ('asr','digest')",
+      )
+      .toArray();
+    return (
+      rows.reduce(
+        (sum, r) => sum + r.n * (r.k === "asr" ? limits.asr.perMinute : 1),
+        extra,
+      ) <=
+      aiBudget.total - aiBudget.review
+    );
+  }
+  reserveDigest(ip: string, n: number, now = Date.now()) {
+    if (!ip || !Number.isSafeInteger(n) || n < 1) return false;
+    return this.store.transactionSync(() => {
+      const sql = this.store.sql,
+        midnight = (Math.floor(now / day) + 1) * day;
+      sql.exec("DELETE FROM media_usage WHERE expires<=?", now);
+      const used = (key: string) =>
+        sql
+          .exec<{ n: number }>("SELECT n FROM media_usage WHERE k=?", key)
+          .toArray()[0]?.n ?? 0;
+      if (
+        !this.fits(n) ||
+        used("digest") + n > digestLimits.neurons ||
+        used("digest:" + ip) >= digestLimits.ip
+      )
+        return false;
+      for (const key of ["digest", "digest:" + ip])
+        sql.exec(
+          "INSERT INTO media_usage VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET n=n+excluded.n",
+          key,
+          key === "digest" ? n : 1,
+          midnight,
+        );
+      return true;
+    });
+  }
   reserve(
     tool: "overview" | "frames" | "asr",
     ip: string,
@@ -141,6 +184,8 @@ export class MediaLedger {
     }
     return this.store.transactionSync(() => {
       sql.exec("DELETE FROM media_usage WHERE expires<=?", now);
+      if (tool === "asr" && !this.fits(limits.asr.perMinute))
+        throw new Notice("业务 AI 额度已用完");
       for (const [key, max] of rows)
         if (
           (sql
@@ -187,7 +232,7 @@ export class MediaLedger {
     if (Math.floor(Date.now() / day) !== reservedDay)
       throw new Notice("额度重置，请重试");
     const output: any = await this.env.AI.run(
-      "@cf/openai/whisper-large-v3-turbo",
+      models.asr,
       { audio, language: m.language, vad_filter: true },
       { signal: AbortSignal.timeout(45_000) },
     );

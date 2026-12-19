@@ -14,7 +14,7 @@ claude mcp add --transport http hub https://mcp.isok.dev/mcp
 - `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`。也可用 `hub.call("tomato-novel", "get_hot_search", {})`。返回 MCP result，图片以零起始 index 关联外层附件（最多 4 张，超出为 null）。大响应裁剪后标记 truncated。
 - `submit_feedback` 需额外指定 service，仅限用户明确同意后独立调用，禁止脚本提交。
 
-Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。每 IP 每分钟 10 次、每天 100 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 日预算 9,000 Neurons（转写 6,000、反馈 3,000，降级另扣）。
+Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。每 IP 每分钟 10 次、每天 100 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 日预算 9,000 Neurons（反馈独占 3,000，降级另扣；转写和梗概共享 6,000，免费额度内留 1,000 余量）。`apps/gateway/ai.ts` 集中定义模型、费率和生成参数，所有生成调用关闭思考模式。
 
 `GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。默认按常用排序，可切回目录顺序。
 
@@ -36,7 +36,11 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 限额见 `shared/policies.ts`。单例 SQLite Durable Object 按 UTC 日预扣审校与建单额度，降级另计一次，失败不返还；IP 使用加盐哈希，附议按 IP 和 Issue 滚动 24 小时去重。部署保留 `FeedbackLedger` 迁移记录。
 
-## 番茄阅读：26 个工具（25 个只读 + 意见箱）
+## 番茄阅读：27 个工具（26 个只读 + 意见箱）
+
+直连和 Code Mode（全站 41 个业务工具）共用网关缓存。搜索、榜单内容、首页、热搜、分类选书缓存 150 秒；书详、目录、评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时。不缓存通用 API、音频地址和本地接口目录。
+
+- 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash 提炼剧情、事件、人物和悬念，长章取前 4,500 字与末 1,500 字。AI 成功结果缓存 30 天，命中不扣额度。UTC 日每 IP 最多生成 10 章，全站最多 1,500 Neurons；按输入字节上界和 200 输出 token 预扣，失败不退。限额、超时或校验失败时返回首尾原句（fallback），不缓存。
 
 - 链接解析：`resolve_link({ url })` 本地解析 `fanqienovel.com` 书页或最多请求 3 次 `changdunovel.com/t/` 短链，不进入 WASM 队列。将返回的字符串 `book_id` 传给 `get_book_detail`。
 
@@ -56,7 +60,7 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 ## 哔哩哔哩：16 个工具（15 个只读 + 意见箱）
 
-视频导览、公开字幕或 Whisper 转写、定点截帧由香港独立媒体进程处理。新转写每日全站 120 分钟（6,000 Neurons），每 IP 20 分钟、每视频 30 分钟，另留 4,000 Neurons 给意见箱与安全余量。
+视频导览、公开字幕或 Whisper 转写、定点截帧由香港独立媒体进程处理。新转写每日全站 120 分钟（6,000 Neurons），每 IP 20 分钟、每视频 30 分钟，实际可用分钟数受共享业务池限制。
 
 [工具、参数和部署](servers/bilibili/README.md)。无需登录，不携带 Cookie。使用 `npm run build-bilibili` 构建并离线冒烟，产物在静态站目录之外。
 

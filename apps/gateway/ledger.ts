@@ -22,10 +22,7 @@ export type Submission = {
   feedback: Feedback;
 };
 export function reviewCost(input: ReturnType<typeof prompt>, fallback = false) {
-  // Bound tokens by UTF-8 bytes plus chat template overhead. Round model rates up.
-  const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
-  const [read, write] = fallback ? [9092, 27274] : [40910, 290910];
-  return Math.ceil((bytes * read + input.max_tokens * write) / 1e6);
+  return cost(fallback ? models.reviewFallback : models.review, input);
 }
 export class Budget {
   constructor(private storage: DurableObjectStorage) {
@@ -140,8 +137,11 @@ export function template({ service, channel, feedback: f }: Submission) {
   };
 }
 import { MediaLedger } from "./media";
+import { models, cost } from "./ai";
+import { DigestLedger } from "./digest";
 export class FeedbackLedger {
   private media: MediaLedger;
+  private digests: DigestLedger;
   private usage: UsageSnapshot;
   private budget: Budget;
   private env: Env;
@@ -150,6 +150,7 @@ export class FeedbackLedger {
     this.budget = new Budget(ctx.storage);
     this.usage = new UsageSnapshot(ctx.storage.sql, env.SQL);
     this.media = new MediaLedger(ctx.storage, env);
+    this.digests = new DigestLedger(ctx.storage.sql, this.media, env);
     this.env = env;
   }
   private async github(path: string, data?: object) {
@@ -190,6 +191,7 @@ export class FeedbackLedger {
     if (path === "/usage") return this.usage.get();
     if (path === "/code")
       return Response.json(this.budget.code(await r.text()));
+    if (path === "/digest") return this.digests.handle(await r.json());
     if (path === "/media") return this.media.handle(await r.json());
     if (r.method === "GET")
       return Response.json(this.budget.remaining(), {
@@ -216,7 +218,7 @@ export class FeedbackLedger {
         return failure();
       let result;
       try {
-        result = await this.env.AI.run("@cf/qwen/qwen3.8-27b", input);
+        result = await this.env.AI.run(models.review, input);
       } catch {
         if (
           !this.budget.reserve(
@@ -228,7 +230,7 @@ export class FeedbackLedger {
           )
         )
           return failure();
-        result = await this.env.AI.run("@cf/google/gemma-4-26b-a4b-it", input);
+        result = await this.env.AI.run(models.reviewFallback, input);
       }
       const { decision, candidate } = parse(result, open);
       if (decision === "reject")

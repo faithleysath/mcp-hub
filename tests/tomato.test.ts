@@ -1,0 +1,227 @@
+import { DatabaseSync } from "node:sqlite";
+import { it, expect, vi, afterEach } from "vitest";
+import gateway, { type Env, FeedbackLedger } from "../apps/gateway";
+import { canonical } from "../apps/gateway/tomato";
+import { MediaLedger } from "../apps/gateway/media";
+import { Budget, type Submission } from "../apps/gateway/ledger";
+import { models } from "../apps/gateway/ai";
+import { search } from "../apps/gateway/codemode";
+
+afterEach(() => vi.unstubAllGlobals());
+const plot = {
+  summary: "小王出门散步遇雨归家。".repeat(9),
+  key_events: ["出门", "归家"],
+  characters: ["小王"],
+  cliffhanger: null,
+};
+function setup() {
+  const db = new DatabaseSync(":memory:");
+  const storage = {
+    sql: {
+      exec(q: string, ...args: string[]) {
+        const rows = db.prepare(q).all(...args);
+        return { toArray: () => rows };
+      },
+    },
+    transactionSync: (fn: () => unknown) => fn(),
+  } as unknown as DurableObjectStorage;
+  const cache = new Map<string, Response>();
+  vi.stubGlobal("caches", {
+    default: {
+      match: async (k: string) => cache.get(k)?.clone(),
+      put: async (k: string, v: Response) => cache.set(k, v),
+    },
+  });
+  const run = vi
+    .fn()
+    .mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify(plot) } }],
+    });
+  const limit = async () => ({ success: true });
+  const fetch = vi.fn(async (r: Request) => {
+    const { id, params } = await r.json<any>();
+    const item_id = params.arguments.item_id;
+    const data = item_id
+      ? {
+          item_id,
+          title: "雨",
+          content_decrypted: true,
+          content: "小王出门。下雨了。小王归家。",
+        }
+      : params.name === "resolve_link"
+        ? { book_id: "123" }
+        : params.name === "get_book_detail"
+          ? { id: "1", title: "雨" }
+          : { items: [{ id: "1" }] };
+    return Response.json(
+      {
+        id,
+        jsonrpc: "2.0",
+        result: {
+          content: [{ type: "text", text: JSON.stringify(data) }],
+          structuredContent: data,
+        },
+      },
+      { headers: { "X-MCP-Outcome": "ok" } },
+    );
+  });
+  const env = {
+    TOMATO_NOVEL: { fetch },
+    AI: { run },
+    IP_SALT: "test",
+    EVENTS: { writeDataPoint: () => {} },
+    MINUTE: { limit },
+    BURST: { limit },
+    LEDGER: {
+      idFromName: () => 1,
+      get: () => ({
+        fetch: (url: string, init: RequestInit) =>
+          ledger.fetch(new Request(url, init)),
+      }),
+    },
+  } as unknown as Env;
+  const ledger = new FeedbackLedger({ storage } as DurableObjectState, env);
+  async function call(name: string, args: object, id: number | string = 1) {
+    const req = new Request("https://mcp.isok.dev/mcp/tomato-novel", {
+      method: "POST",
+      body: JSON.stringify({
+        id,
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    return (
+      await gateway.fetch(req, env, {
+        waitUntil: () => {},
+      } as unknown as ExecutionContext)
+    ).json<any>();
+  }
+  const digest = async (id: number | string) =>
+    (await call("get_chapter_digest", { item_id: id })).result
+      .structuredContent;
+  return {
+    call,
+    digest,
+    run,
+    cache,
+    fetch,
+    db,
+    storage,
+    media: new MediaLedger(storage, env),
+  };
+}
+it("shares only business results across ids and canonicalizes nested arguments", async () => {
+  const { cache, call, fetch } = setup();
+  expect(canonical({ b: 1, a: { d: undefined, c: 2 } })).toBe(
+    '{"a":{"c":2},"b":1}',
+  );
+  for (const name of ["search_works", "get_book_detail", "resolve_link"]) {
+    await call(name, { b: 1, a: 2 });
+    expect((await call(name, { a: 2, b: 1 }, "new")).id).toBe("new");
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(
+    [...cache.values()].map((v) => v.headers.get("Cache-Control")),
+  ).toEqual([150, 900, 21600].map((n) => "public, max-age=" + n));
+  for (const v of cache.values())
+    expect(await v.json()).not.toHaveProperty("id");
+});
+it("skips upstream errors, risk controls and empty pages", async () => {
+  const { fetch, call, cache } = setup();
+  for (const [value, isError, status] of [
+    [{ items: [] }, false, "ok"],
+    [{ items: [1] }, true, "ok"],
+    [{ items: [1] }, false, "busy"],
+    [{ code: 429, items: [1] }, false, "ok"],
+    [{}, false, "ok"],
+  ] as const) {
+    fetch.mockResolvedValueOnce(
+      Response.json(
+        {
+          id: 1,
+          jsonrpc: "2.0",
+          result: {
+            isError,
+            content: [{ type: "text", text: JSON.stringify(value) }],
+          },
+        },
+        { headers: { "X-MCP-Outcome": status } },
+      ),
+    );
+    await call("search_works", { query: "x" });
+  }
+  expect(cache.size).toBe(0);
+});
+it("discovers and generates once, then serves edge and SQLite hits without reservations", async () => {
+  expect(search({ query: "get_chapter_digest" })).toContain(
+    "get_chapter_digest",
+  );
+  const { run, cache, digest, db, fetch } = setup();
+  const first = await digest(123);
+  expect(first).toEqual({
+    ...plot,
+    source: "ai",
+    item_id: "123",
+    title: "雨",
+    cached: false,
+  });
+  expect(run.mock.calls[0][0]).toBe(models.digest);
+  expect(run.mock.calls[0][1]).toMatchObject({
+    temperature: 0,
+    max_tokens: 200,
+    chat_template_kwargs: { enable_thinking: false },
+    response_format: { json_schema: { strict: true } },
+  });
+  expect(await digest("123")).toEqual({ ...first, cached: true });
+  cache.clear();
+  expect(await digest(123)).toEqual({ ...first, cached: true });
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(
+    db.prepare("SELECT n FROM media_usage WHERE k LIKE 'digest:%'").get()?.n,
+  ).toBe(1);
+});
+it("never stores invalid generations or timeout fallbacks; reuses chapter cache", async () => {
+  const { run, digest, fetch, db } = setup();
+  run
+    .mockRejectedValueOnce(new Error("timeout"))
+    .mockResolvedValueOnce({ response: { ...plot, extra: true } })
+    .mockResolvedValueOnce({ response: { ...plot, summary: "短" } })
+    .mockResolvedValueOnce({ response: plot });
+  for (let i = 0; i < 3; i++)
+    expect(await digest(1)).toMatchObject({
+      source: "fallback",
+      cached: false,
+      key_events: ["小王出门。", "小王归家。"],
+    });
+  expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
+  expect((await digest(1)).source).toBe("ai");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+it("falls back before inference at the IP or digest budget cap", async () => {
+  const { run, digest, media } = setup();
+  for (let i = 1; i <= 10; i++) expect((await digest(i)).source).toBe("ai");
+  expect((await digest(11)).source).toBe("fallback");
+  expect(run).toHaveBeenCalledTimes(10);
+  expect(media.reserveDigest("other", 1500)).toBe(false);
+  const other = setup();
+  expect(other.media.reserveDigest("x", 1500)).toBe(true);
+  expect((await other.digest(12)).source).toBe("fallback");
+  expect(other.run).not.toHaveBeenCalled();
+});
+it("accounts for ASR reservations and refunds without touching the 3000 review pool", () => {
+  const { media, storage } = setup();
+  const budget = new Budget(storage);
+  const refunds = Array.from({ length: 91 }, (_, i) =>
+    media.reserve("asr", "ip" + i, "v" + i),
+  );
+  expect(media.reserveDigest("x", 1500)).toBe(false);
+  refunds[0]();
+  expect(media.reserveDigest("x", 1500)).toBe(true);
+  expect(() => media.reserve("asr", "xx", "vv")).toThrow();
+  expect(
+    budget.reserve("review", {} as Submission, undefined, Date.now(), 3000),
+  ).toBe(true);
+  expect(budget.reserve("review", {} as Submission)).toBe(false);
+});
