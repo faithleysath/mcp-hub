@@ -21,11 +21,17 @@ export default {
     }
     if (path !== "/mcp" || request.method !== "POST")
       return new Response(null, { status: 404 });
-    const rpc = await request.json<{ method: string; id?: number | string }>();
+    const rpc = await request.json<{
+      method: string;
+      id?: number | string;
+      params?: { name?: string };
+    }>();
+    const needsWasm =
+      rpc.method === "tools/call" && rpc.params?.name !== "list_read_apis";
     const stats = metrics();
     let outcome = "ok";
     async function handle(signal: AbortSignal) {
-      if (rpc.method === "tools/call") {
+      if (needsWasm) {
         setSignal(signal, stats);
         setWasmStorage(env.TOMATO_NOVEL_CONFIG);
       }
@@ -61,7 +67,7 @@ export default {
     }
     let response: Response;
     try {
-      response = await (rpc.method === "tools/call"
+      response = await (needsWasm
         ? serialize(request.signal, handle, 27000, stats)
         : handle(request.signal));
       if (!response.ok) outcome = "error";

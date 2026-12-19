@@ -74,7 +74,7 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
       Object.values(tiers[e.tier]),
     );
   }
-  expect(catalog[0].tools).toHaveLength(23);
+  expect(catalog[0].tools).toHaveLength(24);
 });
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {
   expect((await post("[]")).status).toBe(400);
@@ -310,7 +310,12 @@ it("slices before reading chapters and prefers series identity", () => {
       }),
     ).toMatchObject({ id: "3", episode_id: "4" });
 });
-it("readiness bypasses the saturated queue", async () => {
+it("readiness and static API lookup bypass the saturated queue", async ({
+  onTestFinished,
+}) => {
+  const { client, call } = await connect();
+  onTestFinished(() => client.close());
+  vi.mocked(wasmCall).mockClear();
   let release!: () => void;
   const hold = new Promise<void>((resolve) => (release = resolve));
   const queue = Array.from({ length: 9 }, () =>
@@ -320,6 +325,8 @@ it("readiness bypasses the saturated queue", async () => {
     const r = await backend(new Request("https://internal/health"));
     expect(r.status).toBe(200);
     expect(initWasm).toHaveBeenCalled();
+    expect((await call("list_read_apis", {})).total).toBe(22);
+    expect(wasmCall).not.toHaveBeenCalled();
     const busy = await backend(
       new Request("https://internal/mcp", {
         method: "POST",
@@ -382,6 +389,127 @@ async function connect() {
   }
   return { client, tools, trace, call };
 }
+it("filters and pages the static API directory without guest calls", async ({
+  onTestFinished,
+}) => {
+  const { client, tools, call } = await connect();
+  onTestFinished(() => client.close());
+  mock.mockClear();
+  expect(client.getInstructions()).toContain("list_read_apis");
+  expect(tools.find((t) => t.name === "call_read_api")?.description).toContain(
+    "list_read_apis",
+  );
+  const list = (args: Record<string, unknown> = {}) =>
+    call("list_read_apis", args);
+  const first = await list();
+  expect(first).toMatchObject({
+    total: 22,
+    returned: 20,
+    next_offset: 20,
+    has_more: true,
+  });
+  expect(first.categories).toContain("series");
+  const tail = await list({ offset: first.next_offset, limit: 2 });
+  expect(tail).toMatchObject({
+    returned: 2,
+    next_offset: null,
+    has_more: false,
+  });
+  expect([...first.apis, ...tail.apis].some((api) => api.alias_of)).toBe(false);
+  expect((await list({ offset: 50 })).apis).toEqual([]);
+  const exact = "/api/v1/series/{id}/comments";
+  const detail = await list({ path: exact });
+  expect(detail.total).toBe(1);
+  expect(detail.apis[0].query_params).toContainEqual(
+    expect.objectContaining({
+      name: "count",
+      type: "integer",
+      required: false,
+      default: 10,
+    }),
+  );
+  expect((await list({ path: exact + "/" })).apis[0].path).toBe(
+    exact + "/{comment_id}/replies",
+  );
+  expect((await list({ keyword: "PLAYLET_ITEM_DURATION" })).apis[0].path).toBe(
+    "/api/v1/videos/{vid}/danmaku",
+  );
+  expect((await list({ keyword: "剧评", category: "comment" })).total).toBe(2);
+  expect((await list({ category: "audio", keyword: "/series/" })).total).toBe(
+    0,
+  );
+  const alias = "/api/v1/books/{id}";
+  expect(
+    (await list({ path: alias, include_aliases: true })).apis[0],
+  ).toMatchObject({
+    alias_of: alias + "/detail",
+    preferred_tool: "get_book_detail",
+  });
+  await call("list_read_apis", { limit: 51 }, true);
+  expect(mock).not.toHaveBeenCalled();
+});
+
+it("dispatches every listed template through the real read-only path guard", async ({
+  onTestFinished,
+}) => {
+  const { client, call, tools } = await connect();
+  onTestFinished(() => client.close());
+  const { apis, returned, total } = await call("list_read_apis", {
+    include_aliases: true,
+    limit: 50,
+  });
+  expect(total).toBe(27);
+  expect(returned).toBe(total);
+  expect(
+    apis.filter((api: { alias_of?: string }) => api.alias_of),
+  ).toHaveLength(5);
+  const paths = new Set<string>();
+  const primary = new Set([
+    "search",
+    "search/hot",
+    "recommend/homepage",
+    "recommend/series-feed",
+    "category",
+    "rank/123",
+    "books/123/detail",
+    "books/123/directory",
+    "books/123/tones",
+    "books/123/comments",
+    "books/123/related",
+    "books/123/chapters/summary",
+    "items/123",
+    "chapters/123",
+    "chapters/123/novel",
+    "chapters/123/reviews",
+    "chapters/123/timeline",
+    "audio/books/123/chapters/123",
+    "series/123",
+    "manga/123",
+    "authors/123",
+  ]);
+  for (const api of apis) {
+    const path = api.path.replace(/\{(\w+)\}/g, (_: string, name: string) => {
+      expect(api.path_params).toContainEqual(
+        expect.objectContaining({ name, type: "string" }),
+      );
+      return "123";
+    });
+    expect(path).toMatch(/^\/api\/v1\/[a-zA-Z0-9_./-]+$/);
+    const route = path.slice(8);
+    expect(primary.has(route)).toBe(false);
+    expect(route).not.toMatch(
+      /^(search\/suggest|account\/|auth\/|comments\/123\/replies|chapters\/(batch|full))|\/(add|digg|reply)$/,
+    );
+    if (api.preferred_tool)
+      expect(tools.some((t) => t.name === api.preferred_tool)).toBe(true);
+    paths.add(path);
+    reply({ code: 0 });
+    await call("call_read_api", { path });
+    expect(mock).toHaveBeenLastCalledWith(path, undefined);
+  }
+  expect(paths.size).toBe(total);
+});
+
 it("uses real Streamable HTTP including GET downgrade and validates five output schemas", async ({
   onTestFinished,
 }) => {
@@ -393,7 +521,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(23);
+  expect(tools).toHaveLength(24);
   expect(tools.filter((t) => t.outputSchema).map((t) => t.name)).toEqual([
     "search_works",
     "get_book_detail",

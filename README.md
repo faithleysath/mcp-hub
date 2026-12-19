@@ -12,13 +12,21 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。静态页由 src/ 构建，不包含后台。网关只接受单条 JSON-RPC POST（64 KiB）；每个 IP 每分钟 600 次、每 10 秒 120 次，按边缘位置近似计数。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
-## 番茄阅读：23 个只读工具
+## 番茄阅读：24 个只读工具
 
 - 分类选书：`get_categories` 原参数和默认输出不变。传 `mode: "selection"`，将 `categories[].selection` 原样交给 `get_category_results`。返回的 `filters` 列出筛选组和选项；请求时传 `{组 id: 选项 id}`，最多 8 组。翻页将 `next_cursor` 原样传给 `cursor`，条件变化时从首页开始。`available: false` 表示上游未提供有效令牌，请更换频道或稍后重试，不要自行拼接。
 - 章节预览：从 `get_book_directory` 选 1–20 个 `item_id`，用 `get_chapter_summaries` 查询上游预览，不是 AI 摘要。只有章节 ID 时用 `get_item_info` 反查 `book_id`。
 - 章评与段评：`get_chapter_reviews` 仅返回有评论的段落索引、计数及上游提供的评论 ID，不含评论正文。
 - 改编：`get_book_adaptation` 返回改编剧的 `series_id` 和分页章节映射。用 `get_series_detail` 分页获取剧集、时长和封面；需要目录条目 ID 时可将系列 ID 作为 `book_id` 传给 `get_book_directory`。
 - 长 ID 请使用字符串。通用工具仅允许 `/api/v1/*` 只读 GET，不提供账号、写入或批量全文接口。
+
+### 查询补充接口
+
+优先使用具名工具；确需调用 `call_read_api` 时，先调用 `list_read_apis` 查清真实路径模板与参数，不猜路径。目录完全在内存中查询，不进入 WASM 队列或访问上游。
+
+- 默认隐藏纯别名，按 `category`、`keyword` 或 `path` 筛选，默认每页 20 条。传 `{"include_aliases":true,"limit":50}` 查看全部 27 条（22 条补充接口、5 条别名）。
+- 例如传 `{"path":"/api/v1/series/{id}/comments"}` 查剧评参数。用真实系列 ID 替换 `{id}`，再将具体路径和 `query` 交给 `call_read_api`。只有前缀时列出匹配项。
+- 目录依据 PR #648 处理器和本仓库 WASM 离线分发结果维护。能分发不保证上游可用，先读 `caution`。不收录具名主路由、写入、账号、批量全文或 `/v1/*` 接口。
 
 ## 发布与运营
 

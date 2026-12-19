@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { UpstreamError, type NovelSoundReader } from './client';
 import * as N from './normalize';
+import { listInput, listReadApis } from './read-apis';
 
 export interface ServerInfo {
   name: string;
@@ -139,6 +140,8 @@ async function run(fn: () => Promise<unknown>, mode?: keyof typeof outputs | 'ra
   }
 }
 
+const API_GUIDE = '优先使用具名工具；确需调用 call_read_api 时，先调用 list_read_apis 查清真实路径模板与参数，勿凭空猜测。';
+
 const READ_ONLY = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -193,6 +196,7 @@ export function createNovelSoundServer(
 ): McpServer {
   const server = new McpServer(info, {
     instructions: [
+      API_GUIDE,
       'tomato-novel-mcp 把开源项目 novel-sound（什锦铺）的只读 HTTP 接口包装成 MCP 工具：可搜索番茄小说 / 短剧 / 漫剧 / 漫画 / 听书，获取详情、目录、正文、榜单、字幕与评论。',
       '典型流程：search_works 搜索 → get_book_detail / get_series_detail 看详情 → get_book_directory 拿章节 item_id → get_chapter_content（小说）或 get_manga_images（漫画）或 get_audio_source + get_chapter_timeline（听书）。',
       '所有接口只读；作品 ID、章节 item_id、series_id 都从工具返回中取，不要凭猜测填写。分页时把返回的 next_offset 作为下一次的 offset；get_homepage 还需原样回传 session_id / cell_id。',
@@ -925,11 +929,22 @@ export function createNovelSoundServer(
   // -------------------------------------------------------------------------
 
   server.registerTool(
+    'list_read_apis',
+    {
+      title: '查询只读接口目录',
+      description: '本地查询 call_read_api 可用的补充 GET 路径、参数与限制。支持分类、关键词或路径模板，默认隐藏纯别名。',
+      inputSchema: listInput,
+      annotations: READ_ONLY,
+    },
+    async (args) => result(listReadApis(args)),
+  );
+
+  server.registerTool(
     'call_read_api',
     {
       title: '通用只读 API 调用（/api/v1/*）',
       description:
-        '优先调用具名工具，仅在具名工具无法满足时使用此只读 GET 接口，仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，' +
+        API_GUIDE + '仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，' +
         '例如 /api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。' +
         'path 只接受字母数字和 - _ . /；query 为键值对象。返回原始 JSON（过长会截断）。',
       inputSchema: {
