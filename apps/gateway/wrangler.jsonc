@@ -1,0 +1,28 @@
+{
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "name": "mcp-hub",
+  "main": "index.ts",
+  "services": [{ "binding": "FQ", "service": "fq-mcp" }],
+  "assets": {
+    "directory": "../../dist",
+    "run_worker_first": ["/mcp/*", "/api/*", "/health", "/admin", "/admin/*"]
+  },
+  "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "mcp_hub" }],
+  "analytics": { "binding": "SQL" },
+  "ratelimits": [
+    {
+      "name": "MINUTE",
+      "namespace_id": "160001",
+      "simple": { "limit": 600, "period": 60 }
+    },
+    {
+      "name": "BURST",
+      "namespace_id": "160002",
+      "simple": { "limit": 120, "period": 10 }
+    }
+  ]
+}

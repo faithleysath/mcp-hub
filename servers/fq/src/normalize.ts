@@ -1,0 +1,1178 @@
+/**
+ * Normalizers for the novel-sound `/api/v1/*` responses.
+ *
+ * The loopback API returns upstream-shaped payloads: 100–200 field objects,
+ * numeric strings, embedded JSON strings, and deeply nested card trees. The MCP
+ * tools return compact, LLM-friendly summaries instead of those raw payloads.
+ *
+ * Field priority and semantics are ported from the Flutter app's models
+ * (`lib/models/media_item.dart`, `book_detail.dart`, `series_detail.dart`,
+ * `book_comment.dart`, `chapter_ideas.dart`) from novel-sound 1.0.207.
+ */
+
+export type JsonObject = Record<string, any>;
+export type MediaKind = 'book' | 'video' | 'manju' | 'manga' | 'audio';
+
+export function asObject(value: unknown): JsonObject | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as JsonObject)
+    : null;
+}
+
+export function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** Best-effort scalar → trimmed string (never "[object Object]"). */
+export function text(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return '';
+}
+
+export function int(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
+  if (typeof value === 'string') {
+    const parsed = Number.parseInt(value.trim(), 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+export function numberValue(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+export function truncate(value: string, max: number): string {
+  if (value.length <= max) return value;
+  return `${value.slice(0, max).trimEnd()}…`;
+}
+
+function compact<T extends JsonObject>(obj: T): T {
+  const out: JsonObject = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    if (typeof value === 'string' && value.length === 0) continue;
+    out[key] = value;
+  }
+  return out as T;
+}
+
+function firstText(...values: unknown[]): string {
+  for (const value of values) {
+    const s = text(value);
+    if (s) return s;
+  }
+  return '';
+}
+
+function firstInt(...values: unknown[]): number | null {
+  for (const value of values) {
+    const n = int(value);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
+function firstNumber(...values: unknown[]): number | null {
+  for (const value of values) {
+    const n = numberValue(value);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
+function asRecordOrJson(value: unknown): JsonObject | null {
+  const direct = asObject(value);
+  if (direct) return direct;
+  if (typeof value === 'string' && value.trim().startsWith('{')) {
+    try {
+      return asObject(JSON.parse(value));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * `category_schema` arrives either as an embedded JSON string, an array, or a
+ * comma-separated text. Extract the human-readable names.
+ */
+export function categoryNames(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    const names = raw
+      .map((entry) => {
+        if (typeof entry === 'string') return entry.trim();
+        const obj = asObject(entry);
+        return obj ? text(obj.name) : '';
+      })
+      .filter(Boolean);
+    if (names.length) return [...new Set(names)];
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const names = parsed
+          .map((entry) => (asObject(entry) ? text((entry as JsonObject).name) : ''))
+          .filter(Boolean);
+        if (names.length) return [...new Set(names)];
+      }
+    } catch {
+      // fall through to text splitting
+    }
+    const quoted = [...raw.matchAll(/"name"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+    if (quoted.length) return [...new Set(quoted)];
+    return [...new Set(raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean))];
+  }
+  return [];
+}
+
+function splitTags(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.map((v) => text(v)).filter(Boolean))];
+  }
+  const s = text(raw);
+  if (!s) return [];
+  return [...new Set(s.split(/[,，]/).map((v) => v.trim()).filter(Boolean))];
+}
+
+const MANJU_TAGS = new Set(['漫剧', '动态漫', '动态漫画']);
+
+function hasTagText(value: unknown): boolean {
+  if (typeof value === 'string') return MANJU_TAGS.has(value.trim());
+  if (Array.isArray(value)) return value.some((v) => hasTagText(v));
+  const obj = asObject(value);
+  if (obj) return hasTagText(obj.text) || hasTagText(obj.name);
+  return false;
+}
+
+function genreMatches(map: JsonObject | null, genre: number, genreType?: number): boolean {
+  if (!map) return false;
+  const genreNumber = int(map.genre);
+  if (genreNumber !== genre) return false;
+  if (genreType === undefined) return true;
+  return int(map.genre_type) === genreType;
+}
+
+function hasTruthy(map: JsonObject, keys: string[]): boolean {
+  return keys.some((key) => {
+    const v = map[key];
+    if (v === null || v === undefined || v === false) return false;
+    if (typeof v === 'string') return v.trim() !== '' && v.trim() !== '0' && v.trim() !== 'false';
+    if (typeof v === 'number') return v !== 0;
+    return true;
+  });
+}
+
+function textBlob(values: unknown[]): string {
+  return values.map((v) => text(v)).filter(Boolean).join(' ');
+}
+
+function looksLikeVideoPayload(map: JsonObject | null): boolean {
+  if (!map) return false;
+  const hasId = hasTruthy(map, ['vid', 'video_id', 'series_id_str', 'series_id', 'pseries_id', 'first_vid']);
+  if (hasId) return true;
+  const ct = map.content_type;
+  if (typeof ct === 'number' && ct !== 0) return true;
+  if (typeof ct === 'string' && ct.trim() !== '' && ct.trim() !== '0') return true;
+  const detail = asObject(map.video_detail);
+  if (detail && looksLikeVideoPayload(detail)) return true;
+  return asArray(map.video_list).some((v) => looksLikeVideoPayload(asObject(v)));
+}
+
+function detectKind(item: JsonObject, bd: JsonObject, hint?: MediaKind): MediaKind {
+  const explicit = text(item.kind).toLowerCase();
+  if (explicit) {
+    if (['manju', 'comic_drama', '漫剧', '动态漫'].includes(explicit)) return 'manju';
+    if (['video', 'drama', 'short_drama', 'short-drama', '短剧', '短片'].includes(explicit)) return 'video';
+    if (['manga', 'comic', '漫画'].includes(explicit)) return 'manga';
+    if (['audio', 'audiobook', 'audio_book', '听书', '有声'].includes(explicit)) return 'audio';
+    if (['book', 'novel', '小说'].includes(explicit)) return 'book';
+  }
+
+  // Manju: structured genre 205 or a structured 漫剧 tag. Titles are never
+  // used as evidence (a novel about a 漫剧 adaptation is still a novel).
+  if (
+    genreMatches(item, 205) ||
+    genreMatches(bd, 205) ||
+    hasTagText(item.tag_info) ||
+    hasTagText(item.cover_tag_info_list) ||
+    hasTagText(item.book_type_name) ||
+    hasTagText(item.type) ||
+    hasTagText(bd.tag_info) ||
+    hasTagText(bd.cover_tag_info_list) ||
+    hasTagText(bd.book_type_name) ||
+    hasTagText(bd.type)
+  ) {
+    return 'manju';
+  }
+
+  if (looksLikeVideoPayload(item) || looksLikeVideoPayload(bd)) return 'video';
+
+  if (genreMatches(item, 4) || genreMatches(bd, 4)) return 'audio';
+  if (hasTruthy(item, ['album_id', 'audio_book_id', 'audio_id', 'audio_info', 'tone_id', 'is_audio', 'is_listen'])) {
+    return 'audio';
+  }
+
+  if (
+    genreMatches(item, 1, 110) ||
+    genreMatches(bd, 1, 110) ||
+    hasTruthy(item, ['manga_id', 'comic_id', 'manga_info', 'comic_info', 'is_manga', 'is_comic']) ||
+    hasTruthy(bd, ['manga_id', 'comic_id', 'manga_info', 'comic_info', 'is_manga', 'is_comic'])
+  ) {
+    return 'manga';
+  }
+
+  if (hint) return hint;
+  return 'book';
+}
+
+export interface MediaSummary {
+  kind: MediaKind;
+  id: string;
+  title: string;
+  author?: string;
+  cover?: string;
+  abstract?: string;
+  category?: string;
+  categories?: string[];
+  tags?: string[];
+  score?: number;
+  chapter_count?: number;
+  word_count?: number;
+  read_count?: string;
+  read_label?: string;
+  status?: string;
+  episode_count?: number;
+  episode_id?: string;
+  duration_seconds?: number;
+  source?: string;
+  [key: string]: unknown;
+}
+
+const BOOK_STATUS: Record<number, string> = { 0: '完结', 1: '连载中', 4: '停更' };
+const SERIES_STATUS: Record<number, string> = { 0: '更新中', 1: '已完结', 3: '今日更新', 4: '断更' };
+
+/**
+ * Normalize one media card. Mirrors the priority rules of
+ * `MediaItem.fromRaw()` closely enough for discovery, while dropping the
+ * 150+ tracking/reporting fields that are useless to an MCP client.
+ */
+export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): MediaSummary | null {
+  const raw = rawInput;
+  const bd = asObject(raw.book_data) ?? raw;
+
+  const kind = detectKind(raw, bd, hint);
+
+  const seriesId = firstText(
+    raw.seriesId,
+    raw.series_id_str,
+    raw.pseries_id,
+    raw.series_id,
+    Array.isArray(raw.video_data) ? raw.book_id : undefined,
+  );
+  const episodeId = firstText(raw.episodeId, raw.video_id, raw.vid, raw.item_id, raw.id);
+
+  const id =
+    kind === 'video' || kind === 'manju'
+      ? firstText(seriesId, episodeId, bd.series_id_str, bd.series_id)
+      : firstText(raw.book_id, bd.book_id, raw.media_id, raw.id, raw.item_id, raw.album_id, raw.audio_book_id);
+
+  if (!id) return null;
+
+  const highlightTitle = text(asRecordOrJson(raw.search_high_light)?.title?.text);
+  const title = firstText(
+    highlightTitle,
+    raw.series_title,
+    raw.title,
+    raw.name,
+    raw.raw_book_name,
+    bd.book_name,
+    bd.title,
+    bd.name,
+    raw.book_name,
+    raw.cell_name,
+  );
+
+  const cover = firstText(
+    raw.series_cover,
+    raw.thumb_url,
+    raw.cover,
+    raw.cover_url,
+    raw.poster,
+    raw.cover_primary_color,
+    bd.detail_page_thumb_url,
+    bd.thumb_url,
+    bd.cover,
+    bd.cover_url,
+    bd.poster,
+  );
+
+  const author = firstText(raw.author, raw.author_name, bd.author, bd.author_name);
+  const abstract = firstText(
+    raw.series_intro,
+    raw.intro,
+    raw.abstract,
+    bd.abstract,
+    bd.book_abstract_v2,
+    raw.book_abstract_v2,
+  );
+  const category = firstText(raw.category, bd.category);
+  const cats = categoryNames(raw.category_schema ?? bd.category_schema);
+  const tags = splitTags(raw.pure_category_tags ?? bd.pure_category_tags ?? raw.tags ?? bd.tags);
+
+  const rawScore = firstNumber(raw.score, bd.score);
+  const score = rawScore !== null && rawScore > 0 && rawScore <= 10 ? rawScore : null;
+
+  const chapterCount = firstInt(
+    bd.serial_count,
+    bd.content_chapter_number,
+    raw.serial_count,
+    bd.episode_cnt,
+    raw.episode_cnt,
+  );
+  const wordCount = firstInt(bd.word_number, raw.word_number);
+  const statusCode = kind === 'video' || kind === 'manju' ? firstInt(bd.series_status, raw.series_status) : firstInt(bd.creation_status, raw.creation_status);
+  const status = statusCode === null ? '' : (kind === 'video' || kind === 'manju' ? SERIES_STATUS[statusCode] : BOOK_STATUS[statusCode]) ?? '';
+
+  const readCount = firstText(bd.read_count, raw.read_count);
+  const readLabel = firstText(
+    bd.sub_info,
+    bd.read_cnt_text,
+    raw.sub_info,
+    raw.read_cnt_text,
+    raw.rec_text,
+    bd.rec_text,
+  );
+
+  const summary = compact({
+    kind,
+    id,
+    title,
+    author,
+    cover,
+    abstract: abstract ? truncate(abstract, 160) : '',
+    category,
+    categories: cats,
+    tags: tags.length && !cats.length ? tags.slice(0, 8) : undefined,
+    score,
+    chapter_count: chapterCount ?? undefined,
+    word_count: wordCount ?? undefined,
+    read_count: readCount,
+    read_label: readLabel,
+    status,
+    episode_count: kind === 'video' || kind === 'manju' ? (firstInt(raw.episode_cnt, bd.episode_cnt, bd.serial_count) ?? undefined) : undefined,
+    episode_id: kind === 'video' || kind === 'manju' ? firstText(raw.vid, raw.video_id, bd.vid, bd.video_id) : undefined,
+    duration_seconds: kind === 'video' || kind === 'manju' ? (firstNumber(raw.duration, bd.duration) ?? undefined) : undefined,
+    source: firstText(raw.source, bd.source),
+  });
+
+  return summary as unknown as MediaSummary;
+}
+
+/** Does this search cell carry a media identity? (not an author/user card) */
+function isSearchMediaNode(cell: JsonObject): boolean {
+  if (asObject(cell.author_info) || cell.author_info) return false;
+  const idKeys = ['book_id', 'video_id', 'vid', 'series_id', 'series_id_str', 'pseries_id', 'manga_id', 'comic_id', 'audio_book_id', 'audio_id', 'id', 'item_id'];
+  return idKeys.some((key) => text(cell[key]) !== '');
+}
+
+/**
+ * Flatten a `/api/v1/search` tab's `data` list into media summaries.
+ * Mirrors `parseSearchTabs` in `lib/models/media_item.dart`: a cell may carry
+ * `video_data` / `book_data` arrays, or be a flat media record itself.
+ */
+export function collectSearchItems(data: unknown, hint?: MediaKind): MediaSummary[] {
+  const out: MediaSummary[] = [];
+  const seen = new Set<string>();
+  const add = (raw: JsonObject) => {
+    const item = normalizeMediaItem(raw, hint);
+    if (!item) return;
+    const key = `${item.kind}:${item.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(item);
+  };
+
+  for (const rawCell of asArray(data)) {
+    const cell = asObject(rawCell);
+    if (!cell) continue;
+    const videoData = asArray(cell.video_data);
+    if (videoData.length) {
+      for (const child of videoData) {
+        const childObj = asObject(child);
+        if (!childObj) continue;
+        const detail = asObject(childObj.video_detail);
+        const merged: JsonObject = { ...cell, ...(detail ?? {}), ...childObj };
+        add(merged);
+      }
+      continue;
+    }
+    const bookData = asArray(cell.book_data);
+    if (bookData.length) {
+      for (const child of bookData) {
+        const childObj = asObject(child);
+        if (!childObj) continue;
+        add({ ...cell, ...childObj, book_data: childObj });
+      }
+      continue;
+    }
+    if (isSearchMediaNode(cell)) add(cell);
+  }
+  return out;
+}
+
+/**
+ * Recursively find media cards in an arbitrary card tree (homepages, rank
+ * boards, series feeds). Ported from `parseMediaItems` in media_item.dart.
+ */
+export function collectMediaFromTree(payload: unknown, hint?: MediaKind): MediaSummary[] {
+  const out: MediaSummary[] = [];
+  const seen = new Set<string>();
+
+  const identityKeys = ['book_id', 'video_id', 'vid', 'series_id', 'series_id_str', 'pseries_id', 'manga_id', 'comic_id', 'audio_book_id', 'audio_id', 'id', 'item_id'];
+
+  const add = (raw: JsonObject) => {
+    // A tree walk meets plenty of UI-only records that happen to carry an
+    // `id`/`item_id`. Requiring a title keeps those out of the media list.
+    const item = normalizeMediaItem(raw, hint);
+    if (!item || !item.title) return;
+    const key = `${item.kind}:${item.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(item);
+  };
+
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 14 || value === null || value === undefined) return;
+    if (Array.isArray(value)) {
+      for (const child of value) visit(child, depth + 1);
+      return;
+    }
+    const map = asObject(value);
+    if (!map) return;
+
+    const videoData = asArray(map.video_data);
+    if (videoData.length) {
+      for (const child of videoData) {
+        const childObj = asObject(child);
+        if (!childObj) continue;
+        const detail = asObject(childObj.video_detail);
+        add({ ...map, ...(detail ?? {}), ...childObj });
+      }
+    }
+
+    if (identityKeys.some((key) => text(map[key]) !== '')) {
+      // Media cards may be plain records (rank entries, direct book cards).
+      add(map);
+    }
+
+    for (const child of Object.values(map)) visit(child, depth + 1);
+  };
+
+  visit(payload, 0);
+  return out;
+}
+
+export interface SearchSummary {
+  tab_type: number;
+  tab_title: string;
+  query: string;
+  items: MediaSummary[];
+  has_more: boolean;
+  next_offset: number | null;
+  tabs: { tab_type: number; title: string; has_more: boolean; next_offset: number | null }[];
+}
+
+/**
+ * Normalize the `/api/v1/search` response. `tabType` selects which
+ * `search_tabs[]` bucket to return; the other tabs are listed in `tabs`.
+ */
+export function normalizeSearchResponse(payload: JsonObject, tabType: number, query: string): SearchSummary {
+  const tabsRaw = asArray(payload.search_tabs);
+  const tabs = tabsRaw.map((entry) => {
+    const tab = asObject(entry) ?? {};
+    return {
+      tab_type: int(tab.tab_type) ?? 0,
+      title: text(tab.title),
+      has_more: tab.has_more === true,
+      next_offset: int(tab.next_offset),
+    };
+  });
+
+  const selected = tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && int(tab.tab_type) === tabType)
+    ?? tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && text(tab.title) === SEARCH_TAB_TITLE[tabType]);
+
+  if (!selected) {
+    return {
+      tab_type: tabType,
+      tab_title: SEARCH_TAB_TITLE[tabType] ?? '',
+      query,
+      items: [],
+      has_more: false,
+      next_offset: null,
+      tabs,
+    };
+  }
+
+  const hint = SEARCH_TAB_KIND[tabType];
+  const items = collectSearchItems(selected.data, hint);
+  return {
+    tab_type: tabType,
+    tab_title: text(selected.title) || SEARCH_TAB_TITLE[tabType] || '',
+    query,
+    items,
+    has_more: selected.has_more === true,
+    next_offset: int(selected.next_offset),
+    tabs,
+  };
+}
+
+export const SEARCH_TAB_TITLE: Record<number, string> = {
+  1: '综合',
+  2: '听书',
+  3: '书籍',
+  4: '社区',
+  5: '全文',
+  6: '用户',
+  8: '漫画',
+  11: '短剧',
+  13: '买书',
+};
+
+export const SEARCH_TAB_KIND: Record<number, MediaKind | undefined> = {
+  2: 'audio',
+  3: 'book',
+  8: 'manga',
+  11: 'video',
+};
+
+export const HOMEPAGE_TAB_KIND: Record<number, MediaKind | undefined> = {
+  2: 'book',
+  5: 'audio',
+  8: 'video',
+  9: 'manga',
+  16: 'video',
+  24: 'manju',
+};
+
+function resolveDetailData(payload: JsonObject): JsonObject | null {
+  let data = asObject(payload.data) ?? payload;
+  if (data && !data.book_id && !data.book_name && asObject(data.data)) {
+    data = asObject(data.data)!;
+  }
+  return data;
+}
+
+export function normalizeBookDetail(payload: JsonObject): JsonObject {
+  const data = resolveDetailData(payload) ?? {};
+  const authorInfo = asObject(data.author_info) ?? {};
+  const cats = categoryNames(data.category_schema);
+  const tags = splitTags(data.tags);
+  const statusCode = int(data.creation_status);
+  const score = numberValue(data.score);
+
+  return compact({
+    id: text(data.book_id),
+    title: text(data.book_name),
+    author: {
+      name: firstText(authorInfo.user_name, data.author),
+      id: firstText(authorInfo.user_id, data.author_id),
+      avatar: firstText(authorInfo.user_avatar, authorInfo.expand_user_avatar),
+      description: text(authorInfo.description),
+      can_follow: authorInfo.can_follow === true,
+    },
+    abstract: text(data.abstract),
+    cover: firstText(data.detail_page_thumb_url, data.thumb_url, data.expand_thumb_url),
+    category: firstText(data.category, cats[0]),
+    categories: cats,
+    tags,
+    score: score !== null && score > 0 && score <= 10 ? score : undefined,
+    status: statusCode === null ? '' : BOOK_STATUS[statusCode] ?? '',
+    creation_status: statusCode ?? undefined,
+    word_count: int(data.word_number) ?? undefined,
+    chapter_count: firstInt(data.serial_count, data.content_chapter_number) ?? undefined,
+    read_count: text(data.read_count),
+    read_label: firstText(data.sub_info, data.read_cnt_text, data.read_cnt_fallback_text),
+    listen_count: int(data.listen_count) ?? undefined,
+    first_chapter_id: text(data.first_chapter_item_id),
+    first_chapter_title: text(data.first_chapter_title),
+    last_chapter_id: text(data.last_chapter_item_id),
+    last_chapter_title: text(data.last_chapter_title),
+    last_update_time: int(data.last_publish_time) ?? undefined,
+    source: text(data.source),
+    author_id: firstText(data.author_id, authorInfo.user_id),
+  });
+}
+
+export interface DirectoryChapter {
+  index: number;
+  item_id: string;
+  title: string;
+  volume: string;
+  word_count?: number;
+  version?: string;
+}
+
+export interface DirectorySummary {
+  book_id: string;
+  book_title: string;
+  author: string;
+  cover: string;
+  total_chapters: number;
+  offset: number;
+  returned: number;
+  has_more: boolean;
+  chapters: DirectoryChapter[];
+}
+
+export function normalizeDirectory(payload: JsonObject, bookId: string, offset = 0, limit = 200): DirectorySummary {
+  const data = asObject(payload.data) ?? {};
+  const rawList = asArray(data.item_data_list);
+  const bookInfo = asObject(data.book_info) ?? {};
+  const chapters: DirectoryChapter[] = [];
+  let index = 0;
+  for (const entry of rawList) {
+    const ch = asObject(entry);
+    if (!ch) continue;
+    index += 1;
+    chapters.push(
+      compact({
+        index,
+        item_id: firstText(ch.item_id, ch.itemId, ch.id),
+        title: firstText(ch.title, ch.name),
+        volume: text(ch.volume_name),
+        word_count: int(ch.chapter_word_number) ?? undefined,
+        version: text(ch.version) || undefined,
+      }),
+    );
+  }
+  const total = chapters.length;
+  const start = Math.max(0, Math.min(offset, total));
+  const end = Math.min(total, start + Math.max(1, limit));
+  const page = chapters.slice(start, end);
+  return {
+    book_id: bookId,
+    book_title: text(bookInfo.book_name),
+    author: text(bookInfo.author),
+    cover: firstText(bookInfo.detail_page_thumb_url, bookInfo.thumb_url),
+    total_chapters: total,
+    offset: start,
+    returned: page.length,
+    has_more: end < total,
+    chapters: page,
+  };
+}
+
+/** HTML → plain text for `/api/v1/chapters/{id}/novel` content. */
+export function htmlToText(html: string, includeImages = false): string {
+  const decode = (s: string) =>
+    s
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(Number.parseInt(n, 16)));
+
+  let out = html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<header[\s\S]*?<\/header>/gi, '')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, '');
+
+  if (includeImages) {
+    out = out.replace(/<img\b[^>]*?src\s*=\s*["']([^"']+)["'][^>]*>/gi, (_, src) => `\n[插图] ${src}\n`);
+  } else {
+    out = out.replace(/<img\b[^>]*>/gi, '');
+  }
+
+  out = out
+    .replace(/<(?:br|hr)\s*\/?>/gi, '\n')
+    .replace(/<\/p\s*>/gi, '\n\n')
+    .replace(/<\/div\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+
+  out = decode(out);
+  return out
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export function normalizeChapterContent(payload: JsonObject, itemId: string, maxChars: number, includeImages: boolean, format: 'text' | 'html'): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const title = text(data.title);
+  const raw = text(data.content);
+  const decrypted = data.content_decrypted === true;
+  const full = format === 'html' ? raw : htmlToText(raw, includeImages);
+  const clipped = full.length > maxChars;
+  return compact({
+    item_id: firstText(data.item_id, itemId),
+    title,
+    content_decrypted: decrypted,
+    format,
+    content: clipped ? full.slice(0, maxChars) : full,
+    total_chars: full.length,
+    truncated: clipped,
+    ...(clipped ? { hint: `内容被截断。可调大 max_chars（最大 50000）或传 format="html" / 读取下一章。` } : {}),
+  });
+}
+
+export interface SubtitleCue {
+  start_ms: number;
+  text: string;
+}
+
+export function parseTimeline(speechText: unknown): SubtitleCue[] {
+  const raw = text(speechText);
+  if (!raw) return [];
+  const cues: SubtitleCue[] = [];
+  for (const line of raw.split('\n')) {
+    const match = /^\[(\d+),\d+\]<\d+,\d+,\d+>(.*)$/.exec(line.trim());
+    if (!match) continue;
+    const start = Number.parseInt(match[1], 10);
+    const cueText = match[2].trim();
+    if (!Number.isFinite(start) || !cueText) continue;
+    cues.push({ start_ms: start, text: cueText });
+  }
+  cues.sort((a, b) => a.start_ms - b.start_ms);
+  return cues;
+}
+
+export function normalizeTones(payload: JsonObject): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const normalizeTone = (entry: unknown) => {
+    const tone = asObject(entry) ?? {};
+    return compact({
+      id: firstInt(tone.id, tone.tone_id) ?? undefined,
+      title: firstText(tone.title, tone.name),
+      description: text(tone.description),
+      badge: text(tone.badge),
+      is_multi_tone: tone.is_multi_tone === true ? true : undefined,
+      parent_tone_id: int(tone.parent_tone_id) ?? undefined,
+      tone_gender: int(tone.tone_gender) ?? undefined,
+    });
+  };
+  return compact({
+    tts_tones: asArray(data.tts_tones).map(normalizeTone),
+    audio_tones: asArray(data.audio_tones).map(normalizeTone),
+    offline_tts_tones: asArray(data.offline_tts_tones).map(normalizeTone),
+    recommend_tone: int(data.recommend_tone) ?? undefined,
+    novel_book_status: int(data.novel_book_status) ?? undefined,
+  });
+}
+
+export function normalizeAudioSource(payload: JsonObject, bookId: string, itemId: string, toneId: string): JsonObject {
+  const list = asArray(payload.data);
+  const first = asObject(list[0]);
+  if (!first) {
+    return { book_id: bookId, item_id: itemId, tone_id: toneId, available: false, message: text(payload.message) || '未获取到音频地址' };
+  }
+  let duration: number | null = null;
+  try {
+    const model = asObject(JSON.parse(text(first.video_model)));
+    duration = numberValue(model?.video_duration) ?? null;
+  } catch {
+    duration = null;
+  }
+  const indate = int(first.indate);
+  return compact({
+    book_id: bookId,
+    item_id: firstText(first.item_id, itemId),
+    tone_id: toneId,
+    available: true,
+    url: text(first.main_url),
+    backup_url: text(first.backup_url),
+    is_encrypt: first.is_encrypt === true,
+    encryption_key: text(first.encryption_key),
+    quality: int(first.quality) ?? undefined,
+    vid: text(first.vid),
+    duration_seconds: duration ?? undefined,
+    url_valid_seconds: indate ?? undefined,
+    note: '播放地址为上游签名 URL，会过期；重试本工具可刷新。加密音频需要配合 encryption_key 解密。',
+  });
+}
+
+function seriesVideoRecord(payload: JsonObject, seriesId: string): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const direct = asObject(data.video_data);
+  if (direct && (text(direct.series_title) || text(direct.series_id))) return direct;
+  for (const value of Object.values(data)) {
+    const entry = asObject(value);
+    if (!entry) continue;
+    const video = asObject(entry.video_data) ?? entry;
+    if (text(video.series_title) || text(video.series_id)) {
+      const candidateId = firstText(video.series_id_str, video.series_id);
+      if (!seriesId || candidateId === seriesId || Object.keys(data).length <= 2) return video;
+    }
+  }
+  return direct ?? {};
+}
+
+export function normalizeSeriesDetail(payload: JsonObject, seriesId: string): JsonObject {
+  const video = seriesVideoRecord(payload, seriesId);
+  const data = asObject(payload.data) ?? {};
+  const relate = asObject(data.video_relate_book) ?? asObject(video.video_relate_book) ?? {};
+  const relateInfo = asObject(relate.book_info) ?? asObject(relate.book_info);
+  const castRaw = asArray(video.celebrities);
+  const cast = castRaw
+    .map((entry) => {
+      const c = asObject(entry) ?? {};
+      return compact({
+        name: firstText(c.nickname, c.name),
+        role: firstText(c.role_name, c.role),
+        avatar: firstText(c.avatar, c.avatar_url),
+      });
+    })
+    .filter((c) => c.name);
+
+  const episodes = asArray(video.video_list).map((entry) => {
+    const ep = asObject(entry) ?? {};
+    return compact({
+      vid: firstText(ep.vid, ep.video_id),
+      index: firstInt(ep.vid_index, ep.episode_index, ep.index) ?? undefined,
+      // Upstream repeats the full series synopsis as every episode title in
+      // some 漫剧 records; truncate so a 54-episode list stays readable.
+      title: truncate(firstText(ep.title, ep.episode_title), 120),
+      duration_seconds: numberValue(ep.duration) ?? undefined,
+      cover: firstText(ep.episode_cover, ep.cover),
+    });
+  });
+
+  const statusCode = int(video.series_status);
+  return compact({
+    series_id: firstText(video.series_id_str, video.series_id, seriesId),
+    title: text(video.series_title),
+    intro: text(video.series_intro),
+    cover: text(video.series_cover),
+    episode_count: firstInt(video.episode_cnt, episodes.length) ?? undefined,
+    episode_label: text(video.episode_right_text),
+    status: statusCode === null ? '' : SERIES_STATUS[statusCode] ?? '',
+    play_count: int(video.series_play_cnt) ?? undefined,
+    follower_count: int(video.followed_cnt) ?? undefined,
+    comment_count: int(video.comment_cnt) ?? undefined,
+    categories: categoryNames(video.category_schema),
+    cast,
+    original_book: relateInfo
+      ? compact({
+          id: firstText(relateInfo.book_id, relate.book_id),
+          title: firstText(relateInfo.book_name, relate.book_name),
+          cover: firstText(relateInfo.thumb_url, relateInfo.cover),
+          author: firstText(relateInfo.author, relate.author),
+        })
+      : undefined,
+    episodes,
+  });
+}
+
+export function normalizeBookComments(payload: JsonObject, count: number, offset: number): JsonObject {
+  let data = asObject(payload.data) ?? {};
+  if (!Array.isArray(data.comment) && asObject(data.data)) data = asObject(data.data)!;
+  const comments: JsonObject[] = [];
+  for (const raw of asArray(data.comment)) {
+    const c = asObject(raw);
+    if (!c) continue;
+    const user = asObject(c.user_info) ?? {};
+    comments.push(
+      compact({
+        id: text(c.comment_id),
+        text: text(c.text),
+        score: int(c.score) ?? undefined,
+        digg_count: int(c.digg_count) ?? undefined,
+        reply_count: int(c.reply_count) ?? undefined,
+        user_name: firstText(user.user_name, user.name),
+        is_author: user.is_author === true ? true : undefined,
+        has_author_digg: c.has_author_digg === true ? true : undefined,
+        created_at: int(c.create_timestamp) ?? undefined,
+        replied: c.has_reply === true ? true : undefined,
+      }),
+    );
+  }
+  return compact({
+    total_count: int(data.comment_cnt) ?? undefined,
+    score_count: int(data.score_cnt) ?? undefined,
+    score_context: text(data.context),
+    offset,
+    count,
+    has_more: data.has_more === true,
+    next_offset: int(data.next_offset) ?? undefined,
+    comments,
+  });
+}
+
+export function normalizeChapterReviews(payload: JsonObject): JsonObject {
+  const code = int(payload.code);
+  if (code === 103001 || code === 1301008) {
+    return { available: false, paragraphs: [], total: 0 };
+  }
+  const data = asObject(payload.data) ?? {};
+  const buckets = asObject(data.data) ?? {};
+  const paragraphs: JsonObject[] = [];
+  let total = 0;
+  for (const [key, value] of Object.entries(buckets)) {
+    const paraIndex = Number.parseInt(key, 10);
+    const bucket = asObject(value);
+    if (!Number.isFinite(paraIndex) || !bucket) continue;
+    const count = int(bucket.count) ?? 0;
+    total += count;
+    if (count <= 0) continue;
+    const ids = asArray(bucket.infos)
+      .map((info) => text(asObject(info)?.comment_id))
+      .filter(Boolean);
+    paragraphs.push(
+      compact({
+        paragraph_index: paraIndex,
+        count,
+        comment_ids: ids,
+        is_author: bucket.is_author_comment === true ? true : undefined,
+      }),
+    );
+  }
+  paragraphs.sort((a, b) => Number(a.paragraph_index) - Number(b.paragraph_index));
+  return compact({
+    available: paragraphs.length > 0,
+    item_version: text(data.item_version),
+    total,
+    paragraphs: paragraphs.slice(0, 120),
+    paragraphs_truncated: paragraphs.length > 120 ? true : undefined,
+  });
+}
+
+/** Find the first map carrying `rank_with_category_data`. */
+export function findRankCard(node: unknown): { rankId: string; rankData: JsonObject } | null {
+  const visit = (value: unknown, depth: number): { rankId: string; rankData: JsonObject } | null => {
+    if (depth > 14 || value === null || value === undefined) return null;
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        const found = visit(child, depth + 1);
+        if (found) return found;
+      }
+      return null;
+    }
+    const map = asObject(value);
+    if (!map) return null;
+    const rankData = asObject(map.rank_with_category_data);
+    if (rankData) {
+      const searchId = (obj: unknown, d: number): string => {
+        if (d > 12 || obj === null || obj === undefined) return '';
+        if (Array.isArray(obj)) return '';
+        const o = asObject(obj);
+        if (!o) return '';
+        const direct = firstText(o.cell_id_str, o.cell_id);
+        if (direct) return direct;
+        for (const child of Object.values(o)) {
+          const found = searchId(child, d + 1);
+          if (found) return found;
+        }
+        return '';
+      };
+      return { rankId: searchId(map, 0), rankData };
+    }
+    for (const child of Object.values(map)) {
+      const found = visit(child, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return visit(node, 0);
+}
+
+export function normalizeRankCatalog(payload: JsonObject): JsonObject {
+  const card = findRankCard(payload);
+  if (!card) return { available: false, rank_id: '', ranks: [], categories: [] };
+  const ranks = asArray(card.rankData.rank_algo_list)
+    .map((entry) => {
+      const r = asObject(entry) ?? {};
+      return { name: text(r.rank_name), algo_type: int(r.rank_algo) };
+    })
+    .filter((r) => r.name && r.algo_type !== null);
+  const categories = asArray(card.rankData.sub_info_list)
+    .map((entry) => {
+      const c = asObject(entry) ?? {};
+      return { id: int(c.info_id) ?? 0, name: text(c.info_name) };
+    })
+    .filter((c) => c.name);
+  return { available: true, rank_id: card.rankId, ranks, categories };
+}
+
+export function normalizeRankBoard(payload: JsonObject, offset: number): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const cellView = asObject(data.cell_view) ?? {};
+  const items = collectMediaFromTree(cellView.cell_data);
+  const withRank = items.map((item, index) => ({ rank: offset + index + 1, ...item }));
+  return compact({
+    offset,
+    count: withRank.length,
+    has_more: data.has_more === true,
+    next_offset: int(data.next_offset) ?? undefined,
+    session_id: text(data.session_id),
+    items: withRank,
+  });
+}
+
+export function normalizeCategory(payload: JsonObject): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const down = asArray(data.down_category).map((entry) => {
+    const c = asObject(entry) ?? {};
+    return compact({
+      id: int(c.id) ?? undefined,
+      name: text(c.name),
+      book_num: int(c.book_num) ?? undefined,
+      cover: text(c.cover),
+      description: text(c.description),
+      genre_type: int(c.genre_type) ?? undefined,
+      book_type: int(c.book_type) ?? undefined,
+    });
+  });
+
+  // The wasm 1.0.34 source serves the newer category-front shape
+  // (`category_tab_data.cell_data[].atom_data[].category_data`) instead of the
+  // legacy `down_category[]` list. Normalize both to the same `categories[]`.
+  let categories: JsonObject[] = down;
+  if (!categories.length) {
+    const tabData = asObject(data.category_tab_data) ?? {};
+    for (const cellRaw of asArray(tabData.cell_data)) {
+      const cell = asObject(cellRaw) ?? {};
+      const group = text(cell.cell_name);
+      for (const atomRaw of asArray(cell.atom_data)) {
+        const atom = asObject(atomRaw) ?? {};
+        const cd = asObject(atom.category_data) ?? {};
+        const name = text(cd.name);
+        if (!name) continue;
+        categories.push(
+          compact({
+            id: int(cd.category_id) ?? undefined,
+            name,
+            group,
+            category_type: int(cd.category_type) ?? undefined,
+          }),
+        );
+      }
+    }
+  }
+
+  const hot = asArray(data.hot_category).map((entry) => {
+    const c = asObject(entry) ?? {};
+    return compact({ id: int(c.id) ?? undefined, name: text(c.name) });
+  });
+  const tabConfig = asObject(data.category_tab_config) ?? {};
+  const tabs = asArray(tabConfig.tab_list).map((entry) => {
+    const t = asObject(entry) ?? {};
+    return compact({ category_tab: int(t.category_tab) ?? undefined, name: text(t.tab_name) });
+  });
+
+  return compact({
+    categories,
+    hot_categories: hot,
+    rule: data.rule ?? undefined,
+    tabs,
+  });
+}
+
+export function normalizeHotSearch(payload: JsonObject): JsonObject {
+  const topics: JsonObject[] = [];
+  for (const cellRaw of asArray(payload.data)) {
+    const cell = asObject(cellRaw) ?? {};
+    for (const tagRaw of asArray(cell.search_tag_data)) {
+      const tag = asObject(tagRaw) ?? {};
+      const title = firstText(tag.tag_title, tag.title);
+      if (!title) continue;
+      topics.push(
+        compact({
+          title,
+          hot: text(tag.tag_attached),
+          reason: text(tag.recommend_info),
+          tag: text(tag.tag_type),
+          source_id: text(tag.search_source_id),
+          url: text(tag.tag_url),
+        }),
+      );
+    }
+  }
+  return { topics };
+}
+
+export function normalizeAuthor(payload: JsonObject): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const works = asArray(data.author_book_info).map((entry) => {
+    const b = asObject(entry) ?? {};
+    const cats = categoryNames(b.category_schema);
+    return compact({
+      id: text(b.book_id),
+      title: text(b.book_name),
+      author: text(b.author),
+      cover: firstText(b.thumb_url, b.cover),
+      abstract: b.abstract ? truncate(text(b.abstract), 160) : '',
+      category: firstText(b.category, cats[0]),
+      score: numberValue(b.score) ?? undefined,
+      read_count: text(b.read_count),
+      read_label: firstText(b.sub_info, b.read_cnt_text),
+      creation_status: int(b.creation_status) ?? undefined,
+      word_count: int(b.word_number) ?? undefined,
+      chapter_count: int(b.serial_count) ?? undefined,
+    });
+  });
+  const titles = asArray(data.user_title_infos)
+    .map((entry) => text(asObject(entry)?.title_text))
+    .filter(Boolean);
+  return compact({
+    user_id: text(data.user_id),
+    name: text(data.user_name),
+    avatar: firstText(data.user_avatar, data.expand_user_avatar),
+    description: firstText(data.description, data.author_desc),
+    follower_count: int(data.fans_num) ?? undefined,
+    work_count: int(data.author_book_num) ?? undefined,
+    level: titles[0],
+    works,
+  });
+}
+
+/** Normalize a `/api/v1/books/{id}/related` payload. */
+export function normalizeRelatedWorks(payload: JsonObject): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const cellData = asArray(data.cell_data);
+  const works = collectMediaFromTree(cellData);
+  return { count: works.length, items: works };
+}
+
+/**
+ * Last-resort recursive text lookup, mirroring `_extractChapterText` in
+ * api_client.dart (used for legacy text-only chapter responses).
+ */
+export function extractTextFromAny(payload: unknown): string {
+  const visit = (value: unknown, depth: number): string => {
+    if (depth > 7 || value === null || value === undefined) return '';
+    const map = asObject(value);
+    if (map) {
+      for (const key of ['content', 'text', 'article_content', 'body']) {
+        const candidate = map[key];
+        if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+      }
+      for (const child of Object.values(map)) {
+        const found = visit(child, depth + 1);
+        if (found) return found;
+      }
+      return '';
+    }
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        const found = visit(child, depth + 1);
+        if (found) return found;
+      }
+    }
+    return '';
+  };
+  return visit(payload, 0);
+}
