@@ -3,6 +3,8 @@ import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
 import { remote } from "./remote";
 import { feedbackTool } from "../../shared/feedback";
+import { hub, run, search, handshake } from "./codemode";
+import { usage } from "./usage";
 import { mediaCall } from "./media";
 import { submit, web, digest } from "./feedback";
 export { FeedbackLedger } from "./ledger";
@@ -60,7 +62,103 @@ async function hash(ip: string, salt: string) {
     b.toString(16).padStart(2, "0"),
   ).join("");
 }
-async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
+async function throttle(env: Env, ip: string) {
+  const [minute, burst] = await Promise.all([
+    env.MINUTE.limit({ key: ip }),
+    env.BURST.limit({ key: ip }),
+  ]);
+  return !minute.success ? 60 : !burst.success ? 10 : 0;
+}
+type Trusted = {
+  env: Env;
+  ctx: ExecutionContext;
+  r: Request;
+  ip: string;
+  headers: Headers;
+  id: string | number | null;
+  direct?: { data: any; body: Uint8Array };
+  finish: (
+    res: Response,
+    limited: boolean,
+    e: Entry,
+    tool: string,
+    id: string | number | null,
+    start: number,
+  ) => Promise<Response>;
+};
+async function invokeTool(
+  trusted: Trusted,
+  e: Entry,
+  tool: string,
+  args: unknown,
+) {
+  const { env, ctx, r, ip, headers, id, direct } = trusted;
+  const start = Date.now();
+  const done = (res: Response, limited = false) =>
+    trusted.finish(res, limited, e, tool, id, start);
+  try {
+    if (!direct) {
+      const retry = await throttle(env, ip);
+      if (retry) return done(error(429, "Rate limited", id, retry), true);
+      r.signal.throwIfAborted();
+    }
+    const data = direct?.data ?? {
+      jsonrpc: "2.0",
+      method: "tools/call",
+      id,
+      params: { name: tool, arguments: args },
+    };
+    const body = direct?.body ?? new TextEncoder().encode(JSON.stringify(data));
+    if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
+    if (
+      e.slug === "bilibili" &&
+      ["bili_frames", "bili_overview", "bili_transcript"].includes(tool)
+    ) {
+      if (id === null || String(id).length > 256)
+        return done(error(400, "Invalid id", null));
+      if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
+        return done(error(503, "Service unavailable", id));
+      return done(
+        await mediaCall(
+          env,
+          id,
+          tool.slice(5),
+          data.params.arguments,
+          await digest(env.IP_SALT + ":" + ip),
+        ),
+      );
+    }
+
+    return done(
+      e.kind === "remote"
+        ? await remote(r, env.BILIBILI_ORIGIN_KEY, {
+            data,
+            body,
+            id,
+            tool,
+            ctx,
+          })
+        : await dispatch(
+            e,
+            new Request("https://internal/mcp", {
+              method: "POST",
+              headers,
+              body,
+              signal: r.signal,
+            }),
+            env,
+          ),
+    );
+  } catch {
+    return done(error(502, "Service unavailable", id));
+  }
+}
+async function rpc(
+  r: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  e: Entry | typeof hub,
+) {
   const origin = r.headers.get("Origin");
   const cors = new Headers({ Vary: "Origin" });
   if (origin !== null) {
@@ -96,23 +194,32 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
   let method = "other",
     tool = "",
     client = "other";
-  const finish = async (res: Response, limited = false) => {
+  const finish = async (
+    res: Response,
+    limited = false,
+    entry = e,
+    name = tool,
+    requestId = id,
+    began = start,
+  ) => {
     const bytes = await res.arrayBuffer();
     const reported = res.headers.get("X-MCP-Outcome") ?? "";
-    const outcome = limited
+    let outcome = limited
       ? "rate_limited"
       : ["ok", "error", "tool_error", "busy", "timeout"].includes(reported)
         ? reported
         : res.ok
           ? "ok"
           : "error";
+    if (outcome === "ok" && (requestId === null || res.status === 202))
+      outcome = "notification";
     const region = String(r.cf?.country ?? "XX");
     ctx.waitUntil(
       hash(ip, env.IP_SALT).then((h) =>
         env.EVENTS.writeDataPoint({
-          indexes: [e.slug],
-          blobs: [e.slug, method, tool, outcome, region, client, h],
-          doubles: [Date.now() - start, bytes.byteLength],
+          indexes: [entry.slug],
+          blobs: [entry.slug, method, name, outcome, region, client, h],
+          doubles: [Date.now() - began, bytes.byteLength],
         }),
       ),
     );
@@ -120,7 +227,7 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
       "Cache-Control": "no-store",
       "Content-Type": "application/json",
     });
-    if (e.kind === "remote") headers.set("X-MCP-Outcome", outcome);
+    if (entry.kind === "remote") headers.set("X-MCP-Outcome", outcome);
     cors.forEach((v, k) => headers.set(k, v));
     for (const k of ["Retry-After", "Allow"])
       if (res.headers.has(k)) headers.set(k, res.headers.get(k)!);
@@ -130,15 +237,8 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
     });
   };
   try {
-    const [minute, burst] = await Promise.all([
-      env.MINUTE.limit({ key: ip }),
-      env.BURST.limit({ key: ip }),
-    ]);
-    if (!minute.success || !burst.success)
-      return finish(
-        error(429, "Rate limited", id, minute.success ? 10 : 60),
-        true,
-      );
+    const retry = await throttle(env, ip);
+    if (retry) return finish(error(429, "Rate limited", id, retry), true);
     const body = await boundedBody(r, 65536);
     let data;
     try {
@@ -176,8 +276,15 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
     if (method === "tools/call" && data.params?.name === feedbackTool.name) {
       if (id === null) return finish(error(400, "Request id required", null));
       tool = feedbackTool.name;
+      const args = { ...data.params.arguments };
+      const service = e.kind === "hub" ? args.service : e.slug;
+      if (e.kind === "hub") {
+        if (!catalog.some((x) => x.slug === service))
+          return finish(error(400, "Invalid service", id));
+        delete args.service;
+      }
       const reply = await (
-        await submit(r, env, e.slug, data.params.arguments)
+        await submit(r, env, service, args)
       ).json<{ decision: string; message: string; url?: string }>();
       const isError = !["create", "duplicate"].includes(reply.decision);
       return finish(
@@ -194,25 +301,74 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
         ),
       );
     }
-    if (
-      e.slug === "bilibili" &&
-      method === "tools/call" &&
-      ["bili_frames", "bili_overview", "bili_transcript"].includes(tool)
-    ) {
-      if (id === null || String(id).length > 256)
-        return finish(error(400, "Invalid id", null));
-      if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
-        return finish(error(503, "Service unavailable", id));
+    const trusted = { env, ctx, r, ip, headers, id, finish };
+    if (e.kind === "hub") {
+      if (id === null) return finish(new Response(null, { status: 202 }));
+      if (method !== "tools/call") {
+        const result = handshake(method, data.params?.protocolVersion);
+        return finish(
+          result
+            ? Response.json({ jsonrpc: "2.0", id, result })
+            : error(200, "Method not found", id, undefined, -32601),
+        );
+      }
+      const args = data.params?.arguments ?? {};
+      let result;
+      try {
+        if (tool === "search_tools")
+          result = { content: [{ type: "text", text: search(args) }] };
+        else if (tool === "run_code")
+          result = await run(
+            env,
+            env.IP_SALT ? await digest(env.IP_SALT + ":" + ip) : "",
+            args.code,
+            (entry, name, input, signal) =>
+              invokeTool(
+                {
+                  ...trusted,
+                  id: 1,
+                  r: new Request(r.url, {
+                    headers: r.headers,
+                    signal: AbortSignal.any([signal, r.signal]),
+                  }),
+                },
+                entry,
+                name,
+                input,
+              ),
+          );
+        else throw Error("Unknown tool");
+      } catch (err) {
+        const message =
+          err instanceof Error &&
+          /^(?:interrupted|submit_feedback forbidden|Unknown service or tool|Unknown tool|Ambiguous name|Tool failed|Tool call limit|Invalid tool arguments|Invalid code|Code budget unavailable|Output exceeds 16 KiB|Timeout|Tool unavailable: \d{3}|Unresolved promise|Script failed)$/.test(
+            err.message,
+          )
+            ? err.message
+            : "Execution failed";
+        result = {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify({ error: message }) }],
+        };
+      }
       return finish(
-        await mediaCall(
-          env,
-          id,
-          tool.slice(5),
-          data.params.arguments,
-          await digest(env.IP_SALT + ":" + ip),
+        Response.json(
+          { jsonrpc: "2.0", id, result },
+          {
+            headers: {
+              "X-MCP-Outcome": "isError" in result ? "tool_error" : "ok",
+            },
+          },
         ),
       );
     }
+    if (method === "tools/call")
+      return invokeTool(
+        { ...trusted, direct: { data, body } },
+        e,
+        tool,
+        data.params?.arguments,
+      );
     const list = method === "tools/list";
     const res =
       e.kind === "remote"
@@ -261,6 +417,8 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
 export default {
   async fetch(r: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(r.url).pathname;
+    if (path === "/api/usage") return usage(r, env, ctx);
+    if (path === "/mcp") return rpc(r, env, ctx, hub);
     if (path === "/api/feedback" || path === "/api/feedback/quota")
       return web(r, env);
     if (path.startsWith("/admin") || path.startsWith("/api/admin"))

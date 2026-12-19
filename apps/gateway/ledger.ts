@@ -1,4 +1,10 @@
-import { feedback as cap } from "../../shared/policies";
+import { UsageSnapshot } from "./usage";
+import {
+  aiBudget,
+  codeMode,
+  media,
+  feedback as cap,
+} from "../../shared/policies";
 import type { Feedback } from "../../shared/feedback";
 import type { Env } from "./index";
 import { parse, prompt, type Issue } from "./review";
@@ -15,6 +21,12 @@ export type Submission = {
   fingerprint: string;
   feedback: Feedback;
 };
+export function reviewCost(input: ReturnType<typeof prompt>, fallback = false) {
+  // Bound tokens by UTF-8 bytes plus chat template overhead. Round model rates up.
+  const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
+  const [read, write] = fallback ? [9092, 27274] : [40910, 290910];
+  return Math.ceil((bytes * read + input.max_tokens * write) / 1e6);
+}
 export class Budget {
   constructor(private storage: DurableObjectStorage) {
     storage.sql.exec(
@@ -44,17 +56,29 @@ export class Budget {
     s: Submission,
     issue?: number,
     now = Date.now(),
+    neurons = 1,
   ) {
     const day = 86400000,
       midnight = (Math.floor(now / day) + 1) * day;
-    const limits: [string, number, number][] = [];
+    const limits: [string, number, number, number?][] = [];
     if (action === "submit") {
       limits.push(
         [s.channel + ":" + s.ip, cap[s.channel], midnight],
         ["fp:" + s.ip + ":" + s.fingerprint, 1, now + 60000],
       );
     }
-    if (action === "review") limits.push(["ai", cap.ai, midnight]);
+    if (action === "review") {
+      if (
+        !Number.isSafeInteger(neurons) ||
+        neurons < 1 ||
+        media.asr.neurons + aiBudget.review > aiBudget.total
+      )
+        return false;
+      limits.push(
+        ["ai", cap.ai, midnight],
+        ["reviewN", aiBudget.review, midnight, neurons],
+      );
+    }
     if (action === "create") {
       limits.push(
         ["issues", cap.issues, midnight],
@@ -65,14 +89,30 @@ export class Budget {
     }
     if (action === "vote")
       limits.push(["vote:" + s.ip + ":" + issue, 1, now + day]);
+    return this.take(limits, now);
+  }
+  code(ip: string, now = Date.now()) {
+    const midnight = (Math.floor(now / 86400000) + 1) * 86400000;
+    return this.take(
+      [
+        ["run:minute:" + ip, codeMode.minute, now + 60000],
+        ["run:ip:" + ip, codeMode.ip, midnight],
+        ["run:total", codeMode.total, midnight],
+      ],
+      now,
+    );
+  }
+  private take(limits: [string, number, number, number?][], now: number) {
     return this.storage.transactionSync(() => {
       const sql = this.storage.sql;
       sql.exec("DELETE FROM counters WHERE expires<=?", now);
-      if (limits.some(([k, max]) => this.used(k, now) >= max)) return false;
-      for (const [key, , expires] of limits)
+      if (limits.some(([k, max, , n = 1]) => this.used(k, now) + n > max))
+        return false;
+      for (const [key, , expires, n = 1] of limits)
         sql.exec(
-          "INSERT INTO counters VALUES (?,1,?) ON CONFLICT(k) DO UPDATE SET n=n+1",
+          "INSERT INTO counters VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET n=n+excluded.n",
           key,
+          n,
           expires,
         );
       return true;
@@ -102,11 +142,13 @@ export function template({ service, channel, feedback: f }: Submission) {
 import { MediaLedger } from "./media";
 export class FeedbackLedger {
   private media: MediaLedger;
+  private usage: UsageSnapshot;
   private budget: Budget;
   private env: Env;
   private cache?: { until: number; open: Issue[] };
   constructor(ctx: DurableObjectState, env: Env) {
     this.budget = new Budget(ctx.storage);
+    this.usage = new UsageSnapshot(ctx.storage.sql, env.SQL);
     this.media = new MediaLedger(ctx.storage, env);
     this.env = env;
   }
@@ -144,8 +186,11 @@ export class FeedbackLedger {
     return open;
   }
   async fetch(r: Request) {
-    if (new URL(r.url).pathname === "/media")
-      return this.media.handle(await r.json());
+    const path = new URL(r.url).pathname;
+    if (path === "/usage") return this.usage.get();
+    if (path === "/code")
+      return Response.json(this.budget.code(await r.text()));
+    if (path === "/media") return this.media.handle(await r.json());
     if (r.method === "GET")
       return Response.json(this.budget.remaining(), {
         headers: { "Cache-Control": "public, max-age=30" },
@@ -159,12 +204,30 @@ export class FeedbackLedger {
       const open = await this.candidates().catch(() => null);
       if (!open) return failure("暂时无法查询已有反馈，请稍后再试。");
       const input = prompt(s.service + " " + JSON.stringify(s.feedback), open);
-      if (!this.budget.reserve("review", s)) return failure();
+      if (
+        !this.budget.reserve(
+          "review",
+          s,
+          undefined,
+          Date.now(),
+          reviewCost(input),
+        )
+      )
+        return failure();
       let result;
       try {
         result = await this.env.AI.run("@cf/qwen/qwen3.8-27b", input);
       } catch {
-        if (!this.budget.reserve("review", s)) return failure();
+        if (
+          !this.budget.reserve(
+            "review",
+            s,
+            undefined,
+            Date.now(),
+            reviewCost(input, true),
+          )
+        )
+          return failure();
         result = await this.env.AI.run("@cf/google/gemma-4-26b-a4b-it", input);
       }
       const { decision, candidate } = parse(result, open);

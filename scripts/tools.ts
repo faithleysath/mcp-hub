@@ -3,7 +3,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createNovelSoundServer } from "../servers/tomato-novel/src/server";
 import { schemas } from "../servers/bilibili/tools";
 import { feedbackTool } from "../shared/feedback";
-import type { Entry } from "../catalog";
+import { catalog, type Entry } from "../catalog";
+import { mkdir, writeFile } from "node:fs/promises";
 
 export async function toolsFor(e: Entry) {
   let tools;
@@ -31,4 +32,25 @@ export async function toolsFor(e: Entry) {
     tools = (await r.json<any>()).result.tools;
   } else throw Error("Missing build-time tool definitions: " + e.slug);
   return [...tools, feedbackTool];
+}
+
+if (import.meta.main) {
+  const index = (
+    await Promise.all(
+      catalog.map(async (e) =>
+        (await toolsFor(e))
+          .filter((t) => t.name !== feedbackTool.name)
+          .map((t) => ({
+            service: e.slug,
+            name: t.name,
+            title:
+              e.tools.find((x) => x.name === t.name)?.title ?? t.title ?? "",
+            description: t.description,
+            inputSchema: t.inputSchema,
+          })),
+      ),
+    )
+  ).flat();
+  await mkdir("build", { recursive: true });
+  await writeFile("build/discovery.json", JSON.stringify(index));
 }

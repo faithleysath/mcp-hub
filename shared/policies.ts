@@ -1,4 +1,12 @@
 export const tiers = { global: { minute: 600, burst: 120 } };
+export const codeMode = {
+  minute: 10,
+  ip: 100,
+  total: 1000,
+  calls: 6,
+  parallel: 2,
+};
+export const aiBudget = { total: 9000, review: 3000 };
 export const feedback = {
   minute: 2,
   web: 5,
@@ -16,7 +24,7 @@ export const media = {
     video: 30,
     total: 120,
     neurons: 6000,
-    reserved: 4000,
+    reserved: aiBudget.review,
     perMinute: 50,
   },
   bytes: 2 * 1024 ** 3,

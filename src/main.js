@@ -1,8 +1,96 @@
+const list = document.querySelector(".cards,.tools");
+if (list) {
+  const nodes = Array.from(list.children),
+    sort = document.querySelector(".sort"),
+    buttons = Array.from(sort.querySelectorAll("button"));
+  const key = "usage-v1";
+  let touched = !!(scrollY || location.hash);
+  addEventListener(
+    "scroll",
+    () => {
+      touched = true;
+    },
+    { once: true },
+  );
+  list.addEventListener(
+    "toggle",
+    () => {
+      touched = true;
+    },
+    true,
+  );
+  function display(counts) {
+    const scores = nodes.map((node) => {
+      const s = list.dataset.service;
+      const count = s
+        ? counts[s]?.[node.dataset.tool]
+        : Object.values(counts[node.dataset.slug] ?? {}).reduce(
+            (a, b) => a + b,
+            0,
+          );
+      if (Number.isSafeInteger(count) && count >= 5) {
+        node.querySelector(".heat").textContent =
+          "近 7 天 · " + count.toLocaleString() + " 次";
+        return count;
+      }
+      return 0;
+    });
+    function order(hot) {
+      buttons.forEach((b, i) =>
+        b.setAttribute("aria-pressed", String(i === Number(!hot))),
+      );
+      const sorted = nodes.map((node, i) => ({ node, score: scores[i] }));
+      if (hot) sorted.sort((a, b) => b.score - a.score);
+      for (const { node } of sorted) list.append(node);
+    }
+    buttons.forEach(
+      (b, i) =>
+        (b.onclick = () => {
+          order(!i);
+          try {
+            sessionStorage.setItem("sort", i ? "default" : "hot");
+          } catch {}
+        }),
+    );
+    let hot = true;
+    try {
+      hot = sessionStorage.getItem("sort") !== "default";
+    } catch {}
+    if (touched || scrollY || list.querySelector("[open]"))
+      buttons.forEach((b, i) =>
+        b.setAttribute("aria-pressed", String(i === 1)),
+      );
+    else order(hot);
+    sort.hidden = false;
+  }
+  let cached;
+  try {
+    cached = JSON.parse(sessionStorage.getItem(key));
+  } catch {}
+  if (cached?.until > Date.now()) display(cached.counts);
+  else
+    fetch("/api/usage")
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((counts) => {
+        display(counts);
+        try {
+          sessionStorage.setItem(
+            key,
+            JSON.stringify({ until: Date.now() + 300000, counts }),
+          );
+        } catch {}
+      })
+      .catch(() => {});
+}
 for (const card of document.querySelectorAll("article")) {
   const buttons = card.querySelectorAll(".tabs button");
   buttons.forEach(
     (button, i) =>
       (button.onclick = () => {
+        card.querySelector(".bar b").textContent = button.textContent;
         buttons.forEach((b) =>
           b.setAttribute("aria-pressed", String(b === button)),
         );
@@ -14,7 +102,7 @@ for (const card of document.querySelectorAll("article")) {
   for (const b of card.querySelectorAll(".copy")) {
     const original = b.textContent;
     b.onclick = async () => {
-      const code = b.parentElement.querySelector("code:not([hidden])");
+      const code = b.closest(".url,.cmd").querySelector("code:not([hidden])");
       try {
         await navigator.clipboard.writeText(code.textContent);
         b.textContent = "已复制 ✓";
@@ -34,6 +122,14 @@ if (box) {
   const form = box.querySelector("form"),
     send = form.querySelector("button"),
     output = form.querySelector("output");
+  function count() {
+    const { summary, detail } = form.elements;
+    const n = Array.from(summary.value + detail.value).length;
+    form.querySelector("#counter").textContent = n + " / 600";
+    detail.setCustomValidity(n > 600 || n < 12 ? "正文合计 12–600 字" : "");
+  }
+  form.oninput = count;
+  count();
   let token = "",
     widget;
   const clear = () => {
@@ -115,6 +211,7 @@ if (box) {
         a.textContent = " 查看 Issue ↗";
         output.append(a);
         form.reset();
+        count();
       }
     } catch {
       output.textContent = "提交状态未知，请先查看 GitHub，避免重复提交。";

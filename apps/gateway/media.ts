@@ -1,5 +1,5 @@
 import type { Env } from "./index";
-import { media as limits, feedback } from "../../shared/policies";
+import { media as limits, aiBudget } from "../../shared/policies";
 import { boundedBody } from "../../shared/body";
 const day = 86400000;
 class Notice extends Error {}
@@ -41,13 +41,15 @@ export async function mediaCall(
   try {
     const ledger = env.LEDGER.get(env.LEDGER.idFromName("global"));
     const ask = async (data: object) => {
-      const reply = await (
-        await ledger.fetch("https://internal/media", {
-          method: "POST",
-          body: JSON.stringify({ tool, ip, ...data }),
-        })
-      ).json<any>();
+      const response = await ledger.fetch("https://internal/media", {
+        method: "POST",
+        body: JSON.stringify({ tool, ip, ...data }),
+      });
+      if (!response.ok) throw Error("Budget unavailable");
+      const reply = await response.json<any>();
       if (reply.error) throw new Notice(reply.error);
+      if (tool !== "transcript" && reply.ok !== true)
+        throw Error("Budget unavailable");
       return reply;
     };
     const transcript = tool === "transcript";
@@ -133,8 +135,7 @@ export class MediaLedger {
       // Ring-fence all feedback calls plus a margin, independently of today's submissions.
       if (
         limits.asr.total * limits.asr.perMinute > limits.asr.neurons ||
-        limits.asr.neurons + limits.asr.reserved > 10000 ||
-        feedback.ai > 50
+        limits.asr.neurons + limits.asr.reserved > aiBudget.total
       )
         throw new Notice("保留意见箱额度，暂停转写");
     }
@@ -165,6 +166,7 @@ export class MediaLedger {
     });
   }
   private async infer(m: Meta, offset: number, key: string, ip: string) {
+    const reservedDay = Math.floor(Date.now() / day);
     const refund = this.reserve("asr", ip, m.videoKey);
     let audio = "";
     try {
@@ -182,6 +184,8 @@ export class MediaLedger {
       refund();
       throw e;
     }
+    if (Math.floor(Date.now() / day) !== reservedDay)
+      throw new Notice("额度重置，请重试");
     const output: any = await this.env.AI.run(
       "@cf/openai/whisper-large-v3-turbo",
       { audio, language: m.language, vad_filter: true },

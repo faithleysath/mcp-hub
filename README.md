@@ -2,6 +2,22 @@
 
 [服务目录](https://mcp.isok.dev/) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
 
+## 统一接入 · Code Mode
+
+只需一个端点 [https://mcp.isok.dev/mcp](https://mcp.isok.dev/mcp)，也可继续使用上面的单服务端点。
+
+```sh
+claude mcp add --transport http hub https://mcp.isok.dev/mcp
+```
+
+- `search_tools({ query?, service?, tool?, detail? })` 查询构建时生成的业务工具签名和额度。使用 `detail: true` 查看参数定义。
+- `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`。也可用 `hub.call("tomato-novel", "get_hot_search", {})`。返回 MCP result，图片以零起始 index 关联外层附件（最多 4 张，超出为 null）。大响应裁剪后标记 truncated。
+- `submit_feedback` 需额外指定 service，仅限用户明确同意后独立调用，禁止脚本提交。
+
+Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。每 IP 每分钟 10 次、每天 100 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 日预算 9,000 Neurons（转写 6,000、反馈 3,000，降级另扣）。
+
+`GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。默认按常用排序，可切回目录顺序。
+
 公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。打开目录，选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
 
 ```sh
