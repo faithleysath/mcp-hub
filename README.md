@@ -36,7 +36,9 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 - 例如传 `{"path":"/api/v1/series/{id}/comments"}` 查剧评参数。用真实系列 ID 替换 `{id}`，再将具体路径和 `query` 交给 `call_read_api`。只有前缀时列出匹配项。
 - 目录依据 PR #648 处理器和本仓库 WASM 离线分发结果维护。能分发不保证上游可用，先读 `caution`。不收录具名主路由、写入、账号、批量全文或 `/v1/*` 接口。
 
-## 哔哩哔哩：13 个工具（12 个只读 + 意见箱）
+## 哔哩哔哩：16 个工具（15 个只读 + 意见箱）
+
+视频导览、公开字幕或 Whisper 转写、定点截帧由香港独立媒体进程处理。新转写每日全站 120 分钟（6,000 Neurons），每 IP 20 分钟、每视频 30 分钟，另留 4,000 Neurons 给意见箱与安全余量。
 
 [工具、参数和部署](servers/bilibili/README.md)。无需登录，不携带 Cookie。使用 `npm run build-bilibili` 构建并离线冒烟，产物在静态站目录之外。
 

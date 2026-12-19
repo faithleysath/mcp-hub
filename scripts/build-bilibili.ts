@@ -10,6 +10,9 @@ await build({
   target: "node24",
   bundle: true,
   format: "cjs",
+  loader: { ".wasm": "binary" },
+  define: { "import.meta.url": JSON.stringify("file:///bilibili.cjs") },
+  minify: true,
 });
 const app = spawn(process.execPath, [outfile, "--smoke"], {
   timeout: 12000,
@@ -37,7 +40,7 @@ try {
     const { result } = (await res.json()) as any;
     if (method === "initialize")
       assert.equal(result.protocolVersion, "2025-11-25");
-    if (method === "tools/list") assert.equal(result.tools.length, 12);
+    if (method === "tools/list") assert.equal(result.tools.length, 15);
     if (method === "tools/call")
       assert.equal(result.structuredContent.aid, "170001");
   }

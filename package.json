@@ -11,6 +11,7 @@
     "dry": "wrangler deploy --dry-run -c servers/tomato-novel/wrangler.jsonc && wrangler deploy --dry-run -c apps/gateway/wrangler.jsonc"
   },
   "dependencies": {
+    "@jsquash/jpeg": "^1.6.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "jose": "^6",
     "zod": "^4.6.7"

@@ -49,7 +49,7 @@ for (const entry of catalog) {
         assert.equal(result.tools.filter((t) => t.outputSchema).length, 5);
       }
       if (entry.slug === "bilibili") {
-        assert.equal(result.tools.length, 13);
+        assert.equal(result.tools.length, 16);
         assert.equal(result.tools.filter((t) => t.outputSchema).length, 9);
         const response = await fetch(base + "/mcp/bilibili", {
           method: "POST",

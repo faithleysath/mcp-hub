@@ -100,7 +100,15 @@ it("uses the deployed edge budgets and static routes", async () => {
     ["FEEDBACK_MINUTE", feedback.minute, 60],
   ]);
   expect(config.assets.run_worker_first).not.toContain("/servers/*");
+  expect(config.durable_objects.bindings).toEqual([
+    { name: "LEDGER", class_name: "FeedbackLedger" },
+  ]);
+  expect(config.ai.binding).toBe("AI");
   const files = await pages();
+  expect(files["servers/bilibili.html"].match(/class="tool"/g)).toHaveLength(
+    16,
+  );
+  expect(files["servers/bilibili.html"]).toContain("120 分钟");
   expect(files["404.html"]).toContain("404");
   expect(readFileSync("src/main.js", "utf8")).not.toContain("/api/catalog");
   for (const e of catalog) {

@@ -60,7 +60,7 @@ export const catalog: Entry[] = [
     kind: "remote",
     origin: "BILIBILI",
     tier: "global",
-    summary: "找视频、看热搜，按时间读弹幕，也能查番剧和直播间。",
+    summary: "搜视频、看导览、转写语音、定点截帧，也能查弹幕、番剧和直播间。",
     tags: ["视频", "弹幕", "番剧", "直播"],
     tools: [
       { name: "bili_resolve", title: "解析链接与编号" },
@@ -68,6 +68,9 @@ export const catalog: Entry[] = [
       { name: "bili_hot_search", title: "热搜词" },
       { name: "bili_popular", title: "热门视频" },
       { name: "bili_video", title: "视频详情与分 P" },
+      { name: "bili_overview", title: "按画面变化生成视频导览与代表帧" },
+      { name: "bili_transcript", title: "读取公开字幕或按分钟分块转写语音" },
+      { name: "bili_frames", title: "定点截帧，局部解码失败时返回预览图" },
       { name: "bili_related", title: "相关视频" },
       { name: "bili_comments", title: "一级评论" },
       { name: "bili_danmaku", title: "时间段弹幕" },

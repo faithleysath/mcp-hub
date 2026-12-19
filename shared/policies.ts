@@ -8,9 +8,24 @@ export const feedback = {
   mcpIssues: 3,
   cooldown: 60,
 };
+export const media = {
+  overview: { minute: 3, ip: 30, total: 300 },
+  frames: { ip: 5, total: 50 },
+  asr: {
+    ip: 20,
+    video: 30,
+    total: 120,
+    neurons: 6000,
+    reserved: 4000,
+    perMinute: 50,
+  },
+  bytes: 2 * 1024 ** 3,
+};
+export const mediaSummary = `导览每 IP ${media.overview.minute} 次/分、${media.overview.ip} 次/日，全站 ${media.overview.total} 次/日；截帧每 IP ${media.frames.ip} 次/日，全站 ${media.frames.total} 次/日；转写按整分钟分块，每日每 IP ${media.asr.ip} 分钟、每视频 ${media.asr.video} 分钟、全站 ${media.asr.total} 分钟（${media.asr.neurons} Neurons）。香港媒体每日 ${media.bytes / 1024 ** 3} GiB，UTC 零点重置。`;
 export const protection: Record<string, string> = {
   "tomato-novel":
     "单实例串行，最多排队 8 个请求。含排队总时限 27 秒，上游响应不超过 4 MiB。",
   bilibili:
-    "香港出口并发 3，发起间隔至少 350 ms，每分钟最多 100 次，排队上限 16。部分成功结果缓存 30–60 秒，触发风控后冷却 5 分钟。",
+    "香港出口并发 3，发起间隔至少 350 ms，每分钟最多 100 次，排队上限 16。部分成功结果缓存 30–60 秒，触发风控后冷却 5 分钟。" +
+    mediaSummary,
 };

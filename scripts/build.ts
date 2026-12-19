@@ -7,7 +7,11 @@ const escape = (s: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 import { toolsFor } from "./tools.ts";
-import { feedback as cap, protection } from "../shared/policies.ts";
+import {
+  feedback as cap,
+  protection,
+  mediaSummary,
+} from "../shared/policies.ts";
 import type { Entry } from "../catalog/index.ts";
 function card(e: Entry, count: number, detail = false) {
   const url = endpoint(e),
@@ -27,6 +31,7 @@ function card(e: Entry, count: number, detail = false) {
 <div class="about"><div class="badge" aria-hidden="true">${escape(e.icon)}</div><div><h2>${escape(e.name)} <small>${escape(e.kind === "service" ? e.service : e.slug)}</small></h2></div></div>
 <p>${escape(e.summary)}</p><div class="tags">${e.tags.map((t) => "<span># " + escape(t) + "</span>").join("")}</div>
 <div class="limit">全站共享 · 每个 IP · ${limits.minute} 次 / 分钟 · ${limits.burst} 次 / 10 秒</div>
+${!detail && e.slug === "bilibili" ? '<div class="limit">' + escape(mediaSummary) + "</div>" : ""}
 <div class="setup"><label>服务端点</label><div class="url"><code>${url}</code><button class="copy" aria-label="复制端点">复制</button></div>
 <div class="tabs" role="group" aria-label="客户端">${Object.keys(commands)
     .map(

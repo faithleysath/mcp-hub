@@ -28,7 +28,38 @@ const ids = z.object({
   fid: str.optional(),
   p: str.optional(),
 });
+const mediaBase = {
+  video: str.trim().min(1).max(512).describe("BV、av 或哔哩哔哩完整链接"),
+  page: page.page,
+};
+const start = z.int().min(0).max(7199).default(0);
+export const mediaInputs = {
+  overview: {
+    ...mediaBase,
+    start,
+    duration: limit(7200, 7200),
+    frames: limit(12, 8),
+    images: z.boolean().default(true),
+  },
+  transcript: {
+    ...mediaBase,
+    start,
+    duration: z.int().min(5).max(60).default(60),
+    source: z.enum(["auto", "subtitle", "asr"]).default("auto"),
+    language: str.regex(/^[a-z]{2}$/).default("zh"),
+  },
+  frames: {
+    ...mediaBase,
+    timestamps: z
+      .array(z.int().min(0).max(3599))
+      .min(1)
+      .max(4)
+      .describe("整数秒，跨度最多 60 秒"),
+    quality: z.enum(["360p", "480p"]).default("360p"),
+  },
+};
 const inputs = {
+  ...mediaInputs,
   resolve: {
     input: z
       .union([str.trim().min(1).max(512), id])

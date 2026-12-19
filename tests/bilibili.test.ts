@@ -139,7 +139,7 @@ it("official SDK handshake and resolver through fixed gateway", async () => {
     }),
   );
   const { tools } = await client.listTools();
-  expect(tools).toHaveLength(13);
+  expect(tools).toHaveLength(16);
   expect(tools.filter((t) => t.outputSchema)).toHaveLength(9);
   expect(
     (

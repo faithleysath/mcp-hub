@@ -4,7 +4,7 @@ import type { Env } from "./index";
 import { clean } from "./review";
 import { failure } from "./ledger";
 
-async function digest(value: string) {
+export async function digest(value: string) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(value),

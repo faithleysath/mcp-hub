@@ -99,12 +99,15 @@ export function template({ service, channel, feedback: f }: Submission) {
       .join("\n\n"),
   };
 }
+import { MediaLedger } from "./media";
 export class FeedbackLedger {
+  private media: MediaLedger;
   private budget: Budget;
   private env: Env;
   private cache?: { until: number; open: Issue[] };
   constructor(ctx: DurableObjectState, env: Env) {
     this.budget = new Budget(ctx.storage);
+    this.media = new MediaLedger(ctx.storage, env);
     this.env = env;
   }
   private async github(path: string, data?: object) {
@@ -141,6 +144,8 @@ export class FeedbackLedger {
     return open;
   }
   async fetch(r: Request) {
+    if (new URL(r.url).pathname === "/media")
+      return this.media.handle(await r.json());
     if (r.method === "GET")
       return Response.json(this.budget.remaining(), {
         headers: { "Cache-Control": "public, max-age=30" },

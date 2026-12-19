@@ -3,7 +3,8 @@ import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
 import { remote } from "./remote";
 import { feedbackTool } from "../../shared/feedback";
-import { submit, web } from "./feedback";
+import { mediaCall } from "./media";
+import { submit, web, digest } from "./feedback";
 export { FeedbackLedger } from "./ledger";
 export interface Env extends AdminEnv {
   LEDGER: DurableObjectNamespace;
@@ -190,6 +191,25 @@ async function rpc(r: Request, env: Env, ctx: ExecutionContext, e: Entry) {
             },
           },
           { headers: { "X-MCP-Outcome": isError ? "tool_error" : "ok" } },
+        ),
+      );
+    }
+    if (
+      e.slug === "bilibili" &&
+      method === "tools/call" &&
+      ["bili_frames", "bili_overview", "bili_transcript"].includes(tool)
+    ) {
+      if (id === null || String(id).length > 256)
+        return finish(error(400, "Invalid id", null));
+      if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
+        return finish(error(503, "Service unavailable", id));
+      return finish(
+        await mediaCall(
+          env,
+          id,
+          tool.slice(5),
+          data.params.arguments,
+          await digest(env.IP_SALT + ":" + ip),
         ),
       );
     }
