@@ -36,7 +36,9 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 限额见 `shared/policies.ts`。单例 SQLite Durable Object 按 UTC 日预扣审校与建单额度，降级另计一次，失败不返还；IP 使用加盐哈希，附议按 IP 和 Issue 滚动 24 小时去重。部署保留 `FeedbackLedger` 迁移记录。
 
-## 番茄阅读：25 个工具（24 个只读 + 意见箱）
+## 番茄阅读：26 个工具（25 个只读 + 意见箱）
+
+- 链接解析：`resolve_link({ url })` 本地解析 `fanqienovel.com` 书页或最多请求 3 次 `changdunovel.com/t/` 短链，不进入 WASM 队列。将返回的字符串 `book_id` 传给 `get_book_detail`。
 
 - 分类选书：`get_categories` 原参数和默认输出不变。传 `mode: "selection"`，将 `categories[].selection` 原样交给 `get_category_results`。返回的 `filters` 列出筛选组和选项；请求时传 `{组 id: 选项 id}`，最多 8 组。翻页将 `next_cursor` 原样传给 `cursor`，条件变化时从首页开始。`available: false` 表示上游未提供有效令牌，请更换频道或稍后重试，不要自行拼接。
 - 章节预览：从 `get_book_directory` 选 1–20 个 `item_id`，用 `get_chapter_summaries` 查询上游预览，不是 AI 摘要。只有章节 ID 时用 `get_item_info` 反查 `book_id`。
@@ -64,7 +66,11 @@ main 通过 CI 验证后依次发布香港 bilibili-mcp、tomato-novel-mcp、mcp
 
 ## 来源与许可
 
-组合发行遵循 [GPL-3.0](LICENSE)。servers/tomato-novel 的 TypeScript 改自 fq-mcp，保留其 [MIT 声明](servers/tomato-novel/LICENSE)。WASM 采用 [novel-sound PR #648](https://github.com/ch6vip/novel-sound/pull/648) 的 fanqie-category 1.0.34，保留 [GPL-3.0 原文](servers/tomato-novel/src/wasm/LICENSE-GPL-3.0.txt)。
+主仓采用 [AGPL-3.0-or-later](LICENSE)（GNU Affero GPL 第 3 版或后续版本），[公开源码](https://github.com/faithleysath/mcp-hub)。第三方组件保留原许可。
+
+哔哩哔哩接口选型参考 [qwerprog/bili-tools](https://github.com/qwerprog/bili-tools)（MIT），详见[第三方声明](servers/bilibili/README.md)。
+
+servers/tomato-novel 的 TypeScript 改自 fq-mcp，保留其 [MIT 声明](servers/tomato-novel/LICENSE)。WASM 采用 [novel-sound PR #648](https://github.com/ch6vip/novel-sound/pull/648) 的 fanqie-category 1.0.34，保留 [GPL-3.0 原文](servers/tomato-novel/src/wasm/LICENSE-GPL-3.0.txt)。
 
 [对应 Rust 源码与构建文件](https://github.com/ch6vip/novel-sound/tree/7731950e7b6ee40cf826bc64cacef9c33dbf789e/Plugin/fanqie-category)：在 novel_profile.rs 的 query 方法开头加入 `if self == Self::Fanqie { return raw.to_owned(); }`，使搜索分页及分类参数保持原样。在插件目录运行：
 

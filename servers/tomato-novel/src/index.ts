@@ -27,7 +27,9 @@ export default {
       params?: { name?: string };
     }>();
     const needsWasm =
-      rpc.method === "tools/call" && rpc.params?.name !== "list_read_apis";
+      rpc.method === "tools/call" &&
+      rpc.params?.name !== "list_read_apis" &&
+      rpc.params?.name !== "resolve_link";
     const stats = metrics();
     let outcome = "ok";
     async function handle(signal: AbortSignal) {

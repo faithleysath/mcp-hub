@@ -45,6 +45,7 @@ export const catalog: Entry[] = [
       { name: "get_item_info", title: "章节反查所属作品" },
       { name: "get_book_adaptation", title: "小说改编剧与章节映射" },
       { name: "get_category_results", title: "分类选书与筛选" },
+      { name: "resolve_link", title: "解析番茄书籍链接" },
       { name: "list_read_apis", title: "查询只读接口目录" },
       { name: "call_read_api", title: "通用只读 API 调用（/api/v1/*）" },
     ],

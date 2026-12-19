@@ -105,6 +105,13 @@ it("uses the deployed edge budgets and static routes", async () => {
   ]);
   expect(config.ai.binding).toBe("AI");
   const files = await pages();
+  const tomato = files["servers/tomato-novel.html"];
+  expect(tomato).toContain("26 个工具");
+  expect(tomato).toContain('data-tool="resolve_link"');
+  for (const page of [files["index.html"], tomato])
+    expect(page).toContain(
+      'href="https://github.com/faithleysath/mcp-hub">GitHub 源码 · AGPL-3.0-or-later',
+    );
   expect(files["servers/bilibili.html"].match(/class="tool"/g)).toHaveLength(
     16,
   );

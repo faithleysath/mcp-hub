@@ -74,7 +74,7 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
       config.ratelimits.slice(0, 2).map((r: any) => r.simple.limit),
     ).toEqual(Object.values(tiers[e.tier]));
   }
-  expect(catalog[0].tools).toHaveLength(24);
+  expect(catalog[0].tools).toHaveLength(25);
 });
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {
   expect((await post("[]")).status).toBe(400);
@@ -326,6 +326,11 @@ it("readiness and static API lookup bypass the saturated queue", async ({
     expect(r.status).toBe(200);
     expect(initWasm).toHaveBeenCalled();
     expect((await call("list_read_apis", {})).total).toBe(22);
+    expect(
+      await call("resolve_link", {
+        url: "https://fanqienovel.com/page/7663395604340411416",
+      }),
+    ).toEqual({ kind: "book", book_id: "7663395604340411416" });
     expect(wasmCall).not.toHaveBeenCalled();
     const busy = await backend(
       new Request("https://internal/mcp", {
@@ -389,6 +394,90 @@ async function connect() {
   }
   return { client, tools, trace, call };
 }
+it("resolves only trusted book links without disclosing share data", async ({
+  onTestFinished,
+}) => {
+  const { client, call } = await connect();
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", fetcher);
+  onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    await client.close();
+  });
+  const book_id = "7663395604340411416";
+  const book = { kind: "book", book_id };
+  const short = "https://changdunovel.com/t/mKvYCXOehws/";
+  const privateQuery = "user_id=alice&did=device42&encrypt_did=hidden42";
+  const location =
+    "https://changdunovel.com/ug/pages/book-share?book_id=" +
+    book_id +
+    "&" +
+    privateQuery +
+    "&zlink=https://example.org";
+  const redirect = (url: string) =>
+    new Response(null, { status: 302, headers: { Location: url } });
+  const resolve = (url: string) =>
+    client.callTool({ name: "resolve_link", arguments: { url } });
+  const clean = (result: unknown) => {
+    expect(JSON.stringify(result)).not.toMatch(
+      /https?:|location|user_id|did|alice|device42|hidden42/i,
+    );
+  };
+  for (const url of [
+    "https://fanqienovel.com/page/" + book_id,
+    "https://fanqienovel.com:443/?book_id=" + book_id,
+  ])
+    expect(await call("resolve_link", { url })).toEqual(book);
+  const unsafe = [
+    "https://changdunovel.com.evil.test",
+    "http://changdunovel.com",
+    "https://changdunovel.com:444",
+    "https://127.0.0.1",
+    "https://[::1]",
+    "https://alice:password@changdunovel.com",
+    "https://alice@fanqienovel.com",
+  ];
+  for (const base of unsafe)
+    await call(
+      "resolve_link",
+      { url: base + "/t/test?book_id=" + book_id },
+      true,
+    );
+  await call(
+    "resolve_link",
+    { url: "https://fanqienovel.com/?book_id=123x" },
+    true,
+  );
+  expect(fetcher).not.toHaveBeenCalled();
+
+  fetcher.mockResolvedValueOnce(redirect(location));
+  const success = await resolve(short + "?" + privateQuery);
+  expect(success.structuredContent).toEqual(book);
+  clean(success);
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(short, {
+    redirect: "manual",
+    signal: expect.any(AbortSignal),
+  });
+  for (const target of [
+    ...unsafe.map((base) => base + "/page/" + book_id),
+    "/share?zlink=" + encodeURIComponent(location),
+    "/share?book_id=12345&" + privateQuery,
+  ]) {
+    fetcher.mockClear().mockResolvedValueOnce(redirect(target));
+    const failure = await resolve(short);
+    expect(failure.isError).toBe(true);
+    clean(failure);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  }
+  fetcher.mockClear().mockRejectedValueOnce(new Error(location));
+  const failure = await resolve(short);
+  expect(failure.isError).toBe(true);
+  clean(failure);
+  fetcher.mockClear().mockImplementation(async () => redirect("/t/next/"));
+  await call("resolve_link", { url: short }, true);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
 it("filters and pages the static API directory without guest calls", async ({
   onTestFinished,
 }) => {
@@ -521,13 +610,14 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(25);
+  expect(tools).toHaveLength(26);
   expect(tools.filter((t) => t.outputSchema).map((t) => t.name)).toEqual([
     "search_works",
     "get_book_detail",
     "get_book_directory",
     "get_chapter_content",
     "get_book_tones",
+    "resolve_link",
   ]);
   for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
     expect(t.title).toMatch(/[\u4e00-\u9fff]/);

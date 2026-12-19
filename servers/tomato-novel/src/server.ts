@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { UpstreamError, type NovelSoundReader } from './client';
 import * as N from './normalize';
+import { bookIdPattern, resolveLink } from './resolve-link';
 import { listInput, listReadApis } from './read-apis';
 
 export interface ServerInfo {
@@ -31,6 +32,7 @@ function tab(map: Record<string, number>, fallback: string) {
 const cursor = { has_more: z.boolean(), next_offset: z.int().nullable() };
 const named = z.looseObject({ id: z.string(), title: z.string().optional() });
 const outputs = {
+  resolve_link: z.strictObject({ kind: z.literal('book'), book_id: z.string().regex(bookIdPattern) }),
   search_works: z.looseObject({ query: z.string(), tab_type: z.int(), items: z.array(named.extend({kind: z.string()})), ...cursor }),
   get_book_detail: z.looseObject({ id: z.string(), title: z.string().optional(), author: z.looseObject({name:z.string(), id:z.string()}) }),
   get_book_directory: z.looseObject({ book_id: z.string(), total_chapters: z.int(), offset: z.int(), returned: z.int(),
@@ -923,6 +925,18 @@ export function createNovelSoundServer(
         }));
         return { ...cursorPage(data, items), filters: data.filters ?? [] };
       }),
+  );
+
+  server.registerTool(
+    'resolve_link',
+    {
+      title: '解析番茄书籍链接',
+      description: '本地解析 fanqienovel.com 书页或查询 changdunovel.com/t/ 分享短链，返回可传给 get_book_detail 的字符串 book_id。',
+      inputSchema: { url: z.string().describe('完整 HTTPS 书页链接或分享短链') },
+      outputSchema: outputs.resolve_link,
+      annotations: READ_ONLY,
+    },
+    async ({ url }) => run(() => resolveLink(url), 'resolve_link'),
   );
 
   // Escape hatch

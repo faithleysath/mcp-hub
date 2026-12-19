@@ -2,7 +2,7 @@
   "name": "mcp-hub",
   "private": true,
   "type": "module",
-  "license": "GPL-3.0",
+  "license": "AGPL-3.0-or-later",
   "scripts": {
     "pretypecheck": "tsx scripts/tools.ts",
     "pretest": "tsx scripts/tools.ts",

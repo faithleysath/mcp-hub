@@ -89,6 +89,7 @@ function parameters(schema: any) {
 }
 export async function pages() {
   const html = (await readFile("src/index.html", "utf8"))
+    .replace("源码与许可 ↗", "GitHub 源码 · AGPL-3.0-or-later ↗")
     .replace('    <script defer src="/main.js"></script>', "")
     .replace("</body>", '<script src="/main.js"></script></body>');
   const sort =
