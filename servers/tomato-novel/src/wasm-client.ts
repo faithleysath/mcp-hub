@@ -11,9 +11,9 @@ export class WasmNovelClient implements NovelSoundReader {
     const { status, json } = await wasmCall(path, query);
     if (status < 200 || status >= 300) throw new UpstreamError('上游请求失败', { status });
     // /v1 returns its object directly; both families use success:false on guest failure.
-    const body = json as { code?: unknown; success?: boolean } | null;
+    const body = json as { code?: unknown; Code?: unknown; BaseResp?: { StatusCode?: unknown }; success?: boolean } | null;
     if (body?.success === false) throw new UpstreamError('书源请求失败');
-    const raw = body?.code;
+    const raw = body?.code ?? body?.Code ?? body?.BaseResp?.StatusCode;
     if (raw != null) {
       if (typeof raw !== 'number' && (typeof raw !== 'string' || !/^-?\d+$/.test(raw)))
         throw new UpstreamError('无效业务码');

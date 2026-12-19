@@ -1022,6 +1022,76 @@ export function normalizeRankBoard(payload: JsonObject, offset: number): JsonObj
   });
 }
 
+// Match PR #648 discovery.rs: only forward fields from the landing link.
+const selectionFields = new Map([
+  ['categoryId', 'category_id'],
+  ['category_type', 'category_type'],
+  ['genreType', 'genre_type'],
+  ['gender', 'query_gender'],
+  ['selected_items', 'selected_items'],
+  ['selected_item_from_front_page', 'selected_item_from_front_page'],
+]);
+
+function categorySelection(link: string): string | undefined {
+  if (!/^dragon1967:\/\/categorySearch(?:\/|\?)/i.test(link)) return;
+  const params = new URLSearchParams();
+  for (const [key, value] of new URL(link).searchParams) {
+    const field = selectionFields.get(key);
+    if (field) params.set(field, value);
+  }
+  const selected = params.get('selected_items');
+  if (
+    !selected?.trim() ||
+    new TextEncoder().encode(selected).length > 256 ||
+    !['7', '8', '2', '3'].includes(params.get('category_type') ?? '')
+  )
+    return;
+  const token = params.toString();
+  return token.length <= 1024 ? token : undefined;
+}
+
+export function normalizeCategorySelections(payload: JsonObject, tab: number): JsonObject {
+  const data = asObject(payload.data);
+  if (!data) throw new ToolError('invalid_response', '未返回分类数据', '稍后重试', true);
+  const channels = asArray(asObject(data.category_tab_config)?.tab_list).map(asObject);
+  const tabs = channels.flatMap((row) =>
+    row && text(row.tab_name) ? [{ name: text(row.tab_name), value: text(row.category_tab) }] : [],
+  );
+  const current = asObject(data.category_tab_data);
+  const cells = (int(current?.category_tab) ?? tab) === tab ? current?.cell_data : undefined;
+  const categories: JsonObject[] = [];
+  const dims: JsonObject[] = [];
+  const groups = asArray(cells ?? channels.find((row) => int(row?.category_tab) === tab)?.cell_data);
+  for (const [index, raw] of groups.entries()) {
+    const cell = asObject(raw);
+    const name = text(cell?.cell_name);
+    if (['口碑', '口味', '状态', '篇幅', '时间'].includes(name)) continue;
+    const dim = name ? String(index + 1) : '';
+    const before = categories.length;
+    for (const atom of asArray(cell?.atom_data)) {
+      const tile = asObject(asObject(atom)?.category_data);
+      if (!tile || !text(tile.name)) continue;
+      const selection = categorySelection(text(tile.category_landpage_url));
+      if (selection)
+        categories.push({
+          id: text(tile.category_id),
+          name: text(tile.name),
+          dim,
+          hot: int(tile.tag) === 1,
+          selection,
+        });
+    }
+    if (dim && categories.length > before) dims.push({ name, value: dim });
+  }
+  return {
+    categories,
+    tabs,
+    dims,
+    available: categories.length > 0,
+    ...(categories.length ? {} : { message: '当前分类未提供可用选书令牌，请更换频道或稍后重试；不要用分类 ID 代替。' }),
+  };
+}
+
 export function normalizeCategory(payload: JsonObject): JsonObject {
   const data = asObject(payload.data) ?? {};
   const down = asArray(data.down_category).map((entry) => {

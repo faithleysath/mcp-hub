@@ -343,7 +343,7 @@ export function createNovelSoundServer(
     'get_categories',
     {
       title: '分类页（频道分类）',
-      description: '获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。用 offset/limit 分页；分类选书时传 mode="selection"，将返回的 categories[].selection 原样传给 get_category_results。',
+      description: '获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。用 offset/limit 分页；分类选书时传 mode="selection"，将返回的 categories[].selection 原样传给 get_category_results；available=false 表示当前频道没有可用令牌。',
       inputSchema: {
         mode: z.enum(['default', 'selection']).default('default'),
         category_tab: z.number().int().min(1).max(10).optional().default(1).describe('分类页 tab：1 男生，2 女生，默认 1'),
@@ -354,15 +354,10 @@ export function createNovelSoundServer(
     },
     async (args) =>
       run(async () => {
-        if (args.mode === 'selection') {
-          const data = await client.getObject('/v1/categories', { tab: args.category_tab });
-          const categories = rows(data.tiles).filter(tile => tile.selection).map(tile => ({
-            id: N.text(tile.id), name: tile.name, dim: tile.dim, hot: tile.hot, selection: tile.selection,
-          }));
-          return paginate({ category_tab: args.category_tab, categories, tabs: data.tabs, dims: data.dims }, 'categories', args);
-        }
         const payload = await client.getObject('/api/v1/category', { category_tab: args.category_tab });
-        const normalized = N.normalizeCategory(payload);
+        const normalized = args.mode === 'selection'
+          ? N.normalizeCategorySelections(payload, args.category_tab)
+          : N.normalizeCategory(payload);
         return paginate({ ...normalized, category_tab: args.category_tab }, 'categories', args);
       }, undefined, args.offset),
   );
@@ -730,7 +725,7 @@ export function createNovelSoundServer(
       description:
         '获取某章的章评/段评汇总（按段落 index 的评论数量与 comment_ids）。默认 comment_source=3 取段评；' +
         'item_version 可从 get_book_directory 的章节 version 拿到（可选）。返回只看有评论的段落（最多 120 条）。' +
-        '将 paragraphs[].paragraph_index 原样传给 get_paragraph_reviews 读取正文。',
+        '仅返回段落索引与计数等汇总信息，不含评论正文。',
       inputSchema: {
         item_id: id.describe('章节 item_id'),
         comment_source: z.int().min(0).max(2147483647).optional().default(3).describe('评论来源，默认 3（段评）'),
@@ -886,40 +881,7 @@ export function createNovelSoundServer(
   );
 
   server.registerTool(
-    'get_paragraph_reviews',
-    {
-      title: '段评正文',
-      description:
-        '用作品 ID、章节 item_id 和 get_chapter_reviews 返回的 paragraphs[].paragraph_index 读取段评。下一页原样回传 next_cursor。',
-      inputSchema: {
-        book_id: id,
-        item_id: id,
-        paragraph_index: z.int().min(0).max(100000),
-        cursor: z.string().min(1).max(512).optional(),
-      },
-      annotations: READ_ONLY,
-    },
-    async ({ book_id, item_id, paragraph_index, cursor }) =>
-      run(async () => {
-        const data = await client.getObject(
-          `/v1/books/${book_id}/chapters/${item_id}/paragraphs/${paragraph_index}/reviews`,
-          { cursor },
-        );
-        const items = rows(data.items).map((row) => ({
-          id: N.text(row.id),
-          text: N.text(row.text),
-          user_name: N.text(row.userName),
-          image_urls: N.asArray(row.imageUrls),
-          digg_count: row.diggCount,
-          reply_count: row.replyCount,
-          is_author: row.isAuthor,
-          created_at: row.createdAt,
-        }));
-        return { book_id, item_id, paragraph_index, total_count: data.totalCount, ...cursorPage(data, items) };
-      }),
-  );
 
-  server.registerTool(
     'get_category_results',
     {
       title: '分类选书与筛选',
@@ -968,10 +930,10 @@ export function createNovelSoundServer(
       title: '通用只读 API 调用（/api/v1/*）',
       description:
         '优先调用具名工具，仅在具名工具无法满足时使用此只读 GET 接口，仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，' +
-        '例如 /api/v1/books/{id}/reviews（书评/段评正文）、/api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。' +
+        '例如 /api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。' +
         'path 只接受字母数字和 - _ . /；query 为键值对象。返回原始 JSON（过长会截断）。',
       inputSchema: {
-        path: z.string().min(1).max(512).describe('以 /api/v1/ 开头的只读路径，例如 /api/v1/books/123/reviews'),
+        path: z.string().min(1).max(512).describe('以 /api/v1/ 开头的只读路径，例如 /api/v1/series/123/related'),
         query: z
           .record(z.string().max(64), z.union([z.string().max(2048), z.number(), z.boolean()]))
           .optional()

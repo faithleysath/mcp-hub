@@ -74,7 +74,7 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
       Object.values(tiers[e.tier]),
     );
   }
-  expect(catalog[0].tools).toHaveLength(24);
+  expect(catalog[0].tools).toHaveLength(23);
 });
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {
   expect((await post("[]")).status).toBe(400);
@@ -393,7 +393,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(24);
+  expect(tools).toHaveLength(23);
   expect(tools.filter((t) => t.outputSchema).map((t) => t.name)).toEqual([
     "search_works",
     "get_book_detail",
@@ -658,65 +658,83 @@ it("links chapter previews, item lookup and paged adaptations to existing tools"
       .series_id,
   ).toBe("99");
 });
-it("passes the chapter index and opaque paragraph cursor unchanged even under clipping", async ({
+it("keeps chapter review indexes and rejects uppercase business errors", async ({
   onTestFinished,
 }) => {
   const { client, call } = await connect();
   onTestFinished(() => client.close());
   reply({ data: { data: { "0": { count: 2 } } } });
   const index = await call("get_chapter_reviews", { item_id: 2 });
-  const args = {
-    book_id: 1,
-    item_id: index.item_id,
-    paragraph_index: index.paragraphs[0].paragraph_index,
-  };
-  const cursor = "opaque/+?=9";
-  reply({
-    items: [
-      { id: 7, text: "段评" },
-      { id: 8, text: "x".repeat(65000) },
-    ],
-    nextCursor: cursor,
-    totalCount: 3,
-  });
-  const page = await call("get_paragraph_reviews", args);
-  expect(page).toMatchObject({
-    items: [{ id: "7", text: "段评" }],
-    next_cursor: cursor,
-    returned: 1,
-    truncated: true,
-    has_more: true,
-  });
-  expect(page).not.toHaveProperty("next_offset");
-  reply({ items: [], nextCursor: null, totalCount: 0 });
-  expect(
-    await call("get_paragraph_reviews", { ...args, cursor: page.next_cursor }),
-  ).toMatchObject({ items: [], has_more: false, next_cursor: null });
-  expect(mock).toHaveBeenLastCalledWith(
-    "/v1/books/1/chapters/2/paragraphs/0/reviews",
-    { cursor },
-  );
+  expect(index.paragraphs).toMatchObject([{ paragraph_index: 0, count: 2 }]);
+  for (const payload of [
+    { Code: 110001 },
+    { BaseResp: { StatusCode: "110001" } },
+  ]) {
+    reply(payload);
+    const err = await call(
+      "call_read_api",
+      { path: "/api/v1/books/1/reviews" },
+      true,
+    );
+    expect(err.code).toBe("business_110001");
+  }
 });
 it("carries selection and filter tokens from category tiles to cursor pages", async ({
   onTestFinished,
 }) => {
   const { client, call } = await connect();
   onTestFinished(() => client.close());
-  const selection = "category_type=7&selected_items=3%2C4";
-  reply({
-    tiles: [
-      { id: "1", name: "无令牌" },
-      { id: 2, name: "分类", selection },
-    ],
-    tabs: [],
-    dims: [],
-  });
+  const selection =
+    "category_id=2&category_type=7&genre_type=0&query_gender=2&selected_items=3%2C4&selected_item_from_front_page=3";
+  const link =
+    "dragon1967://categorySearch?categoryId=2&categoryName=分类&category_type=7&genreType=0&gender=2&selected_items=3%2C4&selected_item_from_front_page=3&source=front_category";
+  const data = {
+    category_tab_config: { tab_list: [{ category_tab: 1, tab_name: "男生" }] },
+    category_tab_data: {
+      category_tab: 1,
+      cell_data: [
+        {
+          cell_name: "主题",
+          atom_data: [
+            {
+              category_data: {
+                category_id: 1,
+                name: "无令牌",
+                category_landpage_url:
+                  "dragon1967://categorySearch?categoryId=1",
+              },
+            },
+            {
+              category_data: {
+                category_id: 2,
+                name: "分类",
+                tag: 1,
+                category_landpage_url: link,
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  reply({ data });
+  const original = await call("get_categories", {});
+  expect(original.categories).toEqual([
+    { id: "1", name: "无令牌", group: "主题" },
+    { id: "2", name: "分类", group: "主题" },
+  ]);
+  reply({ data });
   const page = await call("get_categories", {
-    category_tab: 2,
+    category_tab: 1,
     mode: "selection",
   });
-  expect(mock).toHaveBeenLastCalledWith("/v1/categories", { tab: 2 });
-  expect(page.categories).toMatchObject([{ id: "2", selection }]);
+  expect(mock).toHaveBeenLastCalledWith("/api/v1/category", {
+    category_tab: 1,
+  });
+  expect(page.available).toBe(true);
+  expect(page.categories).toEqual([
+    { id: "2", name: "分类", dim: "1", hot: true, selection },
+  ]);
   reply({
     items: [{ bookId: 7, title: "书籍", authorId: 8 }],
     filters: [{ id: "order", options: [{ id: "o_2" }] }],
@@ -772,15 +790,16 @@ it("distinguishes legitimate empty lists, missing items, and guest failures", as
     series_id: null,
     chapters: [],
   });
-  reply({ tiles: [] });
-  expect(
-    (await call("get_categories", { mode: "selection" })).categories,
-  ).toEqual([]);
+  reply({ data: { down_category: [{ id: 1, name: "旧版分类" }] } });
+  expect(await call("get_categories", { mode: "selection" })).toMatchObject({
+    available: false,
+    categories: [],
+    message: expect.any(String),
+  });
   for (const [name, args] of [
     ["get_chapter_summaries", { book_id: 1, item_ids: [2] }],
     ["get_book_adaptation", { book_id: 1 }],
     ["get_item_info", { item_id: 2 }],
-    ["get_paragraph_reviews", { book_id: 1, item_id: 2, paragraph_index: 3 }],
     ["get_category_results", { selection: "abc" }],
     ["get_categories", { mode: "selection" }],
   ] as const) {
@@ -817,11 +836,7 @@ it("rejects invalid inputs and restricted generic paths before the guest", async
     await call("call_read_api", { path }, true);
   for (const item_ids of [[], Array(21).fill(1), ["-1"]])
     await call("get_chapter_summaries", { book_id: 1, item_ids }, true);
-  await call(
-    "get_paragraph_reviews",
-    { book_id: 1, item_id: 2, paragraph_index: 100001 },
-    true,
-  );
+
   await call("get_category_results", { selection: "x", cursor: "bad" }, true);
   expect(mock).not.toHaveBeenCalled();
 });
