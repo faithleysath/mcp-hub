@@ -127,6 +127,9 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
   const { send, db } = setup();
   const gh = vi
     .fn()
+    .mockResolvedValueOnce(Response.redirect("https://example.org/"))
+    .mockResolvedValueOnce(Response.json({ access_token: "discard-me" }))
+    .mockResolvedValueOnce(Response.redirect("https://example.org/"))
     .mockResolvedValueOnce(Response.json({ access_token: "discard-me" }))
     .mockResolvedValueOnce(Response.json({ id: 88, login: "me" }));
   vi.stubGlobal("fetch", gh);
@@ -136,10 +139,20 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
   );
   const cookie = start.headers.get("Set-Cookie")!.split(";")[0];
   const cb = (s: string) =>
-    send("/auth/github/callback?code=x&state=" + s, { headers: { cookie } });
+    send(
+      "/auth/github/callback?code=x&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth&state=" + s,
+      { headers: { cookie } },
+    );
   expect((await cb("wrong")).status).toBe(403);
   expect(gh).not.toHaveBeenCalled();
+  expect((await cb(state!)).status).toBe(502);
+  expect(gh).toHaveBeenCalledTimes(1);
+  expect((await cb(state!)).status).toBe(502);
+  expect(gh).toHaveBeenCalledTimes(3);
+  expect(db.prepare("SELECT * FROM web_sessions").get()).toBeUndefined();
   const done = await cb(state!);
+  expect(done.status).toBe(303);
+  for (const [, init] of gh.mock.calls) expect(init.redirect).toBe("manual");
   const sid = done.headers
     .getSetCookie()
     .find((x) => x.startsWith("__Host-hub="))!;

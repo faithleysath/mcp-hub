@@ -71,7 +71,8 @@ export async function github(r: Request, env: Env) {
   if (!code || data[64] !== "." || q.get("state") !== (await digest(verifier)))
     return deny();
   const options = {
-    redirect: "error" as const,
+    // Workers rejects "error" without fetch_redirect_error. Both !ok checks reject 3xx.
+    redirect: "manual" as const,
     signal: AbortSignal.timeout(10000),
   };
   const res = await fetch("https://github.com/login/oauth/access_token", {
