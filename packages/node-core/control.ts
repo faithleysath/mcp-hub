@@ -21,7 +21,7 @@ export const absent = (error: unknown) =>
 type Command = "status" | "reload" | "stop";
 type Reply = "online" | "offline" | "reloaded" | "stopped";
 
-// One bounded line per direction; an open status connection is one lease.
+// One bounded line per direction; an open attach connection is one lease.
 export function line(socket: Socket) {
   return new Promise<string>((resolve, reject) => {
     let data = "";
@@ -39,7 +39,7 @@ export function line(socket: Socket) {
     });
   });
 }
-async function request(command: Command) {
+async function request(command: Command | "attach") {
   const socket = createConnection(address());
   const closed = new Promise<void>((resolve) =>
     socket.once("close", () => resolve()),
@@ -78,10 +78,10 @@ async function start(password?: () => Promise<string | undefined>) {
       stdio: ["pipe", "pipe", "ignore"],
     },
   );
-  const result = new Promise<void>((resolve, reject) => {
+  const result = new Promise<string>((resolve, reject) => {
     child.stdout.once("error", reject);
     child.once("error", reject);
-    child.stdout.once("data", () => resolve());
+    child.stdout.once("data", (chunk) => resolve(chunk.toString()));
     child.stdout.once("end", () => reject(Error("startup")));
   });
   child.stdin.on("error", () => {});
@@ -93,9 +93,11 @@ export async function attachOrStart(
   password?: () => Promise<string | undefined>,
 ) {
   prepare();
+  let cached: Promise<string | undefined> | undefined;
+  const getPassword = async () => (cached ??= password?.());
   for (let attempt = 0; attempt < 100; attempt++) {
     try {
-      const { socket, closed } = await request("status");
+      const { socket, closed } = await request("attach");
       return {
         closed,
         status: () => control("status"),
@@ -107,8 +109,13 @@ export async function attachOrStart(
         },
       };
     } catch (error) {
-      if (!absent(error)) throw error;
-      if (!attempt) await start(password);
+      if (absent(error)) {
+        if ((await start(getPassword)) === "ready") continue;
+      } else {
+        const { code, message } = error as NodeJS.ErrnoException;
+        if (message !== "closed" && code !== "ECONNRESET" && code !== "EPIPE")
+          throw error;
+      }
       await delay(30);
     }
   }

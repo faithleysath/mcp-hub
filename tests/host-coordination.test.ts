@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import {
   existsSync,
   mkdirSync,
@@ -75,6 +76,10 @@ beforeEach(async () => {
     `
     import WS from ${JSON.stringify(import.meta.resolve("ws"))};
     export default class extends WS {
+      terminate() {
+        if (process.env.TEST_SLOW_CLOSE) setTimeout(() => super.terminate(), 500);
+        else super.terminate();
+      }
       constructor(url,options) {
         if (url !== "wss://mcp.isok.dev/api/devices/ws") throw Error();
         super("ws://127.0.0.1:${port}", options);
@@ -111,6 +116,72 @@ function clean() {
   expect(existsSync(endpoint)).toBe(false);
   expect(conflicts).toBe(0);
 }
+it("restarts when reload cancels a pending mount publication", async () => {
+  const mount = createServer();
+  mount.listen(0, "127.0.0.1");
+  await once(mount, "listening");
+  try {
+    const { port } = mount.address() as { port: number };
+    const config = join(dir, "mounts.json");
+    writeFileSync(
+      config,
+      JSON.stringify([
+        { id: "local", tools: ["read"], target: "http://127.0.0.1:" + port },
+      ]),
+    );
+    const publishing = once(mount, "request");
+    const core = await attachOrStart();
+    await publishing;
+    expect(connections).toBe(0);
+    writeFileSync(config, "[]");
+    expect(await core.reload()).toBe("reloaded");
+    await online();
+    expect(connections).toBe(1);
+    await core.detach();
+    clean();
+  } finally {
+    mount.closeAllConnections();
+    mount.close();
+  }
+});
+
+it("probes a listening owner without starting or releasing a lease", async () => {
+  const owner = spawn(process.execPath, ["packages/node-core/owner.ts"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const exit = once(owner, "exit");
+  try {
+    await once(owner.stdout, "data");
+    expect(await control("status")).toBe("offline");
+    expect(await control("status")).toBe("offline");
+    expect(connections).toBe(0);
+    const core = await attachOrStart();
+    await online();
+    expect(owner.exitCode).toBeNull();
+    await core.detach();
+    await exit;
+    clean();
+  } finally {
+    owner.kill();
+  }
+});
+
+it("hands off the last lease while the previous WSS is still closing", async () => {
+  vi.stubEnv("TEST_SLOW_CLOSE", "1");
+  const first = await attachOrStart();
+  await online();
+  const leaving = first.detach();
+  await expect.poll(() => existsSync(endpoint), { interval: 5 }).toBe(false);
+  expect(existsSync(lock)).toBe(true);
+  vi.stubEnv("TEST_SLOW_CLOSE", "");
+  const next = await attachOrStart();
+  await leaving;
+  await online();
+  expect(connections).toBe(2);
+  await next.detach();
+  clean();
+});
+
 it("shares the CLI owner across concurrent Pi and dsh starts, reload and disposal", async () => {
   const { hooks, start } = hosts();
   const cli = spawn(process.execPath, ["packages/cli/index.ts", "run"], {

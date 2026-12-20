@@ -101,17 +101,19 @@ async function main() {
   let first: Awaited<ReturnType<typeof config>> | undefined = await config();
   const clients = new Set<Socket>();
   const server = createServer({ allowHalfOpen: true }, (socket) => {
-    clients.add(socket);
     const leave = () => {
       if (!clients.delete(socket)) return;
       if (!clients.size && !stopping) void stop().then(() => socket.end());
       else socket.end();
     };
-    socket.on("end", leave).on("close", leave);
     line(socket)
       .then(async (cmd) => {
         if (stopping) return socket.destroy();
         if (cmd === "status") {
+          socket.end(online ? "online\n" : "offline\n");
+        } else if (cmd === "attach") {
+          clients.add(socket);
+          socket.on("end", leave).on("close", leave);
           if (first) {
             clearTimeout(idle);
             launch(first);
@@ -119,7 +121,7 @@ async function main() {
           }
           socket.write(online ? "online\n" : "offline\n");
         } else if (cmd === "stop") {
-          await stop(socket);
+          await stop();
           socket.end("stopped\n");
           socket.destroySoon();
         } else if (cmd === "reload" && !first && !reloading) {
@@ -127,11 +129,11 @@ async function main() {
           try {
             const next = await config();
             abort.abort();
-            await task;
+            await task.catch(() => {});
             if (!stopping) {
               launch(next);
               socket.end("reloaded\n");
-            }
+            } else socket.destroy();
           } finally {
             reloading = false;
           }
@@ -139,16 +141,16 @@ async function main() {
       })
       .catch(() => socket.destroy());
   });
-  async function stop(caller?: Socket) {
+  async function stop() {
     if (stopping) return;
     stopping = true;
     clearTimeout(idle);
-    abort.abort();
-    await task.catch(() => {});
     server.close();
     if (windows) rmSync(endpoint, { force: true });
+    abort.abort();
+    await task.catch(() => {});
     release();
-    for (const socket of clients) if (socket !== caller) socket.destroy();
+    for (const socket of clients) socket.destroy();
   }
   if (windows) save(endpoint, randomBytes(32).toString("hex"));
   server.listen(address());
