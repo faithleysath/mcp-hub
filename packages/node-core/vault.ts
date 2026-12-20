@@ -124,14 +124,14 @@ export async function vault(
         : op === "clear"
           ? "delete-generic-password"
           : "add-generic-password -U";
-    out = await pipe(
-      "/usr/bin/security",
-      ["-i"],
+    const line =
       command +
-        " -s mcp-hub -a bilibili" +
-        (op === "set" ? " -w " + data : op === "get" ? " -w" : "") +
-        "\n",
-    );
+      " -s mcp-hub -a bilibili" +
+      (op === "set" ? " -w " + data : op === "get" ? " -w" : "") +
+      "\n";
+    if (Buffer.byteLength(line) > 4095)
+      throw Error("钥匙串命令超过 4095 字节，请只粘贴核心 B 站 Cookie 字段");
+    out = await pipe("/usr/bin/security", ["-i"], line);
   } else if (process.platform === "win32") {
     if (op === "clear") {
       rmSync(dpapi, { force: true });

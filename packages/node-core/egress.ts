@@ -40,7 +40,10 @@ export function policy(input: unknown) {
   const keys = api
     ? routes.get(url.pathname)
     : url.hostname === "aisubtitle.hdslb.com" &&
-        /^\/bfs\/ai_subtitle\/[\w.-]+\.json$/.test(url.pathname)
+        /^\/bfs\/(?:ai_subtitle\/(?:prod\/)?|subtitle\/)[a-zA-Z0-9_-]+(?:\.json)?$/.test(
+          url.pathname,
+        ) &&
+        !/(?:^|\/)(?:\.|%2e){2}(?:\/|$)/i.test(req.url)
       ? "auth_key deadline gen osl oi platform sign upsig uipk uifmt mid ost cdnid trid nbs nettype bwsk"
       : undefined;
   if (

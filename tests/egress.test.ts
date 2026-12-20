@@ -25,6 +25,14 @@ const cdn = {
   method: "GET",
   url: "https://aisubtitle.hdslb.com/bfs/ai_subtitle/demo.json?auth_key=test",
 } as const;
+it("allows AI prod and CC subtitles but rejects traversal before URL normalization", () => {
+  const check = (path: string) =>
+    policy({ ...cdn, url: "https://aisubtitle.hdslb.com/bfs/" + path });
+  expect(check("ai_subtitle/prod/abc123?auth_key=test").api).toBe(false);
+  expect(check("subtitle/abc123.json").api).toBe(false);
+  expect(() => check("ai_subtitle/prod/../abc123.json")).toThrow();
+  expect(() => check("subtitle/%2e%2e/subtitle/abc123.json")).toThrow();
+});
 it("blocks special addresses including mapped and mixed DNS answers", async () => {
   for (const a of [
     "127.1.2.3",

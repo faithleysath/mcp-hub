@@ -1,5 +1,5 @@
-import { it, expect } from "vitest";
-import { spawnSync } from "node:child_process";
+import { it, expect, vi } from "vitest";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -9,7 +9,30 @@ import {
   open,
   seal,
   retry,
+  vault,
 } from "../packages/node-core/index";
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  execFile: vi.fn(),
+}));
+vi.mock("node:os", async (original) => ({
+  ...(await original<typeof import("node:os")>()),
+  homedir: () => "/tmp/mcp-hub-v1b/mock-home",
+}));
+it("rejects overlong macOS keychain lines before starting security", async () => {
+  vi.stubGlobal(
+    "process",
+    Object.create(process, { platform: { value: "darwin" } }),
+  );
+  try {
+    await expect(vault("set", "SESSDATA=" + "x".repeat(3100))).rejects.toThrow(
+      "4095",
+    );
+    expect(execFile).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 it("mounts only selected stdio tools, and restricts host and reconnect", async () => {
   const script = `require("readline").createInterface({input:process.stdin}).on("line",line=>{
  const {method,id}=JSON.parse(line);
