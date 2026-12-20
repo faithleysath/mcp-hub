@@ -108,7 +108,7 @@ async function authorize(r: Request, env: Env, url: URL) {
   }
   if (r.method === "GET") {
     return new Response(
-      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>应用授权 · MCP Hub</title><link rel="stylesheet" href="/style.css"><main class="paper account"><h1>允许访问？</h1><p>@${escape(user.login)}，应用 <b>${escape(request.clientId)}</b> 想使用你的账户额度访问 <b>${escape(mount.name)}</b>。${escape(mount.description)}</p><p>${escape(resource)} · ${escape(scope)}</p><p>授权后返回：${escape(request.redirectUri)}</p><p>仅在你信任该应用和回调地址时允许。可随时在首页撤销。</p><form method="post"><button name="consent" value="${proof}">允许只读访问</button>　<a href="/">取消</a></form></main></html>`,
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>应用授权 · MCP Hub</title><link rel="stylesheet" href="/style.css"><main class="paper account"><h1>允许访问？</h1><p>@${escape(user.login)}，应用 <b>${escape(request.clientId)}</b> 想使用你的账户额度访问 <b>${escape(mount.name)}</b>。${escape(mount.description)}</p><p>${escape(resource)} · ${escape(scope)}</p><p>授权后返回：${escape(request.redirectUri)}</p><p>仅在你信任该应用和回调地址时允许。可随时在首页撤销。</p><form method="post"><button name="consent" value="${proof}">${mount.key === "private" ? "允许调用" : "允许只读访问"}</button>　<a href="/">取消</a></form></main></html>`,
       {
         headers: {
           "Content-Type": "text/html; charset=utf-8",

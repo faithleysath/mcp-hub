@@ -513,7 +513,7 @@ export default {
         headers: { "Cache-Control": "private, no-store" },
       });
     if (
-      /^\/(?:auth\/|oauth\/|\.well-known\/|api\/me(?:\/|$)|mcp\/me\/)/.test(
+      /^\/(?:auth\/|oauth\/|\.well-known\/|api\/(?:me|devices)(?:\/|$)|mcp\/me\/)/.test(
         path,
       )
     ) {

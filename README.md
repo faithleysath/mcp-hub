@@ -10,6 +10,26 @@
 - 首次发布前在 D1 `mcp-hub-identity` 依次执行 `apps/gateway/migrations/0001_identity.sql`、`apps/gateway/migrations/0002_user_packs.sql`，绑定 OAuth KV；SQLite `UserDO` 由 Wrangler v2 迁移创建。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 - 冒烟：无 Bearer 请求端点应返回 401 和资源发现地址；登录后在客户端同意授权，核对四项工具及余量，撤销后旧令牌应返回 401，刷新返回 invalid_grant。
 
+## 私有设备（V1-B）
+
+在仓库根目录用 Node 24 或更新版本执行 `npm ci --ignore-scripts`，下文用 `node_modules/.bin/mcp-hub-node`（或 `node packages/cli/index.ts`）。在门户登录、生成配对码，5 分钟内在可信设备执行：
+
+```sh
+node_modules/.bin/mcp-hub-node pair
+node_modules/.bin/mcp-hub-node mount add local search,read http://127.0.0.1:8000/mcp
+node_modules/.bin/mcp-hub-node mount add files search node /absolute/path/server.js
+node_modules/.bin/mcp-hub-node mount list
+node_modules/.bin/mcp-hub-node mount remove files
+node_modules/.bin/mcp-hub-node auth set bilibili
+node_modules/.bin/mcp-hub-node auth status bilibili
+node_modules/.bin/mcp-hub-node doctor
+node_modules/.bin/mcp-hub-node run
+```
+
+- 配对码、Cookie 和口令只从标准输入读取，不要放进命令、历史、脚本、环境变量或日志。Cookie 仅存本机钥匙串。没有钥匙串时显式使用 `auth set bilibili --confirm-encrypted-file`，另输至少 12 位口令，使用 scrypt + AES-256-GCM。先停 Core，再用 `auth clear bilibili` 清除。配置变更需重启。异常退出残留锁时，先确认对应进程已不存在再删除 `~/.mcp-hub/core.lock`。
+- `/mcp/me/private`（`device:mcp:invoke`）仅发布手动选择的工具，名称带设备 ID 和挂载名。只挂可信服务，调用可能写入或删除数据；参数、结果和工具描述都会经网关传输。离线不切换。吊销立即断开；重新配对前移除本地已吊销的 `~/.mcp-hub/device.json`。
+- `/mcp/me/bilibili-personal`（`bilibili:personal:read`）通过已启用 B 站的在线设备读取字幕、总结、收藏、稍后再看和历史。两端点分别授权，均需完整 resource。第三份 D1 迁移为 `apps/gateway/migrations/0003_devices.sql`。
+
 ## 统一接入 · Code Mode
 
 只需一个端点 [https://mcp.isok.dev/mcp](https://mcp.isok.dev/mcp)，也可继续使用上面的单服务端点。

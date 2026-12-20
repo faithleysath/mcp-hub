@@ -250,6 +250,57 @@ async function showAccount(panel) {
         }
       });
     action(panel.querySelector("#logout"), "/auth/logout", "POST");
+    const path = "/api/me/devices";
+    const refresh = async () => {
+      const res = await fetch(path, { cache: "no-store" });
+      if (!res.ok) throw Error();
+      const box = panel.querySelector("#devices");
+      box.replaceChildren();
+      for (const d of await res.json()) {
+        const row = document.createElement("p"),
+          button = document.createElement("button");
+        button.textContent = "吊销";
+        action(button, path + "/" + encodeURIComponent(d.id), "DELETE");
+        row.append(
+          d.name +
+            " · " +
+            (d.online ? "在线" : "离线") +
+            " · " +
+            d.tools.length +
+            " 个工具 ",
+          button,
+        );
+        box.append(row);
+      }
+      if (!box.childElementCount) box.textContent = "尚未配对设备。";
+    };
+    panel.querySelector("#refresh-devices").onclick = () =>
+      refresh().catch(fail);
+    void refresh().catch(fail);
+    const pair = panel.querySelector("#pair"),
+      code = panel.querySelector("#pair-code");
+    let expiry;
+    pair.onclick = async () => {
+      pair.disabled = true;
+      try {
+        const res = await fetch(path, {
+          method: "POST",
+          headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: panel.querySelector("#device-name").value,
+          }),
+        });
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        code.textContent = "仅在自己的设备输入，5 分钟内有效一次：" + data.code;
+        clearTimeout(expiry);
+        expiry = setTimeout(() => (code.textContent = ""), 300000);
+      } catch {
+        fail();
+      } finally {
+        pair.disabled = false;
+      }
+    };
     const loadPack = async () => {
       const response = await fetch("/api/me/pack", { cache: "no-store" });
       if (!response.ok) throw Error();
@@ -277,7 +328,7 @@ async function showAccount(panel) {
         };
         row.append(mount.name + " · ", url, copy);
         panel.querySelector("#endpoints").append(row);
-        if (mount.key === "pack") continue;
+        if (!choices.some((c) => c.service === mount.key)) continue;
         const group = document.createElement("fieldset"),
           legend = document.createElement("legend");
         legend.textContent = mount.name;

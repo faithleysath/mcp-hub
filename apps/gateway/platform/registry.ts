@@ -23,10 +23,25 @@ export const mounts = [
     description:
       "只读使用你选中的工具。保存新版本后，已授权应用也将使用新清单。",
   },
+  {
+    key: "private",
+    name: "私有设备工具",
+    description: "允许调用你在本机选中的工具，包括可能修改数据的操作。",
+  },
+  {
+    key: "bilibili-personal",
+    name: "哔哩哔哩个人",
+    description: "通过设备只读访问登录后的字幕、总结、收藏、稍后再看和历史。",
+  },
 ].map((m) => ({
   ...m,
   path: "/mcp/me/" + m.key,
-  scope: "mcp:" + m.key + ":read",
+  scope:
+    m.key === "private"
+      ? "device:mcp:invoke"
+      : m.key === "bilibili-personal"
+        ? "bilibili:personal:read"
+        : "mcp:" + m.key + ":read",
 }));
 export type Mount = (typeof mounts)[number];
 

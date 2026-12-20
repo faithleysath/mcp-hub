@@ -114,6 +114,16 @@
             <button id="save-pack">保存组合包</button>
             <span id="selected" role="status"></span>
           </details>
+          <strong>我的设备</strong>
+          <p>
+            <label
+              >设备名 <input id="device-name" maxlength="64" value="我的电脑"
+            /></label>
+            <button id="pair">生成配对码</button>
+            <button id="refresh-devices">刷新状态</button>
+          </p>
+          <p id="pair-code" role="status"></p>
+          <div id="devices"></div>
           <strong>已授权应用</strong>
           <div id="grants"></div>
         </div>

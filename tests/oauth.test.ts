@@ -122,6 +122,8 @@ it("protects resource before MCP and publishes matching metadata", async () => {
       "bilibili",
       "netease-music",
       "pack",
+      "private",
+      "bilibili-personal",
     ].map((k) => origin + "/mcp/me/" + k),
     token_endpoint_auth_methods_supported: ["none"],
     code_challenge_methods_supported: ["S256"],
@@ -129,7 +131,7 @@ it("protects resource before MCP and publishes matching metadata", async () => {
     client_id_metadata_document_supported: true,
   });
   expect((await send("/mcp/code")).status).toBe(404);
-  for (const key of ["starter-v1", "private", "bilibili-personal"]) {
+  for (const key of ["starter-v1"]) {
     for (const prefix of ["", "/.well-known/oauth-protected-resource"])
       expect((await send(prefix + "/mcp/me/" + key)).status).toBe(404);
   }
@@ -360,7 +362,13 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
         params: { name: "bili_video" },
       }),
     });
-  for (const key of ["pack", "tomato-novel", "netease-music"]) {
+  for (const key of [
+    "pack",
+    "tomato-novel",
+    "netease-music",
+    "private",
+    "bilibili-personal",
+  ]) {
     const res = await send("/mcp/me/" + key, {
       headers: { Authorization: "Bearer " + rotated.access_token },
     });

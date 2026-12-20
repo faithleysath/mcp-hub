@@ -1,9 +1,21 @@
+import { Channels } from "./egress";
 import { account } from "../../../shared/policies";
 import type { Env } from "../index";
 
 export class UserDO {
   private storage: DurableObjectStorage;
-  constructor(state: DurableObjectState) {
+  private channels: Channels;
+  webSocketMessage(s: WebSocket, data: string | ArrayBuffer) {
+    return this.channels.message(s, data);
+  }
+  webSocketClose(s: WebSocket) {
+    this.channels.close(s);
+  }
+  webSocketError(s: WebSocket) {
+    this.channels.close(s, 1011);
+  }
+  constructor(state: DurableObjectState, env?: Env) {
+    this.channels = new Channels(state, env);
     this.storage = state.storage;
     state.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS quota (period INTEGER PRIMARY KEY, window INTEGER, used INTEGER)",
@@ -13,12 +25,15 @@ export class UserDO {
     );
   }
   async fetch(r: Request) {
-    const { charge, id, previous, next } = await r.json<{
+    if (new URL(r.url).pathname === "/ws") return this.channels.upgrade(r);
+    const body = await r.json<any>();
+    if (body.op) return this.channels.command(body);
+    const { charge, id, previous, next } = body as {
       charge?: boolean;
       id?: string;
       previous?: string;
       next?: string;
-    }>();
+    };
     const sql = this.storage.sql,
       now = Date.now();
     return this.storage.transactionSync(() => {

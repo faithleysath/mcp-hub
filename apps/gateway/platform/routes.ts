@@ -1,6 +1,8 @@
 import type { Env } from "../index";
 import { boundedBody, TooLarge } from "../../../shared/body";
 import { origin, deny, session, login, logout, github } from "./identity";
+import { manage, pair, connect } from "./devices";
+import { personalRpc } from "./mounts";
 import { balance } from "./quota";
 import {
   mounts,
@@ -35,6 +37,12 @@ async function route(r: Request, env: Env, ctx: ExecutionContext, run: Run) {
     ).success
   )
     return deny(429);
+  if (p === "/api/devices/pair" && r.method === "POST") return pair(r, env);
+  if (p === "/api/devices/ws" && r.method === "GET") return connect(r, env);
+  if (mount && (mount.key === "private" || mount.key === "bilibili-personal"))
+    return protectedRequest(r, env, mount, (user) =>
+      personalRpc(r, env, user, mount.key),
+    );
   if (mount)
     return protectedRequest(r, env, mount, async (user) =>
       run(
@@ -54,6 +62,7 @@ async function route(r: Request, env: Env, ctx: ExecutionContext, run: Run) {
   const user = await session(r, env);
   if (!user) return deny(401);
   if (r.method === "GET") {
+    if (p === "/api/me/devices") return manage(r, env, user.id, p);
     if (p === "/api/me/pack")
       return Response.json({
         ...(await readPack(env, user.id)),
@@ -83,6 +92,7 @@ async function route(r: Request, env: Env, ctx: ExecutionContext, run: Run) {
     r.headers.get("X-CSRF-Token") !== user.csrf
   )
     return deny();
+  if (p.startsWith("/api/me/devices")) return manage(r, env, user.id, p);
   if (p === "/api/me/pack" && r.method === "PUT") {
     const bytes = await boundedBody(r, 8192);
     let tools;
@@ -118,6 +128,7 @@ export async function platform(
   } catch (e) {
     res = deny(e instanceof TooLarge ? 413 : 503);
   }
+  if (res.status === 101) return res;
   const headers = new Headers(res.headers);
   headers.set("Cache-Control", "private, no-store");
   headers.set("Referrer-Policy", "no-referrer");

@@ -862,6 +862,14 @@ form button {
   overflow-wrap: anywhere;
   background: #fff4ce;
 }
+#device-name {
+  max-width: 100%;
+  min-height: 44px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  padding: 0 8px;
+  font: inherit;
+}
 .account #login[hidden] {
   display: none;
 }
