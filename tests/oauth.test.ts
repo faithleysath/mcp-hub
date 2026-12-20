@@ -450,7 +450,12 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
     });
   expect((await (await packList()).json<any>()).result.tools).toHaveLength(5);
   const valid = { ...headers, "X-CSRF-Token": (await me(sid)).csrf };
-  const names = ["tomato_novel__get_chapter_digest", "bilibili__bili_frames"];
+  const music = "netease_music__netease_search";
+  const names = [
+    "tomato_novel__get_chapter_digest",
+    "bilibili__bili_frames",
+    music,
+  ];
   expect(
     (
       await send("/api/me/pack", {
@@ -502,6 +507,10 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
   );
   env.TOMATO_NOVEL = { fetch: chapter } as unknown as Fetcher;
   for (const name of names) {
+    if (name === music)
+      remote.mockResolvedValueOnce(
+        Response.json({ code: 200, result: { songCount: 0 } }),
+      );
     const reply = await send("/mcp/me/pack", {
       method: "POST",
       headers: { ...headers, Authorization: "Bearer " + packPair.access_token },
@@ -509,11 +518,16 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
         id: 1,
         jsonrpc: "2.0",
         method: "tools/call",
-        params: { name, arguments: { item_id: "123456" } },
+        params: {
+          name,
+          arguments: name === music ? { query: "demo" } : { item_id: "123456" },
+        },
       }),
     });
     const msg = await reply.json<any>();
     expect(msg.result.isError).not.toBe(true);
+    if (name === music)
+      expect(msg.result.structuredContent.results).toEqual([]);
     if (name === names[0])
       expect(msg.result.structuredContent.source).toBe("ai");
   }

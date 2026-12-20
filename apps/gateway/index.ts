@@ -2,6 +2,7 @@ import { catalog, type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
 import { tomato } from "./tomato";
+import { invoke as neteaseInvoke } from "../../servers/netease-music";
 import { digestTool, digestsTool } from "../../shared/digest";
 import { remote } from "./remote";
 import { feedbackTool } from "../../shared/feedback";
@@ -162,6 +163,22 @@ async function invokeTool(
     };
     const body = direct?.body ?? new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
+    if (trusted.mountName && e.slug === "netease-music") {
+      const result = await neteaseInvoke(tool, args, {
+        match: async () => undefined,
+        put: async () => {},
+      });
+      return done(
+        Response.json(
+          { jsonrpc: "2.0", id, result },
+          {
+            headers: {
+              "X-MCP-Outcome": "isError" in result ? "tool_error" : "ok",
+            },
+          },
+        ),
+      );
+    }
     if (e.slug === "tomato-novel" && id !== null && data.id === id)
       return done(
         await tomato(
