@@ -6,6 +6,7 @@ import { bridge, publish, type Mount } from "./bridge.ts";
 import { egress } from "./egress.ts";
 export * from "./bridge.ts";
 export * from "./vault.ts";
+export { attachOrStart, control } from "./control.ts";
 const origin = "https://mcp.isok.dev";
 type Device = { deviceId: string; privateKey: string };
 const signature = (message: string, key: string) =>
@@ -49,17 +50,25 @@ export function headers({ deviceId, privateKey }: Device) {
   };
 }
 export const retry = (code: number) => code !== 4009 && code !== 4003;
-export async function run(device: Device, mounts: Mount[], cookie?: string) {
-  const published = await publish(mounts, !!cookie);
+export async function run(
+  device: Device,
+  mounts: Mount[],
+  cookie?: string,
+  signal?: AbortSignal,
+  online?: (value: boolean) => void,
+) {
+  const published = await publish(mounts, !!cookie, signal);
   if (size(JSON.stringify(published)) > 65000) throw Error("manifest");
   let backoff = 1000;
-  for (;;) {
+  while (!signal?.aborted) {
     const socket = new WebSocket("wss://mcp.isok.dev/api/devices/ws", {
       headers: headers(device),
       maxPayload: 131072,
       handshakeTimeout: 10000,
       perMessageDeflate: false,
     });
+    const abort = () => socket.terminate();
+    signal?.addEventListener("abort", abort);
     let generation = 0,
       ready = false;
     let heartbeat: ReturnType<typeof setTimeout>;
@@ -112,6 +121,7 @@ export async function run(device: Device, mounts: Mount[], cookie?: string) {
       if (f.generation !== generation || !generation) return;
       if (f.type === "ready" && f.id === device.deviceId) {
         ready = true;
+        online?.(true);
         backoff = 1000;
         return;
       }
@@ -152,10 +162,14 @@ export async function run(device: Device, mounts: Mount[], cookie?: string) {
       socket.on("error", () => socket.terminate());
       socket.once("close", resolve);
     });
+    signal?.removeEventListener("abort", abort);
+    online?.(false);
     clearTimeout(heartbeat!);
     for (const c of active.values()) c.abort();
-    if (!retry(code)) return code;
-    await delay(backoff + Math.random() * 500);
+    if (signal?.aborted || !retry(code)) return code;
+    await delay(backoff + Math.random() * 500, undefined, { signal }).catch(
+      () => {},
+    );
     backoff = Math.min(60000, backoff * 2);
   }
 }

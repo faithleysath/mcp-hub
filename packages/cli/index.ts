@@ -4,13 +4,13 @@ import { join } from "node:path";
 import {
   dir,
   prepare,
-  lock,
+  attachOrStart,
+  control,
   save,
   pair,
   mount,
   vault,
   backend,
-  run,
   publish,
   type Mount,
 } from "@mcp-hub/node-core";
@@ -82,6 +82,19 @@ async function main() {
       return;
     }
   }
+  if (cmd === "status" || cmd === "stop" || cmd === "reload") {
+    console.log(await control(cmd));
+    return;
+  }
+  if (cmd === "run") {
+    const handle = await attachOrStart(password);
+    input.close();
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
+      process.once(signal, () => void handle.detach());
+    console.log("已挂接本机 Core");
+    await handle.closed;
+    return;
+  }
   const mounts: Mount[] = existsSync(config)
     ? mount.array().parse(read(config))
     : [];
@@ -124,19 +137,8 @@ async function main() {
     console.log("可发布工具", (await publish(mounts, false)).tools.length);
     return;
   }
-  if (cmd === "run") {
-    lock();
-    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
-      process.once(signal, () => process.exit());
-    const cookie = existsSync(enabled)
-      ? await vault("get", "", await password())
-      : undefined;
-    input.close();
-    console.log("连接终止", await run(read(device), mounts, cookie));
-    return;
-  }
   console.error(
-    "pair | auth set/status/clear bilibili | mount add ID TOOL,... URL或命令 | mount remove ID | mount list | run | doctor",
+    "pair | auth set/status/clear bilibili | mount add ID TOOL,... URL或命令 | mount remove ID | mount list | run | status | reload | stop | doctor",
   );
   process.exitCode = 2;
 }

@@ -1,0 +1,9 @@
+{
+  "name": "@mcp-hub/dsh-plugin",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "dependencies": {
+    "@mcp-hub/node-core": "*"
+  }
+}

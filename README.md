@@ -26,7 +26,9 @@ node_modules/.bin/mcp-hub-node doctor
 node_modules/.bin/mcp-hub-node run
 ```
 
-- 配对码、Cookie 和口令只从标准输入读取，不要放进命令、历史、脚本、环境变量或日志。Cookie 仅存本机钥匙串。没有钥匙串时显式使用 `auth set bilibili --confirm-encrypted-file`，另输至少 12 位口令，使用 scrypt + AES-256-GCM。先停 Core，再用 `auth clear bilibili` 清除。配置变更需重启。异常退出残留锁时，先确认对应进程已不存在再删除 `~/.mcp-hub/core.lock`。
+- 配对码、Cookie 和口令只从标准输入读取，不要放进命令、历史、脚本、环境变量或日志。Cookie 仅存本机钥匙串。没有钥匙串时显式使用 `auth set bilibili --confirm-encrypted-file`，另输至少 12 位口令，使用 scrypt + AES-256-GCM。先停 Core，再用 `auth clear bilibili` 清除。挂载变更后执行 `mcp-hub-node reload`，按新配置重新连接。加密文件模式需先用 CLI `run` 输入口令。
+- 配对后，Pi 1.10 可用 `pi -e ./packages/pi-extension/index.js` 试用，常驻时将包加入 Pi 自动发现路径，`/mcp-hub` 查看状态，`/reload` 随会话释放并重新挂接。dsh 在 Node Host 加载 `packages/dsh-plugin/index.js`，没有浏览器入口。
+- CLI `run`、Pi 会话和 dsh 共用一个独立 Core；退出只释放自己的连接，最后一个退出时自动停机。`mcp-hub-node status` 不会启动 Core，`mcp-hub-node stop` 会停止所有宿主共用的 Core。仅同一用户的可信进程应访问 `~/.mcp-hub`。
 - `/mcp/me/private`（`device:mcp:invoke`）仅发布手动选择的工具，名称带设备 ID 和挂载名。只挂可信服务，调用可能写入或删除数据；参数、结果和工具描述都会经网关传输。离线不切换。吊销立即断开；重新配对前移除本地已吊销的 `~/.mcp-hub/device.json`。
 - `/mcp/me/bilibili-personal`（`bilibili:personal:read`）通过已启用 B 站的在线设备读取字幕、总结、收藏、稍后再看和历史。两端点分别授权，均需完整 resource。第三份 D1 迁移为 `apps/gateway/migrations/0003_devices.sql`。
 

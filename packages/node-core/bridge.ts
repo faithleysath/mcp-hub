@@ -237,10 +237,11 @@ export async function bridge(
 export async function publish(
   mounts: Mount[],
   bilibili: boolean,
+  signal = new AbortController().signal,
 ): Promise<Manifest> {
   const tools = [];
   for (const m of mounts) {
-    const rows = await bridge(m, new AbortController().signal);
+    const rows = await bridge(m, signal);
     if (!Array.isArray(rows)) throw Error("invalid");
     tools.push(...rows);
   }

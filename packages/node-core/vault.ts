@@ -31,7 +31,10 @@ export function save(path: string, data: string | Buffer) {
 export function lock() {
   const path = join(dir, "core.lock");
   writeFileSync(path, String(process.pid), { mode: 0o600, flag: "wx" });
-  const release = () => rmSync(path, { force: true });
+  const release = () => {
+    process.off("exit", release);
+    rmSync(path, { force: true });
+  };
   process.once("exit", release);
   return release;
 }
