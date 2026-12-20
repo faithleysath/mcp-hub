@@ -21,7 +21,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const origin = "https://mcp.isok.dev",
-  mount = "/mcp/me/starter-v1",
+  mount = "/mcp/me/bilibili",
   resource = origin + mount;
 function setup() {
   vi.stubGlobal("Cloudflare", {
@@ -29,6 +29,7 @@ function setup() {
   });
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("apps/gateway/migrations/0001_identity.sql", "utf8"));
+  db.exec(readFileSync("apps/gateway/migrations/0002_user_packs.sql", "utf8"));
   const keys = new Map<string, string>();
   const ok = { limit: async () => ({ success: true }) };
   const usage = vi.fn();
@@ -116,12 +117,92 @@ it("protects resource before MCP and publishes matching metadata", async () => {
     await (await send("/.well-known/oauth-authorization-server")).json(),
   ).toMatchObject({
     issuer: origin,
-    protected_resources: [resource],
+    protected_resources: [
+      "tomato-novel",
+      "bilibili",
+      "netease-music",
+      "pack",
+    ].map((k) => origin + "/mcp/me/" + k),
+    token_endpoint_auth_methods_supported: ["none"],
     code_challenge_methods_supported: ["S256"],
     registration_endpoint: origin + "/oauth/register",
     client_id_metadata_document_supported: true,
   });
   expect((await send("/mcp/code")).status).toBe(404);
+  for (const key of ["starter-v1", "private", "bilibili-personal"]) {
+    for (const prefix of ["", "/.well-known/oauth-protected-resource"])
+      expect((await send(prefix + "/mcp/me/" + key)).status).toBe(404);
+  }
+  for (const key of ["tomato-novel", "bilibili", "netease-music", "pack"]) {
+    const path = "/mcp/me/" + key,
+      metadata = "/.well-known/oauth-protected-resource" + path;
+    expect(await (await send(metadata)).json()).toMatchObject({
+      resource: origin + path,
+      scopes_supported: ["mcp:" + key + ":read"],
+    });
+    for (const authorization of ["", "Bearer unknown:unknown:unknown"]) {
+      const res = await send(path, {
+        method: "POST",
+        headers: { authorization },
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.get("WWW-Authenticate")).toContain(origin + metadata);
+    }
+  }
+});
+it("checks pack session, csrf, bounded selection and atomic revisions", async () => {
+  const { send, db } = setup(),
+    path = "/api/me/pack",
+    sid = "a".repeat(64);
+  db.prepare(
+    "INSERT INTO users(id,github_id,github_login,created_at) VALUES('u',1,'test',0)",
+  ).run();
+  db.prepare("INSERT INTO web_sessions VALUES(?,?,?)").run(
+    await digest(sid),
+    "u",
+    Date.now() + 60000,
+  );
+  for (const method of ["GET", "PUT"])
+    expect((await send(path, { method })).status).toBe(401);
+  const cookie = "__Host-hub=" + sid;
+  const { csrf } = await (
+    await send("/api/me", { headers: { cookie } })
+  ).json<any>();
+  const headers = { cookie, origin, "X-CSRF-Token": csrf };
+  const get = async () => (await send(path, { headers })).json<any>();
+  const initial = await get();
+  expect(initial.revision).toBe(1);
+  expect(initial.choices).toHaveLength(51);
+  const names = initial.choices.map((t: any) => t.name);
+  const put = (tools: unknown, h = headers) =>
+    send(path, { method: "PUT", headers: h, body: JSON.stringify({ tools }) });
+  expect(
+    (
+      await put(names.slice(0, 1), {
+        ...headers,
+        origin: "https://example.org",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (await put(names.slice(0, 1), { ...headers, "X-CSRF-Token": "bad" }))
+      .status,
+  ).toBe(403);
+  for (const bad of [
+    [],
+    null,
+    ["submit_feedback"],
+    [names[0], "unknown"],
+    names.slice(0, 31),
+  ])
+    expect((await put(bad)).status).toBe(400);
+  expect((await put(["x".repeat(8192)])).status).toBe(413);
+  expect(await (await put([names[0], names[0]])).json()).toEqual({
+    revision: 2,
+    tools: [names[0]],
+  });
+  expect((await put(names.slice(0, 30))).status).toBe(200);
+  expect(await get()).toMatchObject({ revision: 3, tools: names.slice(0, 30) });
 });
 it("binds GitHub callback to browser; keeps only hash and stable numeric identity", async () => {
   const { send, db } = setup();
@@ -140,7 +221,8 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
   const cookie = start.headers.get("Set-Cookie")!.split(";")[0];
   const cb = (s: string) =>
     send(
-      "/auth/github/callback?code=x&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth&state=" + s,
+      "/auth/github/callback?code=x&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth&state=" +
+        s,
       { headers: { cookie } },
     );
   expect((await cb("wrong")).status).toBe(403);
@@ -206,7 +288,7 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
       state: "abc",
       code_challenge,
       code_challenge_method: "S256",
-      scope: "starter:read",
+      scope: "mcp:bilibili:read",
     });
   expect((await send(path.replace("S256", "plain"), { headers })).status).toBe(
     400,
@@ -243,6 +325,7 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
   for (const bad of [
     { code_verifier: "x".repeat(48) },
     { resource: origin },
+    { resource: origin + "/mcp/me/pack" },
     { redirect_uri: origin },
   ])
     expect((await exchange({ ...form, ...bad })).status).toBe(400);
@@ -258,6 +341,9 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
     refresh_token: pair.refresh_token,
   };
   expect((await exchange({ ...refresh, resource: origin })).status).toBe(400);
+  expect(
+    (await exchange({ ...refresh, resource: origin + "/mcp/me/pack" })).status,
+  ).toBe(400);
   const rotated = await (await exchange(refresh)).json<any>();
   expect(rotated.refresh_token).toBeTruthy();
   const call = () =>
@@ -271,9 +357,16 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
         jsonrpc: "2.0",
         method: "tools/call",
         id: 1,
-        params: { name: "bilibili__bili_video" },
+        params: { name: "bili_video" },
       }),
     });
+  for (const key of ["pack", "tomato-novel", "netease-music"]) {
+    const res = await send("/mcp/me/" + key, {
+      headers: { Authorization: "Bearer " + rotated.access_token },
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("WWW-Authenticate")).toContain("/mcp/me/" + key);
+  }
   const logs = vi.spyOn(console, "warn");
   const remote = vi.fn(async () =>
     Response.json({ jsonrpc: "2.0", id: 1, result: { content: [] } }),
@@ -302,6 +395,9 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
   keys.set(key, JSON.stringify({ ...JSON.parse(raw), audience: origin }));
   expect((await call()).status).toBe(401);
   keys.set(key, raw);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 901000);
+  expect((await call()).status).toBe(401);
+  clock.mockRestore();
   db.exec("UPDATE quota SET used=240 WHERE period=10");
   expect((await call()).status).toBe(429);
   const saved = env.USERS;
@@ -326,12 +422,120 @@ it("exercises real provider, PKCE, grant isolation, fail-closed and replay acros
   expect((await send("/auth/logout", { headers, method: "POST" })).status).toBe(
     403,
   );
-  const snapshot = new Map(keys);
+  db.exec("UPDATE quota SET used=0");
+  const packPath = path.replaceAll("bilibili", "pack");
+  const consentPage = await (await send(packPath, { headers })).text();
+  expect(consentPage).toContain("个人组合包");
+  const approval = await send(packPath, {
+    method: "POST",
+    headers,
+    body: new URLSearchParams({
+      consent: consentPage.match(/name="consent" value="([^"]+)"/)![1],
+    }),
+  });
+  const packPair = await (
+    await exchange({
+      ...form,
+      resource: origin + "/mcp/me/pack",
+      code: new URL(approval.headers.get("Location")!).searchParams.get(
+        "code",
+      )!,
+    })
+  ).json<any>();
+  const packList = async () =>
+    send("/mcp/me/pack", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + packPair.access_token },
+      body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/list" }),
+    });
+  expect((await (await packList()).json<any>()).result.tools).toHaveLength(5);
   const valid = { ...headers, "X-CSRF-Token": (await me(sid)).csrf };
+  const names = ["tomato_novel__get_chapter_digest", "bilibili__bili_frames"];
+  expect(
+    (
+      await send("/api/me/pack", {
+        method: "PUT",
+        headers: valid,
+        body: JSON.stringify({ tools: names }),
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (await (await packList()).json<any>()).result.tools.map((t: any) => t.name),
+  ).toEqual(names);
+  const actors: string[] = [];
+  env.IP_SALT = "test";
+  env.LEDGER = {
+    idFromName: () => 1,
+    get: () => ({
+      fetch: async (url: string, init: RequestInit) => {
+        const data = JSON.parse(String(init.body));
+        if (data.ip) actors.push(data.ip);
+        if (url.endsWith("/media")) return Response.json({ ok: true });
+        return Response.json(
+          data.content
+            ? {
+                value: { source: "ai", item_id: data.item_id },
+                expires: Date.now() + 60000,
+              }
+            : {},
+        );
+      },
+    }),
+  } as unknown as DurableObjectNamespace;
+  const chapter = vi.fn(async (r: Request) =>
+    Response.json(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          content: [{ type: "text", text: "chapter" }],
+          structuredContent: {
+            item_id: "123456",
+            content: "chapter",
+            content_decrypted: true,
+          },
+        },
+      },
+      { headers: { "X-MCP-Outcome": "ok" } },
+    ),
+  );
+  env.TOMATO_NOVEL = { fetch: chapter } as unknown as Fetcher;
+  for (const name of names) {
+    const reply = await send("/mcp/me/pack", {
+      method: "POST",
+      headers: { ...headers, Authorization: "Bearer " + packPair.access_token },
+      body: JSON.stringify({
+        id: 1,
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: { name, arguments: { item_id: "123456" } },
+      }),
+    });
+    const msg = await reply.json<any>();
+    expect(msg.result.isError).not.toBe(true);
+    if (name === names[0])
+      expect(msg.result.structuredContent.source).toBe("ai");
+  }
+  const actor = await digest("test:user:user0");
+  expect(actors).toEqual([actor, actor]);
+  expect(chapter).toHaveBeenCalledOnce();
+  for (const key of ["Cookie", "Authorization"])
+    expect(chapter.mock.calls[0][0].headers.has(key)).toBe(false);
+  expect(JSON.stringify(remote.mock.calls)).not.toContain(
+    packPair.access_token,
+  );
+  expect(JSON.stringify(remote.mock.calls)).not.toContain(sid);
+  expect(cache).not.toHaveBeenCalled();
+  expect(usage).not.toHaveBeenCalled();
+  const snapshot = new Map(keys);
   expect((await send(del, { headers: valid, method: "DELETE" })).status).toBe(
     204,
   );
-  expect([...keys.keys()].some((x) => x.startsWith("grant:"))).toBe(false);
+  expect([...keys.keys()].filter((x) => x.startsWith("grant:"))).toHaveLength(
+    1,
+  );
+  expect((await packList()).status).toBe(200);
   snapshot.forEach((v, k) => keys.set(k, v));
   expect((await call()).status).toBe(401);
   expect(

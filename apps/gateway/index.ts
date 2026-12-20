@@ -9,7 +9,7 @@ import { hub, run, search, handshake } from "./codemode";
 import { usage } from "./usage";
 import { mediaCall } from "./media";
 import { submit, web, digest } from "./feedback";
-import { starterRpc } from "./platform/mounts";
+import { authenticatedRpc } from "./platform/mounts";
 export { UserDO } from "./platform/quota";
 export { FeedbackLedger } from "./ledger";
 export interface Env extends AdminEnv {
@@ -99,8 +99,15 @@ type Trusted = {
     start: number,
   ) => Promise<Response>;
 };
-async function invokeStarter(r: Request, env: Env, ctx: ExecutionContext) {
-  return starterRpc(r, async (entry, id, name, tool, args) => {
+async function invokeAuthenticated(
+  r: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  userId: string,
+  tools: Parameters<typeof authenticatedRpc>[1],
+) {
+  const actorKey = "user:" + userId;
+  return authenticatedRpc(r, tools, async (entry, id, name, tool, args) => {
     const headers = new Headers({
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -116,7 +123,7 @@ async function invokeStarter(r: Request, env: Env, ctx: ExecutionContext) {
         ctx,
         headers,
         id,
-        ip: "",
+        ip: actorKey,
         r: clean,
         mountName: name,
         finish: async (res) =>
@@ -155,12 +162,7 @@ async function invokeTool(
     };
     const body = direct?.body ?? new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
-    if (
-      !trusted.mountName &&
-      e.slug === "tomato-novel" &&
-      id !== null &&
-      data.id === id
-    )
+    if (e.slug === "tomato-novel" && id !== null && data.id === id)
       return done(
         await tomato(
           env,
@@ -172,6 +174,7 @@ async function invokeTool(
           data.params?.arguments,
           body,
           ip,
+          !trusted.mountName,
         ),
       );
     if (
@@ -498,7 +501,9 @@ export default {
       )
     ) {
       const { platform } = await import("./platform/routes");
-      return platform(r, env, ctx, () => invokeStarter(r, env, ctx));
+      return platform(r, env, ctx, (userId, tools) =>
+        invokeAuthenticated(r, env, ctx, userId, tools),
+      );
     }
     if (path === "/api/usage") return usage(r, env, ctx);
     if (path === "/mcp") return rpc(r, env, ctx, hub);

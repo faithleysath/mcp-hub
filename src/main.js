@@ -250,16 +250,85 @@ async function showAccount(panel) {
         }
       });
     action(panel.querySelector("#logout"), "/auth/logout", "POST");
-    panel.querySelector("#copy-endpoint").onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(
-          panel.querySelector("#endpoint").textContent,
-        );
-        status.textContent = "已复制，粘贴到 MCP 客户端后按提示授权。";
-      } catch {
-        status.textContent = "请手动复制上方地址。";
+    const loadPack = async () => {
+      const response = await fetch("/api/me/pack", { cache: "no-store" });
+      if (!response.ok) throw Error();
+      const { mounts, choices, maxTools, tools, revision } =
+        await response.json();
+      const version = panel.querySelector("#revision"),
+        save = panel.querySelector("#save-pack"),
+        selected = panel.querySelector("#selected");
+      version.textContent = "版本 " + revision;
+      const inputs = [];
+      for (const mount of mounts) {
+        const row = document.createElement("p"),
+          url = document.createElement("code"),
+          copy = document.createElement("button");
+        url.textContent = "https://mcp.isok.dev" + mount.path;
+        copy.textContent = "复制地址";
+        copy.setAttribute("aria-label", "复制" + mount.name + "地址");
+        copy.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(url.textContent);
+            copy.textContent = "已复制";
+          } catch {
+            status.textContent = "请手动复制地址。";
+          }
+        };
+        row.append(mount.name + " · ", url, copy);
+        panel.querySelector("#endpoints").append(row);
+        if (mount.key === "pack") continue;
+        const group = document.createElement("fieldset"),
+          legend = document.createElement("legend");
+        legend.textContent = mount.name;
+        group.append(legend);
+        for (const choice of choices.filter((c) => c.service === mount.key)) {
+          const label = document.createElement("label"),
+            input = document.createElement("input"),
+            name = document.createElement("code");
+          input.type = "checkbox";
+          input.value = choice.name;
+          input.checked = tools.includes(choice.name);
+          inputs.push(input);
+          name.textContent = choice.name;
+          label.append(input, choice.title, name);
+          group.append(label);
+        }
+        panel.querySelector("#choices").append(group);
       }
+      const checked = () => inputs.filter((i) => i.checked).map((i) => i.value);
+      const update = () => {
+        const count = checked().length;
+        selected.textContent = "已选 " + count + " 项（1–" + maxTools + " 项）";
+        save.disabled = !count || count > maxTools;
+      };
+      panel.querySelector("#choices").onchange = update;
+      update();
+      panel.querySelector("#pack").hidden = false;
+      save.onclick = async () => {
+        save.disabled = true;
+        inputs.forEach((i) => (i.disabled = true));
+        try {
+          const result = await fetch("/api/me/pack", {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRF-Token": csrf,
+            },
+            body: JSON.stringify({ tools: checked() }),
+          });
+          if (!result.ok) throw Error();
+          version.textContent = "版本 " + (await result.json()).revision;
+          selected.textContent = "已保存 · " + version.textContent;
+        } catch {
+          selected.textContent = "保存失败，请重试。";
+        } finally {
+          save.disabled = false;
+          inputs.forEach((i) => (i.disabled = false));
+        }
+      };
     };
+    void loadPack().catch(fail);
     const grants = await fetch("/api/me/grants", { cache: "no-store" });
     if (!grants.ok) throw Error();
     const rows = await grants.json(),
@@ -275,7 +344,11 @@ async function showAccount(panel) {
         "DELETE",
       );
       row.append(
-        grant.client_id + " · " + new Date(grant.created_at).toLocaleString(),
+        grant.client_id +
+          " · " +
+          grant.resource +
+          " · " +
+          new Date(grant.created_at).toLocaleString(),
         button,
       );
       box.append(row);

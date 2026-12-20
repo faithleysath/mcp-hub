@@ -96,18 +96,24 @@
         </svg>
       </section>
       <aside class="paper account" id="account">
-        <b class="sticker">✦ 我的只读包 · starter-v1</b>
+        <b class="sticker">✦ 我的高配额入口</b>
         <p>
-          一条链接接入番茄热搜、作品详情和 B
-          站热搜、视频信息。登录后使用独立账户额度。
+          番茄小说、哔哩哔哩、网易云音乐，按服务接入或自选只读组合包。登录后共享账户额度，每分钟
+          1,200 次，每 10 秒 240 次。
         </p>
         <a class="more" id="login" href="/auth/github">用 GitHub 登录 →</a>
         <div id="member" hidden>
           <b id="balance"></b> <button id="logout">退出登录</button>
-          <p>
-            <code id="endpoint">https://mcp.isok.dev/mcp/me/starter-v1</code>
-            <button id="copy-endpoint">复制地址</button>
-          </p>
+          <div id="endpoints"></div>
+          <details id="pack" hidden>
+            <summary>定制组合包 · <span id="revision"></span></summary>
+            <p>
+              保存后，所有已授权组合包的应用都会使用新清单。请在客户端刷新工具列表。
+            </p>
+            <div id="choices"></div>
+            <button id="save-pack">保存组合包</button>
+            <span id="selected" role="status"></span>
+          </details>
           <strong>已授权应用</strong>
           <div id="grants"></div>
         </div>

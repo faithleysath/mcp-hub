@@ -5,18 +5,20 @@ import { deny, login, origin, redirect, session } from "./identity";
 import { balance, ledger } from "./quota";
 import { boundedBody } from "../../../shared/body";
 
-export const mount = "/mcp/me/starter-v1",
-  resource = origin + mount,
-  scope = "starter:read";
-const metadata = "/.well-known/oauth-protected-resource" + mount;
+import { mounts, type Mount } from "./registry";
+
+const metadata = "/.well-known/oauth-protected-resource";
+const resources = mounts.map((m) => origin + m.path);
+const target = (resource: string | null) =>
+  mounts.find((m) => origin + m.path === resource);
 const server = new OAuthAuthorizationServer<Env>({
   issuer: origin,
-  resources: [resource],
+  resources,
   authorizeEndpoint: "/oauth/authorize",
   tokenEndpoint: "/oauth/token",
   clientRegistrationEndpoint: "/oauth/register",
   clientIdMetadataDocumentEnabled: true,
-  scopesSupported: [scope],
+  scopesSupported: mounts.map((m) => m.scope),
   accessTokenTTL: 900,
   refreshTokenTTL: 2592000,
   clientRegistrationTTL: 2592000,
@@ -70,10 +72,13 @@ const unique = (params: URLSearchParams) =>
   new Set(params.keys()).size === Array.from(params.keys()).length;
 async function authorize(r: Request, env: Env, url: URL) {
   const q = url.searchParams;
+  const resource = q.get("resource"),
+    mount = target(resource);
   if (
     !unique(q) ||
     q.get("response_type") !== "code" ||
-    q.get("resource") !== resource ||
+    !resource ||
+    !mount ||
     q.has("audience") ||
     q.has("aud") ||
     q.get("code_challenge_method") !== "S256" ||
@@ -81,6 +86,7 @@ async function authorize(r: Request, env: Env, url: URL) {
     !validCallback(q.get("redirect_uri"))
   )
     return failure();
+  const { scope } = mount;
   if (q.has("scope") && q.get("scope") !== scope)
     return failure("invalid_scope");
   const user = await session(r, env);
@@ -102,7 +108,7 @@ async function authorize(r: Request, env: Env, url: URL) {
   }
   if (r.method === "GET") {
     return new Response(
-      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>应用授权 · MCP Hub</title><link rel="stylesheet" href="/style.css"><main class="paper account"><h1>允许访问？</h1><p>@${escape(user.login)}，应用 <b>${escape(request.clientId)}</b> 想使用你的账户额度，只读查询番茄热搜、作品详情和 B 站热搜、视频信息。</p><p>授权后返回：${escape(request.redirectUri)}</p><p>仅在你信任该应用和回调地址时允许。可随时在首页撤销。</p><form method="post"><button name="consent" value="${proof}">允许只读访问</button>　<a href="/">取消</a></form></main></html>`,
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>应用授权 · MCP Hub</title><link rel="stylesheet" href="/style.css"><main class="paper account"><h1>允许访问？</h1><p>@${escape(user.login)}，应用 <b>${escape(request.clientId)}</b> 想使用你的账户额度访问 <b>${escape(mount.name)}</b>。${escape(mount.description)}</p><p>${escape(resource)} · ${escape(scope)}</p><p>授权后返回：${escape(request.redirectUri)}</p><p>仅在你信任该应用和回调地址时允许。可随时在首页撤销。</p><form method="post"><button name="consent" value="${proof}">允许只读访问</button>　<a href="/">取消</a></form></main></html>`,
       {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
@@ -135,7 +141,13 @@ async function authorize(r: Request, env: Env, url: URL) {
     .run();
   return redirect(redirectTo);
 }
-function active(env: Env, user: string, id: string, client: string) {
+function active(
+  env: Env,
+  user: string,
+  id: string,
+  client: string,
+  resource: string,
+) {
   return env.DB.prepare(
     "SELECT g.scope FROM app_grants g JOIN users u ON u.id=g.user_id WHERE g.user_id=? AND g.id=? AND g.client_id=? AND g.resource=? AND g.revoked_at IS NULL AND u.status='active'",
   )
@@ -171,11 +183,12 @@ async function exchange(
     kind = params.get("grant_type");
   if (!client || !unique(params) || params.has("audience") || params.has("aud"))
     return failure();
+  const requested = target(params.get("resource"));
   if (revoking) {
     if (params.has("grant_type") || !params.get("token")) return failure();
   } else {
-    if (params.get("resource") !== resource) return failure("invalid_target");
-    if (params.has("scope") && params.get("scope") !== scope)
+    if (!requested) return failure("invalid_target");
+    if (params.has("scope") && params.get("scope") !== requested.scope)
       return failure("invalid_scope");
     if (kind === "authorization_code") {
       if (
@@ -196,7 +209,21 @@ async function exchange(
   const [user, id, secret] = value.split(":");
   const invalid = () =>
     revoking ? new Response(null) : failure("invalid_grant");
-  if (!user || !id || !secret || !(await active(env, user, id, client))?.scope)
+  if (!user || !id || !secret) return invalid();
+  const mount = revoking
+    ? target(
+        (
+          await env.DB.prepare(
+            "SELECT resource FROM app_grants WHERE user_id=? AND id=? AND client_id=?",
+          )
+            .bind(user, id, client)
+            .first<{ resource: string }>()
+        )?.resource ?? null,
+      )
+    : requested;
+  if (!mount) return invalid();
+  const resource = origin + mount.path;
+  if ((await active(env, user, id, client, resource))?.scope !== mount.scope)
     return invalid();
   const previous = await digest(value);
   const current = await ledger<boolean>(env, user, { id, previous });
@@ -227,7 +254,7 @@ async function exchange(
       previous,
       next: await digest(pair.refresh_token),
     })) ||
-    !(await active(env, user, id, client))
+    (await active(env, user, id, client, resource))?.scope !== mount.scope
   )
     return invalid();
   return response;
@@ -235,14 +262,17 @@ async function exchange(
 export async function protectedRequest(
   r: Request,
   env: Env,
-  run: () => Promise<Response>,
+  mount: Mount,
+  run: (user: string) => Promise<Response>,
 ) {
+  const resource = origin + mount.path,
+    scope = mount.scope;
   const challenge = (status: number) =>
     new Response(null, {
       status,
       headers: {
         "WWW-Authenticate":
-          `Bearer resource_metadata="${origin + metadata}", scope="${scope}"` +
+          `Bearer resource_metadata="${origin + metadata + mount.path}", scope="${scope}"` +
           (status === 403 ? ', error="insufficient_scope"' : ""),
       },
     });
@@ -257,13 +287,14 @@ export async function protectedRequest(
     auth.userId,
     auth.grantId,
     auth.grant.clientId,
+    resource,
   );
   if (!grant) return challenge(401);
   if (grant.scope !== scope || !auth.scope?.includes(scope))
     return challenge(403);
   const quota = await balance(env, auth.userId, true);
   if (quota.allowed !== true) return deny(quota.allowed === false ? 429 : 503);
-  return run();
+  return run(auth.userId);
 }
 export async function oauth(
   r: Request,
@@ -272,12 +303,13 @@ export async function oauth(
   url: URL,
 ) {
   const path = url.pathname;
-  if (path === metadata && r.method === "GET")
+  const mount = mounts.find((m) => path === metadata + m.path);
+  if (mount && r.method === "GET")
     return Response.json(
       {
-        resource,
+        resource: origin + mount.path,
         authorization_servers: [origin],
-        scopes_supported: [scope],
+        scopes_supported: [mount.scope],
         bearer_methods_supported: ["header"],
       },
       { headers: { "Access-Control-Allow-Origin": "*" } },
@@ -290,7 +322,7 @@ export async function oauth(
     return Response.json(
       {
         ...(await res.json<object>()),
-        protected_resources: [resource],
+        protected_resources: resources,
         token_endpoint_auth_methods_supported: ["none"],
         revocation_endpoint: origin + "/oauth/revoke",
       },

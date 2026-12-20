@@ -1,7 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi } from "vitest";
 import { UserDO } from "../apps/gateway";
-import { starterRpc } from "../apps/gateway/platform/mounts";
+import {
+  mounts,
+  readPack,
+  resolveTools,
+} from "../apps/gateway/platform/registry";
+import { authenticatedRpc } from "../apps/gateway/platform/mounts";
 import { catalog } from "../catalog";
 
 it("shares both atomic windows across clients without scheduling work", async () => {
@@ -40,9 +45,19 @@ it("shares both atomic windows across clients without scheduling work", async ()
 });
 it("uses the same fixed mount for listing and execution even when catalog grows", async () => {
   const invoke = vi.fn();
+  const pack = await readPack(
+    {
+      DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) },
+    } as any,
+    "user",
+  );
+  const tools = resolveTools(
+    mounts.find((m) => m.key === "pack")!,
+    pack.tools,
+  );
   const rpc = async (method: string, name?: string) =>
     (
-      await starterRpc(
+      await authenticatedRpc(
         new Request("https://local", {
           method: "POST",
           body: JSON.stringify({
@@ -52,6 +67,7 @@ it("uses the same fixed mount for listing and execution even when catalog grows"
             params: { name },
           }),
         }),
+        tools,
         invoke,
       )
     ).json<any>();
@@ -64,6 +80,7 @@ it("uses the same fixed mount for listing and execution even when catalog grows"
       "tomato_novel__get_book_detail",
       "bilibili__bili_hot_search",
       "bilibili__bili_video",
+      "netease_music__netease_search",
     ]);
     for (const name of [
       "new__get_hot_search",

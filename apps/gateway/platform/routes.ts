@@ -1,24 +1,32 @@
 import type { Env } from "../index";
-import { TooLarge } from "../../../shared/body";
+import { boundedBody, TooLarge } from "../../../shared/body";
 import { origin, deny, session, login, logout, github } from "./identity";
 import { balance } from "./quota";
-import { mount, oauth, protectedRequest, revoke } from "./oauth";
+import {
+  mounts,
+  choices,
+  readPack,
+  resolveTools,
+  selection,
+  maxTools,
+} from "./registry";
+import { oauth, protectedRequest, revoke } from "./oauth";
 
-async function route(
-  r: Request,
-  env: Env,
-  ctx: ExecutionContext,
-  run: () => Promise<Response>,
-) {
+type Run = (
+  user: string,
+  tools: ReturnType<typeof resolveTools>,
+) => Promise<Response>;
+async function route(r: Request, env: Env, ctx: ExecutionContext, run: Run) {
   const url = new URL(r.url),
     p = url.pathname;
   if (url.origin !== origin) return deny();
-  const limiter =
-    p === mount
-      ? env.AUTH_MINUTE
-      : p === "/oauth/register"
-        ? env.REGISTER_MINUTE
-        : env.LOGIN_MINUTE;
+  const mount = mounts.find((m) => m.path === p);
+  if (!mount && p.startsWith("/mcp/me/")) return deny(404);
+  const limiter = mount
+    ? env.AUTH_MINUTE
+    : p === "/oauth/register"
+      ? env.REGISTER_MINUTE
+      : env.LOGIN_MINUTE;
   if (
     !(
       await limiter.limit({
@@ -27,7 +35,16 @@ async function route(
     ).success
   )
     return deny(429);
-  if (p === mount) return protectedRequest(r, env, run);
+  if (mount)
+    return protectedRequest(r, env, mount, async (user) =>
+      run(
+        user,
+        resolveTools(
+          mount,
+          mount.key === "pack" ? (await readPack(env, user)).tools : undefined,
+        ),
+      ),
+    );
   if (p.startsWith("/oauth/") || p.startsWith("/.well-known/"))
     return oauth(r, env, ctx, url);
   if (p === "/auth/github" && r.method === "GET") return login(env);
@@ -37,6 +54,13 @@ async function route(
   const user = await session(r, env);
   if (!user) return deny(401);
   if (r.method === "GET") {
+    if (p === "/api/me/pack")
+      return Response.json({
+        ...(await readPack(env, user.id)),
+        choices,
+        maxTools,
+        mounts,
+      });
     if (p === "/api/me")
       return Response.json({
         login: user.login,
@@ -59,6 +83,23 @@ async function route(
     r.headers.get("X-CSRF-Token") !== user.csrf
   )
     return deny();
+  if (p === "/api/me/pack" && r.method === "PUT") {
+    const bytes = await boundedBody(r, 8192);
+    let tools;
+    try {
+      tools = selection(JSON.parse(new TextDecoder().decode(bytes))?.tools);
+    } catch {
+      return deny(400);
+    }
+    if (!tools) return deny(400);
+    const row = await env.DB.prepare(
+      "INSERT INTO user_packs(user_id,revision,tools_json,updated_at) VALUES(?,2,?,?) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1,tools_json=excluded.tools_json,updated_at=excluded.updated_at RETURNING revision",
+    )
+      .bind(user.id, JSON.stringify(tools), Date.now())
+      .first<{ revision: number }>();
+    if (!row) return deny(503);
+    return Response.json({ revision: row.revision, tools });
+  }
   if (p === "/auth/logout" && r.method === "POST")
     return logout(env, user.hash);
   const match = /^\/api\/me\/grants\/([^/]+)$/.exec(p);
@@ -69,7 +110,7 @@ export async function platform(
   r: Request,
   env: Env,
   ctx: ExecutionContext,
-  run: () => Promise<Response>,
+  run: Run,
 ) {
   let res;
   try {

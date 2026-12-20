@@ -4,10 +4,10 @@
 
 ## 登录与独立只读包
 
-首页用 GitHub 登录，复制 `https://mcp.isok.dev/mcp/me/starter-v1` 到支持 OAuth 的客户端。只开放 `tomato_novel__get_hot_search`、`tomato_novel__get_book_detail`、`bilibili__bili_hot_search`、`bilibili__bili_video`，不走公共缓存和热度统计。每个账户共享固定窗口 1,200 次/分、240 次/10 秒，首页查看余量及撤销授权。退出网页登录不会撤销客户端。
+首页用 GitHub 登录，复制 `https://mcp.isok.dev/mcp/me/<key>` 到支持 OAuth 的客户端。单服务 `tomato-novel`（27 个）、`bilibili`（15 个）、`netease-music`（9 个）使用原工具名。`pack` 默认提供 5 个精选工具（版本 1），可在首页勾选 1–30 个固定工具，名称为 `<service_key>__<tool>`（服务名中的连字符转下划线）。每次保存版本加一，已授权应用同步生效，客户端需刷新列表。不走公共边缘缓存和热度统计。每个账户共享固定窗口 1,200 次/分、240 次/10 秒，首页查看余量及撤销授权。退出网页登录不会撤销客户端。
 
-- 客户端走 CIMD 或 `POST /oauth/register`（名称、1–5 个 HTTPS 或 HTTP 回环回调、认证方式 `none`）。授权码流程使用 S256，授权、换码和刷新均传完整端点为 `resource`，权限 `starter:read`。访问令牌 15 分钟，刷新令牌轮换。门户撤销和 `/oauth/revoke` 均撤销整项授权。旧入口不变，`/mcp/code` 保留为 404。
-- 首次发布前在 D1 `mcp-hub-identity` 执行 `apps/gateway/migrations/0001_identity.sql`，绑定 OAuth KV；SQLite `UserDO` 由 Wrangler v2 迁移创建。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
+- 客户端走 CIMD 或 `POST /oauth/register`（名称、1–5 个 HTTPS 或 HTTP 回环回调、认证方式 `none`）。授权码流程使用 S256，授权、换码和刷新均传完整端点为 `resource`，权限 `mcp:<key>:read`，各端点单独授权。访问令牌 15 分钟，刷新令牌轮换。门户撤销和 `/oauth/revoke` 均撤销整项授权。旧入口不变，`/mcp/code` 保留为 404。
+- 首次发布前在 D1 `mcp-hub-identity` 依次执行 `apps/gateway/migrations/0001_identity.sql`、`apps/gateway/migrations/0002_user_packs.sql`，绑定 OAuth KV；SQLite `UserDO` 由 Wrangler v2 迁移创建。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 - 冒烟：无 Bearer 请求端点应返回 401 和资源发现地址；登录后在客户端同意授权，核对四项工具及余量，撤销后旧令牌应返回 401，刷新返回 invalid_grant。
 
 ## 统一接入 · Code Mode
