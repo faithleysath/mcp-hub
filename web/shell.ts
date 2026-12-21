@@ -8,7 +8,6 @@ const icons: Record<string, string> = {
   search: "M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0zm-2 5 6 6",
   person: "M16 7a4 4 0 1 0-8 0 4 4 0 1 0 8 0M4 21a8 7 0 0 1 16 0",
   key: "M14 9a6 6 0 1 0-4 5.65L13 18h3v3h5v-5l-7-7ZM7 8h.5",
-  branch: "M12 21v-8Q12 6 5 6H2m20 0h-3q-7 0-7 7M5 3 2 6l3 3m14-6 3 3-3 3",
   msg: "M8 18H5q-2 0-2-3V6q0-3 3-3h12q3 0 3 3v9q0 3-3 3h-5l-5 4zM8 9h8m-8 4h5",
   plug: "M5 8h14v3a7 7 0 0 1-14 0zM9 8V2m6 6V2m-3 16v4",
   down: "M5 9l7 7 7-7",

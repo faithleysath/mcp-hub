@@ -303,14 +303,16 @@ footer span {
   font-weight: 600;
 }
 /* Cover */
+main:has(.hero) {
+  display: grid;
+}
 .hero {
   display: grid;
   grid-template-columns: 44% 56%;
   grid-template-rows: auto auto;
   align-content: center;
   position: relative;
-  min-height: clamp(590px, 72vh, 780px);
-  padding: 48px 0 65px;
+  padding: 32px 0;
 }
 .headline {
   align-self: end;
@@ -386,6 +388,17 @@ footer span {
 .addr .icon {
   border-radius: 9px;
 }
+.addr button.ok,
+.vault button.ok {
+  flex: none;
+  width: auto;
+  min-width: 44px;
+  padding-inline: 12px;
+  border-radius: 22px;
+  background: #e3ebff;
+  color: var(--blue);
+  white-space: nowrap;
+}
 .intro .addr {
   width: min(95%, 416px);
 }
@@ -450,21 +463,6 @@ footer span {
   border-radius: 20px;
   white-space: nowrap;
 }
-.principles {
-  border-top: 1px solid #cecec2;
-  display: grid;
-  grid-template-columns: 1fr 1fr 1.12fr;
-  padding: 40px 0 58px;
-  gap: 28px;
-}
-.principles .row {
-  gap: 18px;
-}
-.principles p {
-  margin-top: 6px;
-  font-size: 14px;
-  line-height: 1.6;
-}
 .sticker {
   width: 62px;
   height: 62px;
@@ -476,18 +474,6 @@ footer span {
 .c0 {
   background: #ffcf22;
   border-radius: 50%;
-}
-.c1 {
-  background: #ff9abf;
-  border-radius: 18px;
-  transform: rotate(8deg);
-}
-.c2 {
-  background: #a7c0ff;
-  border-radius: 55% 42% 53% 43%;
-}
-.c2 svg {
-  transform: rotate(12deg);
 }
 /* Catalogue */
 .aster {
@@ -1053,17 +1039,10 @@ input:is([type="checkbox"], [type="radio"]) {
   }
   .hero {
     grid-template-columns: 46% 54%;
-    min-height: 570px;
   }
   .garden {
     width: 106%;
     margin-left: -1%;
-  }
-  .principles {
-    gap: 20px;
-  }
-  .principles .row {
-    gap: 12px;
   }
   .sticker {
     height: 50px;
@@ -1112,7 +1091,6 @@ input:is([type="checkbox"], [type="radio"]) {
   }
   .hero {
     grid-template-columns: 49% 51%;
-    min-height: 510px;
     padding: 40px 0;
   }
   .hero h1 {
@@ -1138,15 +1116,6 @@ input:is([type="checkbox"], [type="radio"]) {
     font-size: 15px;
     min-height: 50px;
     padding: 0 18px;
-  }
-  .principles .row {
-    display: block;
-  }
-  .sticker {
-    margin-bottom: 16px;
-  }
-  .principles h3 {
-    font-size: 16px;
   }
   .dash {
     grid-template-columns: 1.6fr 1fr;
@@ -1255,21 +1224,6 @@ input:is([type="checkbox"], [type="radio"]) {
   .intro .actions {
     margin-top: 18px;
     gap: 24px;
-  }
-  .principles {
-    grid-template-columns: 1fr;
-    gap: 28px;
-    padding: 30px 0 40px;
-  }
-  .principles .row {
-    display: flex;
-    gap: 16px;
-  }
-  .principles h3 {
-    font-size: 18px;
-  }
-  .sticker {
-    margin-bottom: 0;
   }
   .detail {
     grid-template-columns: 1fr;
@@ -1466,9 +1420,6 @@ input:is([type="checkbox"], [type="radio"]) {
   .people code {
     font-size: 14px;
   }
-  .principles p {
-    font-size: 13px;
-  }
   footer span {
     width: 100%;
   }
@@ -1642,9 +1593,6 @@ dialog a:not(.primary) {
 #account summary {
   display: flex;
   min-height: 48px;
-}
-#account .sticker {
-  margin: 0;
 }
 #account .sign h1 {
   margin: 20px 0;
