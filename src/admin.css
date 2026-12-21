@@ -125,7 +125,13 @@
     gap: 8px;
   }
   .admin .slider input[type="number"] {
-    width: 62px;
+    width: 76px;
+    padding: 8px 4px;
+    appearance: textfield;
+  }
+  .admin .slider input[type="number"]::-webkit-inner-spin-button,
+  .admin .slider input[type="number"]::-webkit-outer-spin-button {
+    display: none;
   }
   .admin .slider {
     padding: 12px 0 20px;

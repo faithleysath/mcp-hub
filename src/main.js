@@ -170,8 +170,9 @@ async function market(states) {
     badge.textContent = "维护";
     if (detail) {
       $("#connect").disabled = true;
-      $("aside .warn").hidden = false;
-      $("aside .warn").textContent = down.maintenanceMessage || "服务维护中";
+      const warn = $("aside p.warn");
+      warn.hidden = false;
+      warn.textContent = down.maintenanceMessage || "服务维护中";
     }
   }
   if (detail) {
@@ -227,14 +228,12 @@ if (box) {
     send.disabled = true;
   };
   function expand() {
-    if (location.hash === "#feedback" && !box.open) box.showModal();
+    if (location.hash === "#feedback") openFeedback();
   }
   addEventListener("hashchange", expand);
-  document
-    .querySelector(".inbox")
-    .addEventListener("click", () => box.showModal());
-  box.addEventListener("toggle", () => {
-    if (!box.open) return;
+  $(".inbox").addEventListener("click", openFeedback);
+  function openFeedback() {
+    if (!box.open) box.showModal();
     const quota = document.querySelector("#quota");
     fetch("/api/feedback/quota")
       .then((r) => r.json())
@@ -267,7 +266,7 @@ if (box) {
       });
     };
     document.head.append(script);
-  });
+  }
   expand();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
