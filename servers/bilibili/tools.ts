@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { catalog } from "../../catalog";
+
 import { api, Fault } from "./upstream";
 import { id, bv, video, limit } from "./shared";
 const page = {
@@ -124,30 +124,44 @@ const outputs: Record<string, z.ZodObject> = {
     master: str.optional(),
   }),
 };
-const defs = catalog
-  .find((e) => e.slug === "bilibili")!
-  .tools.map((t) => {
-    const key = t.name.slice(5) as keyof typeof inputs;
-    const input = z.strictObject(inputs[key]),
-      output = outputs[key];
-    return {
-      key,
-      input,
-      output,
-      schema: {
-        ...t,
-        inputSchema: z.toJSONSchema(input, { io: "input" }),
-        ...(output ? { outputSchema: z.toJSONSchema(output) } : {}),
-        annotations: {
-          title: t.title,
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-          openWorldHint: key !== "resolve",
-        },
+const defs = [
+  { name: "bili_resolve", title: "解析链接与编号" },
+  { name: "bili_search", title: "搜索视频、用户和直播" },
+  { name: "bili_hot_search", title: "热搜词" },
+  { name: "bili_popular", title: "热门视频" },
+  { name: "bili_video", title: "视频详情与分 P" },
+  { name: "bili_overview", title: "按画面变化生成视频导览与代表帧" },
+  { name: "bili_transcript", title: "读取公开字幕或按分钟分块转写语音" },
+  { name: "bili_frames", title: "定点截帧，局部解码失败时返回预览图" },
+  { name: "bili_related", title: "相关视频" },
+  { name: "bili_comments", title: "一级评论" },
+  { name: "bili_danmaku", title: "时间段弹幕" },
+  { name: "bili_user", title: "用户资料" },
+  { name: "bili_season", title: "番剧与剧集" },
+  { name: "bili_live_areas", title: "直播分区" },
+  { name: "bili_live_room", title: "直播间信息" },
+].map((t) => {
+  const key = t.name.slice(5) as keyof typeof inputs;
+  const input = z.strictObject(inputs[key]),
+    output = outputs[key];
+  return {
+    key,
+    input,
+    output,
+    schema: {
+      ...t,
+      inputSchema: z.toJSONSchema(input, { io: "input" }),
+      ...(output ? { outputSchema: z.toJSONSchema(output) } : {}),
+      annotations: {
+        title: t.title,
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: key !== "resolve",
       },
-    };
-  });
+    },
+  };
+});
 export const schemas = defs.map((d) => d.schema);
 function invalid(): never {
   throw new Fault("请核对编号或完整链接，不支持短链");

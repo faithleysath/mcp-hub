@@ -1,0 +1,301 @@
+import {
+  $,
+  all,
+  el,
+  row,
+  input,
+  button,
+  confirmButton,
+  segment,
+  vault,
+  on,
+} from "./ui.js";
+import { base, connect } from "./connect";
+import type { States } from "./ui";
+type Selection = { tools?: string[]; services?: string[]; exclude?: string[] };
+function matches(config: Selection, id: string) {
+  return (
+    ((!config.services && !config.tools) ||
+      config.services?.includes(id.split(".")[0]) ||
+      config.tools?.includes(id)) &&
+    !config.exclude?.includes(id)
+  );
+}
+function picker(
+  root: HTMLElement,
+  config: Selection,
+  states: States,
+  update: (s: Selection | null) => void,
+) {
+  const selected = new Set<string>();
+  const groups = all("section", root).map((section) => {
+    const slug = section.dataset.service,
+      toggle = $("button", section),
+      chips = all("[data-id]", section),
+      ids = chips.map((b) => b.dataset.id!);
+    for (const id of ids) if (matches(config, id)) selected.add(id);
+    on(toggle, () => {
+      const remove = ids.some((id) => selected.has(id));
+      for (const id of ids) remove ? selected.delete(id) : selected.add(id);
+      paint();
+    });
+    chips.forEach((b, i) =>
+      on(b, () => {
+        selected.has(ids[i]) ? selected.delete(ids[i]) : selected.add(ids[i]);
+        paint();
+      }),
+    );
+    return { slug, ids, toggle, chips, count: $("small", section) };
+  });
+  function paint() {
+    for (const { slug, ids, toggle, chips, count } of groups) {
+      const n = ids.filter((x) => selected.has(x)).length;
+      count.textContent =
+        n +
+        "/" +
+        ids.length +
+        (states[slug!]?.status === "maintenance" ? " · 维护中" : "");
+      toggle.setAttribute("aria-checked", String(n > 0));
+      chips.forEach((b, i) =>
+        b.setAttribute("aria-pressed", String(selected.has(ids[i]))),
+      );
+    }
+    update(selected.size ? { tools: [...selected] } : null);
+  }
+  paint();
+}
+
+let me: { csrf: string; status: string; login: string } | null;
+export async function api(path: string, method = "GET", body?: unknown) {
+  const res = await fetch(path, {
+    method,
+    headers:
+      method === "GET"
+        ? {}
+        : { "Content-Type": "application/json", "X-CSRF-Token": me!.csrf },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok)
+    throw Error(
+      res.status === 409
+        ? "已达数量上限"
+        : res.status === 400
+          ? "请检查名称、邀请码或工具选择"
+          : "操作未完成，请刷新后检查登录状态",
+    );
+  return res.status === 204 ? null : res.json();
+}
+const keys = "/api/me/keys",
+  endpoints = "/api/me/endpoints";
+export async function account(root: HTMLElement, states: States) {
+  root.replaceChildren();
+  if (!me) {
+    const link = el("a", "使用 GitHub 登录", "primary");
+    link.href = "/auth/github";
+    const cat = el("img");
+    cat.src = "/cat.svg";
+    cat.alt = "";
+    const card = el("div", "", "sign");
+    card.append(cat, el("h1", "我的空间"), link);
+    root.append(card);
+    return;
+  }
+  if (me.status === "disabled") {
+    root.append(el("h1", "账号已停用，请联系管理员"));
+    return;
+  }
+  root.append(
+    row(
+      $<HTMLTemplateElement>("template#sticker").content.cloneNode(
+        true,
+      ) as DocumentFragment,
+      el("h1", "我的空间"),
+      el("strong", "@" + me.login),
+      button("退出", async () => {
+        await api("/auth/logout", "POST");
+
+        location.reload();
+      }),
+    ),
+  );
+  if (me.status === "pending") {
+    const code = input("粘贴邀请码", "", 256),
+      activate = button(
+        "激活",
+        async () => {
+          await api("/api/me/activate", "POST", { code: code.value.trim() });
+          location.reload();
+        },
+        "primary",
+      );
+    code.addEventListener("paste", () =>
+      setTimeout(() => {
+        if (code.value.trim()) activate.click();
+      }, 0),
+    );
+    const card = row(el("h1", "激活账号"), code, activate);
+    card.classList.add("center");
+    root.append(card);
+    return;
+  }
+  const keyPanel = el("section"),
+    endpointPanel = el("section"),
+    safe = el("div");
+  const tabs = el("div", "", "tabs");
+  root.append(tabs, safe, keyPanel, endpointPanel);
+  segment(tabs, ["API Key", "自定义端点"], "API Key", (v) => {
+    keyPanel.hidden = v !== "API Key";
+    endpointPanel.hidden = !keyPanel.hidden;
+  });
+  endpointPanel.hidden = true;
+  async function showKeys() {
+    const items = (await api(keys)).filter(
+      (k: { revoked_at: number | null }) => !k.revoked_at,
+    );
+    const label = input("Key 标签");
+    const create = button(
+      "+ 新建 Key",
+      async () => {
+        const result = await api(keys, "POST", { label: label.value });
+        safe.append(vault(result.key));
+        await showKeys();
+      },
+      "primary",
+    );
+    create.disabled = items.length >= 5;
+    keyPanel.replaceChildren(
+      row(el("small", items.length + " / 5"), label, create),
+    );
+    keyPanel.append(el("p", "请求头 X-API-Key · 明文仅显示一次"));
+    for (const k of items) {
+      const path = keys + "/" + k.id;
+      const name = button(k.label + " ✎", () => {
+        const field = input("Key 标签", k.label);
+        const edit = row(
+          field,
+          button("保存", async () => {
+            await api(path, "PATCH", { label: field.value });
+            await showKeys();
+          }),
+          button("取消", () => edit.replaceWith(name)),
+        );
+        name.replaceWith(edit);
+        field.focus();
+      });
+      const item = row(
+        name,
+        el("code", k.key_prefix + "…"),
+        el(
+          "small",
+          k.last_used_at
+            ? "最近 " + new Date(k.last_used_at).toLocaleString()
+            : "未使用",
+        ),
+        confirmButton("吊销", async () => {
+          await api(path, "DELETE");
+          safe.replaceChildren();
+          await showKeys();
+        }),
+      );
+      item.classList.add("item");
+      keyPanel.append(item);
+    }
+  }
+  async function showEndpoints() {
+    const items = await api(endpoints);
+    const add = el("button", "+ 新建端点", "primary");
+    add.addEventListener("click", () => {
+      add.disabled = true;
+      edit({ name: "", config: {} });
+    });
+    add.disabled = items.length >= 10;
+    endpointPanel.replaceChildren(
+      row(el("small", items.length + " / 10"), add),
+      el("p", "Code Mode · 仅限本人的 API Key。"),
+    );
+    for (const item of items) edit(item);
+    function edit(item: { name: string; id?: string; config: Selection }) {
+      const path = endpoints + "/" + item.id,
+        card = el("article", "", "panel"),
+        title = input("端点名称", item.name);
+      const fragment = $<HTMLTemplateElement>("#editor").content.cloneNode(
+        true,
+      ) as DocumentFragment;
+      if (item.id)
+        connect($(".connect", fragment), base + "/c/" + item.id, true);
+      else $(".connect", fragment).remove();
+      const selector = $(".picker", fragment),
+        details = el("details");
+      const ids = all("[data-id]", selector).map((b) => b.dataset.id!);
+      const services = all("[data-service]", selector).map(
+        (b) => b.dataset.service,
+      );
+      let config: Selection | null = null;
+      picker(selector, item.config, states, (v) => (config = v));
+      details.open = !item.id;
+      details.append(el("summary", "选择工具  +"), selector);
+      const save = button(
+        "保存",
+        async () => {
+          if (!config) throw Error("请至少选择一个工具");
+          await api(item.id ? path : endpoints, item.id ? "PUT" : "POST", {
+            name: title.value,
+            config,
+          });
+          await showEndpoints();
+        },
+        "primary",
+      );
+      const remove = confirmButton("删除", async () => {
+        await api(path, "DELETE");
+        await showEndpoints();
+      });
+      card.append(
+        row(title, save, item.id ? remove : button("取消", showEndpoints)),
+        fragment,
+      );
+      const current = ids.filter((id) => matches(item.config, id));
+      const valid = current.filter(
+        (id) => states[id.split(".")[0]]?.status !== "maintenance",
+      );
+      if (
+        item.id &&
+        (!current.length ||
+          valid.length !== current.length ||
+          item.config.services?.some((s) => !services.includes(s)) ||
+          [...(item.config.tools || []), ...(item.config.exclude || [])].some(
+            (id) => !ids.includes(id),
+          ))
+      ) {
+        const warning = row(el("strong", "含失效或维护工具"));
+        if (valid.length)
+          warning.append(
+            button("清理", async () => {
+              await api(path, "PUT", {
+                name: item.name,
+                config: { tools: valid },
+              });
+              await showEndpoints();
+            }),
+          );
+        else warning.append("无可用工具，请重新选择或删除");
+        warning.classList.add("warn");
+        card.append(warning);
+      }
+      card.append(details);
+      if (item.id) endpointPanel.append(card);
+      else {
+        add.parentElement!.after(card);
+        title.focus();
+      }
+    }
+  }
+  await Promise.all([showKeys(), showEndpoints()]);
+}
+export async function session() {
+  const res = await fetch("/api/me");
+  if (res.ok) me = await res.json();
+  else if (res.status !== 401) throw Error("账号加载失败");
+  else if (res.headers.get("content-type")?.includes("application/json"))
+    me = await res.json();
+}

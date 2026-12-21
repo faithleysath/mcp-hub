@@ -43,6 +43,7 @@ async function execute(
   cache: Store | undefined,
   signal: AbortSignal,
   headers?: Headers,
+  beforeOrigin?: () => Promise<void>,
 ) {
   const tool = tools.find((t) => t.schema.name === name);
   if (!tool) throw new Failure("未知工具");
@@ -60,6 +61,10 @@ async function execute(
   const hit = await cache?.match(key).catch(() => undefined);
   const cached =
     hit && tool.output.safeParse(await hit.json().catch(() => null));
+  if (!cached?.success) {
+    await beforeOrigin?.();
+    signal.throwIfAborted();
+  }
   const data = cached?.success
     ? cached.data
     : tool.output.parse(await tool.run(input, client(signal)));
@@ -80,10 +85,9 @@ async function execute(
 export async function invoke(
   name: string,
   args: unknown,
-  cache: Store | undefined = typeof caches === "undefined"
-    ? undefined
-    : caches.default,
+  cache?: Store,
   headers?: Headers,
+  beforeOrigin?: () => Promise<void>,
 ) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
@@ -95,10 +99,11 @@ export async function invoke(
   });
   try {
     return await Promise.race([
-      execute(name, args, cache, controller.signal, headers),
+      execute(name, args, cache, controller.signal, headers, beforeOrigin),
       timeout,
     ]);
   } catch (e) {
+    if (e instanceof Error && "retry" in e) throw e;
     return {
       isError: true,
       content: content({
@@ -116,7 +121,9 @@ export async function handle(request: Request) {
     return Response.json({ ok: true });
   if (path !== "/mcp" || request.method !== "POST")
     return new Response(null, { status: 405 });
-  const rpc = await request.json<any>().catch(() => null);
+  return handleRpc(await request.json<any>().catch(() => null));
+}
+export async function handleRpc(rpc: any) {
   const { method, id, params } = rpc ?? {};
   const error = (code: number, message: string) =>
     Response.json(

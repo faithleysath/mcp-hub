@@ -4,14 +4,16 @@
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "pretypecheck": "tsx scripts/tools.ts",
-    "pretest": "tsx scripts/tools.ts",
-    "prebuild": "tsx scripts/tools.ts",
-    "typecheck": "tsc --noEmit",
+    "lint": "tsx scripts/lint.ts",
+    "typecheck": "tsc --noEmit && tsc -p web",
+    "catalog": "tsx scripts/catalog.ts",
+    "catalog:check": "tsx scripts/catalog.ts --check",
+    "pretest": "tsx scripts/build.ts --admin",
     "test": "vitest run",
-    "build": "tsx scripts/build.ts",
+    "build": "tsx scripts/build.ts && npm run build-bilibili",
     "build-bilibili": "node scripts/build-bilibili.ts",
-    "dry": "wrangler deploy --dry-run -c servers/tomato-novel/wrangler.jsonc && wrangler deploy --dry-run -c apps/gateway/wrangler.jsonc"
+    "dry": "wrangler deploy --dry-run -c servers/tomato-novel/wrangler.jsonc && wrangler deploy --dry-run -c gateway/wrangler.jsonc",
+    "verify-mcp-hub": "npm run lint && npm run typecheck && npm run catalog:check && npm test && npm run build && npm run dry"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
@@ -33,5 +35,8 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.176.0"
   },
-  "packageManager": "npm@11.19.0"
+  "packageManager": "npm@11.19.0",
+  "imports": {
+    "#admin-html": "./build/admin-html.ts"
+  }
 }

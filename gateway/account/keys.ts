@@ -1,0 +1,47 @@
+import { sha256Hex as digest } from "../../shared/crypto";
+
+export function randomId(length: number) {
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  return Array.from(
+    crypto.getRandomValues(new Uint8Array(length)),
+    (v) => alphabet[v & 63],
+  ).join("");
+}
+
+export async function authenticate(
+  headers: Headers,
+  db: D1Database,
+  ctx: ExecutionContext,
+) {
+  const auth = headers.get("Authorization"),
+    api = headers.get("X-API-Key");
+  if (auth === null && api === null) return null;
+  const raw = auth === null ? api : /^Bearer (\S+)$/i.exec(auth)?.[1];
+  if (
+    !raw ||
+    !/^mcp_live_[\w-]{8}_[\w-]{32}$/.test(raw) ||
+    (api !== null && api !== raw)
+  )
+    return false;
+  const row = await db
+    .prepare(
+      `SELECT k.id,k.user_id,k.last_used_at FROM api_keys k JOIN users u ON k.user_id=u.id
+ WHERE k.key_hash=? AND k.revoked_at IS NULL AND u.status='active'`,
+    )
+    .bind(await digest(raw))
+    .first<{ id: string; user_id: string; last_used_at: number | null }>();
+  if (!row) return false;
+  const now = Date.now(),
+    cutoff = now - 300000;
+  if (row.last_used_at === null || row.last_used_at < cutoff)
+    ctx.waitUntil(
+      db
+        .prepare(
+          "UPDATE api_keys SET last_used_at=? WHERE id=? AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at<?)",
+        )
+        .bind(now, row.id, cutoff)
+        .run(),
+    );
+  return row.user_id;
+}

@@ -4,13 +4,13 @@
 
 ## 网页登录
 
-`/account` 支持 GitHub 登录和退出，回调后返回账号页。首页复制统一地址，激活后在账号页勾选工具并管理定制端点。公开 MCP 端点无需登录。会话使用 D1 `mcp-hub-identity`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
+`/account` 支持 GitHub 登录和退出，回调后返回账号页。首页复制统一地址，激活后在账号页勾选工具并管理定制端点。公开 MCP 端点无需登录。会话使用 D1 `mcp-hub`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 
 已激活用户可直接使用。新用户按小写 GitHub 登录名匹配白名单，否则需邀请码。个人接口使用会话，写操作同时校验站点 Origin 与 `/api/me` 返回的 CSRF 值（`X-CSRF-Token`）。
 
 - `POST /api/me/activate` 提交 `{code}`。激活后用 `/api/me/keys` 管理最多 5 把有效 Key（创建用 `{label}`，明文仅返回一次）；客户端选择 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`。不带头时匿名，错误凭据不会回退匿名。
 - `POST /api/me/endpoints` 提交 `{name,config}`，最多 10 个。配置可选 `services`、`tools`、`exclude` 字符串数组；`/mcp/c/<id>` 只接受本人 Key，不接受查询参数。
-- 上线前先在 D1 按序执行至 `apps/gateway/migrations/0004_simplify_and_governance.sql`，保留用户和会话。运行配置按 `apps/gateway/platform/runtime.ts` 的顶层字段名逐行存入 `runtime_config`，值为 JSON，实例缓存 20 秒。
+- 发布流水线用独立的 `CLOUDFLARE_D1_TOKEN` 在部署前应用 `gateway/migrations/`。运行配置按 `gateway/policy/runtime.ts` 的顶层字段名逐行存入 `runtime_config`，值为 JSON，实例缓存 20 秒。
 
 ## 统一接入 · Code Mode
 
@@ -26,7 +26,7 @@ claude mcp add --transport http hub "https://mcp.isok.dev/mcp"
 - `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`。也可用 `hub.call("tomato-novel", "get_hot_search", {})`。返回 MCP result，图片以零起始 index 关联外层附件（最多 4 张，超出为 null）。大响应裁剪后标记 truncated。
 - `submit_feedback` 需额外指定 service，仅限用户明确同意后独立调用，禁止脚本提交。
 
-Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。匿名每 IP 每分钟 10 次、每天 100 次，登录用户每分钟 10 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 默认日预算 9,000 Neurons（反馈独占 3,000，降级另扣；转写和梗概共享 6,000，免费额度内留 1,000 余量）。`apps/gateway/ai.ts` 集中定义模型、费率和生成参数，所有生成调用关闭思考模式。
+Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。匿名每 IP 每分钟 10 次、每天 100 次，登录用户每分钟 10 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 默认日预算 9,000 Neurons（反馈独占 3,000，降级另扣；转写和梗概共享 6,000，免费额度内留 1,000 余量）。`gateway/policy/ai.ts` 集中定义模型、费率和生成参数，所有生成调用关闭思考模式。
 
 `GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。市场默认按目录排序，可切换热度。
 
@@ -34,19 +34,19 @@ Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值�
 
 ```sh
 npm ci --ignore-scripts
-npm run typecheck && npm test && npm run build && npm run dry
-npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.jsonc --local
+npm run verify-mcp-hub
+npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.jsonc --local
 ```
 
-使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。门户四类静态页和后台外链资产由 `src/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
+使用 Node.js 24。服务注册入口为 `shared/services.ts`，`npm run catalog` 离线生成 `catalog/tools.json` 并提交：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
 ## 意见箱与详情页
 
-[番茄小说](https://mcp.isok.dev/servers/tomato-novel)、[哔哩哔哩](https://mcp.isok.dev/servers/bilibili) 和 [网易云音乐](https://mcp.isok.dev/servers/netease-music) 的工具表由 `scripts/build.ts` 读取 `build/discovery.json` 与 `catalog/index.ts` 生成。直连附带的 `submit_feedback` 参数单列在反馈窗口中。新增独立后端时同步接入其构建期定义。首页和详情均为静态资源，展开意见箱才查询共享额度并加载 Turnstile。
+[番茄小说](https://mcp.isok.dev/servers/tomato-novel)、[哔哩哔哩](https://mcp.isok.dev/servers/bilibili) 和 [网易云音乐](https://mcp.isok.dev/servers/netease-music) 的工具表由 `scripts/build.ts` 读取 `catalog/tools.json` 与 `catalog/index.ts` 生成。直连附带的 `submit_feedback` 参数单列在反馈窗口中。新增独立后端时同步接入其构建期定义。首页和详情均为静态资源，展开意见箱才查询共享额度并加载 Turnstile。
 
 网关统一追加 `submit_feedback`，不依赖后端。仅在用户明确同意公开反馈后调用；请勿提交凭据、隐私和链接。网页另需 Turnstile 验证。过滤后由 Workers AI 审校（Qwen 3.8，调用失败时改用 Gemma 4），只接受分类与候选编号。固定模板新建 Issue 或为已有 Issue 附议，失败时请手动提交。网关专用 Worker Secrets `FEEDBACK_GITHUB_TOKEN`、`TURNSTILE_SECRET` 不进入 CI 或后端。
 
-限额见 `shared/policies.ts`。单例 SQLite Durable Object 按 UTC 日预扣审校与建单额度，降级另计一次，失败不返还；IP 使用加盐哈希，附议按 IP 和 Issue 滚动 24 小时去重。部署保留 `FeedbackLedger` 迁移记录。
+限额见 `shared/policy.ts`。单例 SQLite Durable Object 按 UTC 日预扣审校与建单额度，降级另计一次，失败不返还；IP 使用加盐哈希，附议按 IP 和 Issue 滚动 24 小时去重。部署保留 `HubLedger` 迁移记录。
 
 ## 番茄阅读：28 个工具（27 个只读 + 意见箱）
 
@@ -82,7 +82,7 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 `/admin` 与 `/api/admin/*` 使用 Cloudflare Access JWT，不接受个人 Key。写操作还要同源 Origin、`X-Admin-CSRF: 1` 和 JSON；D1 批处理同时写入变更与管理员审计，邀请码明文仅创建时显示。最近 100 条见审计日志。
 
-- 概览按 24 小时、7 天或 30 天汇总。匿名和登录分组从写入 blob8 起统计；今日 AI 为 UTC 当天 FeedbackLedger 记账量，并非账单。
+- 概览按 24 小时、7 天或 30 天汇总。匿名和登录分组从写入 blob8 起统计；今日 AI 为 UTC 当天 HubLedger 记账量，并非账单。
 - 限流与安全阀调整双窗口和 5 个高成本工具，AI 日上限不超过 9,000。保存后本实例立即刷新缓存，其他实例最多缓存 20 秒。恢复默认同时解除维护。
 - 服务与准入可管理维护公告、邀请码、白名单、用户状态和 Key；白名单在 GitHub 登录时生效。公开 `/api/services` 仅返回维护中的服务。
 

@@ -1,0 +1,113 @@
+{
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "name": "mcp-hub",
+  "main": "worker.ts",
+  "services": [
+    {
+      "binding": "TOMATO_NOVEL",
+      "service": "tomato-novel-mcp"
+    }
+  ],
+  "assets": {
+    "directory": "../dist",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": [
+      "/mcp",
+      "/mcp/*",
+      "/auth/*",
+      "/api/*",
+      "/health",
+      "/admin",
+      "/admin/*"
+    ]
+  },
+  "analytics_engine_datasets": [
+    {
+      "binding": "EVENTS",
+      "dataset": "mcp_hub"
+    }
+  ],
+  "analytics": {
+    "binding": "SQL"
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mcp-hub",
+      "database_id": "acac6fb0-a66a-4d0b-92b2-7efa653c8191",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LEDGER",
+        "class_name": "HubLedger"
+      },
+      {
+        "name": "LIMITER",
+        "class_name": "RateLimitDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["FeedbackLedger"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["UserDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["RateLimitDO"],
+      "deleted_classes": ["UserDO"]
+    },
+    {
+      "tag": "v4",
+      "renamed_classes": [
+        {
+          "from": "FeedbackLedger",
+          "to": "HubLedger"
+        }
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "EDGE_IP_GUARD",
+      "namespace_id": "160007",
+      "simple": {
+        "limit": 1500,
+        "period": 60
+      }
+    },
+    {
+      "name": "FEEDBACK_MINUTE",
+      "namespace_id": "160003",
+      "simple": {
+        "limit": 2,
+        "period": 60
+      }
+    },
+    {
+      "name": "LOGIN_MINUTE",
+      "namespace_id": "160005",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    }
+  ]
+}

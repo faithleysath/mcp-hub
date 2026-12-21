@@ -2,7 +2,7 @@ import { get } from "node:https";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import { media } from "../../shared/policies";
+import { media } from "../../shared/policy";
 export class Busy extends Error {}
 export class Invalid extends Error {}
 export const MiB = 1048576;

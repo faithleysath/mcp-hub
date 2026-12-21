@@ -1,4 +1,4 @@
-import { boundedBody, TooLarge } from "../../shared/body.ts";
+import { boundedBody, TooLarge } from "../../shared/crypto.ts";
 
 export class Failure extends Error {}
 const paths = {

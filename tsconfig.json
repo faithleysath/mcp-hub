@@ -12,5 +12,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["servers", "apps", "catalog", "shared", "scripts", "tests"]
+  "include": ["servers", "gateway", "catalog", "shared", "scripts", "tests"]
 }

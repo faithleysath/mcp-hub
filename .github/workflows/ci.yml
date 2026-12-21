@@ -17,7 +17,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      - run: npm run typecheck && npm test && npm run build && npm run build-bilibili && npm run dry
+      - run: npm run verify-mcp-hub
   release:
     needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -32,7 +32,6 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts && npm run build
-      - run: npm run build-bilibili
       - name: Publish Bilibili and wait for local readiness
         env:
           DEPLOY_KEY: ${{ secrets.BILIBILI_HK_DEPLOY_KEY }}
@@ -48,6 +47,12 @@ jobs:
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$dir/hosts" -i "$dir/key" bili-deploy@156.9.188.87 \
             "publish $GITHUB_SHA bilibili.cjs $sha" < build/bilibili.cjs
+      - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: ./node_modules/.bin/wrangler d1 migrations apply DB --remote --config gateway/wrangler.jsonc
       - name: Publish backend then gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -55,7 +60,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: |
           set -eu
-          for worker in servers/tomato-novel apps/gateway; do
+          for worker in servers/tomato-novel gateway; do
             if ! ./node_modules/.bin/wrangler deploy --config "$worker/wrangler.jsonc" >/dev/null 2>&1; then
               echo "::error::Failed to deploy $worker"
               exit 1
