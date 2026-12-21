@@ -1,3 +1,4 @@
+import { limiterFixture } from "./limit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi, afterEach } from "vitest";
 import gateway, { type Env, FeedbackLedger } from "../apps/gateway";
@@ -68,8 +69,8 @@ function setup() {
     AI: { run },
     IP_SALT: "test",
     EVENTS: { writeDataPoint: () => {} },
-    MINUTE: { limit },
-    BURST: { limit },
+    EDGE_IP_GUARD: { limit },
+    LIMITER: { ...limiterFixture },
     LEDGER: {
       idFromName: () => 1,
       get: () => ({

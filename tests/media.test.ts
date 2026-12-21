@@ -1,3 +1,4 @@
+import { limiterFixture } from "./limit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 import { it, expect, vi, afterEach } from "vitest";
@@ -136,6 +137,16 @@ it("counts the overflowing chunk, stops the stream and refuses further reads", a
   await expect(reader.read(url, 1)).rejects.toThrow(Busy);
   expect(get).toHaveBeenCalledOnce();
 });
+it("enforces a reduced AI cap without imposing a personal daily quota on members", () => {
+  const ledger = new MediaLedger(storage(), {} as Env);
+  ledger.dailyCap = 0;
+  expect(ledger.reserveDigest("user:u", 1)).toBe(false);
+  ledger.dailyCap = 3011;
+  for (let i = 0; i < 11; i++)
+    expect(ledger.reserveDigest("user:u", 1)).toBe(true);
+  expect(ledger.reserveDigest("user:v", 1)).toBe(false);
+  expect(() => ledger.reserve("asr", "user:v", "video")).toThrow();
+});
 it("ring-fences feedback and enforces all three minute caps", () => {
   const db = storage(),
     budget = new Budget(db),
@@ -175,6 +186,7 @@ it("times out inference, keeps its charge and releases the slot", async () => {
       );
     const db = storage();
     const ledger = new MediaLedger(db, {
+      LIMITER: limiterFixture,
       AI: { run },
       BILIBILI_ORIGIN_KEY: "test",
     } as unknown as Env);
@@ -224,7 +236,11 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
     run = vi.fn(async () => ({
       segments: [{ start: 6, end: 10, text: "你好" }],
     }));
-  const env = { AI: { run }, BILIBILI_ORIGIN_KEY: "test" } as unknown as Env;
+  const env = {
+    LIMITER: limiterFixture,
+    AI: { run },
+    BILIBILI_ORIGIN_KEY: "test",
+  } as unknown as Env;
   const l = new MediaLedger(db, env);
   env.LEDGER = {
     idFromName: () => 1,

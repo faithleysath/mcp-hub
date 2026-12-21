@@ -6,7 +6,15 @@
 
 首页支持 GitHub 登录和退出，公开 MCP 端点无需登录。会话使用 D1 `mcp-hub-identity`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 
+已激活用户可直接使用。新用户按小写 GitHub 登录名匹配白名单，否则需邀请码。个人接口使用会话，写操作同时校验站点 Origin 与 `/api/me` 返回的 CSRF 值（`X-CSRF-Token`）。
+
+- `POST /api/me/activate` 提交 `{code}`。激活后用 `/api/me/keys` 管理最多 5 把有效 Key（创建用 `{label}`，明文仅返回一次）；客户端选择 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`。不带头时匿名，错误凭据不会回退匿名。
+- `POST /api/me/endpoints` 提交 `{name,config}`，最多 10 个。配置可选 `services`、`tools`、`exclude` 字符串数组；`/mcp/c/<id>` 只接受本人 Key，不接受查询参数。
+- 上线前先在 D1 按序执行至 `apps/gateway/migrations/0004_simplify_and_governance.sql`，保留用户和会话。运行配置按 `apps/gateway/platform/runtime.ts` 的顶层字段名逐行存入 `runtime_config`，值为 JSON，实例缓存 20 秒。
+
 ## 统一接入 · Code Mode
+
+例如 `/mcp?services=bilibili&tools=tomato-novel.get_hot_search&exclude=bilibili.bili_frames`。每个字段用逗号分隔，服务和工具取并集后排除指定工具；两者都省略时从全部工具开始。维护中的服务自动隐藏。
 
 只需一个端点 [https://mcp.isok.dev/mcp](https://mcp.isok.dev/mcp)，也可继续使用上面的单服务端点。
 
@@ -18,7 +26,7 @@ claude mcp add --transport http hub https://mcp.isok.dev/mcp
 - `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`。也可用 `hub.call("tomato-novel", "get_hot_search", {})`。返回 MCP result，图片以零起始 index 关联外层附件（最多 4 张，超出为 null）。大响应裁剪后标记 truncated。
 - `submit_feedback` 需额外指定 service，仅限用户明确同意后独立调用，禁止脚本提交。
 
-Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。每 IP 每分钟 10 次、每天 100 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 日预算 9,000 Neurons（反馈独占 3,000，降级另扣；转写和梗概共享 6,000，免费额度内留 1,000 余量）。`apps/gateway/ai.ts` 集中定义模型、费率和生成参数，所有生成调用关闭思考模式。
+Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。匿名每 IP 每分钟 10 次、每天 100 次，登录用户每分钟 10 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 默认日预算 9,000 Neurons（反馈独占 3,000，降级另扣；转写和梗概共享 6,000，免费额度内留 1,000 余量）。`apps/gateway/ai.ts` 集中定义模型、费率和生成参数，所有生成调用关闭思考模式。
 
 `GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。默认按常用排序，可切回目录顺序。
 
@@ -30,7 +38,7 @@ npm run typecheck && npm test && npm run build && npm run dry
 npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.jsonc --local
 ```
 
-使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。静态页由 src/ 构建，不包含后台。网关只接受单条 JSON-RPC POST（64 KiB）；每个 IP 每分钟 600 次、每 10 秒 120 次，按边缘位置近似计数。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
+使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。静态页由 src/ 构建，不包含后台。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
 ## 意见箱与详情页
 

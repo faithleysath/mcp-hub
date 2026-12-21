@@ -1,3 +1,4 @@
+import { limiterFixture } from "./limit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { expect, it, vi, afterEach } from "vitest";
@@ -10,7 +11,7 @@ import {
 } from "../apps/gateway/ledger";
 import { clean, parse, prompt } from "../apps/gateway/review";
 import { pages } from "../scripts/build";
-import { feedback, tiers, perimeter } from "../shared/policies";
+import { feedback, perimeter } from "../shared/policies";
 import { catalog } from "../catalog";
 
 const valid = {
@@ -95,8 +96,7 @@ it("uses the deployed edge budgets and static routes", async () => {
       r.simple.period,
     ]),
   ).toEqual([
-    ["MINUTE", tiers.global.minute, 60],
-    ["BURST", tiers.global.burst, 10],
+    ["EDGE_IP_GUARD", 1500, 60],
     ["FEEDBACK_MINUTE", feedback.minute, 60],
     ["LOGIN_MINUTE", perimeter.login, 60],
   ]);
@@ -104,7 +104,7 @@ it("uses the deployed edge budgets and static routes", async () => {
   expect(config.assets.run_worker_first).not.toContain("/servers/*");
   expect(config.durable_objects.bindings).toEqual([
     { name: "LEDGER", class_name: "FeedbackLedger" },
-    { name: "USERS", class_name: "UserDO" },
+    { name: "LIMITER", class_name: "RateLimitDO" },
   ]);
   expect(config.ai.binding).toBe("AI");
   const files = await pages();
@@ -180,8 +180,8 @@ it.each(catalog)("short circuits $slug before backend dispatch", async (e) => {
     Response.json({ decision: "create", number: 1 }),
   );
   const env = {
-    MINUTE: limit,
-    BURST: limit,
+    EDGE_IP_GUARD: limit,
+    LIMITER: { ...limiterFixture },
     FEEDBACK_MINUTE: limit,
     EVENTS: { writeDataPoint: vi.fn() },
     IP_SALT: "test",

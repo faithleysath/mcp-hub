@@ -1,4 +1,5 @@
 import { boundedBody } from "../../shared/body";
+import { Limited } from "./platform/limits";
 const origin = "https://bili-origin.isok.dev";
 const ttl = new Map(
   Object.entries({
@@ -17,6 +18,7 @@ type Call = {
   id: string | number | null;
   tool: string;
   ctx: ExecutionContext;
+  miss: () => Promise<void>;
 };
 export async function remote(r: Request, key: string, call?: Call) {
   const id = call?.id ?? null;
@@ -51,6 +53,7 @@ export async function remote(r: Request, key: string, call?: Call) {
       const hit = await caches.default.match(cacheKey).catch(() => undefined);
       if (hit) return ok(await hit.json());
     }
+    if (call) await call.miss();
     const res = await fetch(origin + (call ? "/mcp" : "/health"), {
       method: call ? "POST" : "GET",
       headers: {
@@ -95,7 +98,8 @@ export async function remote(r: Request, key: string, call?: Call) {
     return Response.json(msg, {
       headers: { "X-MCP-Outcome": res.headers.get("X-MCP-Outcome") ?? "ok" },
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Limited) throw err;
     return timeout.aborted
       ? fail(504, "Origin timeout", "timeout")
       : fail(502, "Origin unavailable");

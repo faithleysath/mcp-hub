@@ -99,11 +99,14 @@ export async function github(r: Request, env: Env) {
     sid = random(),
     ttl = 604800;
   const user = await env.DB.prepare(
-    "INSERT INTO users(id,github_id,github_login,created_at) VALUES(?,?,?,?) ON CONFLICT(github_id) DO UPDATE SET github_login=excluded.github_login RETURNING id,status",
+    `INSERT INTO users(id,github_id,github_login,created_at,status)
+     VALUES(?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM allowlist WHERE github_login=lower(?)) THEN 'active' ELSE 'pending' END)
+     ON CONFLICT(github_id) DO UPDATE SET github_login=excluded.github_login,
+     status=CASE WHEN users.status='pending' THEN excluded.status ELSE users.status END RETURNING id,status`,
   )
-    .bind(crypto.randomUUID(), id, login, now)
+    .bind(crypto.randomUUID(), id, login, now, login)
     .first<{ id: string; status: string }>();
-  if (user?.status !== "active") return deny();
+  if (!user || !["active", "pending"].includes(user.status)) return deny();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM web_sessions WHERE expires_at<=?").bind(now),
     env.DB.prepare("INSERT INTO web_sessions VALUES(?,?,?)").bind(
@@ -122,10 +125,10 @@ export async function session(r: Request, env: Env) {
   if (!/^[a-f0-9]{64}$/.test(sid)) return null;
   const hash = await digest(sid);
   const row = await env.DB.prepare(
-    "SELECT u.id,u.github_login AS login FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE session_hash=? AND expires_at>? AND status='active'",
+    "SELECT u.id,u.github_login AS login,u.status FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE session_hash=? AND expires_at>? AND u.status IN ('active','pending')",
   )
     .bind(hash, Date.now())
-    .first<{ id: string; login: string }>();
+    .first<{ id: string; login: string; status: string }>();
   return row && { ...row, hash, csrf: await digest("csrf:" + sid) };
 }
 export async function logout(env: Env, hash: string) {

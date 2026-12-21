@@ -3,6 +3,8 @@ import { catalog, type Entry } from "../../../catalog";
 import { feedbackTool } from "../../../shared/feedback";
 import { codeMode, protection, tiers } from "../../../shared/policies";
 import type { Env } from "../index";
+import { scope, type Scope } from "../platform/scope";
+const all = scope();
 const string = { type: "string" };
 const schema = feedbackTool.inputSchema;
 const tools = [
@@ -44,7 +46,11 @@ const tools = [
   },
 ];
 export const hub = { slug: "hub", kind: "hub", tools } as const;
-export function handshake(method: string, version: string) {
+export function handshake(
+  method: string,
+  version: string,
+  access: Scope = all,
+) {
   switch (method) {
     case "initialize":
       return {
@@ -60,7 +66,24 @@ export function handshake(method: string, version: string) {
         serverInfo: { name: "mcp-hub", version: "3" },
       };
     case "tools/list":
-      return { tools };
+      return {
+        tools: tools.map((tool) =>
+          tool.name === feedbackTool.name
+            ? {
+                ...tool,
+                inputSchema: {
+                  ...tool.inputSchema,
+                  properties: {
+                    ...tool.inputSchema.properties,
+                    service: access.allowed.size
+                      ? { type: "string", enum: Object.keys(access.map) }
+                      : { not: {} },
+                  },
+                },
+              }
+            : tool,
+        ),
+      };
     case "ping":
       return {};
     case "resources/list":
@@ -93,9 +116,14 @@ function signature(p: any): string {
     );
   return p.type === "integer" ? "number" : (p.type ?? "unknown");
 }
-export function search(a: Record<string, unknown>) {
+export function search(
+  a: Record<string, unknown>,
+  access: Scope = all,
+  limits = tiers.global,
+) {
   const found = index.filter(
     (t) =>
+      access.allowed.has(t.service + "." + t.name) &&
       (!a.service || normalize(String(a.service)) === normalize(t.service)) &&
       (!a.tool || normalize(String(a.tool)) === normalize(t.name)) &&
       (!a.query ||
@@ -105,7 +133,8 @@ export function search(a: Record<string, unknown>) {
           .includes(String(a.query).toLowerCase())),
   );
   return JSON.stringify({
-    limits: { ...tiers.global, codeMode },
+    limits: { ...limits, codeMode },
+    notice: access.notice || undefined,
     services: Object.fromEntries(
       [...new Set(found.map((t) => t.service))].map((s) => [s, protection[s]]),
     ),
@@ -165,7 +194,9 @@ export async function run(
     args: object,
     signal: AbortSignal,
   ) => Promise<Response>,
+  access: Scope = all,
 ) {
+  if (!access.allowed.size) throw Error("No tools available in this endpoint");
   if (!ipHash || typeof code !== "string" || encoder.encode(code).length > 8192)
     throw Error("Invalid code or configuration");
   const permit = await env.LEDGER.get(env.LEDGER.idFromName("global")).fetch(
@@ -188,6 +219,8 @@ export async function run(
         t,
         (x) => x.name,
       );
+      if (!access.allowed.has(e.slug + "." + target.name))
+        throw Error("Tool not allowed in this endpoint");
       const response = await invoke(e, target.name, args, signal);
       if (!response.ok) throw Error("Tool unavailable: " + response.status);
       const msg = await response.json<any>();
@@ -197,6 +230,7 @@ export async function run(
       return strip(msg.result, images);
     },
     signal,
+    access.map,
   );
   return { content: [{ type: "text", text }, ...images] };
 }

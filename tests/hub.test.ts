@@ -1,3 +1,4 @@
+import { limiterFixture } from "./limit-fixture";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import worker from "../servers/tomato-novel/src";
@@ -22,8 +23,8 @@ import { Busy, Expired, serialize } from "../servers/tomato-novel/src/guard";
 import { boundedBody, TooLarge } from "../shared/body";
 const ok = async () => ({ success: true });
 const env = {
-  MINUTE: { limit: ok },
-  BURST: { limit: ok },
+  EDGE_IP_GUARD: { limit: ok },
+  LIMITER: { ...limiterFixture },
   TOMATO_NOVEL: {
     fetch: async () =>
       Response.json(
@@ -70,9 +71,9 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
         binding: e.binding,
         service: e.service,
       });
-    expect(
-      config.ratelimits.slice(0, 2).map((r: any) => r.simple.limit),
-    ).toEqual(Object.values(tiers[e.tier]));
+    expect(config.ratelimits[0].simple.limit).toBeGreaterThan(
+      tiers[e.tier].minute,
+    );
   }
   expect(catalog[0].tools).toHaveLength(27);
 });
@@ -92,7 +93,7 @@ it("ignores forwarded IP, records low-cardinality tool errors only", async () =>
       method: "tools/call",
       params: { name: "search_works", arguments: { query: "private words" } },
     }),
-    { ...env, MINUTE: { limit }, EVENTS: { writeDataPoint } },
+    { ...env, EDGE_IP_GUARD: { limit }, EVENTS: { writeDataPoint } },
   );
   await Promise.all(waits);
   expect(limit).toHaveBeenCalledWith({ key: "127.0.0.1" });
@@ -106,18 +107,21 @@ it("ignores forwarded IP, records low-cardinality tool errors only", async () =>
   expect(point.blobs[6]).toMatch(/^[a-f0-9]{8}$/);
   expect(JSON.stringify(point)).not.toMatch(/private words|127\.0\.0\.1/);
 });
-it.each([
-  ["MINUTE", "60"],
-  ["BURST", "10"],
-])("429 for %s", async (key, retry) => {
+it.each([60, 10])("429 for %s", async (retry) => {
   const writeDataPoint = vi.fn();
-  const res = await post("{}", {
-    ...env,
-    [key]: { limit: async () => ({ success: false }) },
-    EVENTS: { writeDataPoint },
-  });
+  const res = await post(
+    JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    {
+      ...env,
+      LIMITER: {
+        ...limiterFixture,
+        get: () => ({ fetch: async () => Response.json(retry) }),
+      } as unknown as Env["LIMITER"],
+      EVENTS: { writeDataPoint },
+    },
+  );
   expect(res.status).toBe(429);
-  expect(res.headers.get("Retry-After")).toBe(retry);
+  expect(res.headers.get("Retry-After")).toBe(String(retry));
   expect(await res.json()).toHaveProperty("error");
   await Promise.all(waits);
   expect(writeDataPoint.mock.calls[0][0].blobs[3]).toBe("rate_limited");
@@ -224,7 +228,7 @@ it("handles browser origins and SDK probes outside quotas and analytics", async 
   const send = (method: string, origin?: string) =>
     gateway.fetch(
       new Request(url, { method, headers: origin ? { Origin: origin } : {} }),
-      { ...env, MINUTE: { limit }, EVENTS: { writeDataPoint } },
+      { ...env, EDGE_IP_GUARD: { limit }, EVENTS: { writeDataPoint } },
       ctx,
     );
   for (const method of ["GET", "DELETE"]) {
@@ -241,6 +245,9 @@ it("handles browser origins and SDK probes outside quotas and analytics", async 
     expect(r.status).toBe(204);
     expect(r.headers.get("Vary")).toBe("Origin");
     expect(r.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+    expect(r.headers.get("Access-Control-Allow-Headers")).toContain(
+      "X-API-Key",
+    );
     expect(
       (await send("GET", origin)).headers.get("Access-Control-Allow-Origin"),
     ).toBe(origin);

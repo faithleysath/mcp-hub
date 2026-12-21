@@ -13,11 +13,16 @@ type Dispatch = (
   args: Record<string, unknown>,
 ) => Promise<string>;
 export interface CodeSandbox {
-  run(code: string, call: Dispatch, signal: AbortSignal): Promise<string>;
+  run(
+    code: string,
+    call: Dispatch,
+    signal: AbortSignal,
+    allowedMap: Record<string, string[]>,
+  ): Promise<string>;
 }
 let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
-const setup = `
+const setup = (allowedMap: Record<string, string[]>) => `
 ((bridge,log)=>{
  delete globalThis.bridge;delete globalThis.log
  for(const f of [function(){},async function(){},function*(){},async function*(){}])
@@ -25,13 +30,20 @@ const setup = `
  delete globalThis.Function; delete globalThis.eval
  const decode=JSON.parse, encode=JSON.stringify
  const call=async(s,t,a={})=>decode(await bridge(encode([s,t,a])))
- globalThis.hub=new Proxy({call},{get:(o,s)=>s==="call"?call:new Proxy({},{get:(_,t)=>a=>call(s,t,a)})})
+ const hub=Object.create(null)
+ hub.call=call
+ for(const [slug,names] of Object.entries(${JSON.stringify(allowedMap)})){
+   const service=Object.create(null)
+   for(const tool of names)service[tool]=service[tool.replaceAll("-","_")]=a=>call(slug,tool,a)
+   hub[slug]=hub[slug.replaceAll("-","_")]=Object.freeze(service)
+ }
+ Object.defineProperty(globalThis,"hub",{value:Object.freeze(hub)})
  globalThis.print=(...a)=>log(a.map(x=>typeof x==="string"?x:encode(x)).join(" "))
  globalThis.console={log:print}
 })(bridge,log)
 `;
 export const quickjs: CodeSandbox = {
-  async run(code, call, signal) {
+  async run(code, call, signal, allowedMap) {
     if (bytes(code) > 8192) throw Error("Code exceeds 8 KiB");
     const q = await (engine ??= newQuickJSWASMModuleFromVariant(
       newVariant(variant, { wasmModule }),
@@ -108,7 +120,7 @@ export const quickjs: CodeSandbox = {
         );
         return d.handle.dup();
       }).consume((h) => c.setProp(c.global, "bridge", h));
-      c.unwrapResult(c.evalCode(setup)).dispose();
+      c.unwrapResult(c.evalCode(setup(allowedMap))).dispose();
       const result = c.evalCode(
         '(async()=>{ "use strict"; const encode=JSON.stringify;return encode(await (async()=>{\n' +
           code +

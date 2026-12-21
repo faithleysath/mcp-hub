@@ -129,7 +129,7 @@ export async function tomato(
   args: unknown,
   body: Uint8Array,
   ip: string,
-  publicCache = true,
+  miss: () => Promise<void>,
 ) {
   const reply = (result: object, status: string) =>
     Response.json(
@@ -137,7 +137,7 @@ export async function tomato(
       { headers: { "X-MCP-Cache": status } },
     );
   async function call(name: string, input: unknown, bytes: Uint8Array) {
-    const seconds = publicCache ? ttl.get(name) : undefined;
+    const seconds = ttl.get(name);
     const key = seconds
       ? prefix + name + "/" + (await digest(canonical(input ?? {})))
       : "";
@@ -145,6 +145,7 @@ export async function tomato(
       const hit = await read(key);
       if (hit) return reply(hit, "hit");
     }
+    await miss();
     const res = await env.TOMATO_NOVEL.fetch(
       new Request("https://internal/mcp", {
         method: "POST",
@@ -253,7 +254,7 @@ export async function tomato(
   ): Promise<Digest | string> {
     const key = prefix + "digest/" + (await digest(version + item_id));
     if (!checked) {
-      const edge = publicCache ? await read(key) : undefined;
+      const edge = await read(key);
       if (edge?.source === "ai") return { ...edge, cached: true };
       const hit = await ask({});
       if (hit) return hit;
@@ -268,13 +269,12 @@ export async function tomato(
         if (!res.ok) return;
         const row = await res.json<any>();
         if (row?.value?.source !== "ai") return;
-        if (publicCache)
-          save(
-            ctx,
-            key,
-            row.value,
-            Math.floor((row.expires - Date.now()) / 1000),
-          );
+        save(
+          ctx,
+          key,
+          row.value,
+          Math.floor((row.expires - Date.now()) / 1000),
+        );
         return { ...row.value, cached: row.cached };
       } catch {
         return;
@@ -311,7 +311,11 @@ export async function tomato(
     signal.throwIfAborted();
     const ai =
       env.IP_SALT &&
-      (await ask({ content, title, ip: await digest(env.IP_SALT + ":" + ip) }));
+      (await ask({
+        content,
+        title,
+        ip: ip.startsWith("user:") ? ip : await digest(env.IP_SALT + ":" + ip),
+      }));
     if (ai) return ai;
     // Keep complete sentences on each side of the sampling gap.
     const excerpt =

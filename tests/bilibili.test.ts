@@ -1,3 +1,4 @@
+import { limiterFixture } from "./limit-fixture";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -100,8 +101,8 @@ afterEach(() => {
 const limit = { limit: async () => ({ success: true }) };
 const events = vi.fn();
 const env = {
-  MINUTE: limit,
-  BURST: limit,
+  EDGE_IP_GUARD: limit,
+  LIMITER: { ...limiterFixture },
   EVENTS: { writeDataPoint: events },
   BILIBILI_ORIGIN_KEY: "test",
 } as unknown as Env;
@@ -114,7 +115,6 @@ const send = (data: any) =>
       body: JSON.stringify(data),
       headers: {
         Cookie: "ignore",
-        Authorization: "ignore",
         "X-Fake": "ignore",
       },
     }),

@@ -1,3 +1,4 @@
+import { limiterFixture } from "./limit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { it, expect, vi, afterEach } from "vitest";
@@ -39,7 +40,7 @@ const ctx = {
   waitUntil: (p: Promise<unknown>) => waits.push(p),
 } as unknown as ExecutionContext;
 const run = (code: string) =>
-  quickjs.run(code, async () => "{}", AbortSignal.timeout(25000));
+  quickjs.run(code, async () => "{}", AbortSignal.timeout(25000), { x: ["y"] });
 it("isolates code, interrupts loops, bounds fanout and output", async () => {
   await expect(run("while(true){}")).rejects.toThrow("interrupted");
   await expect(
@@ -94,8 +95,8 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   );
   const env = {
     IP_SALT: "local",
-    MINUTE: { limit },
-    BURST: { limit },
+    EDGE_IP_GUARD: { limit },
+    LIMITER: { ...limiterFixture },
     EVENTS: { writeDataPoint },
     LEDGER: { get: () => ({ fetch: ledger }), idFromName: vi.fn() },
     BILIBILI_ORIGIN_KEY: "test",
@@ -141,7 +142,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     },
     { type: "image", mimeType: "image/jpeg", data: "PIXELS" },
   ]);
-  expect(limit).toHaveBeenCalledTimes(6);
+  expect(limit).toHaveBeenCalledTimes(1);
   expect(limit).toHaveBeenCalledWith({ key: "192.0.2.8" });
   expect(ledger).toHaveBeenCalledWith(
     "https://internal/media",
@@ -154,10 +155,11 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   expect(
     (await invoke("return hub.bilibili.submit_feedback({})")).isError,
   ).toBe(true);
-  limit
-    .mockResolvedValueOnce({ success: true })
-    .mockResolvedValueOnce({ success: true })
-    .mockResolvedValueOnce({ success: false });
+  env.LIMITER.get = vi
+    .fn()
+    .mockReturnValueOnce(limiterFixture.get())
+    .mockReturnValueOnce({ fetch: async () => Response.json(10) })
+    .mockImplementation(limiterFixture.get);
   expect((await invoke("return hub.bilibili.bili_overview()")).isError).toBe(
     true,
   );

@@ -1,4 +1,6 @@
 import type { Env } from "./index";
+import { Limited, limiter } from "./platform/limits";
+import { runtime } from "./platform/runtime";
 import { media as limits, aiBudget } from "../../shared/policies";
 import { boundedBody } from "../../shared/body";
 import { models } from "./ai";
@@ -39,6 +41,7 @@ export async function mediaCall(
   tool: string,
   args: unknown,
   ip: string,
+  miss?: () => Promise<void>,
 ) {
   try {
     const ledger = env.LEDGER.get(env.LEDGER.idFromName("global"));
@@ -56,6 +59,7 @@ export async function mediaCall(
     };
     const transcript = tool === "transcript";
     if (!transcript) await ask({});
+    await miss?.();
     let result = json(await origin(env, { tool, args }));
     if (transcript) {
       const data = result.segments ? result : await ask({ meta: result });
@@ -71,6 +75,7 @@ export async function mediaCall(
     );
     return res;
   } catch (e) {
+    if (e instanceof Limited) throw e;
     return Response.json(
       {
         jsonrpc: "2.0",
@@ -105,6 +110,7 @@ export function blocks({ start, end }: Meta) {
   return offsets;
 }
 export class MediaLedger {
+  dailyCap: number = aiBudget.total;
   private active?: { key: string; job: Promise<Segment[]> };
   constructor(
     private store: DurableObjectStorage,
@@ -118,19 +124,20 @@ export class MediaLedger {
     );
   }
   // Use the existing ASR minute counter so deploys and audio refunds preserve today's balance.
-  private fits(extra: number) {
-    const rows = this.store.sql
+  usage(now = Date.now()) {
+    return this.store.sql
       .exec<{ k: string; n: number }>(
-        "SELECT k,n FROM media_usage WHERE k IN ('asr','digest')",
+        "SELECT k,n FROM media_usage WHERE expires>? AND k IN ('asr','digest')",
+        now,
       )
-      .toArray();
-    return (
-      rows.reduce(
+      .toArray()
+      .reduce(
         (sum, r) => sum + r.n * (r.k === "asr" ? limits.asr.perMinute : 1),
-        extra,
-      ) <=
-      aiBudget.total - aiBudget.review
-    );
+        0,
+      );
+  }
+  private fits(extra: number, now: number) {
+    return this.usage(now) + extra <= this.dailyCap - aiBudget.review;
   }
   reserveDigest(ip: string, n: number, now = Date.now()) {
     if (!ip || !Number.isSafeInteger(n) || n < 1) return false;
@@ -143,12 +150,14 @@ export class MediaLedger {
           .exec<{ n: number }>("SELECT n FROM media_usage WHERE k=?", key)
           .toArray()[0]?.n ?? 0;
       if (
-        !this.fits(n) ||
+        !this.fits(n, now) ||
         used("digest") + n > digestLimits.neurons ||
-        used("digest:" + ip) >= digestLimits.ip
+        (!ip.startsWith("user:") && used("digest:" + ip) >= digestLimits.ip)
       )
         return false;
-      for (const key of ["digest", "digest:" + ip])
+      for (const key of ip.startsWith("user:")
+        ? ["digest"]
+        : ["digest", "digest:" + ip])
         sql.exec(
           "INSERT INTO media_usage VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET n=n+excluded.n",
           key,
@@ -167,10 +176,8 @@ export class MediaLedger {
     const sql = this.store.sql,
       midnight = (Math.floor(now / day) + 1) * day,
       cap = limits[tool];
-    const rows: [string, number, number][] = [
-      [tool, cap.total, midnight],
-      [tool + ":" + ip, cap.ip, midnight],
-    ];
+    const rows: [string, number, number][] = [[tool, cap.total, midnight]];
+    if (!ip.startsWith("user:")) rows.push([tool + ":" + ip, cap.ip, midnight]);
     if (tool === "overview")
       rows.push(["minute:" + ip, limits.overview.minute, now + 60000]);
     if (tool === "asr") {
@@ -184,7 +191,7 @@ export class MediaLedger {
     }
     return this.store.transactionSync(() => {
       sql.exec("DELETE FROM media_usage WHERE expires<=?", now);
-      if (tool === "asr" && !this.fits(limits.asr.perMinute))
+      if (tool === "asr" && !this.fits(limits.asr.perMinute, now))
         throw new Notice("业务 AI 额度已用完");
       for (const [key, max] of rows)
         if (
@@ -215,6 +222,9 @@ export class MediaLedger {
     const refund = this.reserve("asr", ip, m.videoKey);
     let audio = "";
     try {
+      await limiter(this.env, await runtime(this.env.DB), null, ip).miss(
+        "bilibili",
+      );
       const bytes = await origin(
         this.env,
         { video: m.video, page: m.page, start: offset },

@@ -1,3 +1,4 @@
+import { limiterFixture } from "./limit-fixture";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -353,8 +354,8 @@ it("aborts after 6 seconds and bounds a two-request playlist to 10 seconds", asy
 
 const limit = { limit: async () => ({ success: true }) };
 const env = {
-  MINUTE: limit,
-  BURST: limit,
+  EDGE_IP_GUARD: limit,
+  LIMITER: { ...limiterFixture },
   EVENTS: { writeDataPoint: vi.fn() },
 } as unknown as Env;
 const ctx = { waitUntil: (p: Promise<unknown>) => void p } as ExecutionContext;

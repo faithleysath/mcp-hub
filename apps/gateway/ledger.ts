@@ -1,3 +1,4 @@
+import { runtime } from "./platform/runtime";
 import { UsageSnapshot } from "./usage";
 import {
   aiBudget,
@@ -54,6 +55,7 @@ export class Budget {
     issue?: number,
     now = Date.now(),
     neurons = 1,
+    available: number = aiBudget.review,
   ) {
     const day = 86400000,
       midnight = (Math.floor(now / day) + 1) * day;
@@ -73,7 +75,7 @@ export class Budget {
         return false;
       limits.push(
         ["ai", cap.ai, midnight],
-        ["reviewN", aiBudget.review, midnight, neurons],
+        ["reviewN", Math.min(available, aiBudget.review), midnight, neurons],
       );
     }
     if (action === "create") {
@@ -93,7 +95,15 @@ export class Budget {
     return this.take(
       [
         ["run:minute:" + ip, codeMode.minute, now + 60000],
-        ["run:ip:" + ip, codeMode.ip, midnight],
+        ...(!ip.startsWith("user:")
+          ? [
+              ["run:ip:" + ip, codeMode.ip, midnight] as [
+                string,
+                number,
+                number,
+              ],
+            ]
+          : []),
         ["run:total", codeMode.total, midnight],
       ],
       now,
@@ -192,6 +202,8 @@ export class FeedbackLedger {
     if (path === "/code")
       return Response.json(this.budget.code(await r.text()));
     if (path === "/digests") return this.digests.lookup(await r.json());
+    if (r.method === "POST")
+      this.media.dailyCap = (await runtime(this.env.DB)).aiDailyNeuronsCap;
     if (path === "/digest") return this.digests.handle(await r.json());
     if (path === "/media") return this.media.handle(await r.json());
     if (r.method === "GET")
@@ -214,6 +226,7 @@ export class FeedbackLedger {
           undefined,
           Date.now(),
           reviewCost(input),
+          this.media.dailyCap - this.media.usage(),
         )
       )
         return failure();
@@ -228,6 +241,7 @@ export class FeedbackLedger {
             undefined,
             Date.now(),
             reviewCost(input, true),
+            this.media.dailyCap - this.media.usage(),
           )
         )
           return failure();
