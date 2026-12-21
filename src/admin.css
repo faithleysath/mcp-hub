@@ -1,0 +1,67 @@
+.charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 16px;
+}
+.charts svg,
+progress {
+  width: 100%;
+  fill: #7856dc;
+  accent-color: #7856dc;
+}
+.charts article:nth-child(2) svg {
+  fill: #d84c56;
+}
+.charts article:last-child svg {
+  fill: #ef952d;
+}
+progress {
+  height: 32px;
+}
+#view {
+  margin-block: 32px 120px;
+}
+#view article {
+  margin-block: 14px;
+}
+#view .row {
+  margin-block: 12px;
+}
+#view input:not([type="range"]) {
+  flex: 1 1 160px;
+}
+#view input[type="datetime-local"] {
+  flex-basis: 230px;
+}
+.step span {
+  flex-basis: 280px;
+}
+.step input {
+  flex: 1;
+  width: 90px;
+  min-width: 60px;
+  accent-color: #7145cf;
+}
+.step output {
+  width: 5ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.dirty {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  background: var(--gold);
+  border: var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  justify-content: center;
+}
+@media (max-width: 680px) {
+  .step span {
+    flex-basis: 100%;
+  }
+  #tabs button {
+    flex: 1 1 40%;
+  }
+}

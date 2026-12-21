@@ -32,8 +32,12 @@ export const settings = z.strictObject({
 export type Config = z.infer<typeof settings>;
 const defaults = settings.parse({});
 let cache: { db: D1Database; until: number; value: Config } | undefined;
+export function refreshRuntime(db: D1Database, value: Config) {
+  cache = { db, value, until: Date.now() + 20000 };
+}
 export async function runtime(db: D1Database) {
   if (cache && cache.db === db && cache.until > Date.now()) return cache.value;
+  const previous = cache;
   let value = defaults;
   try {
     const rows = await db
@@ -55,6 +59,6 @@ export async function runtime(db: D1Database) {
   } catch {
     if (cache?.db === db && cache) return cache.value;
   }
-  cache = { db, until: Date.now() + 20000, value };
+  if (cache === previous) cache = { db, until: Date.now() + 20000, value };
   return value;
 }

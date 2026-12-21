@@ -1,10 +1,10 @@
 # MCP Hub
 
-[服务目录](https://mcp.isok.dev/) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
+[Code Mode](https://mcp.isok.dev/) · [服务市场](https://mcp.isok.dev/servers) · [账号 / Key](https://mcp.isok.dev/account) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
 
 ## 网页登录
 
-首页支持 GitHub 登录和退出，公开 MCP 端点无需登录。会话使用 D1 `mcp-hub-identity`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
+`/account` 支持 GitHub 登录和退出，回调后返回账号页。首页选择工具即可复制地址或带环境变量占位的客户端配置；登录前暂存的端点在激活后自动保存，公开 MCP 端点无需登录。会话使用 D1 `mcp-hub-identity`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 
 已激活用户可直接使用。新用户按小写 GitHub 登录名匹配白名单，否则需邀请码。个人接口使用会话，写操作同时校验站点 Origin 与 `/api/me` 返回的 CSRF 值（`X-CSRF-Token`）。
 
@@ -19,7 +19,7 @@
 只需一个端点 [https://mcp.isok.dev/mcp](https://mcp.isok.dev/mcp)，也可继续使用上面的单服务端点。
 
 ```sh
-claude mcp add --transport http hub https://mcp.isok.dev/mcp
+claude mcp add --transport http hub "https://mcp.isok.dev/mcp"
 ```
 
 - `search_tools({ query?, service?, tool?, detail? })` 查询构建时生成的业务工具签名和额度。使用 `detail: true` 查看参数定义。
@@ -28,9 +28,9 @@ claude mcp add --transport http hub https://mcp.isok.dev/mcp
 
 Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。匿名每 IP 每分钟 10 次、每天 100 次，登录用户每分钟 10 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 默认日预算 9,000 Neurons（反馈独占 3,000，降级另扣；转写和梗概共享 6,000，免费额度内留 1,000 余量）。`apps/gateway/ai.ts` 集中定义模型、费率和生成参数，所有生成调用关闭思考模式。
 
-`GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。默认按常用排序，可切回目录顺序。
+`GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。市场默认按目录排序，可切换热度。
 
-公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。打开目录，选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
+公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。在首页或服务详情选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
 
 ```sh
 npm ci --ignore-scripts
@@ -38,7 +38,7 @@ npm run typecheck && npm test && npm run build && npm run dry
 npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.jsonc --local
 ```
 
-使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。静态页由 src/ 构建，不包含后台。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
+使用 Node.js 24。入口为 `catalog/index.ts`：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。门户四类静态页和后台外链资产由 `src/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
 ## 意见箱与详情页
 
@@ -77,6 +77,14 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 视频导览、公开字幕或 Whisper 转写、定点截帧由香港独立媒体进程处理。新转写每日全站 120 分钟（6,000 Neurons），每 IP 20 分钟、每视频 30 分钟，实际可用分钟数受共享业务池限制。
 
 [工具、参数和部署](servers/bilibili/README.md)。无需登录，不携带 Cookie。使用 `npm run build-bilibili` 构建并离线冒烟，产物在静态站目录之外。
+
+## 治理台
+
+`/admin` 与 `/api/admin/*` 使用 Cloudflare Access JWT，不接受个人 Key。写操作还要同源 Origin、`X-Admin-CSRF: 1` 和 JSON；D1 批处理同时写入变更与管理员审计，邀请码明文仅创建时显示。最近 100 条见审计日志。
+
+- 概览按 24 小时、7 天或 30 天汇总。匿名和登录分组从写入 blob8 起统计；今日 AI 为 UTC 当天 FeedbackLedger 记账量，并非账单。
+- 限流与安全阀调整双窗口和 5 个高成本工具，AI 日上限不超过 9,000。保存后本实例立即刷新缓存，其他实例最多缓存 20 秒。恢复默认同时解除维护。
+- 服务与准入可管理维护公告、邀请码、白名单、用户状态和 Key；白名单在 GitHub 登录时生效。公开 `/api/services` 仅返回维护中的服务。
 
 ## 发布与运营
 

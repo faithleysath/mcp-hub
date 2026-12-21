@@ -1,0 +1,1 @@
+export const nav = `<header><nav><a class="brand" href="/">✿ MCP Hub</a><a href="/servers">服务市场</a><a href="/account">账号 / Key</a><a class="inbox" href="/#feedback">✉ 意见箱</a><a href="https://github.com/faithleysath/mcp-hub">GitHub ↗</a></nav></header>`;

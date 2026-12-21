@@ -228,6 +228,7 @@ async function rpc(
   let id: string | number | null = null;
   const start = Date.now(),
     ip = r.headers.get("CF-Connecting-IP") || "127.0.0.1";
+  let auth = "anon";
   let method = "other",
     tool = "",
     client = "other";
@@ -263,6 +264,7 @@ async function rpc(
             region,
             client,
             h,
+            auth,
           ],
           doubles: [Date.now() - began, bytes.byteLength],
         }),
@@ -287,6 +289,7 @@ async function rpc(
     const user = await authenticate(r.headers, env.DB, ctx);
     if (user === false || (custom && !user))
       return finish(error(401, "Invalid API key", id));
+    if (user) auth = "key";
     let filter: Selection = {};
     if (custom) {
       if (hasQuery) return finish(error(400, "Query not allowed", id));
@@ -537,6 +540,15 @@ export default {
       return rpc(r, env, ctx, hub);
     if (path === "/api/feedback" || path === "/api/feedback/quota")
       return web(r, env);
+    if (path === "/api/services" && r.method === "GET") {
+      const { services } = await runtime(env.DB);
+      return Response.json(
+        Object.fromEntries(
+          Object.entries(services).filter(([, v]) => v?.enabled === false),
+        ),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (path.startsWith("/admin") || path.startsWith("/api/admin"))
       return admin(r, env);
     if (path === "/health" || path === "/api/catalog") {

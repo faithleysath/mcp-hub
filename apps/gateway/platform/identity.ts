@@ -106,6 +106,11 @@ export async function github(r: Request, env: Env) {
   )
     .bind(crypto.randomUUID(), id, login, now, login)
     .first<{ id: string; status: string }>();
+  if (user?.status === "disabled")
+    return new Response("账号已停用，请联系管理员。", {
+      status: 403,
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+    });
   if (!user || !["active", "pending"].includes(user.status)) return deny();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM web_sessions WHERE expires_at<=?").bind(now),
@@ -118,14 +123,14 @@ export async function github(r: Request, env: Env) {
   const headers = new Headers();
   headers.append("Set-Cookie", cookie(loginName, "", 0));
   headers.append("Set-Cookie", cookie(sessionName, sid, ttl));
-  return redirect("/", headers);
+  return redirect("/account", headers);
 }
 export async function session(r: Request, env: Env) {
   const sid = read(r, sessionName);
   if (!/^[a-f0-9]{64}$/.test(sid)) return null;
   const hash = await digest(sid);
   const row = await env.DB.prepare(
-    "SELECT u.id,u.github_login AS login,u.status FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE session_hash=? AND expires_at>? AND u.status IN ('active','pending')",
+    "SELECT u.id,u.github_login AS login,u.status FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE session_hash=? AND expires_at>? AND u.status IN ('active','pending','disabled')",
   )
     .bind(hash, Date.now())
     .first<{ id: string; login: string; status: string }>();

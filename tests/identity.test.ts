@@ -107,7 +107,7 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
   expect(db.prepare("SELECT * FROM web_sessions").get()).toBeUndefined();
   const done = await cb(state!);
   expect(done.status).toBe(303);
-  expect(done.headers.get("Location")).toBe("/");
+  expect(done.headers.get("Location")).toBe("/account");
   for (const [, init] of gh.mock.calls) expect(init.redirect).toBe("manual");
   const sid = done.headers
     .getSetCookie()

@@ -37,6 +37,8 @@ async function route(r: Request, env: Env) {
     return deny(404);
   const user = await session(r, env);
   if (!user) return deny(401);
+  if (user.status === "disabled" && p !== "/auth/logout")
+    return Response.json({ status: "disabled" }, { status: 401 });
   if (p === "/api/me" && method === "GET")
     return Response.json({
       login: user.login,

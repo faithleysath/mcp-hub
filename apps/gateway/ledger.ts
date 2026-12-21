@@ -38,6 +38,9 @@ export class Budget {
       mcpIssues: cap.mcpIssues - this.used("mcpIssues", now),
     };
   }
+  reviewUsage() {
+    return this.used("reviewN", Date.now());
+  }
   private used(k: string, now: number) {
     return (
       this.storage.sql
@@ -198,6 +201,8 @@ export class FeedbackLedger {
   }
   async fetch(r: Request) {
     const path = new URL(r.url).pathname;
+    if (path === "/neurons")
+      return Response.json(this.budget.reviewUsage() + this.media.usage());
     if (path === "/usage") return this.usage.get();
     if (path === "/code")
       return Response.json(this.budget.code(await r.text()));
