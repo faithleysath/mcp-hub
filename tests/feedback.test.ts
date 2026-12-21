@@ -98,10 +98,9 @@ it("uses the deployed edge budgets and static routes", async () => {
     ["MINUTE", tiers.global.minute, 60],
     ["BURST", tiers.global.burst, 10],
     ["FEEDBACK_MINUTE", feedback.minute, 60],
-    ["AUTH_MINUTE", perimeter.auth, 60],
     ["LOGIN_MINUTE", perimeter.login, 60],
-    ["REGISTER_MINUTE", perimeter.register, 60],
   ]);
+  expect(config.kv_namespaces).toBeUndefined();
   expect(config.assets.run_worker_first).not.toContain("/servers/*");
   expect(config.durable_objects.bindings).toEqual([
     { name: "LEDGER", class_name: "FeedbackLedger" },

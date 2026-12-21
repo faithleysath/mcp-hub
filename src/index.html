@@ -96,36 +96,10 @@
         </svg>
       </section>
       <aside class="paper account" id="account">
-        <b class="sticker">✦ 我的高配额入口</b>
-        <p>
-          番茄小说、哔哩哔哩、网易云音乐，按服务接入或自选只读组合包。登录后共享账户额度，每分钟
-          1,200 次，每 10 秒 240 次。
-        </p>
+        <b class="sticker">✦ 我的账户</b>
         <a class="more" id="login" href="/auth/github">用 GitHub 登录 →</a>
         <div id="member" hidden>
-          <b id="balance"></b> <button id="logout">退出登录</button>
-          <div id="endpoints"></div>
-          <details id="pack" hidden>
-            <summary>定制组合包 · <span id="revision"></span></summary>
-            <p>
-              保存后，所有已授权组合包的应用都会使用新清单。请在客户端刷新工具列表。
-            </p>
-            <div id="choices"></div>
-            <button id="save-pack">保存组合包</button>
-            <span id="selected" role="status"></span>
-          </details>
-          <strong>我的设备</strong>
-          <p>
-            <label
-              >设备名 <input id="device-name" maxlength="64" value="我的电脑"
-            /></label>
-            <button id="pair">生成配对码</button>
-            <button id="refresh-devices">刷新状态</button>
-          </p>
-          <p id="pair-code" role="status"></p>
-          <div id="devices"></div>
-          <strong>已授权应用</strong>
-          <div id="grants"></div>
+          <b id="username"></b> <button id="logout">退出登录</button>
         </div>
         <small role="status"></small>
       </aside>

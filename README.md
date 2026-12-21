@@ -2,35 +2,9 @@
 
 [服务目录](https://mcp.isok.dev/) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
 
-## 登录与独立只读包
+## 网页登录
 
-首页用 GitHub 登录，复制 `https://mcp.isok.dev/mcp/me/<key>` 到支持 OAuth 的客户端。单服务 `tomato-novel`（27 个）、`bilibili`（15 个）、`netease-music`（9 个）使用原工具名。`pack` 默认提供 5 个精选工具（版本 1），可在首页勾选 1–30 个固定工具，名称为 `<service_key>__<tool>`（服务名中的连字符转下划线）。每次保存版本加一，已授权应用同步生效，客户端需刷新列表。不走公共边缘缓存和热度统计。每个账户共享固定窗口 1,200 次/分、240 次/10 秒，首页查看余量及撤销授权。退出网页登录不会撤销客户端。
-
-- 客户端走 CIMD 或 `POST /oauth/register`（名称、1–5 个 HTTPS 或 HTTP 回环回调、认证方式 `none`）。授权码流程使用 S256，授权、换码和刷新均传完整端点为 `resource`，权限 `mcp:<key>:read`，各端点单独授权。访问令牌 15 分钟，刷新令牌轮换。门户撤销和 `/oauth/revoke` 均撤销整项授权。旧入口不变，`/mcp/code` 保留为 404。
-- 首次发布前在 D1 `mcp-hub-identity` 依次执行 `apps/gateway/migrations/0001_identity.sql`、`apps/gateway/migrations/0002_user_packs.sql`，绑定 OAuth KV；SQLite `UserDO` 由 Wrangler v2 迁移创建。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
-- 冒烟：无 Bearer 请求端点应返回 401 和资源发现地址；登录后在客户端同意授权，核对四项工具及余量，撤销后旧令牌应返回 401，刷新返回 invalid_grant。
-
-## 私有设备（V1-B）
-
-在仓库根目录用 Node 24 或更新版本执行 `npm ci --ignore-scripts`，下文用 `node_modules/.bin/mcp-hub-node`（或 `node packages/cli/index.ts`）。在门户登录、生成配对码，5 分钟内在可信设备执行：
-
-```sh
-node_modules/.bin/mcp-hub-node pair
-node_modules/.bin/mcp-hub-node mount add local search,read http://127.0.0.1:8000/mcp
-node_modules/.bin/mcp-hub-node mount add files search node /absolute/path/server.js
-node_modules/.bin/mcp-hub-node mount list
-node_modules/.bin/mcp-hub-node mount remove files
-node_modules/.bin/mcp-hub-node auth set bilibili
-node_modules/.bin/mcp-hub-node auth status bilibili
-node_modules/.bin/mcp-hub-node doctor
-node_modules/.bin/mcp-hub-node run
-```
-
-- 配对码、Cookie 和口令只从标准输入读取，不要放进命令、历史、脚本、环境变量或日志。Cookie 仅存本机钥匙串。没有钥匙串时显式使用 `auth set bilibili --confirm-encrypted-file`，另输至少 12 位口令，使用 scrypt + AES-256-GCM。先停 Core，再用 `auth clear bilibili` 清除。挂载变更后执行 `mcp-hub-node reload`，按新配置重新连接。加密文件模式需先用 CLI `run` 输入口令。
-- 配对后，Pi 1.10 可用 `pi -e ./packages/pi-extension/index.js` 试用，常驻时将包加入 Pi 自动发现路径，`/mcp-hub` 查看状态，`/reload` 随会话释放并重新挂接。dsh 在 Node Host 加载 `packages/dsh-plugin/index.js`，没有浏览器入口。
-- CLI `run`、Pi 会话和 dsh 共用一个独立 Core；退出只释放自己的连接，最后一个退出时自动停机。`mcp-hub-node status` 不会启动 Core，`mcp-hub-node stop` 会停止所有宿主共用的 Core。仅同一用户的可信进程应访问 `~/.mcp-hub`。
-- `/mcp/me/private`（`device:mcp:invoke`）仅发布手动选择的工具，名称带设备 ID 和挂载名。只挂可信服务，调用可能写入或删除数据；参数、结果和工具描述都会经网关传输。离线不切换。吊销立即断开；重新配对前移除本地已吊销的 `~/.mcp-hub/device.json`。
-- `/mcp/me/bilibili-personal`（`bilibili:personal:read`）通过已启用 B 站的在线设备读取字幕、总结、收藏、稍后再看和历史。两端点分别授权，均需完整 resource。第三份 D1 迁移为 `apps/gateway/migrations/0003_devices.sql`。
+首页支持 GitHub 登录和退出，公开 MCP 端点无需登录。会话使用 D1 `mcp-hub-identity`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 
 ## 统一接入 · Code Mode
 

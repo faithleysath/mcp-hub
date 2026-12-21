@@ -229,181 +229,25 @@ async function showAccount(panel) {
     const res = await fetch("/api/me", { cache: "no-store" });
     if (res.status === 401) return;
     if (!res.ok) throw Error();
-    const { login, remaining, csrf } = await res.json();
+    const { login, csrf } = await res.json();
     panel.querySelector("#login").hidden = true;
     panel.querySelector("#member").hidden = false;
-    panel.querySelector("#balance").textContent =
-      `@${login} · 本分钟剩余 ${remaining.minute} 次 · 本 10 秒剩余 ${remaining.burst} 次`;
-    const action = (button, path, method) =>
-      (button.onclick = async () => {
-        button.disabled = true;
-        try {
-          const result = await fetch(path, {
-            method,
-            headers: { "X-CSRF-Token": csrf },
-          });
-          if (!result.ok) throw Error();
-          location.reload();
-        } catch {
-          button.disabled = false;
-          fail();
-        }
-      });
-    action(panel.querySelector("#logout"), "/auth/logout", "POST");
-    const path = "/api/me/devices";
-    const refresh = async () => {
-      const res = await fetch(path, { cache: "no-store" });
-      if (!res.ok) throw Error();
-      const box = panel.querySelector("#devices");
-      box.replaceChildren();
-      for (const d of await res.json()) {
-        const row = document.createElement("p"),
-          button = document.createElement("button");
-        button.textContent = "吊销";
-        action(button, path + "/" + encodeURIComponent(d.id), "DELETE");
-        row.append(
-          d.name +
-            " · " +
-            (d.online ? "在线" : "离线") +
-            " · " +
-            d.tools.length +
-            " 个工具 ",
-          button,
-        );
-        box.append(row);
-      }
-      if (!box.childElementCount) box.textContent = "尚未配对设备。";
-    };
-    panel.querySelector("#refresh-devices").onclick = () =>
-      refresh().catch(fail);
-    void refresh().catch(fail);
-    const pair = panel.querySelector("#pair"),
-      code = panel.querySelector("#pair-code");
-    let expiry;
-    pair.onclick = async () => {
-      pair.disabled = true;
+    panel.querySelector("#username").textContent = "@" + login;
+    const button = panel.querySelector("#logout");
+    button.onclick = async () => {
+      button.disabled = true;
       try {
-        const res = await fetch(path, {
+        const result = await fetch("/auth/logout", {
           method: "POST",
-          headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: panel.querySelector("#device-name").value,
-          }),
+          headers: { "X-CSRF-Token": csrf },
         });
-        if (!res.ok) throw Error();
-        const data = await res.json();
-        code.textContent = "仅在自己的设备输入，5 分钟内有效一次：" + data.code;
-        clearTimeout(expiry);
-        expiry = setTimeout(() => (code.textContent = ""), 300000);
+        if (!result.ok) throw Error();
+        location.reload();
       } catch {
+        button.disabled = false;
         fail();
-      } finally {
-        pair.disabled = false;
       }
     };
-    const loadPack = async () => {
-      const response = await fetch("/api/me/pack", { cache: "no-store" });
-      if (!response.ok) throw Error();
-      const { mounts, choices, maxTools, tools, revision } =
-        await response.json();
-      const version = panel.querySelector("#revision"),
-        save = panel.querySelector("#save-pack"),
-        selected = panel.querySelector("#selected");
-      version.textContent = "版本 " + revision;
-      const inputs = [];
-      for (const mount of mounts) {
-        const row = document.createElement("p"),
-          url = document.createElement("code"),
-          copy = document.createElement("button");
-        url.textContent = "https://mcp.isok.dev" + mount.path;
-        copy.textContent = "复制地址";
-        copy.setAttribute("aria-label", "复制" + mount.name + "地址");
-        copy.onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(url.textContent);
-            copy.textContent = "已复制";
-          } catch {
-            status.textContent = "请手动复制地址。";
-          }
-        };
-        row.append(mount.name + " · ", url, copy);
-        panel.querySelector("#endpoints").append(row);
-        if (!choices.some((c) => c.service === mount.key)) continue;
-        const group = document.createElement("fieldset"),
-          legend = document.createElement("legend");
-        legend.textContent = mount.name;
-        group.append(legend);
-        for (const choice of choices.filter((c) => c.service === mount.key)) {
-          const label = document.createElement("label"),
-            input = document.createElement("input"),
-            name = document.createElement("code");
-          input.type = "checkbox";
-          input.value = choice.name;
-          input.checked = tools.includes(choice.name);
-          inputs.push(input);
-          name.textContent = choice.name;
-          label.append(input, choice.title, name);
-          group.append(label);
-        }
-        panel.querySelector("#choices").append(group);
-      }
-      const checked = () => inputs.filter((i) => i.checked).map((i) => i.value);
-      const update = () => {
-        const count = checked().length;
-        selected.textContent = "已选 " + count + " 项（1–" + maxTools + " 项）";
-        save.disabled = !count || count > maxTools;
-      };
-      panel.querySelector("#choices").onchange = update;
-      update();
-      panel.querySelector("#pack").hidden = false;
-      save.onclick = async () => {
-        save.disabled = true;
-        inputs.forEach((i) => (i.disabled = true));
-        try {
-          const result = await fetch("/api/me/pack", {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              "X-CSRF-Token": csrf,
-            },
-            body: JSON.stringify({ tools: checked() }),
-          });
-          if (!result.ok) throw Error();
-          version.textContent = "版本 " + (await result.json()).revision;
-          selected.textContent = "已保存 · " + version.textContent;
-        } catch {
-          selected.textContent = "保存失败，请重试。";
-        } finally {
-          save.disabled = false;
-          inputs.forEach((i) => (i.disabled = false));
-        }
-      };
-    };
-    void loadPack().catch(fail);
-    const grants = await fetch("/api/me/grants", { cache: "no-store" });
-    if (!grants.ok) throw Error();
-    const rows = await grants.json(),
-      box = panel.querySelector("#grants");
-    if (!rows.length) box.textContent = "还没有授权应用。";
-    for (const grant of rows) {
-      const row = document.createElement("p"),
-        button = document.createElement("button");
-      button.textContent = "撤销";
-      action(
-        button,
-        "/api/me/grants/" + encodeURIComponent(grant.id),
-        "DELETE",
-      );
-      row.append(
-        grant.client_id +
-          " · " +
-          grant.resource +
-          " · " +
-          new Date(grant.created_at).toLocaleString(),
-        button,
-      );
-      box.append(row);
-    }
   } catch {
     fail();
   }

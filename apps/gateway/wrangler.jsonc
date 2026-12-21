@@ -5,7 +5,7 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   "name": "mcp-hub",
-  "main": "index.ts",
+  "main": "worker.ts",
   "services": [{ "binding": "TOMATO_NOVEL", "service": "tomato-novel-mcp" }],
   "assets": {
     "directory": "../../dist",
@@ -14,9 +14,7 @@
     "run_worker_first": [
       "/mcp",
       "/mcp/*",
-      "/.well-known/*",
       "/auth/*",
-      "/oauth/*",
       "/api/*",
       "/health",
       "/admin",
@@ -32,9 +30,6 @@
       "database_name": "mcp-hub-identity",
       "database_id": "0fcd11ff-5470-4cfa-9787-34683f29ab3a"
     }
-  ],
-  "kv_namespaces": [
-    { "binding": "OAUTH_KV", "id": "1a347da6ce7a4291bc395cf2a9886e46" }
   ],
   "durable_objects": {
     "bindings": [
@@ -63,19 +58,9 @@
       "simple": { "limit": 2, "period": 60 }
     },
     {
-      "name": "AUTH_MINUTE",
-      "namespace_id": "160004",
-      "simple": { "limit": 3000, "period": 60 }
-    },
-    {
       "name": "LOGIN_MINUTE",
       "namespace_id": "160005",
       "simple": { "limit": 60, "period": 60 }
-    },
-    {
-      "name": "REGISTER_MINUTE",
-      "namespace_id": "160006",
-      "simple": { "limit": 10, "period": 60 }
     }
   ]
 }

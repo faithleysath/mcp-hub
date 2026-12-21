@@ -2,7 +2,6 @@ import { catalog, type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/body";
 import { admin, type AdminEnv } from "./admin";
 import { tomato } from "./tomato";
-import { invoke as neteaseInvoke } from "../../servers/netease-music";
 import { digestTool, digestsTool } from "../../shared/digest";
 import { remote } from "./remote";
 import { feedbackTool } from "../../shared/feedback";
@@ -10,16 +9,10 @@ import { hub, run, search, handshake } from "./codemode";
 import { usage } from "./usage";
 import { mediaCall } from "./media";
 import { submit, web, digest } from "./feedback";
-import { authenticatedRpc } from "./platform/mounts";
-export { UserDO } from "./platform/quota";
 export { FeedbackLedger } from "./ledger";
 export interface Env extends AdminEnv {
   DB: D1Database;
-  OAUTH_KV: KVNamespace;
-  USERS: DurableObjectNamespace;
-  AUTH_MINUTE: RateLimit;
   LOGIN_MINUTE: RateLimit;
-  REGISTER_MINUTE: RateLimit;
   GITHUB_CLIENT_ID: string;
   GITHUB_CLIENT_SECRET: string;
   LEDGER: DurableObjectNamespace;
@@ -89,7 +82,6 @@ type Trusted = {
   ip: string;
   headers: Headers;
   id: string | number | null;
-  mountName?: string;
   direct?: { data: any; body: Uint8Array };
   finish: (
     res: Response,
@@ -100,45 +92,6 @@ type Trusted = {
     start: number,
   ) => Promise<Response>;
 };
-async function invokeAuthenticated(
-  r: Request,
-  env: Env,
-  ctx: ExecutionContext,
-  userId: string,
-  tools: Parameters<typeof authenticatedRpc>[1],
-) {
-  const actorKey = "user:" + userId;
-  return authenticatedRpc(r, tools, async (entry, id, name, tool, args) => {
-    const headers = new Headers({
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-    });
-    const clean = new Request("https://internal/mcp", {
-      method: "POST",
-      signal: r.signal,
-      headers,
-    });
-    return invokeTool(
-      {
-        env,
-        ctx,
-        headers,
-        id,
-        ip: actorKey,
-        r: clean,
-        mountName: name,
-        finish: async (res) =>
-          new Response(res.body, {
-            status: res.status,
-            headers: { "Content-Type": "application/json" },
-          }),
-      },
-      entry,
-      tool,
-      args,
-    );
-  });
-}
 async function invokeTool(
   trusted: Trusted,
   e: Entry,
@@ -150,7 +103,7 @@ async function invokeTool(
   const done = (res: Response, limited = false) =>
     trusted.finish(res, limited, e, tool, id, start);
   try {
-    if (!direct && !trusted.mountName) {
+    if (!direct) {
       const retry = await throttle(env, ip);
       if (retry) return done(error(429, "Rate limited", id, retry), true);
       r.signal.throwIfAborted();
@@ -163,22 +116,6 @@ async function invokeTool(
     };
     const body = direct?.body ?? new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
-    if (trusted.mountName && e.slug === "netease-music") {
-      const result = await neteaseInvoke(tool, args, {
-        match: async () => undefined,
-        put: async () => {},
-      });
-      return done(
-        Response.json(
-          { jsonrpc: "2.0", id, result },
-          {
-            headers: {
-              "X-MCP-Outcome": "isError" in result ? "tool_error" : "ok",
-            },
-          },
-        ),
-      );
-    }
     if (e.slug === "tomato-novel" && id !== null && data.id === id)
       return done(
         await tomato(
@@ -191,7 +128,6 @@ async function invokeTool(
           data.params?.arguments,
           body,
           ip,
-          !trusted.mountName,
         ),
       );
     if (
@@ -219,8 +155,7 @@ async function invokeTool(
             data,
             body,
             id,
-            // Only unqualified names may hit the public cache allowlist.
-            tool: trusted.mountName ?? tool,
+            tool,
             ctx,
           })
         : await dispatch(
@@ -503,24 +438,14 @@ async function rpc(
 export default {
   async fetch(r: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(r.url).pathname;
-    if (
-      path === "/mcp/code" ||
-      path === "/mcp/me" ||
-      path.startsWith("/mcp/code/")
-    )
+    if (path === "/mcp/code" || path.startsWith("/mcp/code/"))
       return new Response(null, {
         status: 404,
         headers: { "Cache-Control": "private, no-store" },
       });
-    if (
-      /^\/(?:auth\/|oauth\/|\.well-known\/|api\/(?:me|devices)(?:\/|$)|mcp\/me\/)/.test(
-        path,
-      )
-    ) {
+    if (path.startsWith("/auth/") || path === "/api/me") {
       const { platform } = await import("./platform/routes");
-      return platform(r, env, ctx, (userId, tools) =>
-        invokeAuthenticated(r, env, ctx, userId, tools),
-      );
+      return platform(r, env);
     }
     if (path === "/api/usage") return usage(r, env, ctx);
     if (path === "/mcp") return rpc(r, env, ctx, hub);

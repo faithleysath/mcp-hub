@@ -862,14 +862,6 @@ form button {
   overflow-wrap: anywhere;
   background: #fff4ce;
 }
-#device-name {
-  max-width: 100%;
-  min-height: 44px;
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  padding: 0 8px;
-  font: inherit;
-}
 .account #login[hidden] {
   display: none;
 }
@@ -881,48 +873,4 @@ form button {
 .account small {
   display: block;
   font-weight: bold;
-}
-#pack:not([hidden]) {
-  background: white;
-  border: 2px solid var(--ink);
-  border-radius: 16px;
-  padding: 14px;
-  margin: 16px 0;
-}
-#pack summary {
-  cursor: pointer;
-  font-weight: bold;
-}
-#choices fieldset {
-  min-width: 0;
-  margin: 12px 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 8px;
-}
-#choices label {
-  cursor: pointer;
-  background: #fff4ce;
-  padding: 10px;
-  border-radius: 10px;
-  min-width: 0;
-}
-#choices input {
-  position: static;
-  width: 18px;
-  height: 18px;
-  opacity: 1;
-  vertical-align: middle;
-  margin-right: 6px;
-}
-#choices label:has(:checked) {
-  background: var(--lime);
-}
-#choices code {
-  display: block;
-  font-size: 12px;
-}
-.account #grants p {
-  border-top: 2px dashed var(--ink);
-  padding-top: 8px;
 }

@@ -28,8 +28,7 @@ export function redirect(url: string, headers = new Headers()) {
   headers.set("Location", url);
   return new Response(null, { status: 303, headers });
 }
-export async function login(env: Env, query = "") {
-  if (query.length > 2400) return deny(400);
+export async function login(env: Env) {
   const verifier = random();
   const state = await digest(verifier);
   const challenge = btoa(
@@ -55,20 +54,19 @@ export async function login(env: Env, query = "") {
   return redirect(
     "https://github.com/login/oauth/authorize?" + params,
     new Headers({
-      "Set-Cookie": cookie(
-        loginName,
-        verifier + "." + encodeURIComponent(query),
-        600,
-      ),
+      "Set-Cookie": cookie(loginName, verifier, 600),
     }),
   );
 }
 export async function github(r: Request, env: Env) {
-  const data = read(r, loginName),
-    verifier = data.slice(0, 64);
+  const verifier = read(r, loginName).split(".")[0];
   const q = new URL(r.url).searchParams,
     code = q.get("code");
-  if (!code || data[64] !== "." || q.get("state") !== (await digest(verifier)))
+  if (
+    !code ||
+    !/^[a-f0-9]{64}$/.test(verifier) ||
+    q.get("state") !== (await digest(verifier))
+  )
     return deny();
   const options = {
     // Workers rejects "error" without fetch_redirect_error. Both !ok checks reject 3xx.
@@ -117,11 +115,7 @@ export async function github(r: Request, env: Env) {
   const headers = new Headers();
   headers.append("Set-Cookie", cookie(loginName, "", 0));
   headers.append("Set-Cookie", cookie(sessionName, sid, ttl));
-  const query = decodeURIComponent(data.slice(65));
-  return redirect(
-    query.startsWith("?") ? "/oauth/authorize" + query : "/",
-    headers,
-  );
+  return redirect("/", headers);
 }
 export async function session(r: Request, env: Env) {
   const sid = read(r, sessionName);
