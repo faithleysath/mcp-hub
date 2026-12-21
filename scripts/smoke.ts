@@ -69,11 +69,17 @@ export async function smoke() {
     assert.match(csp, /script-src 'self'/);
     assert.match(csp, /style-src 'self'/);
     assert.doesNotMatch(csp, /unsafe-inline/i);
-    if (res.status === 200)
+    if (res.status === 200) {
+      const html = await res.text();
+      assert.match(
+        html,
+        /rel="preload" as="font"[^>]*href="\/assets\/[^"]+\.woff2"[^>]*>\s*<link rel="stylesheet"/,
+      );
       assert.doesNotMatch(
-        await res.text(),
+        html,
         /<style\b|<script(?![^>]* src=)|\s(?:style|on\w+)=/i,
       );
+    }
   }
   assert.equal((await fetch(base + "/api/me")).status, 401);
   assert.equal(

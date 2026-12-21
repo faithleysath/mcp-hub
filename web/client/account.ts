@@ -8,6 +8,7 @@ import {
   confirmButton,
   segment,
   vault,
+  submitOnEnter,
   on,
 } from "./ui.js";
 import { base, connect } from "./connect";
@@ -93,7 +94,9 @@ export async function account(root: HTMLElement, states: States) {
     const link = el("a", "使用 GitHub 登录", "primary");
     link.href = "/auth/github";
     const cat = el("img");
-    cat.src = "/cat.svg";
+    cat.src = $<HTMLImageElement>(".brand img").src;
+    cat.width = 278;
+    cat.height = 210;
     cat.alt = "";
     const card = el("div", "", "sign");
     card.append(cat, el("h1", "我的空间"), link);
@@ -128,6 +131,7 @@ export async function account(root: HTMLElement, states: States) {
         },
         "primary",
       );
+    submitOnEnter(code, activate);
     code.addEventListener("paste", () =>
       setTimeout(() => {
         if (code.value.trim()) activate.click();
@@ -162,6 +166,7 @@ export async function account(root: HTMLElement, states: States) {
       },
       "primary",
     );
+    submitOnEnter(label, create);
     create.disabled = items.length >= 5;
     keyPanel.replaceChildren(
       row(el("small", items.length + " / 5"), label, create),
@@ -173,11 +178,17 @@ export async function account(root: HTMLElement, states: States) {
         const field = input("Key 标签", k.label);
         const edit = row(
           field,
-          button("保存", async () => {
-            await api(path, "PATCH", { label: field.value });
-            await showKeys();
+          submitOnEnter(
+            field,
+            button("保存", async () => {
+              await api(path, "PATCH", { label: field.value });
+              await showKeys();
+            }),
+          ),
+          button("取消", () => {
+            edit.replaceWith(name);
+            name.focus();
           }),
-          button("取消", () => edit.replaceWith(name)),
         );
         name.replaceWith(edit);
         field.focus();
@@ -246,6 +257,7 @@ export async function account(root: HTMLElement, states: States) {
         },
         "primary",
       );
+      submitOnEnter(title, save);
       const remove = confirmButton("删除", async () => {
         await api(path, "DELETE");
         await showEndpoints();

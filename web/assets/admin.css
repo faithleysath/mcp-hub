@@ -72,6 +72,11 @@
   border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+.people button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .people input {
   max-width: 100%;
 }
@@ -79,7 +84,7 @@
   grid-column: 1/-1;
 }
 .admin .danger {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
 }
 .policies button:not([class]),

@@ -1,4 +1,4 @@
-import { $, all, copy, problem, on } from "./ui.js";
+import { $, all, copy, problem, on, showDialog } from "./ui.js";
 import "./feedback";
 import { account, session, api } from "./account";
 import { market } from "./market";
@@ -7,7 +7,7 @@ async function init() {
     copy(b, () => $("code", b.parentNode!).textContent);
   for (const b of all(".close")) on(b, () => b.closest("dialog")!.close());
   if ($("#guide"))
-    on($("#guide"), () => $<HTMLDialogElement>("#help").showModal());
+    on($("#guide"), (trigger) => showDialog($("#help"), trigger));
   const states = await api("/api/services");
   if ($("#guide")) {
     const online = all(".flower").filter(

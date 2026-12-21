@@ -1,4 +1,4 @@
-import { $, input, button } from "./ui.js";
+import { $, showDialog } from "./ui.js";
 declare const turnstile: {
   render(id: string, options: Record<string, unknown>): string;
   reset(id: string): void;
@@ -19,7 +19,8 @@ if (box) {
   }
   form.addEventListener("input", count);
   count();
-  let token = "",
+  let sending = false,
+    token = "",
     widget: string;
   const clear = () => {
     token = "";
@@ -31,7 +32,7 @@ if (box) {
   addEventListener("hashchange", expand);
   $(".inbox").addEventListener("click", openFeedback);
   function openFeedback() {
-    if (!box!.open) box!.showModal();
+    showDialog(box!, $(".inbox"));
     const quota = document.querySelector("#quota")!;
     fetch("/api/feedback/quota")
       .then((r) => r.json())
@@ -54,7 +55,7 @@ if (box) {
         size: "flexible",
         callback: (value: string) => {
           token = value;
-          send.disabled = false;
+          send.disabled = sending;
         },
         "expired-callback": clear,
         "error-callback": () => {
@@ -68,8 +69,8 @@ if (box) {
   expand();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!token) return;
-    send.disabled = true;
+    if (!token || sending) return;
+    sending = send.disabled = true;
     output.textContent = "正在审校…";
     try {
       const { service, kind, summary, detail } =
@@ -101,6 +102,7 @@ if (box) {
     } catch {
       output.textContent = "提交状态未知，请先查看 GitHub，避免重复提交。";
     } finally {
+      sending = false;
       clear();
       turnstile.reset(widget);
     }

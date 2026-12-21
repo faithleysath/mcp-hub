@@ -3,7 +3,7 @@
   src: url("./files/bricolage-grotesque-latin-wght-normal.woff2")
     format("woff2");
   font-weight: 200 800;
-  font-display: swap;
+  font-display: optional;
 }
 :root {
   --paper: #fbf9ef;
@@ -45,6 +45,9 @@ body:after {
 }
 main {
   flex: 1;
+}
+img {
+  height: auto;
 }
 img,
 svg {
@@ -234,6 +237,9 @@ footer a:hover,
 .login {
   border: 1.3px solid;
   padding: 0 21px;
+}
+.login[aria-current] {
+  color: var(--blue);
 }
 .login:hover,
 .soft:hover {
@@ -492,6 +498,7 @@ footer span {
   transform: rotate(10deg);
 }
 .search {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -509,14 +516,25 @@ textarea:focus {
   border-color: var(--blue);
   box-shadow: 0 0 0 2px #3156fa22;
 }
+.search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.search .clear-search {
+  position: absolute;
+  right: 2px;
+}
+.search:has(.clear-search:not([hidden])) input {
+  padding-right: 32px;
+}
 .search input {
+  min-height: 44px;
   min-width: 0;
   flex: 1;
   border: 0;
   background: none;
   outline: 0;
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
   width: 220px;
 }
 .tabs {
@@ -921,6 +939,7 @@ html:has(dialog[open]) {
   overflow: hidden;
 }
 dialog {
+  overscroll-behavior: contain;
   background: var(--paper);
   color: var(--ink);
   border: 0;
@@ -1002,7 +1021,6 @@ input[type="text"] {
   background: var(--white);
   border-radius: 14px;
   font-weight: 400;
-  outline: none;
   resize: vertical;
 }
 .pick,
@@ -1692,6 +1710,37 @@ dialog a:not(.primary) {
   min-height: 44px;
 }
 @media (max-width: 740px) {
+  header .brand,
+  footer a,
+  .crumb,
+  .serviceRow a,
+  dialog a,
+  dialog summary,
+  .segments button,
+  .compact,
+  #account .item .danger,
+  .admin input:not([type="radio"]),
+  .chips button,
+  .connect .clients button {
+    min-height: 44px;
+  }
+  footer a,
+  dialog a:not(.primary) {
+    display: inline-flex;
+    align-items: center;
+  }
+  .admin .slider .plain,
+  nav a,
+  button {
+    min-width: 44px;
+  }
+  #feedback input[type],
+  input[type],
+  select,
+  textarea,
+  .admin input[type] {
+    font-size: 16px;
+  }
   .filters .tabs {
     gap: 17px;
   }

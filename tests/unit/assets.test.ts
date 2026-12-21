@@ -1,0 +1,63 @@
+import { createHash } from "node:crypto";
+import { it, expect } from "vitest";
+import { assets, pages } from "../../scripts/build";
+import { headers } from "../../shared/security";
+import { panel } from "../../web/pages/admin";
+import { panel as generated } from "#admin-html";
+
+function cacheRules(url: string) {
+  let matches = false;
+  const values = [];
+  for (const line of headers.split("\n")) {
+    if (line.startsWith("/"))
+      matches = line.endsWith("*")
+        ? url.startsWith(line.slice(0, -1))
+        : url === line;
+    if (matches && line.trim().startsWith("Cache-Control:"))
+      values.push(line.trim());
+  }
+  return values;
+}
+
+it("fingerprints the final bytes and applies exactly one cache policy", async () => {
+  const { files } = await assets();
+  for (const [url, bytes] of files) {
+    const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+    expect(url).toContain("." + hash + ".");
+    expect(cacheRules(url)).toEqual([
+      "Cache-Control: public, max-age=31536000, immutable",
+    ]);
+  }
+  for (const path of ["/", "/servers", "/servers/bilibili", "/account", "/404"])
+    expect(cacheRules(path)).toEqual([
+      "Cache-Control: public, no-transform, max-age=0, must-revalidate",
+    ]);
+});
+
+it("preloads the same optional font before CSS on public and Access pages", async () => {
+  const build = await assets();
+  const css = Buffer.from(
+    [...build.files].find(([url]) => url.startsWith("/assets/style."))![1],
+  ).toString();
+  expect(css).toContain("font-display: optional");
+  const font = css.match(/url\("([^"]+\.woff2)"\)/)![1];
+  expect(build.files.has(font)).toBe(true);
+  expect(generated).toBe(build.render(panel));
+  const publicPages = await pages(build);
+  expect(publicPages["account.html"]).toContain(
+    'class="login" aria-current="page"',
+  );
+  for (const html of [...Object.values(publicPages), generated]) {
+    const preload = html.indexOf(
+      '<link rel="preload" as="font" type="font/woff2" crossorigin href="' +
+        font +
+        '">',
+    );
+    expect(preload).toBeGreaterThan(0);
+    expect(preload).toBeLessThan(html.indexOf('rel="stylesheet"'));
+    for (const [, url] of html.matchAll(
+      /(?:src|href)="(\/[^"]+\.(?:js|css|woff2|svg|png))"/g,
+    ))
+      expect(build.files.has(url), url).toBe(true);
+  }
+});

@@ -8,7 +8,7 @@ import { aiBudget, media, expensiveTools } from "../shared/policy";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
 import { panel } from "../web/pages/admin";
-import { pages } from "./build";
+import { assets, pages } from "./build";
 export function artifact(path: string, src: string) {
   const errors: string[] = [];
   if (path === "dist/admin.html") errors.push("admin-public");
@@ -193,9 +193,10 @@ if (import.meta.main) {
     "gateway/wrangler.jsonc",
     configErrors(JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"))),
   );
-  for (const [p, src] of Object.entries(await pages()))
+  const build = await assets();
+  for (const [p, src] of Object.entries(await pages(build)))
     check(p, artifact("dist/" + p, src));
-  check("panel", artifact("admin-html.ts", panel));
+  check("panel", artifact("admin-html.ts", build.render(panel)));
   check("_headers", artifact("_headers", headers));
   for (const p of [
     "dist/_headers",

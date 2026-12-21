@@ -11,6 +11,7 @@ import {
   type Config,
   type Limits,
 } from "../../../shared/policy";
+declare const POSTERS: string[];
 const services: Record<string, string> = Object.fromEntries(
   registry.map((s) => [s.slug, s.name]),
 );
@@ -62,7 +63,10 @@ function fill(c: Config) {
 }
 export let dirty = false;
 addEventListener("beforeunload", (e) => {
-  if (dirty) e.preventDefault();
+  if (dirty) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
 });
 export async function settings(root: HTMLElement, access: boolean) {
   let saved = dto.parse(await api("config")),
@@ -123,7 +127,9 @@ export async function settings(root: HTMLElement, access: boolean) {
         const state = config.services[slug] ?? { enabled: true };
         const link = el("a"),
           img = el("img", "", "poster" + i);
-        img.src = "/files/" + i + ".svg";
+        img.src = POSTERS[i];
+        img.width = 53;
+        img.height = 44;
         img.alt = "";
         link.href = "/servers/" + slug;
         link.append(img, services[slug], " ↗");

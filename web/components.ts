@@ -24,13 +24,13 @@ export function address(value: string) {
   return `<div class="addr"><code>${escape(value)}</code><button class="icon copy" aria-label="复制">${I("copy")}</button></div>`;
 }
 export const search = (hint: string) =>
-  `<label class="search">${I("search")}<input type="search" aria-label="${hint}" placeholder="${hint}"></label>`;
+  `<div class="search">${I("search")}<input type="search" aria-label="${hint}" placeholder="${hint}" aria-keyshortcuts="/"><button class="clear-search icon" type="button" aria-label="清空搜索" hidden>${I("x", 16)}</button></div>`;
 export function mailbox(e: Entry) {
-  return `<dialog id="feedback"><div class="row spread"><h2>反馈给维护者</h2>${close}</div><small id="quota"></small>
+  return `<dialog id="feedback" aria-label="反馈给维护者"><div class="row spread"><h2>反馈给维护者</h2>${close}</div><small id="quota"></small>
 <form><p>提交后可能公开到 GitHub。请勿填写隐私、凭据或链接。</p>
 <input type="hidden" name="service" value="${e.slug}">
 <fieldset><legend>类型</legend>${["故障报告", "功能建议", "使用咨询"].map((label, i) => '<label><input type="radio" name="kind" value="' + ["bug", "feature", "question"][i] + '" ' + (!i ? "checked" : "") + "><span>" + label + "</span></label>").join("")}</fieldset>
-<label class="wide">一句话概括<input type="text" name="summary" required maxlength="80" placeholder="在哪里遇到了什么问题？"></label>
+<label class="wide">一句话概括<input type="text" name="summary" autofocus required maxlength="80" placeholder="在哪里遇到了什么问题？"></label>
 <label class="wide"><span id="counter">0 / 600</span>详细说明 · 与概括合计 12–600 字<textarea rows="4" name="detail" required maxlength="600" placeholder="可以写下工具名、复现步骤、错误码与预期结果"></textarea></label>
 
 <div id="challenge"></div><button class="primary" type="submit" disabled>提交公开反馈 ↗</button>

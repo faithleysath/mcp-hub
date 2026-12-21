@@ -68,6 +68,7 @@ function gauge(used: number, cap: number) {
     ratio = cap ? Math.min(1, used / cap) : 1;
   ring.setAttribute("viewBox", "0 0 216 120");
   for (const fill of [false, true]) {
+    if (fill && ratio === 0) continue;
     const arc = svg("path");
     arc.setAttribute("d", "M12 108a96 96 0 0 1 192 0");
     arc.setAttribute("pathLength", "100");

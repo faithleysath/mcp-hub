@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
 import { build as bundle } from "esbuild";
 import {
@@ -15,7 +17,64 @@ import { home } from "../web/pages/home";
 import { servers } from "../web/pages/servers";
 import { detail } from "../web/pages/detail";
 import { account } from "../web/pages/account";
-export async function pages() {
+export async function assets() {
+  const files = new Map<string, Uint8Array>();
+  const urls = new Map<string, string>();
+  function add(name: string, bytes: Uint8Array) {
+    const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+    const url =
+      "/assets/" + basename(name).replace(/\.[^.]+$/, "." + hash + "$&");
+    files.set(url, bytes);
+    urls.set("/" + name, url);
+  }
+  const font = "files/bricolage-grotesque-latin-wght-normal.woff2";
+  const posters = [0, 1, 2].map((i) => "files/" + i + ".svg");
+  for (const name of [font, ...posters, "cat.svg", "garden.svg", "ink.png"])
+    add(name, await readFile("web/assets/" + name));
+  for (const name of ["style.css", "admin.css"]) {
+    const css = await readFile("web/assets/" + name, "utf8");
+    add(
+      name,
+      Buffer.from(
+        css.replaceAll(/url\("\.(\/[^"]+)"\)/g, (_, path) => {
+          const url = urls.get(path);
+          if (!url) throw Error("未知资源 " + path);
+          return 'url("' + url + '")';
+        }),
+      ),
+    );
+  }
+  const result = await bundle({
+    entryPoints: ["web/client/main.ts", "web/client/admin.ts"],
+    bundle: true,
+    format: "esm",
+    outdir: "dist",
+    target: "es2022",
+    minify: true,
+    write: false,
+    define: {
+      POSTERS: JSON.stringify(posters.map((name) => urls.get("/" + name))),
+    },
+  });
+  for (const file of result.outputFiles)
+    add(basename(file.path), file.contents);
+  function render(html: string) {
+    return html
+      .replaceAll(/(src|href)="(\/[^"]+)"/g, (attr, key, path) =>
+        urls.has(path) ? key + '="' + urls.get(path) + '"' : attr,
+      )
+      .replace(
+        '<link rel="stylesheet"',
+        '<link rel="preload" as="font" type="font/woff2" crossorigin href="' +
+          urls.get("/" + font) +
+          '">\n<link rel="stylesheet"',
+      );
+  }
+  return { files, render };
+}
+
+export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
+  const { render } = build ?? (await assets());
   const discovery: {
     service: string;
     name: string;
@@ -26,18 +85,20 @@ export async function pages() {
   const html = await readFile("web/index.html", "utf8");
   const files: Record<string, string> = {};
   function page(path: string, name: string, main: string, active = path) {
-    files[path + ".html"] = html
-      .replace("<!--title-->", () => name)
-      .replace("<!--nav-->", () => nav(active))
-      .replace("<!--main-->", () => main)
-      .replace("<!--footer-->", () => footer);
+    files[path + ".html"] = render(
+      html
+        .replace("<!--title-->", () => name)
+        .replace("<!--nav-->", () => nav(active))
+        .replace("<!--main-->", () => main)
+        .replace("<!--footer-->", () => footer),
+    );
   }
   page("index", "接线花园", home());
   const cards = entries.map((e, i) => {
     const tools = discovery.filter((t) => t.service === e.slug);
     if (tools.length !== e.tools.length)
       throw Error(e.slug + " 工具目录不完整");
-    const poster = `<div class="poster poster${i}"><img src="/files/${i}.svg" alt=""></div>`;
+    const poster = `<div class="poster poster${i}"><img width="420" height="${[350, 225, 262][i]}" src="/files/${i}.svg" alt=""></div>`;
     const badge = '<span class="tag online status">在线</span>';
     const docs = tools
       .map(
@@ -62,38 +123,26 @@ export async function pages() {
   );
   return files;
 }
-export async function adminHtml() {
+export async function adminHtml(html: string) {
   await mkdir("build", { recursive: true });
   await writeFile(
     "build/admin-html.ts",
-    "export const panel=" + JSON.stringify(panel) + ";\n",
+    "export const panel=" + JSON.stringify(html) + ";\n",
   );
 }
 if (import.meta.main) {
-  await adminHtml();
+  const build = await assets();
+  await adminHtml(build.render(panel));
   if (!process.argv.includes("--admin")) {
-    const files = await pages();
+    const files = await pages(build);
     await rm("dist", { recursive: true, force: true });
     await mkdir("dist/servers", { recursive: true });
     for (const [file, body] of Object.entries(files))
       await writeFile("dist/" + file, body);
-    for (const file of [
-      "style.css",
-      "cat.svg",
-      "garden.svg",
-      "ink.png",
-      "files",
-      "admin.css",
-    ])
-      await cp("web/assets/" + file, "dist/" + file, { recursive: true });
+    await mkdir("dist/assets");
+    for (const [url, bytes] of build.files)
+      await writeFile("dist" + url, bytes);
+    await cp("web/assets/files/LICENSE", "dist/files/LICENSE");
     await writeFile("dist/_headers", headers);
-    await bundle({
-      entryPoints: ["web/client/main.ts", "web/client/admin.ts"],
-      bundle: true,
-      format: "esm",
-      outdir: "dist",
-      target: "es2022",
-      minify: true,
-    });
   }
 }

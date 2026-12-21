@@ -5,4 +5,12 @@ export const publicCsp =
 export const headers =
   "/*\n  Content-Security-Policy: " +
   publicCsp +
-  "\n  Cache-Control: public, no-transform, max-age=0, must-revalidate\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n";
+  "\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n" +
+  ["/", "/servers", "/servers/*", "/account", "/404"]
+    .map(
+      (path) =>
+        path +
+        "\n  Cache-Control: public, no-transform, max-age=0, must-revalidate\n",
+    )
+    .join("") +
+  "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n";

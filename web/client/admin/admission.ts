@@ -1,4 +1,12 @@
-import { el, row, input, button, confirmButton, vault } from "../ui.js";
+import {
+  el,
+  row,
+  input,
+  button,
+  confirmButton,
+  vault,
+  submitOnEnter,
+} from "../ui.js";
 import { api } from "./api";
 import { step } from "./limits";
 export async function admission(root: HTMLElement) {
@@ -81,20 +89,23 @@ export async function admission(root: HTMLElement) {
     row(
       note,
       expiry,
-      button(
-        "生成邀请码",
-        async () => {
-          const data = await api("invites", "POST", {
-            maxUses,
-            note: note.value,
-            expiresAt: expiry.value
-              ? new Date(expiry.value).getTime()
-              : undefined,
-          });
-          safe.append(vault(data.code));
-          await refresh();
-        },
-        "primary",
+      submitOnEnter(
+        note,
+        button(
+          "生成邀请码",
+          async () => {
+            const data = await api("invites", "POST", {
+              maxUses,
+              note: note.value,
+              expiresAt: expiry.value
+                ? new Date(expiry.value).getTime()
+                : undefined,
+            });
+            safe.append(vault(data.code));
+            await refresh();
+          },
+          "primary",
+        ),
       ),
     ),
     safe,
@@ -102,11 +113,14 @@ export async function admission(root: HTMLElement) {
     el("h2", "白名单"),
     row(
       login,
-      button("添加", async () => {
-        await api("allowlist", "POST", { login: login.value });
-        login.value = "";
-        await refresh();
-      }),
+      submitOnEnter(
+        login,
+        button("添加", async () => {
+          await api("allowlist", "POST", { login: login.value });
+          login.value = "";
+          await refresh();
+        }),
+      ),
     ),
     allow,
   );
