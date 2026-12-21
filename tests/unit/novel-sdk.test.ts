@@ -237,6 +237,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "resolve_link",
     "get_chapter_digest",
     "get_chapter_digests",
+    "submit_feedback",
   ]);
   for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
     expect(t.title).toMatch(/[\u4e00-\u9fff]/);

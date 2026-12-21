@@ -7,6 +7,14 @@ import { MediaLedger } from "../../gateway/features/media";
 import { Budget, type Submission } from "../../gateway/policy/ledger";
 import { models } from "../../gateway/policy/ai";
 import { search } from "../../gateway/codemode";
+import { readFileSync } from "node:fs";
+vi.mock("../../gateway/codemode/wasm", () => ({
+  default: Reflect.construct(WebAssembly.Module, [
+    readFileSync(
+      "node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm",
+    ),
+  ]),
+}));
 
 afterEach(() => vi.unstubAllGlobals());
 const plot = {
@@ -81,15 +89,18 @@ function setup() {
   } as unknown as Env;
   const ledger = new HubLedger({ storage } as DurableObjectState, env);
   async function call(name: string, args: object, id: number | string = 1) {
-    const req = new Request("https://mcp.isok.dev/mcp/tomato-novel", {
-      method: "POST",
-      body: JSON.stringify({
-        id,
-        jsonrpc: "2.0",
-        method: "tools/call",
-        params: { name, arguments: args },
-      }),
-    });
+    const req = new Request(
+      "https://mcp.isok.dev/mcp" + (name === "run_code" ? "" : "/tomato-novel"),
+      {
+        method: "POST",
+        body: JSON.stringify({
+          id,
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      },
+    );
     return (
       await gateway.fetch(req, env, {
         waitUntil: () => {},
@@ -153,7 +164,7 @@ it("skips upstream errors, risk controls and empty pages", async () => {
   expect(cache.size).toBe(0);
 });
 it("discovers and generates once, then serves edge and SQLite hits without reservations", async () => {
-  expect(search({ query: "get_chapter_digest" })).toContain(
+  expect(search({ query: "get_chapter_digest" }).tools[0].signature).toContain(
     "get_chapter_digest",
   );
   const { run, cache, digest, db, fetch } = setup();
@@ -259,6 +270,12 @@ it("falls back before inference at the IP or digest budget cap", async () => {
   const other = setup();
   expect(other.media.reserveDigest("x", 1500)).toBe(true);
   expect((await other.digest(12)).source).toBe("fallback");
+  const { result } = await other.call("run_code", {
+    code: "try{await hub.tomato_novel.get_chapter_digest({item_id:12})}catch{}return 1",
+  });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("429");
+  expect(result).not.toHaveProperty("structuredContent");
   expect(other.run).not.toHaveBeenCalled();
 });
 const batch = "get_chapter_digests";

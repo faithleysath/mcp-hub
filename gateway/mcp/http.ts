@@ -3,8 +3,9 @@ import { boundedBody, TooLarge } from "../../shared/crypto";
 
 import { digestTool, digestsTool } from "../../shared/tools";
 import { remote } from "../adapters/bilibili";
-import { feedbackTool } from "../../shared/tools";
-import { hub, run, search, handshake } from "../codemode";
+import { feedbackTool, runArgs } from "../../shared/tools";
+import { MetaError } from "../codemode/errors";
+import { hub, run, search, handshake, success } from "../codemode";
 
 import { submit } from "../features/feedback";
 import { authenticate } from "../account/keys";
@@ -154,25 +155,28 @@ export async function rpc(
       tool = feedbackTool.name;
       const args = { ...data.params.arguments };
       const service = e.kind === "hub" ? args.service : e.slug;
-      if (e.kind === "hub") {
-        if (typeof service !== "string" || !Object.hasOwn(access.map, service))
-          return finish(error(400, "Invalid service", id));
-        delete args.service;
-      }
-      const reply = await (
-        await submit(r, env, service, args)
-      ).json<{ decision: string; message: string; url?: string }>();
-      const isError = !["create", "duplicate"].includes(reply.decision);
+      if (e.kind === "hub") delete args.service;
+      const invalid =
+        typeof service !== "string" || !Object.hasOwn(access.map, service);
+      const reply = invalid
+        ? {
+            decision: "reject",
+            message:
+              "Invalid service: choose an available service from tools/list",
+          }
+        : await (
+            await submit(r, env, service, args)
+          ).json<Record<string, unknown>>();
+      const isError = !["create", "duplicate"].includes(String(reply.decision));
+      const result = isError
+        ? {
+            isError: true,
+            content: [{ type: "text", text: JSON.stringify(reply) }],
+          }
+        : { isError: false, ...success(reply) };
       return finish(
         Response.json(
-          {
-            jsonrpc: "2.0",
-            id,
-            result: {
-              isError,
-              content: [{ type: "text", text: JSON.stringify(reply) }],
-            },
-          },
+          { jsonrpc: "2.0", id, result },
           { headers: { "X-MCP-Outcome": isError ? "tool_error" : "ok" } },
         ),
       );
@@ -197,47 +201,39 @@ export async function rpc(
             : error(200, "Method not found", id, undefined, -32601),
         );
       }
-      const args = data.params?.arguments ?? {};
+      const { arguments: args = {} } = data.params ?? {};
       let result;
       try {
         if (tool === "search_tools")
-          result = {
-            content: [
-              {
-                type: "text",
-                text: search(
-                  args,
-                  access,
-                  user ? config.user : config.anonymous,
-                ),
-              },
-            ],
-          };
-        else if (tool === "run_code")
+          result = success(
+            search(args, access, user ? config.user : config.anonymous),
+          );
+        else if (tool === "run_code") {
+          const parsed = runArgs.safeParse(args);
+          if (!parsed.success)
+            throw new MetaError(
+              "Invalid run_code arguments: provide only code as a non-empty string",
+            );
           result = await run(
             env,
             user ? "user:" + user : env.IP_SALT ? ipHash : "",
-            args.code,
+            parsed.data.code,
             (entry, name, input, signal) =>
               invoke(
                 {
                   ...trusted,
                   id: 1,
-                  signal: AbortSignal.any([signal, r.signal]),
+                  signal,
                 },
                 { e: entry, tool: name, args: input },
               ),
             access,
+            r.signal,
           );
-        else throw Error("Unknown tool");
+        } else throw new MetaError("Unknown tool");
       } catch (err) {
         const message =
-          err instanceof Error &&
-          /^(?:Tool not allowed in this endpoint|No tools available in this endpoint|interrupted|submit_feedback forbidden|Unknown service or tool|Unknown tool|Ambiguous name|Tool failed|Tool call limit|Invalid tool arguments|Invalid code|Code budget unavailable|Output exceeds 16 KiB|Timeout|Tool unavailable: \d{3}|Unresolved promise|Script failed)$/.test(
-            err.message,
-          )
-            ? err.message
-            : "Execution failed";
+          err instanceof MetaError ? err.message : "Execution failed";
         result = {
           isError: true,
           content: [{ type: "text", text: JSON.stringify({ error: message }) }],

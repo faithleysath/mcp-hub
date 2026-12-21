@@ -13,7 +13,7 @@ export type Selection = z.infer<typeof selection>;
 export function scope(filter: Selection = {}, states: Config["services"] = {}) {
   const allowed = new Set<string>(),
     map: Record<string, string[]> = Object.create(null);
-  const notes = new Set<string>();
+  let maintenance = false;
   for (const e of catalog)
     for (const t of e.tools) {
       const key = e.slug + "." + t.name;
@@ -26,7 +26,7 @@ export function scope(filter: Selection = {}, states: Config["services"] = {}) {
       if (filter.exclude?.includes(key)) continue;
       const state = states[e.slug];
       if (state?.enabled === false) {
-        notes.add(e.slug + ": " + (state.maintenanceMessage || "服务维护中"));
+        maintenance = true;
         continue;
       }
       allowed.add(key);
@@ -35,8 +35,11 @@ export function scope(filter: Selection = {}, states: Config["services"] = {}) {
   return {
     allowed,
     map,
-    notice:
-      [...notes].join("; ") || (!allowed.size ? "此端点暂无可用工具" : ""),
+    notice: maintenance
+      ? "部分工具维护中"
+      : !allowed.size
+        ? "此端点暂无可用工具"
+        : "",
   };
 }
 export type Scope = ReturnType<typeof scope>;

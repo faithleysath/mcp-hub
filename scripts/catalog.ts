@@ -74,6 +74,7 @@ if (import.meta.main) {
               "",
             description: "description" in t ? t.description : undefined,
             inputSchema: t.inputSchema,
+            outputSchema: "outputSchema" in t ? t.outputSchema : undefined,
           })),
       ),
     )

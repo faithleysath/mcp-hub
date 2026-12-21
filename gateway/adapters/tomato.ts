@@ -6,6 +6,7 @@ import {
   type Digest,
 } from "../../shared/tools";
 import { sha256Hex as digest } from "../../shared/crypto";
+import { Limited } from "../policy/limits";
 import { fallback, version } from "../features/digest";
 import type { Env } from "../env";
 
@@ -130,6 +131,7 @@ export async function tomato(
   body: Uint8Array,
   ip: string,
   miss: () => Promise<void>,
+  sandbox = false,
 ) {
   const reply = (result: object, status: string) =>
     Response.json(
@@ -259,6 +261,7 @@ export async function tomato(
           method: "POST",
           body: JSON.stringify({ item_id, ...data }),
         });
+        if (sandbox && res.status === 429) throw new Limited(60);
         if (!res.ok) return;
         const row = await res.json<any>();
         if (row?.value?.source !== "ai") return;
@@ -269,7 +272,8 @@ export async function tomato(
           Math.floor((row.expires - Date.now()) / 1000),
         );
         return { ...row.value, cached: row.cached };
-      } catch {
+      } catch (err) {
+        if (err instanceof Limited) throw err;
         return;
       }
     }
@@ -285,6 +289,7 @@ export async function tomato(
         }),
       );
       const res = await call(name, input, bytes);
+      if (sandbox && res.status === 429) throw new Limited(60);
       if (!res.ok) return;
       const { result } = await res.json<any>();
       if (valid(name, result) && result.structuredContent?.item_id === item_id)

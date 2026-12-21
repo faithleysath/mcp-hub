@@ -42,11 +42,17 @@ export async function smoke() {
     const { result } = (await r.json()) as any;
     if (method === "initialize")
       assert.equal(result.protocolVersion, "2025-11-25");
-    else
+    else {
+      for (const tool of result.tools) {
+        assert.ok(tool.title && tool.annotations);
+        assert.equal(tool.inputSchema.additionalProperties, false);
+        assert.equal(tool.outputSchema.type, "object");
+      }
       assert.deepEqual(
         result.tools.map((t: { name: string }) => t.name).sort(),
         ["run_code", "search_tools", "submit_feedback"],
       );
+    }
   }
   for (const path of [
     "/",
@@ -103,8 +109,12 @@ export async function smoke() {
   });
   assert.equal(hub.status, 200);
   const discovery = (await hub.json()) as {
-    result: { content: { text: string }[] };
+    result: { content: { text: string }[]; structuredContent: unknown };
   };
+  assert.deepEqual(
+    discovery.result.structuredContent,
+    JSON.parse(discovery.result.content[0].text),
+  );
   assert.deepEqual(
     JSON.parse(discovery.result.content[0].text)
       .tools.map((t: { signature: string }) => t.signature.split("(")[0])

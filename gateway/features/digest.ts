@@ -106,7 +106,7 @@ export class DigestLedger {
         budget,
       )
     )
-      return Response.json(null);
+      return Response.json(null, { status: 429 });
     try {
       const result = await runAI(this.env, models.digest, input, {
         signal: AbortSignal.timeout(20_000),

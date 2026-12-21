@@ -23,8 +23,11 @@ it("unions services and qualified names, subtracts exclusions before maintenance
   const a = scope(f, {
     bilibili: { enabled: false, maintenanceMessage: "offline" },
   });
-  expect(a.notice).toContain("offline");
-  expect(JSON.parse(search({}, a)).tools).toHaveLength(1);
+  expect(JSON.stringify(handshake("tools/list", "", a))).not.toMatch(
+    /bilibili|netease|offline/,
+  );
+  expect(JSON.stringify(search({}, a))).not.toMatch(/bilibili|netease|offline/);
+  expect(search({}, a).tools).toHaveLength(1);
   expect(handshake("tools/list", "", a)).toMatchObject({
     tools: [
       {},
@@ -50,12 +53,13 @@ it("freezes only selected bindings, checks the host after normalization", async 
       scope({ tools: ["tomato-novel.get_hot_search"] }),
     );
   const result = await call(
-    "return [Object.isFrozen(hub),Object.isFrozen(hub.tomato_novel),typeof hub.bilibili,Object.keys(hub.tomato_novel)]",
+    "return [Object.isFrozen(hub),Object.isFrozen(hub.tomato_novel),Object.isFrozen(hub.raw),Object.isFrozen(hub.raw.tomato_novel),Object.keys(hub.raw.tomato_novel)]",
   );
-  expect(JSON.parse((result.content[0] as { text: string }).text)).toEqual([
+  expect(result.structuredContent.value).toEqual([
     true,
     true,
-    "undefined",
+    true,
+    true,
     ["get_hot_search"],
   ]);
   await expect(
@@ -64,6 +68,16 @@ it("freezes only selected bindings, checks the host after normalization", async 
   await expect(
     call("return hub.call('bilibili','bili_frames')"),
   ).rejects.toThrow("Tool not allowed");
+  for (const expr of [
+    "hub.raw.bilibili.bili_frames()",
+    "hub.tomato_novel.get_categories()",
+    "hub.raw.call('tomato-novel','submit_feedback')",
+    "hub.tomato_novel.submit_feedback({})",
+  ]) {
+    await expect(
+      call("try{await " + expr + "}catch{}return 1"),
+    ).rejects.toThrow(/not allowed|forbidden/);
+  }
   expect(invoke).not.toHaveBeenCalled();
 });
 it("charges windows atomically, rotates on demand, and isolates shards", async () => {

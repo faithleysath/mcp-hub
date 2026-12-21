@@ -1,3 +1,4 @@
+import { feedbackTool, kinds } from "../../shared/tools";
 import { catalog } from "../../catalog";
 import { boundedBody } from "../../shared/crypto";
 import type { Env } from "../env";
@@ -19,6 +20,26 @@ export async function submit(
     const ip = r.headers.get("CF-Connecting-IP") || "127.0.0.1";
     if (!env.IP_SALT || !(await env.FEEDBACK_MINUTE.limit({ key: ip })).success)
       return failure("提交过于频繁，请一分钟后再试。");
+    if (token === undefined) {
+      const input = args as Record<string, unknown>;
+      if (
+        !input ||
+        Object.keys(input).some(
+          (key) => !Object.hasOwn(feedbackTool.inputSchema.properties, key),
+        ) ||
+        typeof input.kind !== "string" ||
+        !kinds.includes(input.kind) ||
+        typeof input.summary !== "string" ||
+        [...input.summary].length > 80 ||
+        typeof input.detail !== "string" ||
+        [...input.detail].length > 600
+      )
+        return Response.json({
+          decision: "reject",
+          message:
+            "Invalid submit_feedback arguments: check required fields and remove unknown fields",
+        });
+    }
     const feedback = clean(args);
     if (!feedback)
       return Response.json({

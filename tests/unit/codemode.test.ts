@@ -47,7 +47,7 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
     run(
       "return [typeof fetch,typeof setTimeout,typeof eval,typeof Function,typeof (async()=>{}).constructor]",
     ),
-  ).resolves.toBe(JSON.stringify(Array(5).fill("undefined")));
+  ).resolves.toEqual({ value: Array(5).fill("undefined"), logs: [] });
   await expect(run("print('x'.repeat(17000))")).rejects.toThrow();
   await expect(run("for(let i=0;i<7;i++)await hub.x.y()")).rejects.toThrow(
     "limit",
@@ -57,14 +57,17 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
   ).rejects.toThrow("limit");
   await expect(
     run("globalThis.n=1;return await Promise.all([hub.x.y(),hub.x.y()])"),
-  ).resolves.toBe("[{},{}]");
-  await expect(run("return typeof n")).resolves.toBe('"undefined"');
+  ).resolves.toEqual({ value: [{}, {}], logs: [] });
+  await expect(run("return typeof n")).resolves.toEqual({
+    value: "undefined",
+    logs: [],
+  });
 });
 it("discovers all business tools, limits attachments and clips long text", () => {
-  const found = JSON.parse(search({ detail: true })).tools;
+  const found = search({ detail: true }).tools;
   expect(found).toHaveLength(51);
   expect(
-    JSON.parse(search({ query: "get_chapter_digests", detail: true })).tools,
+    search({ query: "get_chapter_digests", detail: true }).tools,
   ).toContainEqual(expect.objectContaining({ name: "get_chapter_digests" }));
   expect(found.map((t: any) => t.name).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
@@ -84,6 +87,7 @@ it("discovers all business tools, limits attachments and clips long text", () =>
     images,
   );
   expect(images).toHaveLength(4);
+  expect(json).toContain("64 KiB");
   expect(json).not.toContain("SECRET");
   expect(Buffer.byteLength(json)).toBeLessThanOrEqual(65536);
 });
@@ -122,13 +126,60 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
       },
     }),
   );
-  expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
+  const listed = (await client.listTools()).tools;
+  for (const t of listed) {
+    expect(t.title).toBeTruthy();
+    expect(t.inputSchema.additionalProperties).toBe(false);
+    expect(t.outputSchema?.type).toBe("object");
+    expect(t.annotations).toEqual({
+      readOnlyHint: t.name !== "submit_feedback",
+      destructiveHint: false,
+      idempotentHint: t.name === "search_tools",
+      openWorldHint: t.name !== "search_tools",
+    });
+    const bad = await client.callTool({
+      name: t.name,
+      arguments: { extra: true },
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad).not.toHaveProperty("structuredContent");
+  }
+  const found = await client.callTool({
+    name: "search_tools",
+    arguments: { query: "TOMATO_novel  GET-CHAPTER-DIGESTS", detail: true },
+  });
+  expect(found.structuredContent).toMatchObject({
+    tools: [
+      {
+        signature: expect.stringMatching(/Promise<.*pending_item_ids/),
+        outputSchema: { type: "object" },
+      },
+    ],
+  });
+  expect(search({ query: "tomato-novel bili_video" }).tools).toEqual([]);
+  expect(listed.map((t) => t.name)).toEqual([
     "search_tools",
     "run_code",
     "submit_feedback",
   ]);
   const invoke = (code: string) =>
     client.callTool({ name: "run_code", arguments: { code } });
+  for (const [code, reason] of [
+    ["你".repeat(2800), "Code exceeds 8 KiB"],
+    ["return )", "SyntaxError"],
+    ["return null.x", "TypeError"],
+    ["return absent", "ReferenceError"],
+    ["return new Array(-1)", "RangeError"],
+    ["throw Error('/Users/private\\nsecret')", "Script threw"],
+  ]) {
+    const bad = await invoke(code);
+    expect(bad.isError).toBe(true);
+    expect(bad).not.toHaveProperty("structuredContent");
+    expect(JSON.stringify(bad.content)).toContain(reason);
+    expect(JSON.stringify(bad.content)).not.toMatch(
+      /secret|Users|stack|node_modules/,
+    );
+  }
   limit.mockClear();
   const result = await invoke(
     "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','bili_overview',{})",
@@ -137,7 +188,10 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     {
       type: "text",
       text: JSON.stringify({
-        content: [{ kind: "image", mimeType: "image/jpeg", index: 0 }],
+        value: {
+          images: [{ kind: "image", mimeType: "image/jpeg", index: 0 }],
+        },
+        logs: [],
       }),
     },
     { type: "image", mimeType: "image/jpeg", data: "PIXELS" },
@@ -181,6 +235,103 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     ),
   ).toBe(true);
   await client.close();
+});
+const sandboxEnv = {
+  LEDGER: {
+    idFromName: () => 1,
+    get: () => ({ fetch: async () => Response.json(true) }),
+  },
+} as unknown as Env;
+it("unwraps structured, text and image results, preserves raw and rejects only business failures", async () => {
+  const invoke = vi.fn(async (_e: unknown, _name: string, args: any) => {
+    const text = (text: string) => ({ type: "text", text });
+    const result = args.fail
+      ? { isError: true, content: [text("item not found")] }
+      : args.plain
+        ? { content: [text("plain")] }
+        : {
+            structuredContent: { id: 7 },
+            content: [
+              text('{"id":3}'),
+              { type: "image", mimeType: "image/png", data: "pixels" },
+            ],
+          };
+    return Response.json({ result });
+  });
+  const r = await execute(
+    sandboxEnv,
+    "ip",
+    `
+    const f=hub.tomato_novel.get_hot_search;
+    try{await f({fail:true})}catch(e){console.warn(e.message)}
+    const pair=await Promise.allSettled([f(null),f({plain:true})]);
+    console.info("one");console.error("two");print("three");
+    const data=await f();
+    const raw=await hub.raw.tomato_novel.get_hot_search();
+    return [pair[0].status,pair[1].value,data,raw.content[0].text,raw.content[1].index]
+  `,
+    invoke,
+  );
+  expect(r.structuredContent).toEqual({
+    value: [
+      "rejected",
+      "plain",
+      { id: 7, images: [{ kind: "image", index: 0, mimeType: "image/png" }] },
+      '{"id":3}',
+      1,
+    ],
+    logs: ["Tool failed", "one", "two", "three"],
+  });
+  expect(r.content).toHaveLength(3);
+  expect(JSON.stringify(r.structuredContent)).not.toContain("pixels");
+});
+it("never lets guest catches swallow policy failures, interrupts or cancellation", async () => {
+  const code = "try{await hub.tomato_novel.get_hot_search()}catch{}return 1";
+  for (const reply of [
+    new Response(null, { status: 429 }),
+    Response.json({
+      result: {
+        isError: true,
+        content: [{ type: "text", text: "业务 AI 额度已用完" }],
+      },
+    }),
+    Response.json({ error: { code: 503, message: "maintenance" } }),
+  ]) {
+    await expect(
+      execute(sandboxEnv, "ip", code, async () => reply),
+    ).rejects.toThrow(/429|policy/);
+  }
+  await expect(
+    quickjs.run(
+      "try{await hub.x.y()}catch{}return 1",
+      () => new Promise(() => {}),
+      AbortSignal.timeout(20),
+      { x: ["y"] },
+    ),
+  ).rejects.toThrow("Timeout");
+  const abort = new AbortController();
+  await expect(
+    execute(
+      sandboxEnv,
+      "ip",
+      code,
+      async () => {
+        abort.abort();
+        return new Promise<Response>(() => {});
+      },
+      undefined,
+      abort.signal,
+    ),
+  ).rejects.toThrow("Timeout");
+  for (const js of [
+    "while(true){}",
+    "for(let i=0;i<7;i++)await hub.x.y()",
+    "await Promise.allSettled([hub.x.y(),hub.x.y(),hub.x.y()])",
+  ]) {
+    await expect(run("try{" + js + "}catch{}return 1")).rejects.toThrow(
+      /limit|interrupted/,
+    );
+  }
 });
 it("dispatches every registered business tool through the same callback", async () => {
   const env = {

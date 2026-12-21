@@ -86,6 +86,17 @@ export const feedbackTool = {
     idempotentHint: false,
     openWorldHint: true,
   },
+  outputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["decision", "message", "number", "url"],
+    properties: {
+      decision: { type: "string", enum: ["create", "duplicate"] },
+      message: { type: "string" },
+      number: { type: "integer", minimum: 1 },
+      url: { type: "string" },
+    },
+  },
   inputSchema: {
     type: "object",
     additionalProperties: false,
@@ -118,32 +129,70 @@ export type Feedback = {
 };
 
 import { services } from "./services";
-const string = { type: "string" };
+export const searchArgs = z.strictObject({
+  query: z.string().optional(),
+  service: z.string().optional(),
+  tool: z.string().optional(),
+  detail: z.boolean().optional(),
+});
+export const runArgs = z.strictObject({ code: z.string().min(1) });
 const schema = feedbackTool.inputSchema;
+const readOnly = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
 export const tools = [
   {
     name: "search_tools",
-    description: "发现工具及 TypeScript 签名；detail=true 附完整参数定义。",
-    inputSchema: {
+    title: "发现可用工具",
+    annotations: readOnly,
+    description:
+      "按 query 空格分词全部匹配（忽略大小写，- 与 _ 等价），service/tool 精确筛选。detail=true 附完整定义。签名表示 await 后自动拆包的值，无需 JSON.parse；hub.raw.<服务>.<工具> 返回 MCP 结果。",
+    inputSchema: z.toJSONSchema(searchArgs, { target: "draft-7" }),
+    outputSchema: {
       type: "object",
-      properties: {
-        query: string,
-        service: string,
-        tool: string,
-        detail: { type: "boolean" },
-      },
       additionalProperties: false,
+      required: ["limits", "services", "tools"],
+      properties: {
+        limits: { type: "object" },
+        notice: { type: "string" },
+        services: { type: "object", additionalProperties: { type: "string" } },
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["signature", "title"],
+            properties: {
+              signature: { type: "string" },
+              title: { type: "string" },
+              service: { type: "string" },
+              name: { type: "string" },
+              description: { type: "string" },
+              inputSchema: { type: "object" },
+              outputSchema: { type: "object" },
+            },
+          },
+        },
+      },
     },
   },
   {
     name: "run_code",
+    title: "运行只读工具脚本",
+    annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
     description:
-      "传入异步 JS 函数体，例如 return await hub.tomato_novel.get_hot_search({})。也可 await hub.call(service,tool,args)。返回 MCP result，图片以 index 对应外层附件。支持 print/console.log，无网络、定时器和反馈。最多 6 次调用、并发 2，代码 8 KiB、单工具 64 KiB、输出 16 KiB、25 秒。",
-    inputSchema: {
+      "传异步 JS 函数体，按 search_tools 签名写 return await hub.<服务>.<工具>({}) 或 hub.call(service,tool,args)。默认自动拆包 structuredContent 或单文本 JSON/纯文本，无需 JSON.parse。hub.raw.<服务>.<工具> 返回原始 MCP 结果；图片替换为外层附件索引（从 0 起，最多 4 张，超出为 null），默认附 images。业务失败可 catch；越权、限额和超时终止脚本。返回 {value,logs}，支持 print 和 console.log/info/warn/error。无网络、定时器或反馈。最多 6 次调用、并发 2，代码 8 KiB、单工具 64 KiB、输出 16 KiB、25 秒。",
+    inputSchema: z.toJSONSchema(runArgs, { target: "draft-7" }),
+    outputSchema: {
       type: "object",
-      properties: { code: string },
-      required: ["code"],
       additionalProperties: false,
+      required: ["value", "logs"],
+      properties: {
+        value: { description: "return 的 JSON 值，未返回时为 null" },
+        logs: { type: "array", items: { type: "string" } },
+      },
     },
   },
   {

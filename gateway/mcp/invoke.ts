@@ -95,6 +95,7 @@ export async function invoke(
           body,
           ip,
           miss,
+          !direct,
         ),
       );
     if (
