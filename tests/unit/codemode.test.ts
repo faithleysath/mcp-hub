@@ -285,6 +285,22 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
   expect(r.content).toHaveLength(3);
   expect(JSON.stringify(r.structuredContent)).not.toContain("pixels");
 });
+it("hard-stops on a busy transcription slot even when the guest catches errors", async () => {
+  const reply = Response.json({
+    result: {
+      isError: true,
+      content: [{ type: "text", text: "转写正在使用中，请稍后再试" }],
+    },
+  });
+  await expect(
+    execute(
+      sandboxEnv,
+      "ip",
+      "try{await hub.bilibili.bili_transcript({})}catch{}return 1",
+      async () => reply,
+    ),
+  ).rejects.toThrow("Tool blocked by policy");
+});
 it("never lets guest catches swallow policy failures, interrupts or cancellation", async () => {
   const code = "try{await hub.tomato_novel.get_hot_search()}catch{}return 1";
   for (const reply of [

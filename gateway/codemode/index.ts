@@ -279,7 +279,7 @@ export async function run(
         if (msg.result?.isError || msg.error) {
           if (
             [429, 401, 403, 503].includes(msg.error?.code) ||
-            /\b429\b|rate.?limit|budget|quota|maintenance|额度|流量已用完|维护|限流|频繁|媒体服务暂不可用/i.test(
+            /\b429\b|rate.?limit|budget|quota|maintenance|额度|流量已用完|维护|限流|频繁|转写正在使用中，请稍后再试|媒体服务暂不可用/i.test(
               JSON.stringify(msg.error ?? msg.result),
             )
           )

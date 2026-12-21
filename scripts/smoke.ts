@@ -170,11 +170,11 @@ export async function smoke() {
       } else {
         if (entry.slug === "tomato-novel") {
           assert.equal(result.tools.length, 28);
-          assert.equal(result.tools.filter((t) => t.outputSchema).length, 8);
+          assert.equal(result.tools.filter((t) => t.outputSchema).length, 9);
         }
         if (entry.slug === "bilibili") {
           assert.equal(result.tools.length, 16);
-          assert.equal(result.tools.filter((t) => t.outputSchema).length, 9);
+          assert.equal(result.tools.filter((t) => t.outputSchema).length, 10);
           const response = await fetch(base + "/mcp/bilibili", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
