@@ -33,15 +33,29 @@ assert.equal(
   (await fetch(base + "/mcp/c/not-found", { method: "POST" })).status,
   401,
 );
-assert.equal(
-  (await fetch(base + "/mcp?services=invalid", { method: "POST" })).status,
-  400,
-);
 assert.equal((await fetch(base + "/mcp/code")).status, 404);
 const health = await fetch(base + "/health");
 assert.equal(health.status, 200);
 assert.equal(((await health.json()) as { ok: boolean }).ok, true);
 assert.equal((await fetch(base + "/mcp/fq")).status, 404);
+const hub = await fetch(base + "/mcp", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+  },
+  body: JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "search_tools", arguments: {} },
+  }),
+});
+assert.equal(hub.status, 200);
+const discovery = (await hub.json()) as {
+  result: { content: { text: string }[] };
+};
+assert.equal(JSON.parse(discovery.result.content[0].text).tools.length, 51);
 for (const entry of catalog) {
   const probe = await fetch(base + new URL(endpoint(entry)).pathname);
   assert.equal(probe.status, 405);

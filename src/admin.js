@@ -10,7 +10,7 @@ import {
   vault,
 } from "./ui.js";
 const services = {
-  "tomato-novel": "番茄阅读",
+  "tomato-novel": "番茄小说",
   bilibili: "哔哩哔哩",
   "netease-music": "网易云音乐",
 };
@@ -51,6 +51,8 @@ async function api(path, method = "GET", data = {}) {
     );
   return res.json();
 }
+const svg = (tag) =>
+  document.createElementNS("http://www.w3.org/2000/svg", tag);
 function chart(rows) {
   const groups = new Map();
   for (const r of rows) {
@@ -64,71 +66,103 @@ function chart(rows) {
   const entries = Array.from(groups).sort(([a], [b]) =>
     String(a).localeCompare(String(b)),
   );
-  const wrap = el("section", "", "charts");
-  const svg = (tag) =>
-    document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [i, label] of ["请求", "错误 / 繁忙", "限速"].entries()) {
-    const card = el("article"),
-      plot = svg("svg"),
-      values = entries.map(([, v]) => v[i]);
-    const max = Math.max(1, ...values);
-    plot.setAttribute("viewBox", "0 0 300 120");
-    plot.setAttribute("role", "img");
-    plot.setAttribute("aria-label", label + "趋势");
-    values.forEach((v, j) => {
-      const bar = svg("rect"),
-        w = 300 / values.length,
-        h = (115 * v) / max;
-      for (const [k, value] of Object.entries({
-        x: j * w,
-        y: 120 - h,
-        width: w - 2,
-        height: h,
-      }))
-        bar.setAttribute(k, value);
-      const title = svg("title");
-      title.textContent = entries[j][0] + " · " + v;
-      bar.append(title);
-      plot.append(bar);
-    });
-    card.append(
-      el("b", label),
-      el("h2", values.reduce((a, b) => a + b, 0).toLocaleString()),
-      plot,
-      el(
-        "small",
-        entries.length
-          ? String(entries[0][0]) + " → " + entries.at(-1)[0]
-          : "暂无数据",
-      ),
-    );
-    wrap.append(card);
+
+  const plot = svg("svg"),
+    values = entries.map(([, v]) => v[0]),
+    max = Math.max(1, ...values);
+  plot.setAttribute("viewBox", "0 0 600 120");
+  plot.setAttribute("preserveAspectRatio", "none");
+  plot.setAttribute("role", "img");
+  plot.setAttribute("aria-label", "请求趋势");
+  values.forEach((v, i) => {
+    const bar = svg("rect"),
+      w = 600 / values.length,
+      h = (118 * v) / max;
+    for (const [k, value] of Object.entries({
+      x: i * w,
+      y: 120 - h,
+      width: w * 0.79,
+      height: h,
+      rx: 4,
+      tabindex: 0,
+    }))
+      bar.setAttribute(k, value);
+    const tip = svg("title");
+    tip.textContent = entries[i][0] + " · " + v + " 次";
+    bar.append(tip);
+    plot.append(bar);
+  });
+  const sum = (i) => entries.reduce((n, [, v]) => n + v[i], 0).toLocaleString();
+  const metrics = row(
+    el("b", sum(0)),
+    el("span", "错误 / 繁忙 " + sum(1)),
+    el("span", "限速 " + sum(2)),
+  );
+  metrics.className = "metrics";
+  const graph = el("div", "", "graph");
+  graph.append(plot);
+  const axis = row(
+    el("span", entries[0]?.[0] ?? "暂无数据"),
+    el("span", entries.length > 1 ? entries.at(-1)[0] : ""),
+  );
+  axis.classList.add("spread", "axis");
+  return [metrics, graph, axis];
+}
+function gauge(used, cap) {
+  const card = el("section", "", "panel budget"),
+    meter = el("div", "", "meter"),
+    ring = svg("svg"),
+    ratio = cap ? Math.min(1, used / cap) : 1;
+  ring.setAttribute("viewBox", "0 0 216 120");
+  for (const fill of [false, true]) {
+    const arc = svg("path");
+    arc.setAttribute("d", "M12 108a96 96 0 0 1 192 0");
+    arc.setAttribute("pathLength", "100");
+    if (fill) {
+      arc.setAttribute("stroke", ratio === 1 ? "#d94e32" : "#ffbd26");
+      arc.setAttribute("stroke-dasharray", ratio * 100 + " 100");
+    }
+    ring.append(arc);
   }
-  return wrap;
+  meter.append(
+    ring,
+    el("b", Math.round(ratio * 100) + "%"),
+    el("span", ratio === 1 ? "已熔断" : "今日已用"),
+  );
+  const head = row(
+    el("h2", "AI 安全阀"),
+    button("调整", () => $("#tabs").children[1].click(), "plain"),
+  );
+  head.classList.add("spread");
+  card.append(
+    head,
+    meter,
+    el("p", used.toLocaleString() + " / " + cap.toLocaleString() + " Neurons"),
+  );
+  return card;
 }
 async function overview(root) {
   let period = "24h",
     auth = "all",
     version = 0;
-  const windows = row(),
-    filters = row(),
+  const windows = el("div", "", "segments"),
+    filters = el("div", "", "segments"),
+    dash = el("div", "", "dash"),
+    panel = el("section", "", "panel"),
     result = el("div");
-  root.append(row(windows, filters), result);
+  const head = row(el("h2", "请求量"), windows, filters);
+  head.classList.add("spread");
+  panel.append(head, result);
+  dash.append(panel);
+  root.append(dash);
   async function load() {
     const request = ++version;
     const { rows, used, cap } = await api(
       "overview?window=" + period + "&auth=" + auth,
     );
     if (version !== request) return;
-    const meter = el("progress");
-    meter.max = cap;
-    meter.value = used;
-    meter.setAttribute("aria-label", "今日 AI 用量");
-    result.replaceChildren(
-      chart(rows),
-      el("h2", "今日 AI · " + used + " / " + cap + " Neurons"),
-      meter,
-    );
+    result.replaceChildren(...chart(rows));
+    dash.replaceChildren(panel, gauge(used, cap));
   }
   segment(windows, ["24h", "7d", "30d"], period, (v) => {
     period = v;
@@ -138,30 +172,40 @@ async function overview(root) {
     auth = { 全部: "all", 匿名: "anon", 登录: "key" }[v];
     return load();
   });
-  await load();
+
+  await Promise.all([load(), settings(root, true)]);
 }
 function step(label, value, max, change) {
   const range = el("input"),
-    out = el("output", value);
+    out = el("input"),
+    n = el("div", "", "slider");
   range.type = "range";
-  range.min = 1;
-  range.max = max;
-  range.value = value;
-  range.setAttribute("aria-label", label);
-  function move(n) {
-    range.value = n;
-    out.textContent = range.value;
+  out.type = "number";
+  for (const item of [range, out]) {
+    item.min = 1;
+    item.max = max;
+    item.value = value;
+    item.required = true;
+    item.setAttribute("aria-label", label);
+    item.addEventListener("input", () => {
+      if (item.validity.valid) move(item.value);
+    });
+  }
+  out.addEventListener("change", () => move(out.value || range.value));
+  function move(v) {
+    range.value = v;
+    out.value = range.value;
     change(+range.value);
   }
-  range.addEventListener("input", () => move(range.value));
-  const n = row(
-    el("span", label),
+  n.append(
+    el("label", label),
     range,
-    button("−", () => move(+range.value - 1)),
-    out,
-    button("+", () => move(+range.value + 1)),
+    row(
+      button("−", () => move(+range.value - 1), "plain"),
+      out,
+      button("+", () => move(+range.value + 1), "plain"),
+    ),
   );
-  n.classList.add("step");
   return n;
 }
 function fill(c) {
@@ -180,7 +224,8 @@ async function settings(root, access) {
   let saved = await api("config"),
     config = structuredClone(saved);
   if (!access) fill(config);
-  const editor = el("div"),
+  if (!root.isConnected) return;
+  const editor = el("div", "", access ? "panel control" : "panel policies"),
     bar = row();
   root.append(editor, bar);
   bar.classList.add("dirty");
@@ -216,24 +261,57 @@ async function settings(root, access) {
     editor.replaceChildren();
     changed();
     if (access) {
-      editor.append(el("h2", "服务状态"));
-      for (const [slug, label] of Object.entries(services)) {
-        const state = config.services[slug] || { enabled: true };
-        const toggle = button(label, (b) => {
+      const head = row(
+        el("h2", "服务控制"),
+        button(
+          "调整限流",
+          () => $("#tabs").children[1].click(),
+          "soft compact",
+        ),
+      );
+      head.classList.add("spread");
+      editor.append(head);
+      for (const [i, slug] of [
+        "bilibili",
+        "tomato-novel",
+        "netease-music",
+      ].entries()) {
+        const state = config.services[slug] ?? { enabled: true };
+        const link = el("a"),
+          img = el("img", "", "poster" + i);
+        img.src = "/files/" + i + ".svg";
+        img.alt = "";
+        link.href = "/servers/" + slug;
+        link.append(img, services[slug], " ↗");
+        const badge = el("span"),
+          message = input("维护公告", state.maintenanceMessage, 240);
+        function update() {
+          toggle.setAttribute("aria-checked", !state.enabled);
+          badge.textContent = state.enabled ? "在线" : "维护";
+          badge.className = state.enabled ? "tag online" : "tag warn";
+        }
+        const toggle = button("维护", () => {
           state.enabled = !state.enabled;
-          b.setAttribute("aria-checked", state.enabled);
           config.services[slug] = state;
+          update();
           changed();
         });
         toggle.setAttribute("role", "switch");
-        toggle.setAttribute("aria-checked", state.enabled);
-        const message = input("维护公告", state.maintenanceMessage, 240);
+        toggle.setAttribute("aria-label", services[slug] + "维护");
+        update();
         message.addEventListener("input", () => {
           state.maintenanceMessage = message.value;
           config.services[slug] = state;
           changed();
         });
-        editor.append(row(toggle, message));
+        const line = el("div", "", "serviceRow");
+        line.append(
+          link,
+          el("span", [15, 27, 9][i] + " 个工具"),
+          badge,
+          row(toggle, message),
+        );
+        editor.append(line);
       }
       return;
     }
@@ -278,11 +356,11 @@ async function settings(root, access) {
       const card = el("article");
       card.append(
         el("b", label),
-        step(label + " / 分", v.minute, max, (n) => {
+        step("每分钟", v.minute, max, (n) => {
           v.minute = n;
           changed();
         }),
-        step(label + " / 10s", v.burst, max === 30 ? 10 : max / 5, (n) => {
+        step("每 10 秒", v.burst, max === 30 ? 10 : max / 5, (n) => {
           v.burst = n;
           changed();
         }),
@@ -308,10 +386,6 @@ async function settings(root, access) {
     for (const name of costly) pair(name, config.highCost[name], 30);
   }
   render();
-  if (access) {
-    await admission(root);
-    root.append(bar);
-  }
 }
 
 async function admission(root) {
@@ -384,7 +458,12 @@ async function admission(root) {
       }),
     );
   }
-  root.append(
+  const people = el("section", "", "panel"),
+    access = el("section", "", "panel");
+  root.className = "dash people";
+  people.append(el("h2", "成员与 API Key"), users);
+  root.append(people, access);
+  access.append(
     el("h2", "邀请码"),
     step("次数", 1, 100, (n) => (maxUses = n)),
     row(
@@ -418,16 +497,15 @@ async function admission(root) {
       }),
     ),
     allow,
-    el("h2", "用户与 Key"),
-    users,
   );
   await refresh();
 }
 async function audit(root) {
+  root.className = "panel";
   const logs = await api("audit");
   if (!logs.length) root.append(el("p", "尚无变更"));
   for (const log of logs) {
-    const card = el("article");
+    const card = el("article", "", "record");
     card.append(
       el(
         "small",
@@ -444,10 +522,10 @@ async function audit(root) {
   }
 }
 const pages = {
-  概览: overview,
-  限流与安全阀: (root) => settings(root, false),
-  服务与准入: (root) => settings(root, true),
-  审计日志: audit,
+  运行监控: overview,
+  限流与预算: (root) => settings(root, false),
+  成员与密钥: admission,
+  变更记录: audit,
 };
 function navigate(label) {
   const root = el("div");
@@ -464,4 +542,4 @@ function navigate(label) {
   });
   pages[label](root).catch(problem);
 }
-navigate("概览");
+navigate("运行监控");

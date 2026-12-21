@@ -104,7 +104,22 @@ it("ships only external scripts and styles on all pages", async () => {
     expect(page).not.toMatch(
       /<style\b|<script(?![^>]* src=)|\s(?:style|on\w+)=/i,
     );
-  expect(files["index.html"].match(/data-id=/g)).toHaveLength(51);
+  expect(files["index.html"]).not.toContain("data-id=");
+  expect(files["account.html"].match(/data-id=/g)).toHaveLength(51);
+  expect(files["servers/index.html"].match(/class="tile"/g)).toHaveLength(3);
+  expect(panel.headers.get("content-security-policy")).not.toContain(
+    "unsafe-inline",
+  );
+  for (const asset of [
+    "main.js",
+    "admin.js",
+    "ui.js",
+    "style.css",
+    "admin.css",
+  ])
+    expect(readFileSync("src/" + asset, "utf8")).not.toMatch(
+      /innerHTML|cssText|unsafe-inline|data:image/,
+    );
   expect(readFileSync("src/_headers", "utf8")).not.toContain("unsafe-inline");
 });
 it.each(["Origin", "X-Admin-CSRF", "Content-Type", "Cf-Access-Jwt-Assertion"])(

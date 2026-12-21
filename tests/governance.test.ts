@@ -1,6 +1,6 @@
 import { it, expect, vi } from "vitest";
 import { Windows, limiter } from "../apps/gateway/platform/limits";
-import { query, scope } from "../apps/gateway/platform/scope";
+import { scope } from "../apps/gateway/platform/scope";
 import { runtime, settings } from "../apps/gateway/platform/runtime";
 import { handshake, search, run } from "../apps/gateway/codemode";
 import type { Env } from "../apps/gateway";
@@ -12,22 +12,12 @@ vi.mock("../apps/gateway/codemode/wasm", () => ({
     ),
   ]),
 }));
-const parse = (s: string) => query(new URL("https://mcp.isok.dev/mcp?" + s));
-it.each([
-  "other=1",
-  "services=bilibili&services=bilibili",
-  "tools=missing",
-  "services=",
-  "services=missing",
-  "exclude=missing",
-  "tools=bilibili.bili_frames,",
-  "__proto__=x",
-  "tools=" + "a".repeat(2048),
-])("rejects invalid selection %.32s", (s) => expect(parse(s)).toBeNull());
 it("unions services and qualified names, subtracts exclusions before maintenance", () => {
-  const f = parse(
-    "services=bilibili&tools=tomato-novel.get_hot_search&exclude=bilibili.bili_frames",
-  )!;
+  const f = {
+    services: ["bilibili"],
+    tools: ["tomato-novel.get_hot_search"],
+    exclude: ["bilibili.bili_frames"],
+  };
   expect(scope(f).allowed.size).toBe(15);
   expect(scope({ exclude: ["bilibili.bili_frames"] }).allowed.size).toBe(50);
   const a = scope(f, {

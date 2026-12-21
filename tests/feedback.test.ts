@@ -109,7 +109,7 @@ it("uses the deployed edge budgets and static routes", async () => {
   expect(config.ai.binding).toBe("AI");
   const files = await pages();
   const tomato = files["servers/tomato-novel.html"];
-  expect(tomato).toContain("28 个工具");
+  expect(tomato).toContain("27 个工具");
   expect(tomato).toContain('data-tool="get_chapter_digest"');
   expect(tomato).toContain('data-tool="get_chapter_digests"');
   expect(tomato).toContain("max_generate");
@@ -120,14 +120,14 @@ it("uses the deployed edge budgets and static routes", async () => {
       'href="https://github.com/faithleysath/mcp-hub">GitHub 源码 · AGPL-3.0-or-later',
     );
   expect(files["servers/bilibili.html"].match(/class="tool"/g)).toHaveLength(
-    16,
+    15,
   );
   expect(files["servers/bilibili.html"]).toContain("120 分钟");
   expect(files["404.html"]).toContain("404");
   expect(readFileSync("src/main.js", "utf8")).not.toContain("/api/catalog");
   for (const e of catalog) {
     const page = files["servers/" + e.slug + ".html"];
-    expect(page.match(/class="tool"/g)).toHaveLength(e.tools.length + 1);
+    expect(page.match(/class="tool"/g)).toHaveLength(e.tools.length);
     expect(page).toContain("<code>tool_name</code>");
     const sample: Record<string, string> = {
       bilibili: "aid",

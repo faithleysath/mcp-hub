@@ -4,7 +4,7 @@
 
 ## 网页登录
 
-`/account` 支持 GitHub 登录和退出，回调后返回账号页。首页选择工具即可复制地址或带环境变量占位的客户端配置；登录前暂存的端点在激活后自动保存，公开 MCP 端点无需登录。会话使用 D1 `mcp-hub-identity`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
+`/account` 支持 GitHub 登录和退出，回调后返回账号页。首页复制统一地址，激活后在账号页勾选工具并管理定制端点。公开 MCP 端点无需登录。会话使用 D1 `mcp-hub-identity`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 
 已激活用户可直接使用。新用户按小写 GitHub 登录名匹配白名单，否则需邀请码。个人接口使用会话，写操作同时校验站点 Origin 与 `/api/me` 返回的 CSRF 值（`X-CSRF-Token`）。
 
@@ -14,7 +14,7 @@
 
 ## 统一接入 · Code Mode
 
-例如 `/mcp?services=bilibili&tools=tomato-novel.get_hot_search&exclude=bilibili.bili_frames`。每个字段用逗号分隔，服务和工具取并集后排除指定工具；两者都省略时从全部工具开始。维护中的服务自动隐藏。
+统一入口始终提供所有非维护服务的业务工具，匿名和带 Key 均可调用。按工具定制请使用账号页的专属端点。
 
 只需一个端点 [https://mcp.isok.dev/mcp](https://mcp.isok.dev/mcp)，也可继续使用上面的单服务端点。
 
@@ -30,7 +30,7 @@ Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值�
 
 `GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。市场默认按目录排序，可切换热度。
 
-公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。在首页或服务详情选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
+公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。在服务详情选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
 
 ```sh
 npm ci --ignore-scripts
@@ -42,7 +42,7 @@ npx wrangler dev -c apps/gateway/wrangler.jsonc -c servers/tomato-novel/wrangler
 
 ## 意见箱与详情页
 
-[番茄阅读](https://mcp.isok.dev/servers/tomato-novel) 与 [哔哩哔哩](https://mcp.isok.dev/servers/bilibili) 的参数表由 `scripts/tools.ts` 读取真实工具定义生成。新增独立后端时同步接入其构建期定义。首页和详情均为静态资源，展开意见箱才查询共享额度并加载 Turnstile。
+[番茄小说](https://mcp.isok.dev/servers/tomato-novel)、[哔哩哔哩](https://mcp.isok.dev/servers/bilibili) 和 [网易云音乐](https://mcp.isok.dev/servers/netease-music) 的工具表由 `scripts/build.ts` 读取 `build/discovery.json` 与 `catalog/index.ts` 生成。直连附带的 `submit_feedback` 参数单列在反馈窗口中。新增独立后端时同步接入其构建期定义。首页和详情均为静态资源，展开意见箱才查询共享额度并加载 Turnstile。
 
 网关统一追加 `submit_feedback`，不依赖后端。仅在用户明确同意公开反馈后调用；请勿提交凭据、隐私和链接。网页另需 Turnstile 验证。过滤后由 Workers AI 审校（Qwen 3.8，调用失败时改用 Gemma 4），只接受分类与候选编号。固定模板新建 Issue 或为已有 Issue 附议，失败时请手动提交。网关专用 Worker Secrets `FEEDBACK_GITHUB_TOKEN`、`TURNSTILE_SECRET` 不进入 CI 或后端。
 

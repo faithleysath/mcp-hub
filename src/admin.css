@@ -1,67 +1,133 @@
-.charts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 16px;
+.admin .row {
+  flex-wrap: wrap;
 }
-.charts svg,
-progress {
+.admin .segments {
+  flex-wrap: nowrap;
+}
+.graph svg {
   width: 100%;
-  fill: #7856dc;
-  accent-color: #7856dc;
+  height: 100%;
+  fill: #4564ed;
 }
-.charts article:nth-child(2) svg {
-  fill: #d84c56;
+.graph rect:is(:hover, :focus) {
+  fill: #fd734f;
 }
-.charts article:last-child svg {
-  fill: #ef952d;
+.serviceRow {
+  grid-template-columns: 1.3fr 0.75fr 0.6fr 1.5fr;
 }
-progress {
-  height: 32px;
+.serviceRow [role="switch"] {
+  flex: none;
 }
-#view {
-  margin-block: 32px 120px;
+.serviceRow .row,
+.slider .row {
+  flex-wrap: nowrap;
 }
-#view article {
-  margin-block: 14px;
-}
-#view .row {
-  margin-block: 12px;
-}
-#view input:not([type="range"]) {
-  flex: 1 1 160px;
-}
-#view input[type="datetime-local"] {
-  flex-basis: 230px;
-}
-.step span {
-  flex-basis: 280px;
-}
-.step input {
-  flex: 1;
-  width: 90px;
-  min-width: 60px;
-  accent-color: #7145cf;
-}
-.step output {
-  width: 5ch;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+.serviceRow input[type="text"] {
+  margin: 0;
+  padding: 9px 12px;
+  min-width: 0;
 }
 .dirty {
   position: sticky;
   bottom: 12px;
-  z-index: 2;
-  background: var(--gold);
-  border: var(--line);
-  border-radius: 16px;
-  padding: 12px;
-  justify-content: center;
+  background: var(--ink);
+  color: white;
+  border-radius: 22px;
+  padding: 12px 22px;
+  margin-top: 16px;
+  justify-content: flex-end;
+  z-index: 1;
 }
-@media (max-width: 680px) {
-  .step span {
-    flex-basis: 100%;
+.dirty b {
+  margin-right: auto;
+}
+.policies article,
+.people h2 {
+  margin-top: 22px;
+}
+.policies article {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 28px;
+}
+.policies article b {
+  grid-column: 1/-1;
+}
+.slider {
+  grid-template-columns: 100px 1fr auto;
+  gap: 12px;
+}
+.slider .plain {
+  min-width: 30px;
+}
+.slider .row {
+  gap: 4px;
+}
+.admin .slider input[type="number"] {
+  width: 76px;
+}
+.people .panel > .row,
+.people .panel > div > .row {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.people input {
+  max-width: 100%;
+}
+.record .row {
+  grid-column: 1/-1;
+}
+.admin .danger {
+  min-height: 40px;
+  padding: 0 14px;
+}
+.policies button:not([class]),
+.policies button[class=""],
+.people button[class=""]:not([role]) {
+  background: var(--muted);
+  border-radius: 22px;
+  padding: 0 15px;
+}
+@media (max-width: 1120px) {
+  .policies article {
+    grid-template-columns: 1fr;
   }
-  #tabs button {
-    flex: 1 1 40%;
+  .slider {
+    grid-template-columns: 1fr auto;
+  }
+  .slider input[type="range"] {
+    grid-column: 1/3;
+    grid-row: 2;
+  }
+  .serviceRow {
+    grid-template-columns: 1fr auto;
+    gap: 12px;
+    padding: 16px 0;
+  }
+  .serviceRow .tag {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .serviceRow .row {
+    grid-column: 1/-1;
+  }
+  .serviceRow > span:not(.tag) {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .admin .segments {
+    justify-content: space-between;
+  }
+  .admin .panel > .row.spread:has(.segments) {
+    gap: 8px;
+  }
+  .admin .slider input[type="number"] {
+    width: 62px;
+  }
+  .admin .slider {
+    padding: 12px 0 20px;
   }
 }

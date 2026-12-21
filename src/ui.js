@@ -14,6 +14,7 @@ export function row(...nodes) {
 }
 export function input(label, value = "", max = 64) {
   const n = el("input");
+  n.type = "text";
   n.placeholder = label;
   n.setAttribute("aria-label", label);
   n.value = value;
@@ -26,8 +27,8 @@ export function problem(error) {
     box = el("div", "", "warn");
     box.id = "problem";
     box.setAttribute("role", "alert");
-    document.body.append(box);
   }
+  ($("dialog[open]") || document.body).append(box);
   box.replaceChildren(
     error.message || "操作失败",
     button("刷新页面", () => location.reload()),
@@ -90,7 +91,7 @@ export function segment(root, labels, selected, change) {
   paint(selected);
 }
 export function copy(b, get) {
-  const label = b.textContent;
+  const label = [...b.childNodes];
   let timer;
   return on(b, async () => {
     const value = get();
@@ -104,7 +105,7 @@ export function copy(b, get) {
     b.classList.add("ok");
     clearTimeout(timer);
     timer = setTimeout(() => {
-      b.textContent = label;
+      b.replaceChildren(...label);
       b.classList.remove("ok");
     }, 1500);
   });

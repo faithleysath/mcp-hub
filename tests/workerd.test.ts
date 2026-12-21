@@ -232,15 +232,12 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
     expect((await rpc(custom)).status).toBe(401);
     expect((await rpc(custom, { "X-API-Key": foreign.key })).status).toBe(404);
     expect((await rpc(custom + "?services=bilibili", auth)).status).toBe(400);
-    expect((await rpc("/mcp?services=unknown")).status).toBe(400);
     expect((await find(custom, { ...auth, ...bearer })).tools).toHaveLength(1);
-    expect(
-      (await find("/mcp?services=netease-music", bearer)).tools,
-    ).toHaveLength(9);
-    expect(await find("/mcp?services=bilibili", {})).toMatchObject({
-      tools: [],
-      notice: expect.stringContaining("maintenance"),
-    });
+    for (const headers of [bearer, {}]) {
+      const result = await find("/mcp", headers);
+      expect(result.tools).toHaveLength(36);
+      expect(result.notice).toContain("maintenance");
+    }
     expect((await rpc("/mcp/bilibili")).status).toBe(503);
     const path = "/mcp/tomato-novel",
       tool = "get_hot_search";

@@ -10,16 +10,6 @@ export const selection = z.strictObject({
   exclude: z.array(tool).min(1).max(names.length).optional(),
 });
 export type Selection = z.infer<typeof selection>;
-export function query(url: URL) {
-  if (url.search.length > 2048) return null;
-  const data: Record<string, string[]> = Object.create(null);
-  for (const [k, v] of url.searchParams) {
-    if (!Object.hasOwn(selection.shape, k) || Object.hasOwn(data, k))
-      return null;
-    data[k] = v.split(",");
-  }
-  return selection.safeParse(data).data ?? null;
-}
 export function scope(filter: Selection = {}, states: Config["services"] = {}) {
   const allowed = new Set<string>(),
     map: Record<string, string[]> = Object.create(null);

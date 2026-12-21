@@ -12,7 +12,7 @@ import { submit, web, digest } from "./feedback";
 import { authenticate } from "./platform/keys";
 import { runtime } from "./platform/runtime";
 import { limiter, Limited } from "./platform/limits";
-import { query, selection, scope, type Selection } from "./platform/scope";
+import { selection, scope, type Selection } from "./platform/scope";
 import { netease } from "./netease";
 export { FeedbackLedger } from "./ledger";
 export interface Env extends AdminEnv {
@@ -214,7 +214,7 @@ async function rpc(
   const url = new URL(r.url),
     custom = url.pathname.startsWith("/mcp/c/"),
     hasQuery = r.url.includes("?");
-  const hubSlug = custom ? "hub:custom" : hasQuery ? "hub:filtered" : "hub";
+  const hubSlug = custom ? "hub:custom" : "hub";
   cors.set("Cache-Control", "private, no-store");
   if (
     r.method !== "POST" &&
@@ -300,10 +300,6 @@ async function rpc(
         .first<{ config_json: string }>();
       if (!row) return finish(error(404, "Not found", id));
       filter = selection.parse(JSON.parse(row.config_json));
-    } else if (e.kind === "hub") {
-      const parsed = query(url);
-      if (!parsed) return finish(error(400, "Invalid tool filter", id));
-      filter = parsed;
     }
     if (r.method !== "POST") {
       cors.set("Allow", "POST");

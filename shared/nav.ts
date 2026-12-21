@@ -1,1 +1,22 @@
-export const nav = `<header><nav><a class="brand" href="/">✿ MCP Hub</a><a href="/servers">服务市场</a><a href="/account">账号 / Key</a><a class="inbox" href="/#feedback">✉ 意见箱</a><a href="https://github.com/faithleysath/mcp-hub">GitHub ↗</a></nav></header>`;
+const icons: Record<string, string> = {
+  arrow: "M3 12h18m-7-7 7 7-7 7",
+  up: "M5 19 19 5M6 5h13v13",
+  back: "M21 12H3m7-7-7 7 7 7",
+  copy: "M9 8h10q2 0 2 2v10q0 2-2 2H9q-2 0-2-2V10q0-2 2-2ZM16 5V4q0-2-2-2H5Q3 2 3 4v11q0 2 2 2",
+  x: "M5 5l14 14M19 5 5 19",
+  plus: "M4 12h16M12 4v16",
+  search: "M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0zm-2 5 6 6",
+  person: "M16 7a4 4 0 1 0-8 0 4 4 0 1 0 8 0M4 21a8 7 0 0 1 16 0",
+  key: "M14 9a6 6 0 1 0-4 5.65L13 18h3v3h5v-5l-7-7ZM7 8h.5",
+  branch: "M12 21v-8Q12 6 5 6H2m20 0h-3q-7 0-7 7M5 3 2 6l3 3m14-6 3 3-3 3",
+  msg: "M8 18H5q-2 0-2-3V6q0-3 3-3h12q3 0 3 3v9q0 3-3 3h-5l-5 4zM8 9h8m-8 4h5",
+  plug: "M5 8h14v3a7 7 0 0 1-14 0zM9 8V2m6 6V2m-3 16v4",
+  down: "M5 9l7 7 7-7",
+};
+export const I = (id: string, n = 20) =>
+  `<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[id]}"/></svg>`;
+
+const github = "https://github.com/faithleysath/mcp-hub";
+export const nav = (active: string) =>
+  `<header><div class="wrap row spread"><a class="brand" href="/"><img src="/cat.svg" alt="">isok<span>.</span></a><nav>${[["index", "首页"], ["servers", "服务市场"], active === "admin" ? ["admin", "管理台"] : ["github", "GitHub ↗"]].map(([id, label]) => `<a href="${id === "github" ? github : id === "index" ? "/" : "/" + id}" ${id === active ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav><a href="/account" class="login">${I("person", 18)}我的空间</a></div></header>`;
+export const footer = `<footer><div class="wrap row spread"><span>© isok.dev</span><a href="/servers">服务市场</a><a href="${github}">GitHub 源码 · AGPL-3.0-or-later</a></div></footer>`;
