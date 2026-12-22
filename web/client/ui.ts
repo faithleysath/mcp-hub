@@ -106,7 +106,11 @@ export function showDialog(box: HTMLDialogElement, trigger: HTMLElement) {
   box.showModal();
 }
 
-export function confirmButton(label: string, fn: () => unknown) {
+export function confirmButton(
+  label: string,
+  fn: () => unknown,
+  prompt = "确认" + label + "？",
+) {
   let timeout: number | null = null;
   return button(
     label,
@@ -117,7 +121,7 @@ export function confirmButton(label: string, fn: () => unknown) {
         b.textContent = label;
         return fn();
       }
-      b.textContent = "确认" + label + "？";
+      b.textContent = prompt;
       timeout = setTimeout(() => {
         timeout = null;
         b.textContent = label;

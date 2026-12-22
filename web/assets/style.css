@@ -282,6 +282,10 @@ footer a:hover,
   padding: 0 16px;
   min-height: 40px;
 }
+.empty .plain {
+  margin-left: 16px;
+  color: var(--blue);
+}
 .empty {
   padding: 44px 0;
   text-align: center;
@@ -1224,20 +1228,65 @@ input:is([type="checkbox"], [type="radio"]) {
   }
   .detail {
     grid-template-columns: 1fr;
-    gap: 40px;
+    gap: 28px;
+  }
+  .inner:has(.detail) {
+    padding-top: 12px;
+  }
+  .detail aside .fold {
+    margin-top: 8px;
+  }
+  .library .search {
+    margin-top: 4px;
+  }
+  .crumb {
+    display: none;
+  }
+  .library .bar {
+    gap: 4px;
+    margin-bottom: 12px;
   }
   aside {
     position: static;
   }
   aside .poster {
-    max-height: 260px;
+    max-height: 202px;
+    margin-bottom: 16px;
     display: grid;
     place-items: center;
   }
   aside .poster img {
-    max-height: 260px;
+    max-height: 202px;
+  }
+  .params thead {
+    display: none;
+  }
+  .params tbody,
+  .params table {
+    display: block;
+  }
+  .params tr {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 0;
+  }
+  .params th,
+  .params td {
+    border: 0;
+    padding: 2px 0;
+  }
+  .params th code {
+    white-space: nowrap;
+  }
+  .params td:last-child {
+    width: 100%;
+    color: var(--dim);
   }
   aside p {
+    margin: 10px 0 14px;
     max-width: none;
   }
   .detail .primary,
@@ -1533,13 +1582,91 @@ dialog a:not(.primary) {
 .connect > * {
   margin: 16px 0;
 }
-.clients,
 .chips,
 #account .row {
   flex-wrap: wrap;
 }
-.connect .clients button {
-  padding: 0 9px;
+.guide-address,
+.command {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0;
+}
+.guide-address code,
+.command > div {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  font-size: 14px;
+}
+.command code {
+  display: block;
+  font-size: 14px;
+}
+.command code.collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.command .plain {
+  color: var(--blue);
+}
+.address button {
+  flex: none;
+  min-width: 44px;
+}
+.clients {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.fold > summary {
+  display: flex;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0;
+}
+.fold > summary::after {
+  content: "+";
+  margin-left: auto;
+}
+.fold[open] > summary::after {
+  content: "−";
+}
+aside .fold {
+  margin-top: 14px;
+}
+aside .fold[open] {
+  padding-bottom: 12px;
+}
+.picker section {
+  position: relative;
+}
+.picker [role="switch"] {
+  position: absolute;
+  top: 4px;
+  left: 0;
+}
+.picker summary {
+  padding-left: 55%;
+}
+.picker .chips {
+  padding-bottom: 14px;
+}
+#account .panel > .row,
+#account .panel > div:not(.row) {
+  margin-top: 12px;
+}
+@media (min-width: 741px) {
+  main:has(#account .sign) {
+    display: grid;
+  }
+  #account:has(.sign),
+  #account .sign {
+    padding: 0;
+  }
 }
 #problem {
   position: fixed;
@@ -1664,6 +1791,7 @@ dialog a:not(.primary) {
   opacity: 0;
   cursor: pointer;
 }
+.clients button,
 #feedback fieldset span {
   display: grid;
   place-items: center;
@@ -1673,6 +1801,7 @@ dialog a:not(.primary) {
   background: var(--muted);
   color: var(--dim);
 }
+.clients [aria-pressed="true"],
 #feedback :checked + span {
   background: var(--ink);
   color: var(--paper);
@@ -1737,8 +1866,8 @@ dialog a:not(.primary) {
   .connect .clients button {
     padding: 0 5px;
   }
-  .connect .clients {
-    gap: 0;
+  .picker summary {
+    padding-left: 57%;
   }
   #account .panel {
     padding: 14px;

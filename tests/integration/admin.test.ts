@@ -109,6 +109,11 @@ it("ships only external scripts and styles on all pages", async () => {
   );
   for (const asset of [
     "client/main.ts",
+    "client/account.ts",
+    "client/connect.ts",
+    "client/admin/admission.ts",
+    "client/admin/audit.ts",
+    "client/admin/limits.ts",
     "client/admin.ts",
     "client/ui.ts",
     "assets/style.css",
@@ -120,6 +125,27 @@ it("ships only external scripts and styles on all pages", async () => {
   expect(readFileSync("shared/security.ts", "utf8")).not.toContain(
     "unsafe-inline",
   );
+});
+it("keeps the guide one click from copy and usage limits outside setup", async () => {
+  const files = await pages();
+  const guide = files["index.html"].split('<dialog id="help"')[1];
+  expect(guide).toContain(
+    '<code>https://mcp.isok.dev/mcp</code><button class="primary copy">复制接入地址',
+  );
+  expect(guide).not.toMatch(/<h3>|X-API-Key/);
+  const detail = files["servers/bilibili.html"];
+  expect(detail).toMatch(/<summary>使用限制<\/summary>.*转写/);
+  expect(detail).not.toMatch(/9007199254740991|<span>可选<\/span>/);
+  const setup = detail.split('<dialog id="setup"')[1].split("</dialog>")[0];
+  expect(setup).toContain("Streamable HTTP");
+  expect(setup).toContain('<a href="/account" hidden>');
+  expect(setup).not.toMatch(/并发|缓存|GiB/);
+  const editor = files["account.html"].split('<template id="editor">')[1];
+  expect(editor).toContain('<dialog aria-label="接入端点">');
+  expect(
+    editor.match(/role="switch".*?<\/button><details class="fold"><summary/g),
+  ).toHaveLength(3);
+  expect(editor).not.toMatch(/<details[^>]* open/);
 });
 it.each(["Origin", "X-Admin-CSRF", "Content-Type", "Cf-Access-Jwt-Assertion"])(
   "rejects invalid %s on writes",

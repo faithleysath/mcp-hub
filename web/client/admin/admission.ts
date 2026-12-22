@@ -69,11 +69,18 @@ export async function admission(root: HTMLElement) {
             ],
             "pill",
           ),
-          u.active_keys + " 把 Key · " + u.endpoints + " 个端点",
+          u.endpoints + " 个端点",
         );
-        for (const k of JSON.parse(u.keys_json))
-          n.append(remove("吊销 " + k.prefix, "keys/" + k.id));
-        if (u.active_keys) n.append(remove("吊销全部 Key", path + "/keys"));
+        const count = u.active_keys + " 把 Key";
+        if (Number(u.active_keys)) {
+          const details = el("details", "", "fold");
+          const actions = row();
+          for (const k of JSON.parse(u.keys_json))
+            actions.append(remove("吊销 " + k.prefix, "keys/" + k.id));
+          actions.append(remove("吊销全部 Key", path + "/keys"));
+          details.append(el("summary", count), actions);
+          n.append(details);
+        } else n.append(count);
         return n;
       }),
     );

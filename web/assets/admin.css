@@ -80,7 +80,24 @@
 .people input {
   max-width: 100%;
 }
-.record .row {
+.policies h2 {
+  margin-top: 22px;
+}
+.policies .fold {
+  overflow-wrap: anywhere;
+}
+.policies .danger {
+  white-space: normal;
+}
+.people .fold {
+  border: 0;
+  min-width: 0;
+}
+.record .fold {
+  border: 0;
+}
+.record p,
+.record .fold {
   grid-column: 1/-1;
 }
 .admin .danger {

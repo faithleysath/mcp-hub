@@ -7,6 +7,8 @@ import {
   button,
   confirmButton,
   segment,
+  copy,
+  showDialog,
   vault,
   submitOnEnter,
   on,
@@ -132,12 +134,7 @@ export async function account(root: HTMLElement, states: States) {
         "primary",
       );
     submitOnEnter(code, activate);
-    code.addEventListener("paste", () =>
-      setTimeout(() => {
-        if (code.value.trim()) activate.click();
-      }, 0),
-    );
-    const card = row(el("h1", "激活账号"), code, activate);
+    const card = row(el("h2", "激活账号"), code, activate);
     card.classList.add("center");
     root.append(card);
     return;
@@ -171,7 +168,7 @@ export async function account(root: HTMLElement, states: States) {
     keyPanel.replaceChildren(
       row(el("small", items.length + " / 5"), label, create),
     );
-    keyPanel.append(el("p", "请求头 X-API-Key · 明文仅显示一次"));
+
     for (const k of items) {
       const path = keys + "/" + k.id;
       const name = button(k.label + " ✎", () => {
@@ -220,9 +217,14 @@ export async function account(root: HTMLElement, states: States) {
       edit({ name: "", config: {} });
     });
     add.disabled = items.length >= 10;
+    const instructions = el("details", "", "fold");
+    instructions.append(
+      el("summary", "Code Mode · 仅限本人的 API Key"),
+      el("p", "使用 X-API-Key 请求头传入本人的 API Key，享受独立限流。"),
+    );
     endpointPanel.replaceChildren(
       row(el("small", items.length + " / 10"), add),
-      el("p", "Code Mode · 仅限本人的 API Key。"),
+      instructions,
     );
     for (const item of items) edit(item);
     function edit(item: { name: string; id?: string; config: Selection }) {
@@ -232,19 +234,15 @@ export async function account(root: HTMLElement, states: States) {
       const fragment = $<HTMLTemplateElement>("#editor").content.cloneNode(
         true,
       ) as DocumentFragment;
-      if (item.id)
-        connect($(".connect", fragment), base + "/c/" + item.id, true);
-      else $(".connect", fragment).remove();
-      const selector = $(".picker", fragment),
-        details = el("details");
+      const selector = $(".picker", fragment);
+      const form = el("div");
       const ids = all("[data-id]", selector).map((b) => b.dataset.id!);
       const services = all("[data-service]", selector).map(
         (b) => b.dataset.service,
       );
       let config: Selection | null = null;
       picker(selector, item.config, states, (v) => (config = v));
-      details.open = !item.id;
-      details.append(el("summary", "选择工具  +"), selector);
+
       const save = button(
         "保存",
         async () => {
@@ -262,11 +260,40 @@ export async function account(root: HTMLElement, states: States) {
         await api(path, "DELETE");
         await showEndpoints();
       });
-      card.append(
-        row(title, save, item.id ? remove : button("取消", showEndpoints)),
-        fragment,
-      );
       const current = ids.filter((id) => matches(item.config, id));
+      form.append(
+        row(title, save, item.id ? remove : button("取消", showEndpoints)),
+        selector,
+      );
+      if (item.id) {
+        const url = base + "/c/" + item.id;
+        const dialog = $<HTMLDialogElement>("dialog", fragment);
+        connect($(".connect", dialog), url, true);
+        on($(".close", dialog), () => dialog.close());
+        const names = all("[data-service]", selector)
+          .filter((s) =>
+            current.some((id) => id.startsWith(s.dataset.service + ".")),
+          )
+          .map((s) => $("[role=switch]", s).textContent);
+        form.hidden = true;
+        const toggle = button("编辑", (b) => {
+          form.hidden = !form.hidden;
+          b.textContent = form.hidden ? "编辑" : "收起";
+          b.setAttribute("aria-expanded", String(!form.hidden));
+          if (!form.hidden) title.focus();
+        });
+        toggle.setAttribute("aria-expanded", "false");
+        card.append(
+          el("h3", item.name),
+          el("p", [current.length + " 个工具", ...names].join(" · ")),
+          row(
+            copy(el("button", "复制地址", "soft"), () => url),
+            button("接入", (b) => showDialog(dialog, b)),
+            toggle,
+          ),
+          dialog,
+        );
+      }
       const valid = current.filter(
         (id) => states[id.split(".")[0]]?.status !== "maintenance",
       );
@@ -294,7 +321,7 @@ export async function account(root: HTMLElement, states: States) {
         warning.classList.add("warn");
         card.append(warning);
       }
-      card.append(details);
+      card.append(form);
       if (item.id) endpointPanel.append(card);
       else {
         add.parentElement!.after(card);

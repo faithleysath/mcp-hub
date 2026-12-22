@@ -85,7 +85,9 @@ export async function settings(root: HTMLElement, access: boolean) {
     bar = row();
   root.append(editor, bar);
   bar.classList.add("dirty");
+  const summaries: (() => void)[] = [];
   function changed() {
+    summaries.forEach((refresh) => refresh());
     dirty =
       JSON.stringify(config) !==
       JSON.stringify(access ? saved : fill(structuredClone(saved)));
@@ -114,6 +116,7 @@ export async function settings(root: HTMLElement, access: boolean) {
     button("撤销", () => restore(saved)),
   );
   function render() {
+    summaries.length = 0;
     editor.replaceChildren();
     changed();
     if (access) {
@@ -141,6 +144,7 @@ export async function settings(root: HTMLElement, access: boolean) {
           message = input("维护公告", state.maintenanceMessage, 240);
         function update() {
           toggle.setAttribute("aria-checked", String(!state.enabled));
+          message.hidden = state.enabled;
           badge.textContent = state.enabled ? "在线" : "维护";
           badge.className = state.enabled ? "tag online" : "tag warn";
         }
@@ -197,16 +201,31 @@ export async function settings(root: HTMLElement, access: boolean) {
         ...["保守", "标准", "宽松"].map((v, i) =>
           button(v, () => preset([0.5, 1, 1.25][i])),
         ),
-        confirmButton("恢复默认", async () =>
-          restore(await api("config/reset", "POST")),
+        confirmButton(
+          "恢复默认",
+          async () => restore(await api("config/reset", "POST")),
+          "恢复默认也会解除维护，确认恢复？",
         ),
       ),
-      el(
-        "p",
-        "hk-vps · 并发 3 / 每分钟 100 次 / 媒体 2 GiB 每日。恢复默认也会解除维护。",
-      ),
     );
-    function pair(label: string, v: Limits, max = 1500) {
+    function group(label: string, value: () => string) {
+      const details = el("details", "", "fold");
+      const summary = el("summary", label),
+        count = el("small");
+      const refresh = () => (count.textContent = value());
+      summaries.push(refresh);
+      refresh();
+      summary.append(count);
+      details.append(summary);
+      editor.append(details);
+      return details;
+    }
+    function pair(
+      label: string,
+      v: Limits,
+      max = 1500,
+      parent: HTMLElement = editor,
+    ) {
       const card = el("article");
       card.append(
         el("b", label),
@@ -219,26 +238,50 @@ export async function settings(root: HTMLElement, access: boolean) {
           changed();
         }),
       );
-      editor.append(card);
+      parent.append(card);
     }
     pair("全局匿名 IP", config.anonymous);
     pair("登录用户", config.user);
-    for (const { slug: s, name: label } of [
-      ...registry,
-      { slug: "hub" as const, name: "Code Mode" },
-    ]) {
-      pair(label + " · 匿名 IP", config.anonymousByService[s]!);
-      if (s !== "hub")
-        pair(label + " · 全局", config.globalByService[s]!, 1200);
-    }
     editor.append(
-      el("h2", "AI 与媒体安全阀"),
+      el("h2", "AI 预算"),
       step("Neurons / 日", config.aiDailyNeuronsCap, aiBudget.total, (n) => {
         config.aiDailyNeuronsCap = n;
         changed();
       }),
     );
-    for (const name of costly) pair(name, config.highCost[name]!, 30);
+    for (const { slug: s, name: label } of [
+      ...registry,
+      { slug: "hub" as const, name: "Code Mode" },
+    ]) {
+      const anon = config.anonymousByService[s]!;
+      const global = s === "hub" ? undefined : config.globalByService[s]!;
+      const service = group(
+        label,
+        () =>
+          "匿名 " +
+          anon.minute +
+          (global ? " · 全局 " + global.minute : "") +
+          " 次/分",
+      );
+      if (s === "bilibili")
+        service.append(
+          el("p", "hk-vps · 并发 3 / 每分钟 100 次 / 媒体 2 GiB 每日。"),
+        );
+      pair("匿名 IP", anon, 1500, service);
+      if (global) pair("全局", global, 1200, service);
+    }
+    const expensive = group("高成本工具", () => {
+      const custom = costly.filter((name) => {
+        const v = config.highCost[name]!;
+        return (
+          v.minute !== highCostDefault.minute ||
+          v.burst !== highCostDefault.burst
+        );
+      });
+      return custom.length + " 项已自定义";
+    });
+    for (const name of costly)
+      pair(name, config.highCost[name]!, 30, expensive);
   }
   render();
 }

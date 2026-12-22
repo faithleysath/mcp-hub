@@ -92,7 +92,8 @@ export async function market(states: States) {
       0,
     );
     if (count)
-      $(".heat", n).textContent = " · 7d " + count.toLocaleString() + " 次";
+      $(".heat", n).textContent =
+        " · 近 7 天 " + count.toLocaleString() + " 次";
   }
   layout();
 }

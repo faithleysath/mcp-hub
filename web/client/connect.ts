@@ -8,30 +8,46 @@ export function connect(
   privateEndpoint = false,
 ) {
   let key = privateEndpoint,
-    client = "✳ Claude";
+    client = "Claude";
   const address = $(".address", root),
     cmd = $(".command", root),
     slug = root.dataset.slug!;
-  const copyUrl = copy(el("button", "复制", "plain"), () => copyAddress(url)),
-    copyCmd = copy(
-      el("button", "复制", "plain"),
-      () => $("code", cmd).textContent,
-    );
-  address.append(copyUrl);
-  cmd.append(copyCmd);
+  const code = $("code", cmd);
+  const expand = button(
+    "展开完整命令",
+    () => {
+      const collapsed = code.classList.toggle("collapsed");
+      expand.textContent = collapsed ? "展开完整命令" : "收起命令";
+      expand.setAttribute("aria-expanded", String(!collapsed));
+    },
+    "plain",
+  );
+  function wrap(target: HTMLElement, text: string) {
+    target.replaceChildren();
+    text.split(/(?<=\/)(?!\/)/).forEach((part, i) => {
+      if (i) target.append(el("wbr"));
+      target.append(part);
+    });
+  }
+  wrap($("code", address), url);
+  address.append(copy(el("button", "复制", "plain"), () => copyAddress(url)));
+  cmd.append(
+    expand,
+    copy(el("button", "复制命令", "primary"), () => code.textContent),
+  );
   function render() {
-    $("code", address).textContent = url;
+    $("a", root).hidden = !key;
     const header = key ? ' -H "Authorization: Bearer $MCP_HUB_API_KEY"' : "";
     const quoted = JSON.stringify(url);
     const commands: Record<string, string> = {
-      "✳ Claude":
+      Claude:
         "claude mcp add --transport http" +
         (key ? ' --header "Authorization: Bearer $MCP_HUB_API_KEY"' : "") +
         " " +
         slug +
         " " +
         quoted,
-      "◩ Cursor": JSON.stringify({
+      Cursor: JSON.stringify({
         mcpServers: {
           [slug]: {
             url,
@@ -41,19 +57,23 @@ export function connect(
           },
         },
       }),
-      "⌘ Codex":
+      Codex:
         "codex mcp add " +
         slug +
         " --url " +
         quoted +
         (key ? " --bearer-token-env-var MCP_HUB_API_KEY" : ""),
-      "› curl":
+      curl:
         "curl " +
         quoted +
         header +
         ` -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
     };
-    $("code", cmd).textContent = commands[client];
+    wrap(code, commands[client]);
+    code.classList.toggle("collapsed", client === "curl");
+    expand.hidden = client !== "curl";
+    expand.textContent = "展开完整命令";
+    expand.setAttribute("aria-expanded", "false");
   }
   if (privateEndpoint) $(".auth", root).textContent = "仅本人 Key";
   else
@@ -63,7 +83,7 @@ export function connect(
     });
   segment(
     $(".clients", root),
-    ["✳ Claude", "◩ Cursor", "⌘ Codex", "› curl"],
+    ["Claude", "Cursor", "Codex", "curl"],
     client,
     (v) => {
       client = v;

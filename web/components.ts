@@ -59,8 +59,12 @@ export function parameters(schema: any) {
       p.description,
       p.enum?.join(" / "),
       p.default !== undefined ? "默认 " + JSON.stringify(p.default) : "",
-      p.minimum !== undefined ? "最小 " + p.minimum : "",
-      p.maximum !== undefined ? "最大 " + p.maximum : "",
+      p.minimum !== undefined && p.minimum !== Number.MIN_SAFE_INTEGER
+        ? "最小 " + p.minimum
+        : "",
+      p.maximum !== undefined && p.maximum !== Number.MAX_SAFE_INTEGER
+        ? "最大 " + p.maximum
+        : "",
       p.maxLength ? "最长 " + p.maxLength + " 字" : "",
     ]
       .filter(Boolean)
@@ -69,21 +73,15 @@ export function parameters(schema: any) {
       return v.anyOf ? v.anyOf.flatMap(types) : [v.type ?? "见定义"];
     }
     const type = [...new Set(types(p))].join(" / ");
-    return `<tr><th scope="row"><code>${escape(key)}</code></th><td><span class="type">${escape(type)}</span> ${schema.required?.includes(key) ? '<span class="required">必填</span>' : "<span>可选</span>"}</td><td>${escape(info || "—")}</td></tr>`;
+    return `<tr><th scope="row"><code>${escape(key)}</code></th><td><span class="type">${escape(type)}</span> ${schema.required?.includes(key) ? '<span class="required">必填</span>' : ""}</td><td>${escape(info || "—")}</td></tr>`;
   });
   return rows.length
     ? `<table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody>${rows.join("")}</tbody></table>`
     : "无需参数";
 }
 export const metrics: Record<ServiceSlug, string[]> = {
-  bilibili: [
-    "并发 3",
-    "缓存 30–60s",
-    "香港 2 GiB/日",
-    "转写 " + media.asr.total + " 分钟/日",
-  ],
+  bilibili: ["媒体 2 GiB/日", "转写 " + media.asr.total + " 分钟/日"],
   "tomato-novel": [
-    "串行回源",
     "排队 ≤ 8",
     "超时 27s",
     "梗概 " + digestLimits.neurons + " Neurons/日",
@@ -96,12 +94,12 @@ export function picker() {
     catalog
       .map(
         (e) =>
-          `<section data-service="${e.slug}"><div class="row"><button role="switch" aria-checked="true">${title(e)}</button><small></small></div><div class="row chips">${e.tools.map((t) => `<button data-id="${e.slug}.${escape(t.name)}" title="${escape(t.name)}" aria-pressed="true">${escape(t.title.split(/[（，、/]/)[0].trim())}</button>`).join("")}</div></section>`,
+          `<section data-service="${e.slug}"><button role="switch" aria-checked="true">${title(e)}</button><details class="fold"><summary aria-label="选择${title(e)}工具"><small></small></summary><div class="row chips">${e.tools.map((t) => `<button data-id="${e.slug}.${escape(t.name)}" title="${escape(t.name)}" aria-pressed="true">${escape(t.title.split(/[（，、/]/)[0].trim())}</button>`).join("")}</div></details></section>`,
       )
       .join("") +
     "</div>"
   );
 }
 export function setup(slug = "hub") {
-  return `<section class="connect" data-slug="${slug}"><div class="row spread"><strong>接入地址</strong><div class="segments auth"></div></div><div class="addr address"><code>https://mcp.isok.dev/mcp${slug === "hub" ? "" : "/" + slug}</code></div><div class="segments clients"></div><div class="addr command"><code></code></div></section>`;
+  return `<section class="connect" data-slug="${slug}"><div class="row spread"><small>Streamable HTTP</small><div class="segments auth"></div></div><div class="addr address"><code></code></div><div class="clients"></div><div class="command"><div><code></code></div></div><a href="/account" hidden>管理 API Key ↗</a></section>`;
 }
