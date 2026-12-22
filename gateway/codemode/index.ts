@@ -1,4 +1,4 @@
-import { MetaError } from "./errors";
+import { MetaError, ToolError } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, type Entry } from "../../catalog";
 import {
@@ -24,18 +24,20 @@ export function hubTools(access: Scope) {
         const available = index.filter((t) =>
           access.allowed.has(t.service + "." + t.name),
         );
-        const simple = available.find(
+        const simple = available.filter(
           (t) =>
             !("required" in t.inputSchema && t.inputSchema.required?.length),
         );
-        const example = simple ?? available[0];
+        const concise = simple.find((t) => t.name === "bili_hot_search");
+        const example = concise ?? simple[0] ?? available[0];
         if (!example) return tool;
-        const args = simple ? "{}" : "args";
+        const args = simple.length ? "{}" : "args";
+        const call = `await hub.${normalize(example.service)}.${normalize(example.name)}(${args})`;
         return {
           ...tool,
           description:
             tool.description +
-            ` Example: return await hub.${normalize(example.service)}.${normalize(example.name)}(${args})`,
+            ` Example: return ${concise ? `(${call}).items.slice(0, 3)` : call}`,
         };
       }
       const search = tool.name === "search_tools";
@@ -74,7 +76,11 @@ function signature(p: any, depth = 4): string {
   if (depth < 0) return "unknown";
   if (p.const !== undefined) return JSON.stringify(p.const);
   if (p.enum) return p.enum.map((v: unknown) => JSON.stringify(v)).join("|");
-  if (p.anyOf) return p.anyOf.map((x: any) => signature(x, depth)).join("|");
+  if (p.anyOf) {
+    const branches = (x: any): string[] =>
+      x.anyOf ? x.anyOf.flatMap(branches) : [signature(x, depth)];
+    return [...new Set(branches(p))].join("|");
+  }
   if (p.type === "array")
     return "Array<" + signature(p.items ?? {}, depth - 1) + ">";
   if (p.type === "object")
@@ -93,6 +99,32 @@ function signature(p: any, depth = 4): string {
     );
   return p.type === "integer" ? "number" : (p.type ?? "unknown");
 }
+const aliases: Record<string, string> = {
+  "tomato-novel": "番茄小说",
+  bilibili: "b站",
+};
+const services = new Map(
+  catalog.map((e) => [
+    e.slug,
+    {
+      names: [e.name, aliases[e.slug]].join(" "),
+      metadata: [...e.tags, e.summary].join(" ").toLowerCase(),
+    },
+  ]),
+);
+function detailSchema(t: object) {
+  return JSON.parse(
+    JSON.stringify(t, (key, value) => {
+      if (
+        key === "$schema" ||
+        (key === "minimum" && value === Number.MIN_SAFE_INTEGER) ||
+        (key === "maximum" && value === Number.MAX_SAFE_INTEGER)
+      )
+        return undefined;
+      return value;
+    }),
+  );
+}
 export function search(input: unknown, access: Scope = all, _limits?: unknown) {
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
@@ -104,20 +136,33 @@ export function search(input: unknown, access: Scope = all, _limits?: unknown) {
   const terms = fold(a.query ?? "")
     .split(/\s+/)
     .filter(Boolean);
-  const found = index.filter((t) => {
+  // Only fall back to broad metadata when no tool matches directly.
+  const direct = [],
+    related = [];
+  for (const t of index) {
     if (
       !access.allowed.has(t.service + "." + t.name) ||
       (a.service && fold(a.service) !== fold(t.service)) ||
       (a.tool && fold(a.tool) !== fold(t.name))
     )
-      return false;
+      continue;
+    const service = services.get(t.service)!;
     const haystack = fold(
-      [t.service, t.name, t.description, t.title].join(" "),
+      [t.service, service.names, t.name, t.description, t.title].join(" "),
     );
-    return terms.every((term) => haystack.includes(term));
-  });
+    const extra = terms.filter((term) => !haystack.includes(term));
+    if (!extra.length) direct.push(t);
+    else if (extra.every((term) => service.metadata.includes(term)))
+      related.push(t);
+  }
+  const found = direct.length ? direct : related;
+  const notice =
+    access.notice ||
+    (!found.length
+      ? "No matches. Choose a service from the service enum and omit query to browse its tools."
+      : "");
   return {
-    ...(access.notice ? { notice: access.notice } : {}),
+    ...(notice ? { notice } : {}),
     tools: found.map(({ annotations: _, ...t }) => ({
       signature:
         "hub." +
@@ -130,13 +175,14 @@ export function search(input: unknown, access: Scope = all, _limits?: unknown) {
         signature(t.outputSchema ?? {}, 3) +
         ">",
       title: t.title,
-      ...(a.detail ? t : {}),
+      ...(a.detail ? detailSchema(t) : {}),
     })),
   };
 }
 type Image = { type: "image"; mimeType: string; data: string };
 const encoder = new TextEncoder();
 export function strip(result: any, images: Image[], raw = false) {
+  const start = images.length;
   const content = result.content.map((b: any) => {
     if (b.type !== "image") return b;
     const index = images.length < 4 ? images.push(b) - 1 : null;
@@ -168,13 +214,10 @@ export function strip(result: any, images: Image[], raw = false) {
         : value,
   );
   if (encoder.encode(json).length <= 65536) return json;
-  const note =
-    "Tool response exceeds 64 KiB; narrow the query or request fewer items.";
-  return JSON.stringify({
-    truncated: true,
-    notice: note,
-    ...(raw ? { content: [{ type: "text", text: note }] } : {}),
-  });
+  images.length = start;
+  throw new ToolError(
+    "RESULT_TOO_LARGE: response exceeds 64 KiB; narrow the query or paginate.",
+  );
 }
 export function success(
   structuredContent: Record<string, unknown>,
@@ -187,6 +230,40 @@ export function success(
       ...images,
     ],
   };
+}
+// Summarize by allowlisted categories, never forward arbitrary upstream text.
+function failure(
+  status: number,
+  text: string,
+  schema?: { properties?: object },
+): never {
+  if (/budget|quota|额度|流量已用完|预算/i.test(text))
+    throw new MetaError("BUDGET_EXHAUSTED: check quota before retrying");
+  if (/busy|繁忙|占用|正在使用中/i.test(text))
+    throw new MetaError("BUSY: retry later");
+  if (status === 429 || /\b429\b|rate.?limit|限流|频繁/i.test(text))
+    throw new MetaError("RATE_LIMITED (429): retry later");
+  if (status === 503 || /maintenance|维护|媒体服务暂不可用/i.test(text))
+    throw new MetaError("MAINTENANCE: service unavailable");
+  if ([401, 403].includes(status))
+    throw new MetaError("TOOL_NOT_ALLOWED: Tool not allowed in this endpoint");
+  if (status >= 500) throw new MetaError("Tool unavailable");
+  if (status === 404 || /not found|不存在|未找到|找不到/i.test(text))
+    throw new ToolError("NOT_FOUND: item not found; check the identifier.");
+  if (status === 413 || /too (many|large|long)|超限|上限|exceed/i.test(text))
+    throw new ToolError("LIMIT_EXCEEDED: request fewer items or paginate.");
+  if (
+    [400, 422, -32602].includes(status) ||
+    /invalid|missing|required|参数|必填|格式|请输入/i.test(text)
+  ) {
+    const field = Object.keys(schema?.properties ?? {}).find((key) =>
+      text.split(/[^a-zA-Z0-9_]+/).includes(key),
+    );
+    throw new ToolError(
+      `INVALID_ARGUMENTS: check ${field ?? "required fields and types"} with search_tools detail=true.`,
+    );
+  }
+  throw new ToolError("REQUEST_FAILED: check the input or try another item.");
 }
 export async function run(
   env: Env,
@@ -221,7 +298,7 @@ export async function run(
     );
     if (signal.aborted) throw new MetaError("Timeout");
     if (!permit.ok || (await permit.json()) !== true)
-      throw new MetaError("Code budget unavailable");
+      throw new MetaError("BUDGET_EXHAUSTED: code budget unavailable");
     const images: Image[] = [];
     const { quickjs } = await import("./quickjs");
     const output = await quickjs.run(
@@ -236,24 +313,27 @@ export async function run(
           (x) => x.name,
         );
         if (!access.allowed.has(e.slug + "." + target.name))
-          throw new MetaError("Tool not allowed in this endpoint");
+          throw new MetaError(
+            "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint",
+          );
         if (!args || typeof args !== "object" || Array.isArray(args))
-          return null;
+          failure(400, "");
         const response = await invoke(e, target.name, args, signal);
-        if ([400, 404, 422].includes(response.status)) return null;
-        if (!response.ok)
-          throw new MetaError("Tool unavailable: " + response.status);
-        const msg = await response.json<any>();
-        if (msg.result?.isError || msg.error) {
+        if (!response.ok) {
+          const text = await response.text();
           if (
-            [429, 401, 403, 503].includes(msg.error?.code) ||
-            /\b429\b|rate.?limit|budget|quota|maintenance|额度|流量已用完|维护|限流|频繁|转写正在使用中，请稍后再试|媒体服务暂不可用/i.test(
-              JSON.stringify(msg.error ?? msg.result),
-            )
+            ![400, 401, 403, 404, 413, 422, 429, 503].includes(response.status)
           )
-            throw new MetaError("Tool blocked by policy");
-          return null;
+            throw new MetaError("Tool unavailable: " + response.status);
+          failure(response.status, text, target.inputSchema);
         }
+        const msg = await response.json<any>();
+        if (msg.result?.isError || msg.error)
+          failure(
+            msg.error?.code,
+            JSON.stringify(msg.error ?? msg.result),
+            target.inputSchema,
+          );
         if (!Array.isArray(msg.result?.content))
           throw new MetaError("Invalid tool response");
         return strip(msg.result, images, raw);

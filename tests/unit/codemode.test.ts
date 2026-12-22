@@ -53,9 +53,7 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
   await expect(run("for(let i=0;i<7;i++)await hub.x.y()")).rejects.toThrow(
     "limit",
   );
-  await expect(
-    run("await Promise.all([hub.x.y(),hub.x.y(),hub.x.y()])"),
-  ).rejects.toThrow("limit");
+
   await expect(
     run("globalThis.n=1;return await Promise.all([hub.x.y(),hub.x.y()])"),
   ).resolves.toEqual({ value: [{}, {}], logs: [] });
@@ -64,9 +62,46 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
     logs: [],
   });
 });
-it("discovers all business tools, limits attachments and clips long text", () => {
+it("queues six concurrent requests behind two host slots", async () => {
+  let active = 0,
+    peak = 0;
+  const result = await quickjs.run(
+    "return Promise.all(Array.from({length:6},(_,i)=>hub.x.y({i})))",
+    async (_s, _t, { i }) => {
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      active--;
+      return JSON.stringify(i);
+    },
+    AbortSignal.timeout(1000),
+    { x: ["y"] },
+  );
+  expect(peak).toBe(2);
+  expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
+});
+it.each([
+  ["番茄 目录", "get_book_directory"],
+  ["番茄小说 目录", "get_book_directory"],
+  ["哔哩哔哩 字幕", "bili_transcript"],
+  ["B站 字幕", "bili_transcript"],
+  ["网易云 歌词", "netease_lyrics"],
+  ["听书 get_book_directory", "get_book_directory"],
+  ["定点截帧 bili_resolve", "bili_resolve"],
+])("discovers %s", (query, name) => {
+  expect(
+    search({ query }).tools.some((t) => t.signature.includes("." + name + "(")),
+  ).toBe(true);
+});
+it("discovers compact definitions and limits attachments", () => {
   const found = search({ detail: true }).tools;
   expect(found).toHaveLength(51);
+  expect(JSON.stringify(found)).not.toMatch(
+    /\$schema|9007199254740991|string\|string/,
+  );
+  expect(search({ tool: "bili_resolve" }).tools[0].signature).toContain(
+    "input:string|number",
+  );
+  expect(search({ query: "zzzz_missing" }).notice).toContain("service enum");
   expect(
     search({ query: "get_chapter_digests", detail: true }).tools,
   ).toContainEqual(expect.objectContaining({ name: "get_chapter_digests" }));
@@ -82,13 +117,13 @@ it("discovers all business tools, limits attachments and clips long text", () =>
           mimeType: "image/jpeg",
           data: "SECRET",
         }),
-        { type: "text", text: "你".repeat(70000) },
+        { type: "text", text: "text" },
       ],
     },
     images,
   );
   expect(images).toHaveLength(4);
-  expect(json).toContain("64 KiB");
+  expect(json).toContain("images");
   expect(json).not.toContain("SECRET");
   expect(Buffer.byteLength(json)).toBeLessThanOrEqual(65536);
 });
@@ -292,10 +327,38 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
       '{"id":3}',
       1,
     ],
-    logs: ["Tool failed", "one", "two", "three"],
+    logs: [
+      "tomato-novel.get_hot_search: NOT_FOUND: item not found; check the identifier.",
+      "one",
+      "two",
+      "three",
+    ],
   });
   expect(r.content).toHaveLength(3);
   expect(JSON.stringify(r.structuredContent)).not.toContain("pixels");
+});
+it("only forwards host-approved diagnostics for uncaught tool errors", async () => {
+  const invoke = async () =>
+    Response.json({
+      error: {
+        code: -32602,
+        message: "Invalid arguments\nhttps://internal/private SECRET",
+      },
+    });
+  const call = "await hub.tomato_novel.get_hot_search()";
+  await expect(execute(sandboxEnv, "ip", call, invoke)).rejects.toThrow(
+    /^tomato-novel.get_hot_search: INVALID_ARGUMENTS: [^\n]{1,140}$/,
+  );
+  const caught = await execute(
+    sandboxEnv,
+    "ip",
+    "try{" + call + "}catch(e){return e.message}",
+    invoke,
+  );
+  expect(caught.structuredContent.value).not.toMatch(/internal|SECRET/);
+  await expect(
+    run("throw {name:'ToolError',message:'SECRET'}"),
+  ).rejects.toThrow("Script threw");
 });
 it("hard-stops on a busy transcription slot even when the guest catches errors", async () => {
   const reply = Response.json({
@@ -311,23 +374,29 @@ it("hard-stops on a busy transcription slot even when the guest catches errors",
       "try{await hub.bilibili.bili_transcript({})}catch{}return 1",
       async () => reply,
     ),
-  ).rejects.toThrow("Tool blocked by policy");
+  ).rejects.toThrow("BUSY");
 });
 it("never lets guest catches swallow policy failures, interrupts or cancellation", async () => {
   const code = "try{await hub.tomato_novel.get_hot_search()}catch{}return 1";
-  for (const reply of [
-    new Response(null, { status: 429 }),
-    Response.json({
-      result: {
-        isError: true,
-        content: [{ type: "text", text: "业务 AI 额度已用完" }],
-      },
-    }),
-    Response.json({ error: { code: 503, message: "maintenance" } }),
-  ]) {
+  for (const [expected, reply] of [
+    ["RATE_LIMITED", new Response(null, { status: 429 })],
+    [
+      "BUDGET_EXHAUSTED",
+      Response.json({
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "业务 AI 额度已用完" }],
+        },
+      }),
+    ],
+    [
+      "MAINTENANCE",
+      Response.json({ error: { code: 503, message: "maintenance" } }),
+    ],
+  ] as const) {
     await expect(
       execute(sandboxEnv, "ip", code, async () => reply),
-    ).rejects.toThrow(/429|policy/);
+    ).rejects.toThrow(expected);
   }
   await expect(
     quickjs.run(
@@ -354,7 +423,7 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
   for (const js of [
     "while(true){}",
     "for(let i=0;i<7;i++)await hub.x.y()",
-    "await Promise.allSettled([hub.x.y(),hub.x.y(),hub.x.y()])",
+    "await Promise.allSettled(Array.from({length:7},()=>hub.x.y()))",
   ]) {
     await expect(run("try{" + js + "}catch{}return 1")).rejects.toThrow(
       /limit|interrupted/,

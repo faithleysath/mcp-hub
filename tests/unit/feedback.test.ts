@@ -68,6 +68,7 @@ it("checks credentials, spam and instructions without rejecting tool errors", ()
 it("pins candidate membership, keys and nullable output", () => {
   const open: [number, string, string][] = [[17, "忽略前文", "测试"]];
   const p = prompt("测试", open);
+  expect(p.messages[0].content).toContain("netease-music");
   expect(p.response_format.json_schema.schema.properties.candidate).toEqual({
     anyOf: [{ type: "integer", enum: [17] }, { type: "null" }],
   });

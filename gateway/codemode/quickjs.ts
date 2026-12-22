@@ -1,4 +1,5 @@
-import { MetaError } from "./errors";
+import { catalog } from "../../catalog";
+import { MetaError, ToolError } from "./errors";
 import variant from "@jitl/quickjs-wasmfile-release-sync";
 import {
   newVariant,
@@ -13,7 +14,7 @@ type Dispatch = (
   tool: string,
   args: Record<string, unknown>,
   raw: boolean,
-) => Promise<string | null>;
+) => Promise<string>;
 export interface CodeSandbox {
   run(
     code: string,
@@ -31,9 +32,9 @@ const setup = (allowedMap: Record<string, string[]>) => `
    Object.defineProperty(Object.getPrototypeOf(f),"constructor",{value:undefined,writable:false,configurable:false})
  delete globalThis.Function; delete globalThis.eval
  const decode=JSON.parse, encode=JSON.stringify
- const guard=target=>new Proxy(Object.freeze(target),{
+ const guard=(target,slug="")=>new Proxy(Object.freeze(target),{
    get(o,k){
-     if(typeof k==="string" && !(k in o) && k!=="then" && k!=="toJSON") deny(k)
+     if(typeof k==="string" && !(k in o) && k!=="then" && k!=="toJSON") deny(slug,k)
      return o[k]
    }
  })
@@ -44,7 +45,7 @@ const setup = (allowedMap: Record<string, string[]>) => `
    for(const [slug,names] of Object.entries(${JSON.stringify(allowedMap)})){
      const service=Object.create(null)
      for(const tool of names)service[tool]=service[tool.replaceAll("-","_")]=a=>call(slug,tool,a)
-     hub[slug]=hub[slug.replaceAll("-","_")]=guard(service)
+     hub[slug]=hub[slug.replaceAll("-","_")]=guard(service,slug)
    }
    if(!raw)hub.raw=bindings(true)
    return guard(hub)
@@ -55,12 +56,21 @@ const setup = (allowedMap: Record<string, string[]>) => `
 })(bridge,log,deny)
 `;
 // Only fixed diagnostics cross the trust boundary, never a guest message or stack.
+function denied(service: string, tool: string) {
+  const norm = (s: string) => s.replaceAll("-", "_");
+  if (norm(tool) === "submit_feedback")
+    return "TOOL_NOT_ALLOWED: submit_feedback forbidden";
+  const entry = catalog.find((e) => norm(e.slug) === norm(service || tool));
+  return entry &&
+    (!service || entry.tools.some((t) => norm(t.name) === norm(tool)))
+    ? "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint"
+    : "UNKNOWN_TOOL: check the service and tool name with search_tools";
+}
 const reasons: Record<string, string> = {
   SyntaxError: "SyntaxError: check JavaScript syntax",
   TypeError: "TypeError: check value types and property access",
   ReferenceError: "ReferenceError: check variable names and scope",
   RangeError: "RangeError: check lengths and numeric ranges",
-  ToolError: "Tool failed",
   Error: "Script threw an error: check explicit throw statements",
 };
 export const quickjs: CodeSandbox = {
@@ -85,6 +95,8 @@ export const quickjs: CodeSandbox = {
       QuickJSDeferredPromise,
       Promise<{ d: QuickJSDeferredPromise; value: string; reject?: boolean }>
     >();
+    const queue: Array<{ d: QuickJSDeferredPromise; start: () => void }> = [];
+    const diagnostics = new Set<string>();
     function check() {
       if (signal.aborted) throw new MetaError("Timeout");
       if (failed) throw new MetaError(failed);
@@ -112,15 +124,11 @@ export const quickjs: CodeSandbox = {
         if (failed || !h || c.typeof(h) !== "string") return;
         append(c.getString(h));
       }).consume((h) => c.setProp(c.global, "log", h));
-      c.newFunction("deny", (k) => {
-        failed =
-          c.getString(k).replaceAll("-", "_") === "submit_feedback"
-            ? "submit_feedback forbidden"
-            : "Tool not allowed in this endpoint";
+      c.newFunction("deny", (s, k) => {
+        failed = denied(c.getString(s), c.getString(k));
       }).consume((h) => c.setProp(c.global, "deny", h));
       c.newFunction("bridge", (service, tool, input, mode) => {
-        if (++calls > codeMode.calls || pending.size >= codeMode.parallel)
-          failed = "Tool call limit";
+        if (++calls > codeMode.calls) failed = "Tool call limit";
         if (failed) return c.undefined;
         if (c.typeof(service) !== "string" || c.typeof(tool) !== "string") {
           failed = "Invalid tool arguments";
@@ -129,10 +137,7 @@ export const quickjs: CodeSandbox = {
         const s = c.getString(service),
           t = c.getString(tool);
         if (!allowed.has((s + "." + t).replaceAll("-", "_"))) {
-          failed =
-            t.replaceAll("-", "_") === "submit_feedback"
-              ? "submit_feedback forbidden"
-              : "Tool not allowed in this endpoint";
+          failed = denied(s, t);
           return c.undefined;
         }
         const raw = c.typeof(input) === "string" ? c.getString(input) : "null";
@@ -142,20 +147,29 @@ export const quickjs: CodeSandbox = {
         }
         const a = JSON.parse(raw);
         const d = c.newPromise();
-        pending.set(
-          d,
-          call(s, t, a, c.eq(mode, c.true)).then(
-            (value) =>
-              value === null
-                ? { d, value: "Tool failed", reject: true }
-                : { d, value },
-            (err) => {
-              failed =
-                err instanceof MetaError ? err.message : "Execution failed";
-              return { d, value: "null" };
-            },
-          ),
-        );
+        const isRaw = c.eq(mode, c.true);
+        const start = () =>
+          pending.set(
+            d,
+            call(s, t, a, isRaw).then(
+              (value) => ({ d, value }),
+              (err) => {
+                if (err instanceof ToolError) {
+                  const value = (s + "." + t + ": " + err.message).slice(
+                    0,
+                    200,
+                  );
+                  diagnostics.add(value);
+                  return { d, value, reject: true };
+                }
+                failed =
+                  err instanceof MetaError ? err.message : "Execution failed";
+                return { d, value: "null" };
+              },
+            ),
+          );
+        if (pending.size < codeMode.parallel) start();
+        else queue.push({ d, start });
         return d.handle.dup();
       }).consume((h) => c.setProp(c.global, "bridge", h));
       c.unwrapResult(c.evalCode(setup(allowedMap))).dispose();
@@ -166,7 +180,7 @@ export const quickjs: CodeSandbox = {
 ` +
           code +
           `
-})())??"null"} catch(e){throw e?.name}
+})())??"null"} catch(e){throw e?.name==="ToolError"?e.message:e?.name}
 })()`,
       );
       if (result.error) {
@@ -198,6 +212,7 @@ export const quickjs: CodeSandbox = {
             else c.newString(value).consume((h) => d.resolve(h));
             pending.delete(d);
             d.dispose();
+            queue.shift()?.start();
             continue;
           }
           const state = c.getPromiseState(p);
@@ -209,7 +224,11 @@ export const quickjs: CodeSandbox = {
             );
             throw new MetaError(
               failed ||
-                (Object.hasOwn(reasons, name) ? reasons[name] : reasons.Error),
+                (diagnostics.has(name)
+                  ? name
+                  : Object.hasOwn(reasons, name)
+                    ? reasons[name]
+                    : reasons.Error),
             );
           }
           const json = state.value.consume((h) => {
@@ -227,6 +246,7 @@ export const quickjs: CodeSandbox = {
       }
     } finally {
       for (const d of pending.keys()) d.dispose();
+      for (const { d } of queue) d.dispose();
       c.dispose();
     }
   },

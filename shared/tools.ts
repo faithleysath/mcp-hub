@@ -116,8 +116,16 @@ export const feedbackTool = {
         description:
           "Actual and expected behavior. Use 12–600 characters across all feedback text.",
       },
-      tool_name: { type: "string", description: "Affected tool name." },
-      repro: { type: "string", description: "Steps to reproduce." },
+      tool_name: {
+        type: "string",
+        maxLength: 587,
+        description: "Affected tool name.",
+      },
+      repro: {
+        type: "string",
+        maxLength: 587,
+        description: "Steps to reproduce.",
+      },
     },
   },
 };
@@ -135,7 +143,7 @@ export const searchArgs = z.strictObject({
     .string()
     .optional()
     .describe(
-      "Keywords in service names, tool names, titles, or descriptions.",
+      "Keywords in service names, aliases, tags, summaries, or tool definitions.",
     ),
   service: z.string().optional().describe("Exact service slug."),
   tool: z.string().optional().describe("Exact tool name."),
@@ -199,7 +207,7 @@ export const tools = [
     title: "运行只读工具脚本",
     annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
     description:
-      "Use return await hub.<service>.<tool>(args) to get the unwrapped result without JSON.parse; handle tool errors with try/catch. Without an explicit return, value is null. The read-only sandbox returns {value, logs} and allows up to 6 calls in 25 seconds, with no network, timers, or feedback.",
+      "Use return await hub.<service>.<tool>(args) for unwrapped results without JSON.parse; catch ToolError with try/catch. Filter fields in JavaScript to keep {value, logs} within 16 KiB and explicitly return a value or get null. The read-only sandbox allows 6 calls in 25 seconds with no network, timers, or feedback.",
     inputSchema: z.toJSONSchema(runArgs, { target: "draft-7" }),
     outputSchema: {
       type: "object",

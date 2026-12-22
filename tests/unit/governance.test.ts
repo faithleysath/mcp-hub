@@ -81,7 +81,7 @@ it("freezes only selected bindings, checks the host after normalization", async 
   ]);
   await expect(
     call("return hub.call('tomato_novel','get_categories')"),
-  ).rejects.toThrow("Tool not allowed in this endpoint");
+  ).rejects.toThrow("TOOL_NOT_ALLOWED");
   await expect(
     call("return hub.call('bilibili','bili_frames')"),
   ).rejects.toThrow("Tool not allowed");
@@ -95,6 +95,12 @@ it("freezes only selected bindings, checks the host after normalization", async 
       call("try{await " + expr + "}catch{}return 1"),
     ).rejects.toThrow(/not allowed|forbidden/);
   }
+  await expect(
+    call("try{await hub.tomato_novel.get_typo()}catch{}"),
+  ).rejects.toThrow("UNKNOWN_TOOL");
+  await expect(
+    call("try{await hub.call('tomato-novel','get_typo')}catch{}"),
+  ).rejects.toThrow("UNKNOWN_TOOL");
   expect(invoke).not.toHaveBeenCalled();
 });
 it("charges windows atomically, rotates on demand, and isolates shards", async () => {

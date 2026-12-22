@@ -128,7 +128,10 @@ export async function smoke() {
       else assert.deepEqual(search.inputSchema.properties.service.not, {});
       assert.deepEqual(search.outputSchema.required, ["tools"]);
       assert.match(run.inputSchema.properties.code.description, /return/);
+      assert.match(run.description, /16 KiB/);
       assert.equal(feedback.inputSchema.properties.detail.minLength, 10);
+      for (const key of ["tool_name", "repro"])
+        assert.equal(feedback.inputSchema.properties[key].maxLength, 587);
       directFeedback = structuredClone(feedback);
       delete directFeedback.inputSchema.properties.service;
       directFeedback.inputSchema.required =

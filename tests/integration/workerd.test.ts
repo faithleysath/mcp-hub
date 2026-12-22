@@ -318,6 +318,8 @@ it.each(routes)(
         expect(tools).toHaveLength(count);
         const structured = v >= "2025-06-18";
         expect(tools.at(-1).inputSchema.properties.detail.minLength).toBe(10);
+        for (const key of ["tool_name", "repro"])
+          expect(tools.at(-1).inputSchema.properties[key].maxLength).toBe(587);
         if (count === 3) {
           expect(tools[0].inputSchema.properties.service.enum).toEqual(
             tools.at(-1).inputSchema.properties.service.enum,
@@ -514,10 +516,16 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
       ((await (await rpc("/mcp", {}, "run_code", { code })).json()) as any)
         .result;
     const big = await run(
-      "return hub.tomato_novel.get_hot_search({fixture:'large'})",
+      "try{await hub.tomato_novel.get_hot_search({fixture:'large'})}catch(e){return [e.name,e.message]}",
     );
-    expect(big.structuredContent.value.truncated).toBe(true);
-    expect(big.structuredContent.value.notice).toContain("64 KiB");
+    expect(big.structuredContent.value).toEqual([
+      "ToolError",
+      expect.stringMatching(/get_hot_search.*RESULT_TOO_LARGE.*64 KiB/),
+    ]);
+    const queued = await run(
+      "const f=hub.tomato_novel.get_hot_search;return (await Promise.all([f(),f(),f(),f()])).length",
+    );
+    expect(queued.structuredContent.value).toBe(4);
     const image = await run(
       "return hub.tomato_novel.get_hot_search({fixture:'image'})",
     );
@@ -529,7 +537,7 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
     for (const code of [
       "while(true){}",
       "for(let i=0;i<7;i++)await hub.tomato_novel.get_hot_search()",
-      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled([f(),f(),f()])",
+      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled(Array.from({length:7},()=>f()))",
     ]) {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
