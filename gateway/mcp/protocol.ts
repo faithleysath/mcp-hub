@@ -1,6 +1,5 @@
-import type { Entry } from "../../catalog";
+import { meta, type Entry } from "../../catalog";
 import index from "../../catalog/tools.json";
-import tomato from "../../catalog/tomato.json";
 import { feedbackTool, hub } from "../../shared/tools";
 import { hubTools } from "../codemode";
 import type { Scope } from "./scope";
@@ -126,22 +125,15 @@ export function negotiate(
 }
 
 export function protocol(e: Endpoint, version: string, privateView: boolean) {
-  const serverInfo =
-    e.kind === "service"
-      ? tomato.serverInfo
-      : e.kind === "hub"
-        ? { name: "mcp-hub", version: "3" }
-        : {
-            name: e.kind === "remote" ? "bilibili-mcp" : e.slug,
-            version: "1.0.0",
-          };
-  const capabilities = { tools: {} };
-  const instructions =
+  const { serverInfo, instructions } =
     e.kind === "hub"
-      ? "Start with search_tools to discover available tools. Use run_code to combine read-only calls and filter the results. Call submit_feedback only with the user's explicit consent."
-      : e.kind === "service"
-        ? tomato.instructions
-        : undefined;
+      ? {
+          serverInfo: { name: "mcp-hub", version: "3" },
+          instructions:
+            "Start with search_tools to discover available tools. Use run_code to combine read-only calls and filter the results. Call submit_feedback only with the user's explicit consent.",
+        }
+      : meta[e.slug];
+  const capabilities = { tools: {} };
   const current = version === modern;
   const structured = version >= "2025-06-18";
   function result(value: Record<string, any>, cacheable = false) {

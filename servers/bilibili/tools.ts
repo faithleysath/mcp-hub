@@ -1,3 +1,11 @@
+import {
+  createExecutor,
+  defineGatewayTool,
+  defineTool,
+  READ_ONLY,
+  ToolFault,
+  TransportFault,
+} from "../../shared/mcp";
 import { z } from "zod";
 
 import { api, Fault } from "./upstream";
@@ -27,7 +35,7 @@ const mediaBase = {
   page: page.page,
 };
 const start = z.int().min(0).max(7199).default(0);
-export const mediaInputs = {
+const mediaInputs = {
   overview: {
     ...mediaBase,
     start,
@@ -132,111 +140,6 @@ const outputs: Record<keyof typeof inputs, z.ZodObject> = {
     master: str.optional(),
   }),
 };
-const defs = [
-  {
-    name: "bili_resolve",
-    title: "解析链接与编号",
-    description:
-      "从哔哩哔哩完整链接或 BV、AV、UID 等编号提取字符串 ID 和分 P；不支持短链。",
-  },
-  {
-    name: "bili_search",
-    title: "搜索视频、用户和直播",
-    description:
-      "按关键词搜索视频、用户或直播间，返回首批匹配项的编号、标题和作者。",
-  },
-  {
-    name: "bili_hot_search",
-    title: "热搜词",
-    description: "获取当前热搜关键词列表，可用于搜索建议。",
-  },
-  {
-    name: "bili_popular",
-    title: "热门视频",
-    description: "列出热门视频的 BV 号、AV 号、标题、UP 主和播放量。",
-  },
-  {
-    name: "bili_video",
-    title: "视频详情与分 P",
-    description:
-      "按 BV 或 AV 查询视频详情、分 P 和 cid，可选标签；cid 可用于查询弹幕。",
-  },
-  {
-    name: "bili_overview",
-    title: "按画面变化生成视频导览与代表帧",
-    description:
-      "按画面变化分段，返回覆盖时间、变化峰值和代表帧；images=false 可省略拼图。",
-  },
-  {
-    name: "bili_transcript",
-    title: "读取公开字幕或按分钟分块转写语音",
-    description:
-      "按秒读取指定语言的字幕，自动模式缺字幕时用 ASR 语音转写，每次最多 60 秒。",
-  },
-  {
-    name: "bili_frames",
-    title: "定点截帧，局部解码失败时返回预览图",
-    description:
-      "按秒截取最多 4 张视频画面，跨度不超过 60 秒；解码失败时降级为预览图，actual 为实际时间。",
-  },
-  {
-    name: "bili_related",
-    title: "相关视频",
-    description: "按 BV 或 AV 获取相关推荐视频及播放量。",
-  },
-  {
-    name: "bili_comments",
-    title: "一级评论",
-    description: "按视频 aid 读取首批一级评论、作者 UID 和评论正文。",
-  },
-  {
-    name: "bili_danmaku",
-    title: "时间段弹幕",
-    description: "按分 P 的 cid 和时间范围读取弹幕文本与出现时间（秒）。",
-  },
-  {
-    name: "bili_user",
-    title: "用户资料",
-    description: "按 UID 查询用户昵称、签名和粉丝数，可选关注数与等级。",
-  },
-  {
-    name: "bili_season",
-    title: "番剧与剧集",
-    description: "传 ss 或 ep 其中之一，分页查询番剧标题、总集数与剧集编号。",
-  },
-  {
-    name: "bili_live_areas",
-    title: "直播分区",
-    description: "分页列出直播分区的编号、名称和上级分区。",
-  },
-  {
-    name: "bili_live_room",
-    title: "直播间信息",
-    description: "按直播间编号查询开播状态、在线人数和主播 UID，可选主播昵称。",
-  },
-].map((t) => {
-  const key = t.name.slice(5) as keyof typeof inputs;
-  const input = z.strictObject(inputs[key]),
-    output = outputs[key];
-  return {
-    key,
-    input,
-    output,
-    schema: {
-      ...t,
-      inputSchema: z.toJSONSchema(input, { io: "input" }),
-      outputSchema: z.toJSONSchema(output),
-      annotations: {
-        title: t.title,
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: key !== "resolve",
-      },
-    },
-  };
-});
-export const schemas = defs.map((d) => d.schema);
 function invalid(): never {
   throw new Fault("请核对编号或完整链接，不支持短链");
 }
@@ -320,9 +223,13 @@ export function danmaku(xml: string, a: any) {
   return { items };
 }
 type Api = typeof api;
-async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
-  const get = (path: string, p: Record<string, string | number> = {}) =>
-    fetcher(path, p, signal);
+function helpers(a: any, fetcher: Api) {
+  const signal = AbortSignal.timeout(18000);
+  const get = async (path: string, p: Record<string, string | number> = {}) => {
+    const data = await fetcher(path, p, signal);
+    signal.throwIfAborted();
+    return data;
+  };
   const web = "/x/web-interface/",
     live = "https://api.live.bilibili.com/";
   const v: Record<string, string> = bv.test(a.video)
@@ -331,10 +238,54 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
   const take = (list: any) => rows(list).slice(0, a.limit);
   const slice = (list: any) =>
     rows(list).slice((a.page - 1) * a.limit, a.page * a.limit);
-  switch (key) {
-    case "resolve":
-      return resolve(a.input);
-    case "search": {
+  return { get, web, live, v, take, slice, signal };
+}
+export const mediaTools = {
+  overview: defineGatewayTool({
+    name: "bili_overview",
+    title: "按画面变化生成视频导览与代表帧",
+    description:
+      "按画面变化分段，返回覆盖时间、变化峰值和代表帧；images=false 可省略拼图。",
+    input: z.strictObject(inputs.overview),
+    output: outputs.overview,
+  }),
+  transcript: defineGatewayTool({
+    name: "bili_transcript",
+    title: "读取公开字幕或按分钟分块转写语音",
+    description:
+      "按秒读取指定语言的字幕，自动模式缺字幕时用 ASR 语音转写，每次最多 60 秒。",
+    input: z.strictObject(inputs.transcript),
+    output: outputs.transcript,
+  }),
+  frames: defineGatewayTool({
+    name: "bili_frames",
+    title: "定点截帧，局部解码失败时返回预览图",
+    description:
+      "按秒截取最多 4 张视频画面，跨度不超过 60 秒；解码失败时降级为预览图，actual 为实际时间。",
+    input: z.strictObject(inputs.frames),
+    output: outputs.frames,
+  }),
+};
+export const tools = [
+  defineTool({
+    name: "bili_resolve",
+    title: "解析链接与编号",
+    description:
+      "从哔哩哔哩完整链接或 BV、AV、UID 等编号提取字符串 ID 和分 P；不支持短链。",
+    input: z.strictObject(inputs.resolve),
+    output: outputs.resolve,
+    handler: (a) => resolve(a.input),
+    annotations: { ...READ_ONLY, openWorldHint: false },
+  }),
+  defineTool({
+    name: "bili_search",
+    title: "搜索视频、用户和直播",
+    description:
+      "按关键词搜索视频、用户或直播间，返回首批匹配项的编号、标题和作者。",
+    input: z.strictObject(inputs.search),
+    output: outputs.search,
+    handler: async (a, fetcher: Api) => {
+      const { get, web, take } = helpers(a, fetcher);
       const d = await get(web + "wbi/search/type", {
         search_type: (
           { video: "video", user: "bili_user", live: "live_room" } as Record<
@@ -353,12 +304,21 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
           author: clean(x?.author ?? x?.uname, 60),
         })),
       };
-    }
-    case "hot_search": {
+    },
+  }),
+  defineTool({
+    name: "bili_hot_search",
+    title: "热搜词",
+    description: "获取当前热搜关键词列表，可用于搜索建议。",
+    input: z.strictObject(inputs.hot_search),
+    output: outputs.hot_search,
+    handler: async (a, fetcher: Api) => {
+      const { get, web, take, signal } = helpers(a, fetcher);
       const d = await get(web + "search/square", { limit: a.limit }).catch(
         (err) => {
           if (
-            (err instanceof Fault && /^(412|-352|429) /.test(err.message)) ||
+            err instanceof TransportFault ||
+            (err instanceof Fault && /^(412|-352) /.test(err.message)) ||
             signal.aborted
           )
             throw err;
@@ -375,14 +335,32 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
           .map((x) => clip(x?.keyword ?? x?.show_name))
           .filter(Boolean),
       };
-    }
-    case "popular":
+    },
+  }),
+  defineTool({
+    name: "bili_popular",
+    title: "热门视频",
+    description: "列出热门视频的 BV 号、AV 号、标题、UP 主和播放量。",
+    input: z.strictObject(inputs.popular),
+    output: outputs.popular,
+    handler: async (a, fetcher: Api) => {
+      const { get, web, take } = helpers(a, fetcher);
       return {
         items: take((await get(web + "popular", { pn: 1, ps: 20 })).list).map(
           card,
         ),
       };
-    case "video": {
+    },
+  }),
+  defineTool({
+    name: "bili_video",
+    title: "视频详情与分 P",
+    description:
+      "按 BV 或 AV 查询视频详情、分 P 和 cid，可选标签；cid 可用于查询弹幕。",
+    input: z.strictObject(inputs.video),
+    output: outputs.video,
+    handler: async (a, fetcher: Api) => {
+      const { get, web, v, take } = helpers(a, fetcher);
       const d = await get(web + "wbi/view", v);
       return {
         ...card(d),
@@ -397,10 +375,28 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
               .map((x) => clip(x?.tag_name, 60))
           : [],
       };
-    }
-    case "related":
+    },
+  }),
+  ...Object.values(mediaTools),
+  defineTool({
+    name: "bili_related",
+    title: "相关视频",
+    description: "按 BV 或 AV 获取相关推荐视频及播放量。",
+    input: z.strictObject(inputs.related),
+    output: outputs.related,
+    handler: async (a, fetcher: Api) => {
+      const { get, web, v, take } = helpers(a, fetcher);
       return { items: take(await get(web + "archive/related", v)).map(card) };
-    case "comments":
+    },
+  }),
+  defineTool({
+    name: "bili_comments",
+    title: "一级评论",
+    description: "按视频 aid 读取首批一级评论、作者 UID 和评论正文。",
+    input: z.strictObject(inputs.comments),
+    output: outputs.comments,
+    handler: async (a, fetcher: Api) => {
+      const { get, take } = helpers(a, fetcher);
       return {
         items: take(
           (await get("/x/v2/reply", { type: 1, oid: a.aid, pn: 1, ps: 20 }))
@@ -412,12 +408,30 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
           text: clip(x?.content?.message, 500),
         })),
       };
-    case "danmaku":
+    },
+  }),
+  defineTool({
+    name: "bili_danmaku",
+    title: "时间段弹幕",
+    description: "按分 P 的 cid 和时间范围读取弹幕文本与出现时间（秒）。",
+    input: z.strictObject(inputs.danmaku),
+    output: outputs.danmaku,
+    handler: async (a, fetcher: Api) => {
+      const { get } = helpers(a, fetcher);
       return danmaku(
         await get("https://comment.bilibili.com/" + a.cid + ".xml"),
         a,
       );
-    case "user": {
+    },
+  }),
+  defineTool({
+    name: "bili_user",
+    title: "用户资料",
+    description: "按 UID 查询用户昵称、签名和粉丝数，可选关注数与等级。",
+    input: z.strictObject(inputs.user),
+    output: outputs.user,
+    handler: async (a, fetcher: Api) => {
+      const { get, web } = helpers(a, fetcher);
       const d = await get(web + "card", { mid: a.uid }),
         s = a.stats ? await get("/x/relation/stat", { vmid: a.uid }) : {},
         p = a.profile ? await get("/x/space/wbi/acc/info", { mid: a.uid }) : {};
@@ -429,12 +443,20 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
         ...(a.stats ? { following: n(s.following) } : {}),
         ...(a.profile ? { level: n(p.level) } : {}),
       };
-    }
-    case "season": {
+    },
+  }),
+  defineTool({
+    name: "bili_season",
+    title: "番剧与剧集",
+    description: "传 ss 或 ep 其中之一，分页查询番剧标题、总集数与剧集编号。",
+    input: z.strictObject(inputs.season),
+    output: outputs.season,
+    handler: async (a, fetcher: Api) => {
+      const { get, web, slice } = helpers(a, fetcher);
       if (!!a.ss === !!a.ep) throw new Fault("请仅提供 ss 或 ep");
       const d = await get(
         "/pgc/view/web/season",
-        a.ss ? { season_id: a.ss } : { ep_id: a.ep },
+        a.ss ? { season_id: a.ss } : { ep_id: a.ep! },
       );
       return {
         ss: clip(d.season_id ?? a.ss),
@@ -446,8 +468,16 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
           title: clean(x?.share_copy ?? x?.long_title ?? x?.title),
         })),
       };
-    }
-    case "live_areas": {
+    },
+  }),
+  defineTool({
+    name: "bili_live_areas",
+    title: "直播分区",
+    description: "分页列出直播分区的编号、名称和上级分区。",
+    input: z.strictObject(inputs.live_areas),
+    output: outputs.live_areas,
+    handler: async (a, fetcher: Api) => {
+      const { get, live, slice } = helpers(a, fetcher);
       const list = rows(await get(live + "room/v1/Area/getList")).flatMap((x) =>
         rows(x?.list).map((y) => ({
           id: clip(y?.id),
@@ -456,8 +486,16 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
         })),
       );
       return { total: list.length, items: slice(list) };
-    }
-    case "live_room": {
+    },
+  }),
+  defineTool({
+    name: "bili_live_room",
+    title: "直播间信息",
+    description: "按直播间编号查询开播状态、在线人数和主播 UID，可选主播昵称。",
+    input: z.strictObject(inputs.live_room),
+    output: outputs.live_room,
+    handler: async (a, fetcher: Api) => {
+      const { get, live } = helpers(a, fetcher);
       const init = await get(live + "room/v1/Room/room_init", { id: a.room }),
         room = clip(init.room_id),
         uid = clip(init.uid);
@@ -478,33 +516,23 @@ async function call(key: string, a: any, signal: AbortSignal, fetcher: Api) {
             }
           : {}),
       };
-    }
-  }
+    },
+  }),
+];
+export function fail(e: unknown) {
+  const timeout = e instanceof Error && e.name === "TimeoutError";
+  const error = timeout
+    ? "超时，请稍后重试"
+    : e instanceof ToolFault
+      ? e.message
+      : "未能读取，请核对参数或稍后重试";
+  return {
+    isError: true as const,
+    content: [{ type: "text" as const, text: JSON.stringify({ error }) }],
+    ...(timeout ? { outcome: "timeout" as const } : {}),
+  };
 }
-export async function invoke(name: string, args: unknown, fetcher: Api = api) {
-  try {
-    const def = defs.find((d) => d.schema.name === name);
-    const input = def?.input.safeParse(args);
-    if (!def || !input?.success)
-      throw new Fault("请核对工具名、必填编号和参数范围");
-    const signal = AbortSignal.timeout(18000);
-    const value = await call(def.key, input.data, signal, fetcher);
-    signal.throwIfAborted();
-    const result = def.output.parse(value);
-    return {
-      content: [{ type: "text", text: JSON.stringify(result) }],
-      structuredContent: result,
-    };
-  } catch (e: any) {
-    const message =
-      e instanceof Fault
-        ? e.message
-        : e.name === "TimeoutError"
-          ? "超时，请稍后重试"
-          : "未能读取，请核对参数或稍后重试";
-    return {
-      isError: true,
-      content: [{ type: "text", text: JSON.stringify({ error: message }) }],
-    };
-  }
+const execute = createExecutor<Api>(tools, { fail });
+export function invoke(name: string, args: unknown, fetcher: Api = api) {
+  return execute(name, args, fetcher);
 }

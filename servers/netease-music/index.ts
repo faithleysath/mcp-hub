@@ -1,9 +1,10 @@
 import { client, Failure } from "./client.ts";
-import { tools, schemas } from "./tools.ts";
+import { manifest } from "./manifest";
+import { createExecutor, ToolFault } from "../../shared/mcp";
 
 type Store = Pick<Cache, "match" | "put">;
 const content = (value: unknown) => [
-  { type: "text", text: JSON.stringify(value) },
+  { type: "text" as const, text: JSON.stringify(value) },
 ];
 function size(value: unknown) {
   return new TextEncoder().encode(JSON.stringify(value)).length;
@@ -34,10 +35,19 @@ function fit(data: Record<string, any>, offset: number) {
     data.next_offset = offset + n;
     result.content = content(data);
   }
-  return result;
+  return data;
 }
 
-async function execute(
+function fail(e: unknown) {
+  if (e instanceof Error && "retry" in e) throw e;
+  return {
+    isError: true as const,
+    content: content({
+      error: e instanceof ToolFault ? e.message : "网易云响应格式无效",
+    }),
+  };
+}
+function execute(
   name: string,
   args: unknown,
   cache: Store | undefined,
@@ -45,41 +55,39 @@ async function execute(
   headers?: Headers,
   beforeOrigin?: () => Promise<void>,
 ) {
-  const tool = tools.find((t) => t.schema.name === name);
-  if (!tool) throw new Failure("未知工具");
-  const parsed = tool.input.safeParse(args);
-  if (!parsed.success)
-    throw new Failure("参数无效，请检查十进制字符串 ID、类型和分页范围");
-  const input = parsed.data;
-  const version =
-    name === "netease_album" || name === "netease_lyrics" ? "v2" : "v1";
-  const key =
-    `https://mcp.isok.dev/_cache/netease/${version}/` +
-    name +
-    "?args=" +
-    encodeURIComponent(JSON.stringify(input));
-  const hit = await cache?.match(key).catch(() => undefined);
-  const cached =
-    hit && tool.output.safeParse(await hit.json().catch(() => null));
-  if (!cached?.success) {
-    await beforeOrigin?.();
-    signal.throwIfAborted();
-  }
-  const data = cached?.success
-    ? cached.data
-    : tool.output.parse(await tool.run(input, client(signal)));
-  const result = fit(data, "offset" in input ? Number(input.offset) : 0);
-  if (cache && !cached?.success && !signal.aborted)
-    await cache
-      .put(
-        key,
-        Response.json(data, {
-          headers: { "Cache-Control": "public, max-age=" + tool.ttl },
-        }),
-      )
-      .catch(() => {});
-  if (cache) headers?.set("X-MCP-Cache", cached?.success ? "hit" : "miss");
-  return result;
+  return createExecutor<ReturnType<typeof client>>(manifest.tools, {
+    invalid: "参数无效，请检查十进制字符串 ID、类型和分页范围",
+    fail,
+    async aroundRun(tool, input, run) {
+      const version =
+        name === "netease_album" || name === "netease_lyrics" ? "v2" : "v1";
+      const key =
+        `https://mcp.isok.dev/_cache/netease/${version}/` +
+        name +
+        "?args=" +
+        encodeURIComponent(JSON.stringify(input));
+      const hit = await cache?.match(key).catch(() => undefined);
+      const cached =
+        hit && tool.output.safeParse(await hit.json().catch(() => null));
+      if (!cached?.success) {
+        await beforeOrigin?.();
+        signal.throwIfAborted();
+      }
+      const data = cached?.success ? cached.data : await run();
+      const result = fit(data, "offset" in input ? Number(input.offset) : 0);
+      if (cache && !cached?.success && !signal.aborted)
+        await cache
+          .put(
+            key,
+            Response.json(data, {
+              headers: { "Cache-Control": "public, max-age=" + tool.meta!.ttl },
+            }),
+          )
+          .catch(() => {});
+      if (cache) headers?.set("X-MCP-Cache", cached?.success ? "hit" : "miss");
+      return result;
+    },
+  })(name, args, client(signal));
 }
 
 export async function invoke(
@@ -103,65 +111,8 @@ export async function invoke(
       timeout,
     ]);
   } catch (e) {
-    if (e instanceof Error && "retry" in e) throw e;
-    return {
-      isError: true,
-      content: content({
-        error: e instanceof Failure ? e.message : "网易云响应格式无效",
-      }),
-    };
+    return fail(e);
   } finally {
     clearTimeout(timer!);
   }
-}
-
-export async function handle(request: Request) {
-  const path = new URL(request.url).pathname;
-  if (path === "/health" && request.method === "GET")
-    return Response.json({ ok: true });
-  if (path !== "/mcp" || request.method !== "POST")
-    return new Response(null, { status: 405 });
-  return handleRpc(await request.json<any>().catch(() => null));
-}
-export async function handleRpc(rpc: any) {
-  const { method, id, params } = rpc ?? {};
-  const error = (code: number, message: string) =>
-    Response.json(
-      { jsonrpc: "2.0", id: id ?? null, error: { code, message } },
-      { headers: { "X-MCP-Outcome": "error" } },
-    );
-  if (rpc?.jsonrpc !== "2.0" || typeof method !== "string")
-    return error(-32600, "Invalid request");
-  if (id === undefined) return new Response(null, { status: 202 });
-  if (typeof id !== "number" && typeof id !== "string")
-    return error(-32600, "Invalid id");
-  const headers = new Headers();
-  let result;
-  switch (method) {
-    case "initialize":
-      result = {
-        protocolVersion: "2025-11-25",
-        capabilities: { tools: {} },
-        serverInfo: { name: "netease-music", version: "1.0.0" },
-      };
-      break;
-    case "ping":
-      result = {};
-      break;
-    case "tools/list":
-      result = { tools: schemas };
-      break;
-    case "tools/call":
-      result = await invoke(
-        params?.name,
-        params?.arguments ?? {},
-        undefined,
-        headers,
-      );
-      break;
-    default:
-      return error(-32601, "Method not found");
-  }
-  headers.set("X-MCP-Outcome", "isError" in result ? "tool_error" : "ok");
-  return Response.json({ jsonrpc: "2.0", id, result }, { headers });
 }

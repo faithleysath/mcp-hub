@@ -1,7 +1,8 @@
+import { ToolFault, TransportFault } from "../../shared/mcp";
 import { createHash } from "node:crypto";
 import { get } from "node:https";
 import { inflateRawSync, inflateSync, gunzipSync } from "node:zlib";
-export class Fault extends Error {}
+export class Fault extends ToolFault {}
 export class Queue {
   private active = 0;
   private starts: number[] = [];
@@ -28,7 +29,7 @@ export class Queue {
   run<T>(job: () => Promise<T>, signal: AbortSignal): Promise<T> {
     return new Promise((resolve, reject) => {
       if (this.waiting.length >= 16 || Date.now() < this.until)
-        return reject(new Fault("429 busy，请稍后再试"));
+        return reject(new TransportFault(429, "429 busy，请稍后再试"));
       signal.throwIfAborted();
       const abort = () => {
         this.waiting.splice(this.waiting.indexOf(start), 1);
@@ -37,7 +38,7 @@ export class Queue {
       const start = () => {
         signal.removeEventListener("abort", abort);
         if (Date.now() < this.until)
-          return reject(new Fault("429 busy，冷却中"));
+          return reject(new TransportFault(429, "429 busy，冷却中"));
         this.starts.push(Date.now());
         this.active++;
         job()
@@ -76,6 +77,7 @@ const hints: Record<string, string> = {
   "-101": "需要登录，请换公开资源",
 };
 function check(code: number) {
+  if (code === 429) throw new TransportFault(429);
   if (code !== 0)
     throw new Fault(
       String(code) + " " + (hints[code] ?? "上游错误，请核对参数"),

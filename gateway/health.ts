@@ -1,7 +1,16 @@
-import { services } from "../shared/services";
+import { services, type ServiceSlug } from "../shared/services";
 import type { Env } from "./env";
 import { remote } from "./adapters/bilibili";
 import { runtime } from "./policy/runtime";
+const probes: Record<
+  ServiceSlug,
+  (env: Env, signal: AbortSignal) => Promise<Response>
+> = {
+  "tomato-novel": (env, signal) =>
+    env.TOMATO_NOVEL.fetch(new Request("https://internal/health", { signal })),
+  bilibili: (env, signal) => remote(signal, env.BILIBILI_ORIGIN_KEY),
+  "netease-music": async () => Response.json({ ok: true }),
+};
 async function probe(env: Env) {
   const config = await runtime(env.DB);
   return Promise.all(
@@ -17,14 +26,7 @@ async function probe(env: Env) {
         };
       try {
         const signal = AbortSignal.timeout(5000);
-        const r =
-          e.kind === "service"
-            ? await env[e.binding].fetch(
-                new Request("https://internal/health", { signal }),
-              )
-            : e.kind === "remote"
-              ? await remote(signal, env.BILIBILI_ORIGIN_KEY)
-              : Response.json({ ok: true });
+        const r = await probes[slug](env, signal);
         if (r.ok && (await r.json<{ ok: boolean }>()).ok === true)
           return { slug, status: "online", ok: true };
       } catch {}

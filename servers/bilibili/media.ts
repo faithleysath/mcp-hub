@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { z } from "zod";
-import { mediaInputs, resolve } from "./tools";
+import { mediaTools, resolve } from "./tools";
 import { Busy, Invalid, MiB, Reader, dash, type Page } from "./stream";
 import {
   timeline,
@@ -299,12 +299,12 @@ async function transcript(r: Reader, p: Page, a: any) {
   };
 }
 const schemas = {
-  overview: z.strictObject(mediaInputs.overview),
-  frames: z.strictObject(mediaInputs.frames),
-  transcript: z.strictObject(mediaInputs.transcript),
+  overview: mediaTools.overview.inputSchemaObj,
+  frames: mediaTools.frames.inputSchemaObj,
+  transcript: mediaTools.transcript.inputSchemaObj,
   audio: z.strictObject({
     video: z.string().regex(/^(BV[0-9A-Za-z]{10}|av[1-9]\d{0,19})$/),
-    page: mediaInputs.transcript.page,
+    page: mediaTools.transcript.inputSchemaObj.shape.page,
     start: z.int().min(0).max(3599).multipleOf(60),
   }),
 };

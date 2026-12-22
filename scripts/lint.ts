@@ -5,6 +5,7 @@ import { SyntaxKind as K, type Node } from "typescript/ast";
 import { dirname, join } from "node:path";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { aiBudget, media, expensiveTools } from "../shared/policy";
+import { services, type Service } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
 import { panel } from "../web/pages/admin";
@@ -58,15 +59,41 @@ export function configErrors(
     errors.push("migrations");
   return errors;
 }
+export function serverContract(
+  { slug, kind }: Service,
+  exists = existsSync,
+  read = (file: string) => readFileSync(file, "utf8"),
+) {
+  const base = "servers/" + slug + "/";
+  const required = ["manifest.ts", "tools.ts", "index.ts"];
+  if (kind === "remote") required.push("main.ts");
+  if (kind === "service") required.push("wrangler.jsonc");
+  if (required.some((name) => !exists(base + name))) return ["server-contract"];
+  if (kind === "service") {
+    const w = JSON.parse(read(base + "wrangler.jsonc"));
+    if (w.workers_dev !== false || w.preview_urls !== false)
+      return ["server-contract"];
+  }
+  return [];
+}
 export function lint(api: API, path: string, src: string) {
   using lease = api.createSourceFile(path, src);
   const file = lease.sourceFile,
     errors = new Set<string>();
   const [layer, sub] = path.split("/"),
     client = path.startsWith("web/client/"),
-    worker = layer === "gateway" || (layer === "servers" && sub !== "bilibili");
+    worker =
+      layer === "gateway" ||
+      (layer === "servers" &&
+        services.find((s) => s.slug === sub)?.kind !== "remote");
   const vars = new Map<string, Node>();
   function dependency(id: string) {
+    if (
+      (["servers", "gateway", "shared", "catalog", "web"].includes(layer) ||
+        path === "scripts/catalog.ts") &&
+      /^@modelcontextprotocol\/sdk(?:\/|$)/.test(id)
+    )
+      errors.add("no-mcp-sdk");
     const local = id.startsWith("."),
       target = local ? join(dirname(path), id) : id;
     const [top, server] = target.split("/");
@@ -103,18 +130,43 @@ export function lint(api: API, path: string, src: string) {
     );
   }
   function visit(n: Node) {
+    if (
+      layer === "servers" &&
+      ((ast.isStringLiteralLikeNode(n) && n.text === "jsonrpc") ||
+        (ast.isIdentifier(n) && raw(n) === "jsonrpc") ||
+        (ast.isCaseClause(n) &&
+          ast.isStringLiteralLikeNode(n.expression) &&
+          n.expression.text === "tools/list"))
+    )
+      errors.add("server-contract");
+    if (
+      ast.isImportTypeNode(n) &&
+      ast.isLiteralTypeNode(n.argument) &&
+      ast.isStringLiteralLikeNode(n.argument.literal)
+    )
+      dependency(n.argument.literal.text);
+    if (
+      ast.isExternalModuleReference(n) &&
+      ast.isStringLiteralLikeNode(n.expression)
+    )
+      dependency(n.expression.text);
     if (ast.isVariableDeclaration(n) && n.initializer)
       vars.set(raw(n.name), n.initializer);
     if (
       (ast.isImportDeclaration(n) || ast.isExportDeclaration(n)) &&
       n.moduleSpecifier
     )
-      dependency(raw(n.moduleSpecifier).slice(1, -1));
+      dependency(
+        ast.isStringLiteralLikeNode(n.moduleSpecifier)
+          ? n.moduleSpecifier.text
+          : raw(n.moduleSpecifier),
+      );
     if (ast.isCallExpression(n) || ast.isNewExpression(n)) {
       const fn = prop(n.expression),
         args = n.arguments ?? [];
       if (fn === "import" || fn === "require") {
-        if (args[0] && ast.isStringLiteral(args[0])) dependency(args[0].text);
+        if (args[0] && ast.isStringLiteralLikeNode(args[0]))
+          dependency(args[0].text);
         else errors.add("import");
       }
       if (
@@ -168,6 +220,16 @@ if (import.meta.main) {
   const check = (p: string, e: string[]) =>
     e.forEach((rule) => failures.push(p + ": " + rule));
   try {
+    for (const service of services)
+      check("servers/" + service.slug, serverContract(service));
+    check(
+      "scripts/catalog.ts",
+      lint(
+        api,
+        "scripts/catalog.ts",
+        readFileSync("scripts/catalog.ts", "utf8"),
+      ),
+    );
     for (const dir of ["gateway", "web", "servers", "shared", "catalog"])
       for (const file of readdirSync(dir, {
         recursive: true,

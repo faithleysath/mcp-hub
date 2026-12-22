@@ -1,6 +1,7 @@
+import { ToolFault } from "../../shared/mcp";
 import { boundedBody, TooLarge } from "../../shared/crypto.ts";
 
-export class Failure extends Error {}
+export class Failure extends ToolFault {}
 const paths = {
   search: "search/get",
   charts: "toplist",

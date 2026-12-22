@@ -1,3 +1,4 @@
+import { defineGatewayTool } from "./mcp";
 import { z } from "zod";
 const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]);
 export const digestArgs = z.strictObject({
@@ -19,20 +20,14 @@ const response = plot.extend({
   source: z.enum(["ai", "fallback"]),
   cached: z.boolean(),
 });
-export const digestTool = {
+export const digestTool = defineGatewayTool({
   name: "get_chapter_digest",
   title: "章节梗概",
   description:
     "按章节 item_id 提炼约 100–150 字剧情、关键事件、人物与章末悬念（含剧透）。长章采样首尾；额度不足或模型异常时返回原文摘录，source 为 fallback。",
-  annotations: {
-    readOnlyHint: true,
-    destructiveHint: false,
-    idempotentHint: true,
-    openWorldHint: true,
-  },
-  inputSchema: z.toJSONSchema(digestArgs, { target: "draft-7" }),
-  outputSchema: z.toJSONSchema(response, { target: "draft-7" }),
-};
+  input: digestArgs,
+  output: response,
+});
 
 export type Digest = z.infer<typeof response>;
 const batchId = z
@@ -64,15 +59,14 @@ const batchResponse = z.strictObject({
     pending: count,
   }),
 });
-export const digestsTool = {
+export const digestsTool = defineGatewayTool({
   name: "get_chapter_digests",
   title: "批量章节梗概",
   description:
     "按输入顺序去重，批量返回章节剧情、事件、人物和悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。额度不足或模型异常时摘录首尾；剩余章节可用 pending_item_ids 继续请求。",
-  annotations: digestTool.annotations,
-  inputSchema: z.toJSONSchema(digestsArgs, { target: "draft-7", io: "input" }),
-  outputSchema: z.toJSONSchema(batchResponse, { target: "draft-7" }),
-};
+  input: digestsArgs,
+  output: batchResponse,
+});
 
 export const kinds = ["bug", "feature", "question"];
 export const feedbackTool = {

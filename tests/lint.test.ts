@@ -1,7 +1,10 @@
 import { it, expect, afterAll } from "vitest";
 import { API } from "typescript/sync";
-import { lint, artifact, configErrors } from "../scripts/lint";
+import { lint, artifact, configErrors, serverContract } from "../scripts/lint";
 import { readFileSync } from "node:fs";
+import { buildCatalog, manifests } from "../scripts/catalog";
+import { services } from "../shared/services";
+import { z } from "zod";
 const api = new API();
 afterAll(() => {
   api.close();
@@ -104,4 +107,92 @@ it.each([
 it("checks tools and budget", () => {
   expect(configErrors(w, [], 9001)).toEqual(["expensive", "budget"]);
   expect(configErrors(w, undefined, 9000)).toEqual([]);
+});
+
+it.each([
+  "servers/a/index.ts",
+  "gateway/x.ts",
+  "shared/x.ts",
+  "web/x.ts",
+  "catalog/index.ts",
+  "scripts/catalog.ts",
+])("no-mcp-sdk: %s", (path) => {
+  for (const code of [
+    'import "@modelcontextprotocol/sdk"',
+    'export * from "@modelcontextprotocol/sdk/client/index.js"',
+    'import("@modelcontextprotocol/sdk")',
+    'require("@modelcontextprotocol/sdk")',
+    'type T = import("@modelcontextprotocol/sdk").Client',
+    'import S = require("@modelcontextprotocol/sdk")',
+  ])
+    expect(lint(api, path, code)).toContain("no-mcp-sdk");
+  expect(lint(api, path, 'import "zod"')).toEqual([]);
+});
+it.each([
+  'const x={jsonrpc:"2.0"}',
+  'const x={"jsonrpc":"2.0"}',
+  'switch(m){case "tools/list":break;}',
+])("server-contract: %s", (src) => {
+  expect(lint(api, "servers/bilibili/index.ts", src)).toContain(
+    "server-contract",
+  );
+  expect(lint(api, "gateway/x.ts", src)).toEqual([]);
+});
+it("guards server files, private workers and host-specific fetch", () => {
+  for (const service of services) {
+    expect(serverContract(service)).toEqual([]);
+    for (const f of [
+      "index.ts",
+      "manifest.ts",
+      "tools.ts",
+      ...(service.kind === "remote"
+        ? ["main.ts"]
+        : service.kind === "service"
+          ? ["wrangler.jsonc"]
+          : []),
+    ])
+      expect(
+        serverContract(service, (p) => !String(p).endsWith("/" + f)),
+      ).toContain("server-contract");
+    if (service.kind === "service")
+      for (const key of ["workers_dev", "preview_urls"])
+        expect(
+          serverContract(
+            service,
+            () => true,
+            () =>
+              JSON.stringify({
+                workers_dev: false,
+                preview_urls: false,
+                [key]: true,
+              }),
+          ),
+        ).toContain("server-contract");
+    expect(
+      lint(api, "servers/" + service.slug + "/x.ts", "fetch(url)"),
+    ).toEqual(service.kind === "remote" ? [] : ["signal"]);
+  }
+});
+it("catalog-schema rejects incomplete metadata, duplicate names and invalid contracts", () => {
+  const m = manifests.bilibili,
+    t = m.tools[0];
+  const check = (patch: object) => () =>
+    buildCatalog({ ...manifests, bilibili: { ...m, ...patch } });
+  expect(check({})).not.toThrow();
+  for (const patch of [
+    { serverInfo: undefined },
+    { tools: [] },
+    { tools: [t, t] },
+    { tools: [manifests["tomato-novel"].tools[0]] },
+  ])
+    expect(check(patch)).toThrow("catalog-schema");
+  for (const patch of [
+    { title: " " },
+    { description: "" },
+    { annotations: {} },
+    { annotations: { ...t.annotations, title: "bad" } },
+    { inputSchemaObj: z.looseObject({}) },
+    { output: z.string() },
+  ])
+    expect(check({ tools: [{ ...t, ...patch }] })).toThrow("catalog-schema");
 });

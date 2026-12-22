@@ -1,6 +1,9 @@
 import { $, el, row, input, button, confirmButton } from "../ui.js";
 import { api } from "./api";
-import { services as registry } from "../../../shared/services";
+import {
+  services as registry,
+  type ServiceSlug,
+} from "../../../shared/services";
 import {
   tiers,
   highCostDefault,
@@ -11,7 +14,12 @@ import {
   type Config,
   type Limits,
 } from "../../../shared/policy";
-declare const POSTERS: string[];
+declare const SERVICE_CARDS: {
+  slug: ServiceSlug;
+  count: number;
+  poster: number;
+  url: string;
+}[];
 const services: Record<string, string> = Object.fromEntries(
   registry.map((s) => [s.slug, s.name]),
 );
@@ -54,9 +62,9 @@ export function step(
   return n;
 }
 function fill(c: Config) {
-  for (const s of [...Object.keys(services), "hub"])
+  for (const s of [...registry.map((e) => e.slug), "hub"] as const)
     c.anonymousByService[s] ??= { ...c.anonymous };
-  for (const s of Object.keys(services))
+  for (const { slug: s } of registry)
     c.globalByService[s] ??= { ...tiers.global };
   for (const name of costly) c.highCost[name] ??= { ...highCostDefault };
   return c;
@@ -119,15 +127,11 @@ export async function settings(root: HTMLElement, access: boolean) {
       );
       head.classList.add("spread");
       editor.append(head);
-      for (const [i, slug] of [
-        "bilibili",
-        "tomato-novel",
-        "netease-music",
-      ].entries()) {
+      for (const { slug, poster, count, url } of SERVICE_CARDS) {
         const state = config.services[slug] ?? { enabled: true };
         const link = el("a"),
-          img = el("img", "", "poster" + i);
-        img.src = POSTERS[i];
+          img = el("img", "", "poster" + poster);
+        img.src = url;
         img.width = 53;
         img.height = 44;
         img.alt = "";
@@ -157,7 +161,7 @@ export async function settings(root: HTMLElement, access: boolean) {
         const line = el("div", "", "serviceRow");
         line.append(
           link,
-          el("span", [15, 27, 9][i] + " 个工具"),
+          el("span", count + " 个工具"),
           badge,
           row(toggle, message),
         );
@@ -219,10 +223,10 @@ export async function settings(root: HTMLElement, access: boolean) {
     }
     pair("全局匿名 IP", config.anonymous);
     pair("登录用户", config.user);
-    for (const [s, label] of Object.entries({
-      ...services,
-      hub: "Code Mode",
-    })) {
+    for (const { slug: s, name: label } of [
+      ...registry,
+      { slug: "hub" as const, name: "Code Mode" },
+    ]) {
       pair(label + " · 匿名 IP", config.anonymousByService[s]!);
       if (s !== "hub")
         pair(label + " · 全局", config.globalByService[s]!, 1200);

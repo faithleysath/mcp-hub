@@ -1,6 +1,8 @@
+import { toToolSchema } from "../../shared/mcp";
 import { it, expect, vi } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { schemas } from "../../servers/bilibili/tools";
+import { tools } from "../../servers/bilibili/tools";
+const schemas = tools.map(toToolSchema);
 import { mediaCall } from "../../gateway/features/media";
 import { strip } from "../../gateway/codemode";
 import type { Env } from "../../gateway/env";

@@ -1,3 +1,4 @@
+import { toToolSchema } from "../../shared/mcp";
 import { limiterFixture } from "../unit/limit-fixture";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
@@ -5,7 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
 import { invoke } from "../../servers/netease-music";
-import { schemas } from "../../servers/netease-music/tools";
+import { tools } from "../../servers/netease-music/tools";
+const schemas = tools.map(toToolSchema);
 import { catalog, endpoint } from "../../catalog";
 
 const artist = { id: 8, name: "歌手" };

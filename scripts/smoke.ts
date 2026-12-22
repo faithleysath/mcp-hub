@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { catalog, endpoint } from "../catalog/index.ts";
+import { catalog, endpoint, meta } from "../catalog/index.ts";
 const base = process.env.SMOKE_BASE ?? "https://mcp.isok.dev";
 
 type ServiceState = { status: string };
@@ -288,8 +288,7 @@ export async function smoke() {
       };
       if (method === "initialize") {
         assert.equal(result.protocolVersion, "2025-11-25");
-        if (entry.kind === "service")
-          assert.equal(result.serverInfo.name, entry.service);
+        assert.equal(result.serverInfo.name, meta[entry.slug].serverInfo.name);
       } else {
         assert.deepEqual(
           result.tools.find((t) => t.name === "submit_feedback"),
@@ -299,11 +298,8 @@ export async function smoke() {
           assert.ok(tool.description?.trim());
           assert.equal(tool.outputSchema?.type, "object");
         }
-        if (entry.slug === "tomato-novel") {
-          assert.equal(result.tools.length, 28);
-        }
+        assert.equal(result.tools.length, entry.tools.length + 1);
         if (entry.slug === "bilibili") {
-          assert.equal(result.tools.length, 16);
           const response = await fetch(base + "/mcp/bilibili", {
             method: "POST",
             headers: {

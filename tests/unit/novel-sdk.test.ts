@@ -1,6 +1,6 @@
-import { wasmCall, initWasm } from "../../servers/tomato-novel/src/wasm-core";
+import { wasmCall, initWasm } from "../../servers/tomato-novel/wasm-core";
 
-vi.mock("../../servers/tomato-novel/src/wasm-core", () => ({
+vi.mock("../../servers/tomato-novel/wasm-core", () => ({
   wasmCall: vi.fn(),
   initWasm: vi.fn(),
   setSignal: vi.fn(),
@@ -8,7 +8,7 @@ vi.mock("../../servers/tomato-novel/src/wasm-core", () => ({
 }));
 import { it, expect, vi } from "vitest";
 
-import { serialize } from "../../servers/tomato-novel/src/guard";
+import { serialize } from "../../servers/tomato-novel/guard";
 
 import { backend, url, mock, reply, connect } from "./novel-fixture";
 it("resolves only trusted book links without disclosing share data", async ({
@@ -299,7 +299,7 @@ it("readiness and static API lookup bypass the saturated queue", async ({
     const busy = await backend(
       new Request("https://internal/mcp", {
         method: "POST",
-        body: '{"method":"tools/call"}',
+        body: '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_hot_search","arguments":{}}}',
       }),
     );
     expect(busy.status).toBe(429);

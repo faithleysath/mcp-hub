@@ -1,8 +1,8 @@
 import { limiterFixture } from "./limit-fixture";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import worker from "../../servers/tomato-novel/src";
-import { wasmCall } from "../../servers/tomato-novel/src/wasm-core";
+import worker from "../../servers/tomato-novel";
+import { wasmCall } from "../../servers/tomato-novel/wasm-core";
 import { vi, expect } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 import { catalog, endpoint } from "../../catalog";

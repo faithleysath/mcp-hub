@@ -20,7 +20,7 @@
  * small promise mutex.
  */
 import { metrics } from "./guard";
-import { boundedBody, TooLarge } from "../../../shared/crypto";
+import { boundedBody, TooLarge } from "../../shared/crypto";
 import wasmModule from "./wasm/fqapi_core.wasm";
 import { UpstreamError, type QueryValue } from "./client";
 

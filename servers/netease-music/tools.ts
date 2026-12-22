@@ -1,3 +1,4 @@
+import { defineTool } from "../../shared/mcp";
 import { z } from "zod";
 import { type Get } from "./client.ts";
 import {
@@ -28,38 +29,6 @@ const comment = z.object({
   likes: count,
   time: count,
 });
-const annotations = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: true,
-};
-
-function tool<I extends z.ZodRawShape>(
-  key: string,
-  title: string,
-  description: string,
-  ttl: number,
-  fields: I,
-  output: z.ZodObject,
-  run: (args: z.infer<z.ZodObject<I>>, get: Get) => Promise<unknown>,
-) {
-  const input = z.strictObject(fields);
-  return {
-    schema: {
-      name: "netease_" + key,
-      title,
-      description,
-      annotations,
-      inputSchema: z.toJSONSchema(input, { io: "input" }),
-      outputSchema: z.toJSONSchema(output),
-    },
-    ttl,
-    input,
-    output,
-    run: (args: unknown, get: Get) => run(args as z.infer<typeof input>, get),
-  };
-}
 async function details(ids: string[], get: Get) {
   return ensureArray(
     (
@@ -71,22 +40,22 @@ async function details(ids: string[], get: Get) {
 }
 
 export const tools = [
-  tool(
-    "search",
-    "搜索网易云音乐",
-    "按关键词搜索歌曲、歌手或歌单，返回对应类型的结果。",
-    300,
-    {
+  defineTool({
+    name: "netease_search",
+    title: "搜索网易云音乐",
+    description: "按关键词搜索歌曲、歌手或歌单，返回对应类型的结果。",
+    meta: { ttl: 300 },
+    input: z.strictObject({
       query: z.string().trim().min(1).max(100),
       type: z.enum(["song", "artist", "playlist"]).default("song"),
       ...small,
-    },
-    z.object({
+    }),
+    output: z.object({
       type: z.enum(["song", "artist", "playlist"]),
       results: z.array(z.union([song, playlist, named])),
       ...page,
     }),
-    async ({ query, type, offset, limit }, get) => {
+    handler: async ({ query, type, offset, limit }, get: Get) => {
       const { result } = await get("search", {
         s: query,
         type: { song: 1, artist: 100, playlist: 1000 }[type],
@@ -107,35 +76,36 @@ export const tools = [
           rows.length && (result.hasMore ?? end < total) ? end : null,
       };
     },
-  ),
-  tool(
-    "charts",
-    "音乐排行榜目录",
-    "分页浏览排行榜目录；将榜单 ID 传给 netease_playlist 查询曲目。",
-    3600,
-    small,
-    z.object({ charts: z.array(playlist), ...page }),
-    async ({ offset, limit }, get) => {
+  }),
+  defineTool({
+    name: "netease_charts",
+    title: "音乐排行榜目录",
+    description:
+      "分页浏览排行榜目录；将榜单 ID 传给 netease_playlist 查询曲目。",
+    meta: { ttl: 3600 },
+    input: z.strictObject(small),
+    output: z.object({ charts: z.array(playlist), ...page }),
+    handler: async ({ offset, limit }, get: Get) => {
       const rows = ensureArray((await get("charts", {})).list);
       return {
         charts: rows.slice(offset, offset + limit).map(list),
         next_offset: next(offset, limit, rows.length),
       };
     },
-  ),
-  tool(
-    "playlist",
-    "歌单或榜单详情",
-    "按曲目顺序分页。partial 表示曲目 ID 不全或本页歌曲有缺失。",
-    600,
-    { playlist_id: id, ...large },
-    named.extend({
+  }),
+  defineTool({
+    name: "netease_playlist",
+    title: "歌单或榜单详情",
+    description: "按曲目顺序分页。partial 表示曲目 ID 不全或本页歌曲有缺失。",
+    meta: { ttl: 600 },
+    input: z.strictObject({ playlist_id: id, ...large }),
+    output: named.extend({
       track_count: count,
       ...batch,
       partial: z.boolean(),
       ...page,
     }),
-    async ({ playlist_id, offset, limit }, get) => {
+    handler: async ({ playlist_id, offset, limit }, get: Get) => {
       const { playlist: p } = await get("playlist", { id: playlist_id, n: 50 });
       const ids = ensureArray(p.trackIds)
         .slice(offset, offset + limit)
@@ -158,25 +128,26 @@ export const tools = [
         next_offset: next(offset, ids.length, p.trackIds.length),
       };
     },
-  ),
-  tool(
-    "songs",
-    "批量查询歌曲",
-    "按歌曲 ID 批量查询歌手、专辑和时长，按输入顺序返回，缺失 ID 见 missing_ids。",
-    21600,
-    { song_ids: z.array(id).min(1).max(20) },
-    z.object(batch),
-    async ({ song_ids }, get) =>
+  }),
+  defineTool({
+    name: "netease_songs",
+    title: "批量查询歌曲",
+    description:
+      "按歌曲 ID 批量查询歌手、专辑和时长，按输入顺序返回，缺失 ID 见 missing_ids。",
+    meta: { ttl: 21600 },
+    input: z.strictObject({ song_ids: z.array(id).min(1).max(20) }),
+    output: z.object(batch),
+    handler: async ({ song_ids }, get: Get) =>
       ordered(song_ids, await details(song_ids, get)),
-  ),
-  tool(
-    "artist",
-    "歌手资料与热门歌曲",
-    "查询歌手简介和热门歌曲。",
-    3600,
-    { artist_id: id, limit: limit() },
-    named.extend({ description: z.string(), hot_songs: z.array(song) }),
-    async ({ artist_id, limit }, get) => {
+  }),
+  defineTool({
+    name: "netease_artist",
+    title: "歌手资料与热门歌曲",
+    description: "查询歌手简介和热门歌曲。",
+    meta: { ttl: 3600 },
+    input: z.strictObject({ artist_id: id, limit: limit() }),
+    output: named.extend({ description: z.string(), hot_songs: z.array(song) }),
+    handler: async ({ artist_id, limit }, get: Get) => {
       const { artist, hotSongs } = await get("artist", {}, artist_id);
       return {
         ...ref(artist),
@@ -184,20 +155,20 @@ export const tools = [
         hot_songs: ensureArray(hotSongs).slice(0, limit).map(track),
       };
     },
-  ),
-  tool(
-    "album",
-    "专辑详情与曲目",
-    "按专辑原序分页查询曲目。",
-    21600,
-    { album_id: id, ...large },
-    named.extend({
+  }),
+  defineTool({
+    name: "netease_album",
+    title: "专辑详情与曲目",
+    description: "按专辑原序分页查询曲目。",
+    meta: { ttl: 21600 },
+    input: z.strictObject({ album_id: id, ...large }),
+    output: named.extend({
       artists: z.array(named),
       track_count: count,
       songs: z.array(song),
       ...page,
     }),
-    async ({ album_id, offset, limit }, get) => {
+    handler: async ({ album_id, offset, limit }, get: Get) => {
       const data = await get("album", {}, album_id),
         a = data.album;
       const rows = ensureArray(data.songs ?? a.songs);
@@ -209,22 +180,22 @@ export const tools = [
         next_offset: next(offset, limit, rows.length),
       };
     },
-  ),
-  tool(
-    "similar",
-    "相似歌曲或歌单",
-    "从一首歌曲发现相似歌曲或相关歌单。",
-    3600,
-    {
+  }),
+  defineTool({
+    name: "netease_similar",
+    title: "相似歌曲或歌单",
+    description: "从一首歌曲发现相似歌曲或相关歌单。",
+    meta: { ttl: 3600 },
+    input: z.strictObject({
       song_id: id,
       kind: z.enum(["songs", "playlists"]).default("songs"),
       limit: limit(5, 10),
-    },
-    z.object({
+    }),
+    output: z.object({
       kind: z.enum(["songs", "playlists"]),
       results: z.array(z.union([song, playlist])),
     }),
-    async ({ song_id, kind, limit }, get) => {
+    handler: async ({ song_id, kind, limit }, get: Get) => {
       const data = await get(
         kind === "songs" ? "similarSongs" : "similarPlaylists",
         { songid: song_id, limit, offset: 0 },
@@ -236,19 +207,20 @@ export const tools = [
           .map((v) => (kind === "songs" ? track(v) : list(v))),
       };
     },
-  ),
-  tool(
-    "lyrics",
-    "分页读取歌词与翻译",
-    "按歌曲 ID 获取歌词和可选翻译，按各自的 LRC 行号分页，时间以各自时间戳为准。",
-    3600,
-    {
+  }),
+  defineTool({
+    name: "netease_lyrics",
+    title: "分页读取歌词与翻译",
+    description:
+      "按歌曲 ID 获取歌词和可选翻译，按各自的 LRC 行号分页，时间以各自时间戳为准。",
+    meta: { ttl: 3600 },
+    input: z.strictObject({
       song_id: id,
       include_translation: z.boolean().default(true),
       offset,
       limit: limit(40, 100),
-    },
-    z.object({
+    }),
+    output: z.object({
       has_lyrics: z.boolean(),
       has_translation: z.boolean(),
       status: z.enum(["ok", "unavailable"]),
@@ -258,7 +230,10 @@ export const tools = [
       url: z.string(),
       ...page,
     }),
-    async ({ song_id, include_translation, offset, limit }, get) => {
+    handler: async (
+      { song_id, include_translation, offset, limit },
+      get: Get,
+    ) => {
       const data = await get("lyrics", { id: song_id, lv: -1, tv: -1 });
       const unavailable =
         data.pureMusic === true ||
@@ -283,20 +258,21 @@ export const tools = [
         next_offset: next(offset, limit, total),
       };
     },
-  ),
-  tool(
-    "comments",
-    "公开热评或最新评论",
-    "热评仅分页浏览上游公开首批，最新评论按时间分页。每条最多 300 字。",
-    300,
-    {
+  }),
+  defineTool({
+    name: "netease_comments",
+    title: "公开热评或最新评论",
+    description:
+      "热评仅分页浏览上游公开首批，最新评论按时间分页。每条最多 300 字。",
+    meta: { ttl: 300 },
+    input: z.strictObject({
       song_id: id,
       sort: z.enum(["hot", "latest"]).default("hot"),
       offset,
       limit: limit(5, 10),
-    },
-    z.object({ comments: z.array(comment), ...page }),
-    async ({ song_id, sort, offset, limit }, get) => {
+    }),
+    output: z.object({ comments: z.array(comment), ...page }),
+    handler: async ({ song_id, sort, offset, limit }, get: Get) => {
       const hot = sort === "hot";
       const data = await get(
         "comments",
@@ -321,6 +297,5 @@ export const tools = [
             : null,
       };
     },
-  ),
+  }),
 ];
-export const schemas = tools.map((t) => t.schema);

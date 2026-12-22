@@ -1,3 +1,4 @@
+import type { ServiceSlug } from "../../shared/services";
 import { tiers, highCostDefault } from "../../shared/policy";
 import type { Env } from "../env";
 import { expensive, type Config, type Limits } from "./runtime";
@@ -58,7 +59,7 @@ export function limiter(
     if (retry) throw new Limited(retry);
   }
   return {
-    entry(slug: string, tool: string, child = false) {
+    entry(slug: ServiceSlug | "hub", tool: string, child = false) {
       const checks: Check[] = child
         ? []
         : user
@@ -74,7 +75,7 @@ export function limiter(
         ]);
       return take(actor, checks);
     },
-    miss(slug: string) {
+    miss(slug: ServiceSlug) {
       return take("svc:" + slug, [
         ["global", c.globalByService[slug] ?? tiers.global],
       ]);

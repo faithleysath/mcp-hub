@@ -110,7 +110,7 @@ export async function rpc(
       return new Response(null, { status: 405, headers: cors });
     }
     const config = await runtime(env.DB);
-    const state = config.services[e.slug];
+    const state = e.kind === "hub" ? undefined : config.services[e.slug];
     if (state?.enabled === false)
       return finish(error(503, state.maintenanceMessage || "服务维护中", id));
     const access = scope(filter, config.services);

@@ -1,9 +1,9 @@
 import { it, expect } from "vitest";
-import { Busy, Expired, serialize } from "../../servers/tomato-novel/src/guard";
+import { Busy, Expired, serialize } from "../../servers/tomato-novel/guard";
 import {
   normalizeDirectory,
   normalizeMediaItem,
-} from "../../servers/tomato-novel/src/normalize";
+} from "../../servers/tomato-novel/normalize";
 it("bounds queued calls to eight, expires and propagates cancellation", async () => {
   const signal = new AbortController().signal;
   let aborted = false;

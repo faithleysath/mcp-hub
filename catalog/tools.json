@@ -11,6 +11,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "query": {
@@ -71,9 +72,10 @@
       "required": [
         "query"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "query": {
@@ -129,7 +131,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -145,6 +146,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "tab_type": {
@@ -214,9 +216,10 @@
           "maximum": 2147483647
         }
       },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "tab_type": {
@@ -311,7 +314,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -327,6 +329,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "mode": {
@@ -358,9 +361,10 @@
           "maximum": 100
         }
       },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "category_tab": {
@@ -442,7 +446,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -458,11 +461,13 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {},
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "topics": {
@@ -490,7 +495,6 @@
       "required": [
         "topics"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -506,11 +510,13 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {},
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "available": {
@@ -564,7 +570,6 @@
         "ranks",
         "categories"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -580,6 +585,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "rank_name": {
@@ -630,9 +636,10 @@
           "maximum": 10000000
         }
       },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "rank_id": {
@@ -707,7 +714,6 @@
         "count",
         "has_more"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -723,6 +729,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -743,9 +750,10 @@
       "required": [
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "id": {
@@ -775,7 +783,6 @@
         "id",
         "author"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -791,6 +798,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -824,9 +832,10 @@
       "required": [
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -895,7 +904,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -911,6 +919,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -958,9 +967,10 @@
       "required": [
         "item_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -1021,7 +1031,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1037,6 +1046,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1057,9 +1067,10 @@
       "required": [
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1126,7 +1137,6 @@
         "audio_tones",
         "offline_tts_tones"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1142,6 +1152,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1191,9 +1202,10 @@
         "book_id",
         "item_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1236,7 +1248,6 @@
         "tone_id",
         "available"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1252,6 +1263,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "offset": {
@@ -1305,9 +1317,10 @@
       "required": [
         "item_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -1382,7 +1395,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1398,6 +1410,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "offset": {
@@ -1430,9 +1443,10 @@
       "required": [
         "series_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "series_id": {
@@ -1502,7 +1516,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1518,6 +1531,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "offset": {
@@ -1565,9 +1579,10 @@
         "item_id",
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -1621,7 +1636,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1637,6 +1651,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1671,9 +1686,10 @@
       "required": [
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1725,7 +1741,6 @@
         "count",
         "has_more"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1741,6 +1756,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -1773,9 +1789,10 @@
       "required": [
         "item_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -1822,7 +1839,6 @@
         "available",
         "total"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1838,6 +1854,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1858,9 +1875,10 @@
       "required": [
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -1903,7 +1921,6 @@
         "count",
         "items"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -1919,6 +1936,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "offset": {
@@ -1951,9 +1969,10 @@
       "required": [
         "author_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "user_id": {
@@ -2016,7 +2035,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -2032,6 +2050,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -2070,9 +2089,10 @@
         "book_id",
         "item_ids"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -2117,7 +2137,6 @@
         "returned",
         "missing_item_ids"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -2133,6 +2152,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -2152,9 +2172,10 @@
       "required": [
         "item_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -2198,7 +2219,6 @@
         "word_count",
         "version"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -2214,6 +2234,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -2245,9 +2266,10 @@
       "required": [
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "book_id": {
@@ -2328,7 +2350,6 @@
         "has_more",
         "next_offset"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -2344,6 +2365,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "selection": {
@@ -2371,9 +2393,10 @@
       "required": [
         "selection"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "items": {
@@ -2431,7 +2454,6 @@
         "has_more",
         "filters"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -2447,6 +2469,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "url": {
@@ -2457,9 +2480,10 @@
       "required": [
         "url"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "kind": {
@@ -2475,7 +2499,6 @@
         "kind",
         "book_id"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     }
   },
@@ -2491,6 +2514,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "category": {
@@ -2535,9 +2559,10 @@
           "maximum": 50
         }
       },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "total": {
@@ -2651,7 +2676,6 @@
         "usage_tip",
         "apis"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -2667,6 +2691,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "path": {
@@ -2711,16 +2736,16 @@
       "required": [
         "path"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      "additionalProperties": false
     },
     "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "data": {},
         "code": {},
         "preview": {}
       },
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": {}
     }
   },
@@ -2736,7 +2761,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_id": {
@@ -2774,7 +2799,7 @@
       "additionalProperties": false
     },
     "outputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "summary": {
@@ -2854,7 +2879,7 @@
       "openWorldHint": true
     },
     "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "item_ids": {
@@ -2904,7 +2929,7 @@
       "additionalProperties": false
     },
     "outputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "items": {
@@ -3039,7 +3064,6 @@
     "title": "解析链接与编号",
     "description": "从哔哩哔哩完整链接或 BV、AV、UID 等编号提取字符串 ID 和分 P；不支持短链。",
     "annotations": {
-      "title": "解析链接与编号",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3122,7 +3146,6 @@
     "title": "搜索视频、用户和直播",
     "description": "按关键词搜索视频、用户或直播间，返回首批匹配项的编号、标题和作者。",
     "annotations": {
-      "title": "搜索视频、用户和直播",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3207,7 +3230,6 @@
     "title": "热搜词",
     "description": "获取当前热搜关键词列表，可用于搜索建议。",
     "annotations": {
-      "title": "热搜词",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3249,7 +3271,6 @@
     "title": "热门视频",
     "description": "列出热门视频的 BV 号、AV 号、标题、UP 主和播放量。",
     "annotations": {
-      "title": "热门视频",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3316,7 +3337,6 @@
     "title": "视频详情与分 P",
     "description": "按 BV 或 AV 查询视频详情、分 P 和 cid，可选标签；cid 可用于查询弹幕。",
     "annotations": {
-      "title": "视频详情与分 P",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3435,7 +3455,6 @@
     "title": "按画面变化生成视频导览与代表帧",
     "description": "按画面变化分段，返回覆盖时间、变化峰值和代表帧；images=false 可省略拼图。",
     "annotations": {
-      "title": "按画面变化生成视频导览与代表帧",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3636,7 +3655,6 @@
     "title": "读取公开字幕或按分钟分块转写语音",
     "description": "按秒读取指定语言的字幕，自动模式缺字幕时用 ASR 语音转写，每次最多 60 秒。",
     "annotations": {
-      "title": "读取公开字幕或按分钟分块转写语音",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3757,7 +3775,6 @@
     "title": "定点截帧，局部解码失败时返回预览图",
     "description": "按秒截取最多 4 张视频画面，跨度不超过 60 秒；解码失败时降级为预览图，actual 为实际时间。",
     "annotations": {
-      "title": "定点截帧，局部解码失败时返回预览图",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3865,7 +3882,6 @@
     "title": "相关视频",
     "description": "按 BV 或 AV 获取相关推荐视频及播放量。",
     "annotations": {
-      "title": "相关视频",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3961,7 +3977,6 @@
     "title": "一级评论",
     "description": "按视频 aid 读取首批一级评论、作者 UID 和评论正文。",
     "annotations": {
-      "title": "一级评论",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4041,7 +4056,6 @@
     "title": "时间段弹幕",
     "description": "按分 P 的 cid 和时间范围读取弹幕文本与出现时间（秒）。",
     "annotations": {
-      "title": "时间段弹幕",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4124,7 +4138,6 @@
     "title": "用户资料",
     "description": "按 UID 查询用户昵称、签名和粉丝数，可选关注数与等级。",
     "annotations": {
-      "title": "用户资料",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4199,7 +4212,6 @@
     "title": "番剧与剧集",
     "description": "传 ss 或 ep 其中之一，分页查询番剧标题、总集数与剧集编号。",
     "annotations": {
-      "title": "番剧与剧集",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4302,7 +4314,6 @@
     "title": "直播分区",
     "description": "分页列出直播分区的编号、名称和上级分区。",
     "annotations": {
-      "title": "直播分区",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4371,7 +4382,6 @@
     "title": "直播间信息",
     "description": "按直播间编号查询开播状态、在线人数和主播 UID，可选主播昵称。",
     "annotations": {
-      "title": "直播间信息",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

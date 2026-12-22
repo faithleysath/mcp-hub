@@ -13,7 +13,7 @@ vi.mock("../../gateway/codemode/wasm", () => ({
   ]),
 }));
 it("unions services and qualified names, subtracts exclusions before maintenance", () => {
-  const f = {
+  const f: Parameters<typeof scope>[0] = {
     services: ["bilibili"],
     tools: ["tomato-novel.get_hot_search"],
     exclude: ["bilibili.bili_frames"],

@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
 import { build as bundle } from "esbuild";
 import {
   descriptions,
+  posters,
   entries,
   title,
   parameters,
@@ -28,8 +29,8 @@ export async function assets() {
     urls.set("/" + name, url);
   }
   const font = "files/bricolage-grotesque-latin-wght-normal.woff2";
-  const posters = [0, 1, 2].map((i) => "files/" + i + ".svg");
-  for (const name of [font, ...posters, "cat.svg", "garden.svg", "ink.png"])
+  const images = [...new Set(posters)].map((i) => "files/" + i + ".svg");
+  for (const name of [font, ...images, "cat.svg", "garden.svg", "ink.png"])
     add(name, await readFile("web/assets/" + name));
   for (const name of ["style.css", "admin.css"]) {
     const css = await readFile("web/assets/" + name, "utf8");
@@ -53,7 +54,14 @@ export async function assets() {
     minify: true,
     write: false,
     define: {
-      POSTERS: JSON.stringify(posters.map((name) => urls.get("/" + name))),
+      SERVICE_CARDS: JSON.stringify(
+        entries.map(({ slug, tools }, i) => ({
+          slug,
+          count: tools.length,
+          poster: posters[i],
+          url: urls.get("/files/" + posters[i] + ".svg"),
+        })),
+      ),
     },
   });
   for (const file of result.outputFiles)
@@ -98,7 +106,8 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     const tools = discovery.filter((t) => t.service === e.slug);
     if (tools.length !== e.tools.length)
       throw Error(e.slug + " 工具目录不完整");
-    const poster = `<div class="poster poster${i}"><img width="420" height="${[350, 225, 262][i]}" src="/files/${i}.svg" alt=""></div>`;
+    const image = posters[i];
+    const poster = `<div class="poster poster${image}"><img width="420" height="${[350, 225, 262][image]}" src="/files/${image}.svg" alt=""></div>`;
     const badge = '<span class="tag online status">在线</span>';
     const docs = tools
       .map(

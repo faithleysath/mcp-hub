@@ -3,8 +3,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { rpc as bili } from "../../servers/bilibili";
 import { compatibility } from "../integration/harness";
 import { it, expect, vi } from "vitest";
-import tomato from "../../servers/tomato-novel/src";
-vi.mock("../../servers/tomato-novel/src/wasm-core", () => ({
+import tomato from "../../servers/tomato-novel";
+vi.mock("../../servers/tomato-novel/wasm-core", () => ({
   setSignal: vi.fn(),
   setWasmStorage: vi.fn(),
   initWasm: vi.fn(),

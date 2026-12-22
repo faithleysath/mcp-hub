@@ -45,7 +45,15 @@ npm run verify-mcp-hub
 npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.jsonc --local
 ```
 
-使用 Node.js 24。服务注册入口为 `shared/services.ts`，`npm run catalog` 离线生成 `catalog/tools.json` 和番茄 SDK 身份及使用说明 `catalog/tomato.json` 并提交：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
+使用 Node.js 24。服务清单在 `shared/services.ts`，`npm run catalog` 离线生成工具目录 `catalog/tools.json` 和按 slug 分组的服务身份与说明 `catalog/meta.json`。内部调用固定使用 `2025-11-25`，外部版本由 `gateway/mcp/protocol.ts` 协商。官方 SDK 只用于测试。
+
+**接入第 4 个 MCP**
+
+1. 在 `shared/services.ts` 注册唯一 slug 和宿主类型。在 `servers/<slug>/tools.ts` 用 `defineTool`、`z.strictObject` 和对象输出定义工具；网关扩展用 `defineGatewayTool`。从 `manifest.ts` 导出含服务身份、说明和工具的 manifest，并登记到 `scripts/catalog.ts`。
+2. 在 `index.ts` 接入：inline 调用 `createExecutor`；service 与 remote 用 `createRpcHandler` 提供 GET /health、POST /mcp。service 配置私有 `wrangler.jsonc` 和网关绑定；remote 另建 `main.ts` 与固定回源配置。
+3. 补齐 `gateway/adapters/index.ts`、`gateway/health.ts`、`shared/policy.ts` 和 `web/components.ts` 的 slug 映射（海报可省略），添加测试。执行 `npm run catalog`、`npm run verify-mcp-hub`，连同两份目录快照提交。
+
+门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
 ## 意见箱与详情页
 
@@ -103,7 +111,7 @@ main 通过 CI 验证后依次发布香港 bilibili-mcp、tomato-novel-mcp、mcp
 
 哔哩哔哩接口选型参考 [qwerprog/bili-tools](https://github.com/qwerprog/bili-tools)（MIT），详见[第三方声明](servers/bilibili/README.md)。
 
-servers/tomato-novel 的 TypeScript 改自 fq-mcp，保留其 [MIT 声明](servers/tomato-novel/LICENSE)。WASM 采用 [novel-sound PR #648](https://github.com/ch6vip/novel-sound/pull/648) 的 fanqie-category 1.0.34，保留 [GPL-3.0 原文](servers/tomato-novel/src/wasm/LICENSE-GPL-3.0.txt)。
+servers/tomato-novel 的 TypeScript 改自 fq-mcp，保留其 [MIT 声明](servers/tomato-novel/LICENSE)。WASM 采用 [novel-sound PR #648](https://github.com/ch6vip/novel-sound/pull/648) 的 fanqie-category 1.0.34，保留 [GPL-3.0 原文](servers/tomato-novel/wasm/LICENSE-GPL-3.0.txt)。
 
 [对应 Rust 源码与构建文件](https://github.com/ch6vip/novel-sound/tree/7731950e7b6ee40cf826bc64cacef9c33dbf789e/Plugin/fanqie-category)：在 novel_profile.rs 的 query 方法开头加入 `if self == Self::Fanqie { return raw.to_owned(); }`，使搜索分页及分类参数保持原样。在插件目录运行：
 
@@ -112,4 +120,4 @@ rustup target add wasm32-wasip1
 cargo build --locked --release --target wasm32-wasip1 --no-default-features --features novel-wasm-fanqie-json --lib
 ```
 
-将 target/wasm32-wasip1/release/fqapi_core.wasm 放入 servers/tomato-novel/src/wasm/。
+将 target/wasm32-wasip1/release/fqapi_core.wasm 放入 servers/tomato-novel/wasm/。

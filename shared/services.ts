@@ -1,16 +1,16 @@
-export type Service = {
+type Registration = {
   slug: string;
   icon: string;
   name: string;
   summary: string;
-  tags: string[];
+  tags: readonly string[];
   tier: "global";
 } & (
-  | { kind: "service"; binding: "TOMATO_NOVEL"; service: string }
-  | { kind: "remote"; origin: "BILIBILI" }
+  | { kind: "service"; binding: string; service: string }
+  | { kind: "remote"; origin: string }
   | { kind: "inline" }
 );
-export const services: Service[] = [
+export const services = [
   {
     slug: "tomato-novel",
     icon: "🍅",
@@ -42,6 +42,8 @@ export const services: Service[] = [
     tier: "global",
     kind: "inline",
   },
-];
+] as const satisfies readonly Registration[];
+export type ServiceSlug = (typeof services)[number]["slug"];
+export type Service = Registration & { slug: ServiceSlug };
 export const endpoint = (entry: Service) =>
   "https://mcp.isok.dev/mcp/" + entry.slug;

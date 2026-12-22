@@ -110,7 +110,7 @@ const aliases: Record<string, string> = {
   "tomato-novel": "番茄小说",
   bilibili: "b站",
 };
-const services = new Map(
+const services = new Map<string, { names: string; metadata: string }>(
   catalog.map((e) => [
     e.slug,
     {

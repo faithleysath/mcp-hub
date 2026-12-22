@@ -1,3 +1,4 @@
+import type { ServiceSlug } from "../shared/services";
 import { catalog } from "../catalog/index.ts";
 export const escape = (s: string) =>
   s
@@ -9,16 +10,33 @@ import type { Entry } from "../catalog/index.ts";
 import { I } from "./shell.ts";
 import { feedbackTool } from "../shared/tools.ts";
 import { media, digestLimits } from "../shared/policy.ts";
-export const entries = ["bilibili", "tomato-novel", "netease-music"].map(
-  (slug) => catalog.find((e) => e.slug === slug)!,
+const cards: Record<
+  ServiceSlug,
+  { order: number; description: string; title?: string; poster?: number }
+> = {
+  bilibili: {
+    order: 0,
+    poster: 0,
+    description: "搜视频、读弹幕，按时间截帧或转写语音。",
+  },
+  "tomato-novel": {
+    order: 1,
+    poster: 1,
+    title: "番茄小说",
+    description: "找书、读章节，探索漫画和有声书。",
+  },
+  "netease-music": {
+    order: 2,
+    poster: 2,
+    description: "从一首歌找到相似曲目、歌词和热门评论。",
+  },
+};
+export const entries = catalog.toSorted(
+  (a, b) => cards[a.slug].order - cards[b.slug].order,
 );
-export const title = (e: Entry) =>
-  e.slug === "tomato-novel" ? "番茄小说" : escape(e.name);
-export const descriptions = [
-  "搜视频、读弹幕，按时间截帧或转写语音。",
-  "找书、读章节，探索漫画和有声书。",
-  "从一首歌找到相似曲目、歌词和热门评论。",
-];
+export const title = (e: Entry) => escape(cards[e.slug].title ?? e.name);
+export const descriptions = entries.map((e) => cards[e.slug].description);
+export const posters = entries.map((e) => cards[e.slug].poster ?? 0);
 export const close = `<button class="icon close" type="button" aria-label="关闭">${I("x")}</button>`;
 export function address(value: string) {
   return `<div class="addr"><code>${escape(value)}</code><button class="icon copy" aria-label="复制">${I("copy")}</button></div>`;
@@ -58,7 +76,7 @@ export function parameters(schema: any) {
     ? `<table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody>${rows.join("")}</tbody></table>`
     : "无需参数";
 }
-export const metrics: Record<string, string[]> = {
+export const metrics: Record<ServiceSlug, string[]> = {
   bilibili: [
     "并发 3",
     "缓存 30–60s",

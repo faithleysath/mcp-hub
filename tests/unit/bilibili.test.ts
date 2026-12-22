@@ -1,3 +1,4 @@
+import { toToolSchema } from "../../shared/mcp";
 import { limiterFixture } from "../unit/limit-fixture";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
@@ -5,12 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
 import { rpc } from "../../servers/bilibili";
-import {
-  invoke,
-  schemas,
-  resolve,
-  danmaku,
-} from "../../servers/bilibili/tools";
+import { invoke, tools, resolve, danmaku } from "../../servers/bilibili/tools";
+const schemas = tools.map(toToolSchema);
 import { Queue, Fault } from "../../servers/bilibili/upstream";
 const cases: Record<string, object> = {
   resolve: { input: "BV1xx411c7mD?p=2" },

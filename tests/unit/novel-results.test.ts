@@ -1,6 +1,6 @@
-import { UpstreamError } from "../../servers/tomato-novel/src/client";
+import { UpstreamError } from "../../servers/tomato-novel/client";
 
-vi.mock("../../servers/tomato-novel/src/wasm-core", () => ({
+vi.mock("../../servers/tomato-novel/wasm-core", () => ({
   wasmCall: vi.fn(),
   initWasm: vi.fn(),
   setSignal: vi.fn(),

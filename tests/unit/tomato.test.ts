@@ -1,6 +1,7 @@
-import { Ajv } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { toToolSchema } from "../../shared/mcp";
 import { digestTool, digestsTool } from "../../shared/tools";
-const ajv = new Ajv({ strict: false });
+const ajv = new Ajv2020({ strict: false });
 import { limiterFixture } from "../unit/limit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi, afterEach } from "vitest";
@@ -119,7 +120,7 @@ function setup() {
           JSON.parse(msg.result.content[0].text),
         );
         expect(
-          ajv.validate(tool.outputSchema, msg.result.structuredContent),
+          ajv.validate(toToolSchema(tool).outputSchema, msg.result.structuredContent),
           JSON.stringify(ajv.errors),
         ).toBe(true);
       }

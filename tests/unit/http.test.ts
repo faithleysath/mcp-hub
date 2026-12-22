@@ -1,8 +1,8 @@
 import { limiterFixture } from "./limit-fixture";
 
-import { wasmCall, initWasm } from "../../servers/tomato-novel/src/wasm-core";
+import { wasmCall, initWasm } from "../../servers/tomato-novel/wasm-core";
 
-vi.mock("../../servers/tomato-novel/src/wasm-core", () => ({
+vi.mock("../../servers/tomato-novel/wasm-core", () => ({
   wasmCall: vi.fn(),
   initWasm: vi.fn(),
   setSignal: vi.fn(),

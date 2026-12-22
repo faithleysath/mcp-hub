@@ -1,16 +1,8 @@
 import { type Entry } from "../../catalog";
 
-import { tomato } from "../adapters/tomato";
-
-import { remote } from "../adapters/bilibili";
-
-import { mediaCall } from "../features/media";
-
+import { adapters } from "../adapters";
 import { limiter, Limited } from "../policy/limits";
-
-import { netease } from "../adapters/netease";
 import type { Env } from "../env";
-import { sha256Hex as digest } from "../../shared/crypto";
 export function error(
   status: number,
   message: string,
@@ -75,54 +67,25 @@ export async function invoke(
     };
     const body = new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
-    if (e.kind === "inline")
-      return done(await netease(id, tool, args ?? {}, miss));
-    if (e.kind === "service")
-      return done(
-        await tomato(
-          env,
-          ctx,
-          headers,
-          signal,
-          id,
-          tool,
-          data.params?.arguments,
-          body,
-          ip,
-          miss,
-          !direct,
-        ),
-      );
-    if (
-      e.slug === "bilibili" &&
-      ["bili_frames", "bili_overview", "bili_transcript"].includes(tool)
-    ) {
-      if (String(id).length > 256)
-        return done(
-          error(400, "Invalid id", trusted.modern ? undefined : null),
-        );
-      if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
-        return done(error(503, "Service unavailable", id));
-      return done(
-        await mediaCall(
-          env,
-          id,
-          tool.slice(5),
-          data.params.arguments,
-          ip.startsWith("user:") ? ip : await digest(env.IP_SALT + ":" + ip),
-          miss,
-        ),
-      );
-    }
-
     return done(
-      await remote(signal, env.BILIBILI_ORIGIN_KEY, {
-        data,
-        body,
+      await adapters[e.slug]({
+        env,
+        ctx,
+        headers,
+        signal,
         id,
         tool,
-        ctx,
+        data,
+        body,
+        ip,
         miss,
+        sandbox: !direct,
+        fail: (status, message) =>
+          error(
+            status,
+            message,
+            status === 400 ? (trusted.modern ? undefined : null) : id,
+          ),
       }),
     );
   } catch (err) {

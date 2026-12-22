@@ -1,3 +1,4 @@
+import { toToolSchema } from "../../shared/mcp";
 import { limiterFixture } from "../unit/limit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
@@ -228,7 +229,8 @@ it("times out inference, keeps its charge and releases the slot", async () => {
   }
 });
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { schemas } from "../../servers/bilibili/tools";
+import { tools } from "../../servers/bilibili/tools";
+const schemas = tools.map(toToolSchema);
 it("coordinates bounded audio, singleflight, refunds and absolute aligned cached segments", async () => {
   const meta = {
     start: 63,
