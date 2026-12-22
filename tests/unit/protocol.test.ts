@@ -1,0 +1,126 @@
+import { it, expect } from "vitest";
+import { catalog } from "../../catalog";
+import { hub } from "../../shared/tools";
+import { scope } from "../../gateway/mcp/scope";
+import { negotiate, protocol } from "../../gateway/mcp/protocol";
+
+const versions = [
+  "2024-10-07",
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25",
+  "2026-07-28",
+];
+const prefix = "io.modelcontextprotocol/";
+const current = versions[5];
+const meta = {
+  [prefix + "protocolVersion"]: current,
+  [prefix + "clientCapabilities"]: {},
+};
+it.each(versions)(
+  "projects tools and results without mutating shared data: %s",
+  (version) => {
+    const modern = version === current;
+    const structured = version >= "2025-06-18";
+    const input = {
+      structuredContent: { ok: true },
+      content: [{ type: "text", text: '{"ok":true}' }],
+      ttlMs: 99,
+      cacheScope: "public",
+      resultType: "complete",
+    };
+    for (const [e, access, privateView] of [
+      ...catalog.map((e) => [e, scope(), false] as const),
+      [hub, scope(), false],
+      [hub, scope({ services: ["bilibili"] }), true],
+    ] as const) {
+      const wire = protocol(e, version, privateView);
+      const list: any = wire.control("tools/list", access);
+      expect(list.tools.map((t: any) => t.name)).toEqual([
+        ...e.tools.map((t) => t.name),
+        ...(e.kind === "hub" ? [] : ["submit_feedback"]),
+      ]);
+      for (const t of list.tools) {
+        expect(!!t.annotations).toBe(version >= "2025-03-26");
+        expect(!!t.title).toBe(structured);
+        expect(t.inputSchema.type).toBe("object");
+        if (!structured) expect(t).not.toHaveProperty("outputSchema");
+      }
+      expect(!!list.tools.at(-1).outputSchema).toBe(structured);
+      const call: any = wire.call(input);
+      expect(!!call.structuredContent).toBe(structured);
+      expect(call.content).toEqual(input.content);
+      expect(call).not.toHaveProperty("ttlMs");
+      expect(call).not.toHaveProperty("cacheScope");
+      expect(wire.call({ ...input, isError: true })).not.toHaveProperty(
+        "structuredContent",
+      );
+      if (modern) {
+        expect(call.resultType).toBe("complete");
+        for (const method of [
+          "server/discover",
+          "tools/list",
+          "prompts/list",
+          "resources/list",
+        ])
+          expect(wire.control(method, access)).toMatchObject({
+            resultType: "complete",
+            cacheScope: privateView ? "private" : "public",
+            ttlMs: expect.any(Number),
+          });
+      } else {
+        expect(
+          negotiate(
+            new Headers(),
+            { method: "initialize", params: { protocolVersion: version } },
+            1,
+          ),
+        ).toBe(version);
+        expect(wire.control("initialize", access)).toMatchObject({
+          protocolVersion: version,
+        });
+        expect(wire.control("server/discover", access)).toBeUndefined();
+        for (const key of ["ttlMs", "cacheScope", "resultType", "_meta"]) {
+          expect(list).not.toHaveProperty(key);
+          expect(call).not.toHaveProperty(key);
+        }
+      }
+    }
+    expect(input.structuredContent.ok).toBe(true);
+  },
+);
+it("distinguishes legacy defaults from metadata and validates encoded names", async () => {
+  const h = new Headers({
+    "Mcp-Method": "tools/call",
+    "Mcp-Name": "=?base64?" + btoa("run_code") + "?=",
+    "MCP-Protocol-Version": current,
+  });
+  const req = {
+    method: "tools/call",
+    params: { _meta: meta, name: "run_code" },
+  };
+  expect(negotiate(h, req, 1)).toBe(current);
+  for (const name of [
+    "=?base64?%?=",
+    "=?base64?/w==?=",
+    "other",
+    "run_code, run_code",
+  ]) {
+    h.set("Mcp-Name", name);
+    expect(await (negotiate(h, req, 1) as Response).json()).toMatchObject({
+      error: { code: -32020 },
+    });
+  }
+  expect(negotiate(new Headers(), { method: "tools/list" }, 1)).toBe(
+    "2025-03-26",
+  );
+  for (const protocolVersion of ["unknown", current])
+    expect(
+      negotiate(
+        new Headers(),
+        { method: "initialize", params: { protocolVersion } },
+        1,
+      ),
+    ).toBe("2025-11-25");
+});

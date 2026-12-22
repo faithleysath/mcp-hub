@@ -92,6 +92,7 @@ function setup() {
     const req = new Request(
       "https://mcp.isok.dev/mcp" + (name === "run_code" ? "" : "/tomato-novel"),
       {
+        headers: { "MCP-Protocol-Version": "2025-11-25" },
         method: "POST",
         body: JSON.stringify({
           id,

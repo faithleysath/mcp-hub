@@ -40,7 +40,16 @@ const tomatoTitles = [
   { name: "list_read_apis", title: "查询只读接口目录" },
   { name: "call_read_api", title: "通用只读 API 调用（/api/v1/*）" },
 ];
-export async function toolsFor(e: Entry) {
+async function snapshot(file: string, value: unknown) {
+  const data = JSON.stringify(value, null, 2) + "\n";
+  if (process.argv.includes("--check"))
+    assert.deepEqual(
+      JSON.parse(await readFile(file, "utf8")),
+      JSON.parse(data),
+    );
+  else await writeFile(file, data);
+}
+async function toolsFor(e: Entry) {
   let tools;
   if (e.slug === "tomato-novel") {
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -50,7 +59,11 @@ export async function toolsFor(e: Entry) {
     const client = new Client({ name: "docs", version: "1" });
     await Promise.all([server.connect(a), client.connect(b)]);
     tools = [...(await client.listTools()).tools, digestTool, digestsTool];
+    const serverInfo = client.getServerVersion(),
+      instructions = client.getInstructions();
     await client.close();
+    assert.ok(serverInfo && instructions);
+    await snapshot("catalog/tomato.json", { serverInfo, instructions });
   } else if (e.slug === "bilibili") tools = schemas;
   else if (e.kind === "inline") tools = music;
   else throw Error("Missing build-time tool definitions: " + e.slug);
@@ -73,6 +86,7 @@ if (import.meta.main) {
               t.title ??
               "",
             description: "description" in t ? t.description : undefined,
+            annotations: "annotations" in t ? t.annotations : undefined,
             inputSchema: t.inputSchema,
             outputSchema: "outputSchema" in t ? t.outputSchema : undefined,
           })),
@@ -80,12 +94,5 @@ if (import.meta.main) {
     )
   ).flat();
   assert.equal(index.length, 51);
-  const file = "catalog/tools.json";
-  const data = JSON.stringify(index, null, 2) + "\n";
-  if (process.argv.includes("--check"))
-    assert.deepEqual(
-      JSON.parse(await readFile(file, "utf8")),
-      JSON.parse(data),
-    );
-  else await writeFile(file, data);
+  await snapshot("catalog/tools.json", index);
 }

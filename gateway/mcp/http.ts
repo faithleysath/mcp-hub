@@ -1,11 +1,10 @@
 import { type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 
-import { digestTool, digestsTool } from "../../shared/tools";
-import { remote } from "../adapters/bilibili";
+import { modern, negotiate, protocol } from "./protocol";
 import { feedbackTool, runArgs } from "../../shared/tools";
 import { MetaError } from "../codemode/errors";
-import { hub, run, search, handshake, success } from "../codemode";
+import { hub, run, search, success } from "../codemode";
 
 import { submit } from "../features/feedback";
 import { authenticate } from "../account/keys";
@@ -16,9 +15,10 @@ import { selection, scope, type Selection } from "../mcp/scope";
 import type { Env } from "../env";
 import { sha256Hex as digest } from "../../shared/crypto";
 import { telemetry } from "./telemetry";
-import { invoke, dispatch, error } from "./invoke";
+import { invoke, error } from "./invoke";
 const methods = [
   "initialize",
+  "server/discover",
   "tools/list",
   "tools/call",
   "ping",
@@ -53,7 +53,7 @@ export async function rpc(
     cors.set("Access-Control-Allow-Methods", "POST, GET, DELETE");
     cors.set(
       "Access-Control-Allow-Headers",
-      "Accept, Content-Type, Authorization, X-API-Key, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID",
+      "Accept, Content-Type, Authorization, X-API-Key, MCP-Protocol-Version, Mcp-Method, Mcp-Name, MCP-Session-Id, Last-Event-ID",
     );
     return new Response(null, { status: 204, headers: cors });
   }
@@ -121,18 +121,23 @@ export async function rpc(
     } catch {
       return finish(error(400, "Parse error", null, undefined, -32700));
     }
-    if (typeof data?.id === "string" || typeof data?.id === "number")
+    if (typeof data?.id === "string" || Number.isInteger(data?.id))
       id = data.id;
     if (
       !data ||
       Array.isArray(data) ||
+      (Object.hasOwn(data, "id") && id === null) ||
       typeof data.method !== "string" ||
       data.jsonrpc !== "2.0"
     )
       return finish(error(400, "Single JSON-RPC request required", id));
     if (methods.includes(data.method)) method = data.method;
     if (method === "tools/call")
-      tool = e.tools.find((t) => t.name === data.params?.name)?.name ?? "other";
+      tool =
+        data.params?.name === feedbackTool.name
+          ? feedbackTool.name
+          : (e.tools.find((t) => t.name === data.params?.name)?.name ??
+            "other");
     await limits.entry(e.slug, tool);
     const agent = String(
       method === "initialize"
@@ -143,16 +148,30 @@ export async function rpc(
       ["claude", "cursor", "codex", "curl", "python", "vscode"].find((c) =>
         agent.includes(c),
       ) ?? "other";
-    const headers = new Headers({
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-    });
-    const protocol = r.headers.get("MCP-Protocol-Version");
-    if (protocol && /^\d{4}-\d{2}-\d{2}$/.test(protocol))
-      headers.set("MCP-Protocol-Version", protocol);
-    if (method === "tools/call" && data.params?.name === feedbackTool.name) {
+    const version = negotiate(r.headers, data, id);
+    if (version instanceof Response) return finish(version);
+    const wire = protocol(e, version, custom || !!user);
+    if (method !== "tools/call") {
+      if (version !== modern && id === null)
+        return finish(new Response(null, { status: 202 }));
+      const result = wire.control(method, access);
+      if (!result)
+        return finish(
+          error(
+            version === modern ? 404 : 200,
+            "Method not found",
+            id,
+            undefined,
+            -32601,
+          ),
+        );
       if (id === null) return finish(error(400, "Request id required", null));
-      tool = feedbackTool.name;
+      return finish(Response.json({ jsonrpc: "2.0", id, result }));
+    }
+    if (id === null) return finish(error(400, "Request id required", null));
+    if (version === modern && tool === "other")
+      return finish(error(400, "Unknown tool", id, undefined, -32602));
+    if (tool === feedbackTool.name) {
       const args = { ...data.params.arguments };
       const service = e.kind === "hub" ? args.service : e.slug;
       if (e.kind === "hub") delete args.service;
@@ -176,7 +195,7 @@ export async function rpc(
         : { isError: false, ...success(reply) };
       return finish(
         Response.json(
-          { jsonrpc: "2.0", id, result },
+          { jsonrpc: "2.0", id, result: wire.call(result) },
           { headers: { "X-MCP-Outcome": isError ? "tool_error" : "ok" } },
         ),
       );
@@ -186,21 +205,16 @@ export async function rpc(
       ctx,
       signal: r.signal,
       ip: user ? "user:" + user : ip,
-      headers,
+      headers: new Headers({
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-11-25",
+      }),
       id,
       finish,
       limits,
     };
     if (e.kind === "hub") {
-      if (id === null) return finish(new Response(null, { status: 202 }));
-      if (method !== "tools/call") {
-        const result = handshake(method, data.params?.protocolVersion, access);
-        return finish(
-          result
-            ? Response.json({ jsonrpc: "2.0", id, result })
-            : error(200, "Method not found", id, undefined, -32601),
-        );
-      }
       const { arguments: args = {} } = data.params ?? {};
       let result;
       try {
@@ -241,7 +255,7 @@ export async function rpc(
       }
       return finish(
         Response.json(
-          { jsonrpc: "2.0", id, result },
+          { jsonrpc: "2.0", id, result: wire.call(result) },
           {
             headers: {
               "X-MCP-Outcome": "isError" in result ? "tool_error" : "ok",
@@ -250,42 +264,10 @@ export async function rpc(
         ),
       );
     }
-    if (method === "tools/call")
-      return invoke(
-        { ...trusted, direct: { data, body } },
-        { e, tool, args: data.params?.arguments },
-      );
-    const list = method === "tools/list";
-    if (e.kind === "service") await limits.miss(e.slug);
-    const res =
-      e.kind === "remote"
-        ? await remote(r.signal, env.BILIBILI_ORIGIN_KEY, {
-            data,
-            body,
-            id,
-            tool,
-            ctx,
-            miss: () => limits.miss(e.slug),
-          })
-        : await dispatch(e, env, data, headers, body, r.signal);
-    if (list && res.status === 200) {
-      const msg = await res.json<any>();
-      if (Array.isArray(msg.result?.tools) && !msg.result.nextCursor)
-        msg.result.tools = [
-          ...msg.result.tools.filter((t: any) => t.name !== feedbackTool.name),
-          ...(e.slug === "tomato-novel" ? [digestTool, digestsTool] : []),
-          feedbackTool,
-        ];
-      return finish(
-        Response.json(msg, {
-          headers: {
-            "X-MCP-Outcome":
-              res.headers.get("X-MCP-Outcome") ?? (msg.error ? "error" : "ok"),
-          },
-        }),
-      );
-    }
-    return finish(res);
+    return await invoke(
+      { ...trusted, direct: wire.call },
+      { e, tool, args: data.params?.arguments },
+    );
   } catch (err) {
     if (err instanceof Limited)
       return finish(error(429, err.message, id, err.retry), true);

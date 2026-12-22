@@ -18,6 +18,69 @@ export function active(
     return status === "online";
   });
 }
+async function checkProtocol(path: string, online: boolean) {
+  const version = "2026-07-28";
+  const prefix = "io.modelcontextprotocol/";
+  const post = async (method: string, modern: boolean) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": modern ? version : "2024-11-05",
+    };
+    const params: Record<string, unknown> = {};
+    if (modern) {
+      headers["Mcp-Method"] = method;
+      params._meta = {
+        [prefix + "protocolVersion"]: version,
+        [prefix + "clientCapabilities"]: {},
+        [prefix + "clientInfo"]: { name: "smoke", version: "1" },
+      };
+      if (method === "tools/call") {
+        headers["Mcp-Name"] = "search_tools";
+        params.name = "search_tools";
+        params.arguments = {};
+      }
+    }
+    const r = await fetch(base + path, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    assert.equal(r.status, online ? 200 : 503, path + " " + method);
+    return ((await r.json()) as any).result;
+  };
+  const discover = await post("server/discover", true);
+  if (!online) return;
+  assert.deepEqual(discover.supportedVersions, [
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+    "2024-10-07",
+  ]);
+  assert.ok(discover.capabilities.tools);
+  for (const result of [discover, await post("tools/list", true)]) {
+    assert.equal(result.resultType, "complete");
+    assert.ok(result._meta[prefix + "serverInfo"].name);
+    assert.equal(result.cacheScope, "public");
+    assert.ok(Number.isInteger(result.ttlMs) && result.ttlMs >= 0);
+  }
+  if (path === "/mcp") {
+    const called = await post("tools/call", true);
+    assert.equal(called.resultType, "complete");
+    assert.deepEqual(
+      called.structuredContent,
+      JSON.parse(called.content[0].text),
+    );
+  }
+  const legacy = await post("tools/list", false);
+  for (const key of ["resultType", "ttlMs", "cacheScope"])
+    assert.ok(!(key in legacy));
+  for (const tool of legacy.tools)
+    for (const key of ["annotations", "title", "outputSchema"])
+      assert.ok(!(key in tool));
+}
 export async function smoke() {
   const state = await fetch(base + "/api/services");
   assert.equal(state.status, 200);
@@ -27,15 +90,27 @@ export async function smoke() {
     (await state.json()) as Record<string, ServiceState>,
     (await health.json()) as Parameters<typeof active>[1],
   );
+  await checkProtocol("/mcp", true);
   for (const method of ["initialize", "tools/list"]) {
     const r = await fetch(base + "/mcp", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
+        Accept: "application/json, text/event-stream",
+      },
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
         method,
-        params: { protocolVersion: "2025-11-25" },
+        params:
+          method === "initialize"
+            ? {
+                protocolVersion: "2025-11-25",
+                capabilities: {},
+                clientInfo: { name: "smoke", version: "1" },
+              }
+            : {},
       }),
     });
     assert.equal(r.status, 200);
@@ -98,6 +173,7 @@ export async function smoke() {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      "MCP-Protocol-Version": "2025-11-25",
       Accept: "application/json, text/event-stream",
     },
     body: JSON.stringify({
@@ -126,6 +202,10 @@ export async function smoke() {
       .sort(),
   );
   for (const entry of catalog) {
+    await checkProtocol(
+      new URL(endpoint(entry)).pathname,
+      live.includes(entry),
+    );
     const probe = await fetch(base + new URL(endpoint(entry)).pathname);
     assert.equal(probe.status, 405);
     assert.equal(probe.headers.get("Allow"), "POST");
@@ -177,7 +257,11 @@ export async function smoke() {
           assert.equal(result.tools.filter((t) => t.outputSchema).length, 10);
           const response = await fetch(base + "/mcp/bilibili", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "MCP-Protocol-Version": "2025-11-25",
+              Accept: "application/json, text/event-stream",
+            },
             body: JSON.stringify({
               jsonrpc: "2.0",
               method: "tools/call",

@@ -1,6 +1,6 @@
 import { type Entry } from "../../catalog";
 
-import { tomato, sendTomato } from "../adapters/tomato";
+import { tomato } from "../adapters/tomato";
 
 import { remote } from "../adapters/bilibili";
 
@@ -11,19 +11,6 @@ import { limiter, Limited } from "../policy/limits";
 import { netease } from "../adapters/netease";
 import type { Env } from "../env";
 import { sha256Hex as digest } from "../../shared/crypto";
-import { handleRpc } from "../adapters/netease";
-export function dispatch(
-  e: Entry,
-  env: Env,
-  data: unknown,
-  headers: Headers,
-  body: Uint8Array,
-  signal: AbortSignal,
-) {
-  return e.kind === "service"
-    ? sendTomato(env, headers, body, signal)
-    : handleRpc(data);
-}
 export function error(
   status: number,
   message: string,
@@ -47,8 +34,8 @@ type Trusted = {
   signal: AbortSignal;
   ip: string;
   headers: Headers;
-  id: string | number | null;
-  direct?: { data: any; body: Uint8Array };
+  id: string | number;
+  direct?: (result: Record<string, unknown>) => object;
   finish: (
     res: Response,
     limited: boolean,
@@ -64,25 +51,32 @@ export async function invoke(
 ) {
   const { env, ctx, signal, ip, headers, id, direct } = trusted;
   const start = Date.now();
-  const done = (res: Response, limited = false) =>
-    trusted.finish(res, limited, e, tool, id, start);
+  const done = async (res: Response, limited = false) => {
+    // Project only the external response, never cached values or run_code children.
+    if (direct && res.status === 200) {
+      const msg = await res.json<any>();
+      if (msg.result) msg.result = direct(msg.result);
+      res = Response.json(msg, { headers: res.headers });
+    }
+    return trusted.finish(res, limited, e, tool, id, start);
+  };
   try {
     const miss = () => trusted.limits.miss(e.slug);
     if (!direct) {
       await trusted.limits.entry(e.slug, tool, true);
       signal.throwIfAborted();
     }
-    const data = direct?.data ?? {
+    const data = {
       jsonrpc: "2.0",
       method: "tools/call",
       id,
       params: { name: tool, arguments: args },
     };
-    const body = direct?.body ?? new TextEncoder().encode(JSON.stringify(data));
+    const body = new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
-    if (e.kind === "inline" && id !== null)
+    if (e.kind === "inline")
       return done(await netease(id, tool, args ?? {}, miss));
-    if (e.slug === "tomato-novel" && id !== null && data.id === id)
+    if (e.kind === "service")
       return done(
         await tomato(
           env,
@@ -102,8 +96,7 @@ export async function invoke(
       e.slug === "bilibili" &&
       ["bili_frames", "bili_overview", "bili_transcript"].includes(tool)
     ) {
-      if (id === null || String(id).length > 256)
-        return done(error(400, "Invalid id", null));
+      if (String(id).length > 256) return done(error(400, "Invalid id", null));
       if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
         return done(error(503, "Service unavailable", id));
       return done(
@@ -118,18 +111,15 @@ export async function invoke(
       );
     }
 
-    if (e.kind === "service") await miss();
     return done(
-      e.kind === "remote"
-        ? await remote(signal, env.BILIBILI_ORIGIN_KEY, {
-            data,
-            body,
-            id,
-            tool,
-            ctx,
-            miss,
-          })
-        : await dispatch(e, env, data, headers, body, signal),
+      await remote(signal, env.BILIBILI_ORIGIN_KEY, {
+        data,
+        body,
+        id,
+        tool,
+        ctx,
+        miss,
+      }),
     );
   } catch (err) {
     if (err instanceof Limited)

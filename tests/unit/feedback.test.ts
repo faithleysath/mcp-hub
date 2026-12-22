@@ -200,6 +200,7 @@ it.each(catalog)("short circuits $slug before backend dispatch", async (e) => {
   ]) {
     const r = await gateway.fetch(
       new Request("https://mcp.isok.dev/mcp/" + e.slug, {
+        headers: { "MCP-Protocol-Version": "2025-11-25" },
         method: "POST",
         body: JSON.stringify({
           jsonrpc: "2.0",

@@ -4,6 +4,12 @@
     "name": "search_works",
     "title": "搜索作品（小说/短剧/漫剧/漫画/听书）",
     "description": "按关键词搜索 novel-sound 的五类内容。搜索默认 all，video 含短剧和漫剧。返回归一化后的条目（kind/id/title/author/cover 等）、has_more 与 next_offset；翻页时把 next_offset 传给下一次的 offset。注意：video 返回的条目里 kind=manju 表示漫剧，id 是 series_id；kind=video 的 id 也是 series_id，episode_id 是当前集 vid。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -132,6 +138,12 @@
     "name": "get_homepage",
     "title": "首页推荐流 / 频道列表",
     "description": "获取首页分类推荐流。默认 book，drama 为短剧，video 为视频。返回归一化条目 items、频道列表 channels 以及翻页游标 next_offset / session_id / cell_id（翻页时原样带回）。听书/看剧/视频/漫剧频道内部走两段式 series-feed；首次调用会返回 cell_id。若 offset>0 且带上了 cell_id，会直接续页。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -210,6 +222,12 @@
     "name": "get_categories",
     "title": "分类页（频道分类）",
     "description": "获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。用 offset/limit 分页；分类选书时传 mode=\"selection\"，将返回的 categories[].selection 原样传给 get_category_results；available=false 表示当前频道没有可用令牌。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -250,6 +268,12 @@
     "name": "get_hot_search",
     "title": "热搜榜",
     "description": "获取番茄热搜榜话题列表（标题、热度描述、推荐语）。可用于发现热门作品或作为搜索建议。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -261,6 +285,12 @@
     "name": "get_rank_catalog",
     "title": "排行榜目录（榜单名 / 分类）",
     "description": "读取榜单目录：rank_id、可选榜单（推荐榜/完本榜/巅峰榜/新书榜/漫剧榜/短剧榜 等及其 algo_type）、可选分类（category_id + 名称）。用榜单名或 algo_type 调用 get_rank_board 获取榜单内容。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -272,6 +302,12 @@
     "name": "get_rank_board",
     "title": "排行榜榜单内容",
     "description": "获取指定榜单的一页内容。rank_name 例如“推荐榜”“完本榜”“巅峰榜”“新书榜”“漫剧榜”“短剧榜”；也可直接给 algo_type 或 rank_id。category_id 用 get_rank_catalog 的 categories[].id（0=全部）。返回带 rank 序号的条目、has_more 与 next_offset。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -331,6 +367,12 @@
     "name": "get_book_detail",
     "title": "作品详情（小说/听书/漫画）",
     "description": "按作品 ID 获取归一化详情：标题、作者、简介、封面、分类/标签、评分、字数、章节数、状态、首末章 item_id、阅读人数等。book_id 必须来自 search_works / get_homepage / get_rank_board 等返回的 id（纯数字，1–20 位）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -393,6 +435,12 @@
     "name": "get_book_directory",
     "title": "作品目录（章节列表）",
     "description": "获取作品的分卷/章节目录。返回 chapters[].item_id（读正文/字幕/评论要用）、title、word_count、version（段评需要）。目录可能很长：用 offset/limit 分页，has_more 指示是否还有更多。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -507,6 +555,12 @@
     "name": "get_chapter_content",
     "title": "章节正文（含插图的小说图文正文）",
     "description": "读取一个章节的正文。item_id 是章节目录里的 item_id（不是 book_id）。默认返回去 HTML 后的纯文本；format=\"html\" 返回带 <p>/<img> 的原文。优先走 /api/v1/chapters/{item_id}/novel 的已解密图文正文，失败时回退旧的纯文字章节接口。max_chars 默认 6000（最大 50000），用 next_offset 续读。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -627,6 +681,12 @@
     "name": "get_book_tones",
     "title": "听书音色列表",
     "description": "获取一本书可用的朗读音色：tts_tones（智能朗读，id/title/description/badge）、audio_tones（真人讲书）、offline_tts_tones、recommend_tone。拿到 tone_id 后可用于 get_audio_source 与 get_chapter_timeline。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -726,6 +786,12 @@
     "name": "get_audio_source",
     "title": "听书音频地址（单章）",
     "description": "获取听书某一章的音频播放信息：主 URL、备用 URL、是否加密、encryption_key、时长、过期时间。book_id 是书籍 ID，item_id 是章节 item_id。tone_id 默认 0（可能对纯 TTS 书报 NO_THIS_TONE）；拿不到时先用 get_book_tones 选一个音色再传，例如 97。URL 是上游签名地址，会过期；重新调用可刷新。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -784,6 +850,12 @@
     "name": "get_chapter_timeline",
     "title": "边听边读字幕轨（时间轴）",
     "description": "获取某一章的边听边读字幕轨，返回 cues: [{start_ms, text}]。默认 genre=1、tone_id=0，建议先用 get_book_tones 选择音色。没有字幕是正常情况，会返回 available=false（对应上游 code 1301008）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -846,6 +918,12 @@
     "name": "get_series_detail",
     "title": "短剧 / 漫剧系列详情",
     "description": "获取短剧或漫剧系列的详情：标题、简介、封面、集数、播放量、演员表 cast、分类、原著书卡 original_book，以及分页剧集 episodes（vid/index/title/duration）。series_id 来自 search_works(tab_type=video) 或 get_homepage 条目的 id。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -887,6 +965,12 @@
     "name": "get_manga_images",
     "title": "漫画章节图片",
     "description": "获取漫画某一话的图片 URL 列表（图片是公开 CDN 地址）。item_id 是漫画章节目录里的 item_id（用 get_book_directory 取，传入漫画的 book_id）。book_id 必填：本机实测不传时上游会 500 解析失败。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -943,6 +1027,12 @@
     "name": "get_book_comments",
     "title": "书评列表（作品评论）",
     "description": "获取一本书的书评列表与统计：total_count（评论数）、score_count（打分人数）、score_context（如“982人点评”）、comments（id/text/score/点赞/回复数/作者名/时间）。用 count/offset 分页（next_offset 取自响应）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -986,6 +1076,12 @@
     "name": "get_chapter_reviews",
     "title": "章评 / 段评（按段落汇总）",
     "description": "获取某章的章评/段评汇总（按段落 index 的评论数量与 comment_ids）。默认 comment_source=3 取段评；item_version 可从 get_book_directory 的章节 version 拿到（可选）。返回只看有评论的段落（最多 120 条）。仅返回段落索引与计数等汇总信息，不含评论正文。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1027,6 +1123,12 @@
     "name": "get_related_works",
     "title": "关联作品（原著小说 / 改编短剧）",
     "description": "获取与作品关联的其它作品：原著小说（kind=book）或改编短剧（kind=video）。可能为空。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1056,6 +1158,12 @@
     "name": "get_author_profile",
     "title": "作者主页",
     "description": "按作者 user_id 获取作者资料（昵称、头像、简介、粉丝数、作品数、等级）及其作品列表。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1097,6 +1205,12 @@
     "name": "get_chapter_summaries",
     "title": "批量章节预览与摘要",
     "description": "按目录中的 item_id 请求上游章节预览/摘要（非 AI 生成，不返回全文）。每次 1–20 章；missing_item_ids 表示暂无预览。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1144,6 +1258,12 @@
     "name": "get_item_info",
     "title": "章节反查所属作品",
     "description": "用章节 item_id 反查作品、标题和章节信息。book_id 可传 get_book_detail，item_id 可传 get_chapter_content。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1172,6 +1292,12 @@
     "name": "get_book_adaptation",
     "title": "小说改编剧与章节映射",
     "description": "查询改编短剧或漫剧。matched=false 表示暂无匹配；series_id 可原样传给 get_series_detail。offset/limit 分页查看章节与单集映射。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1212,6 +1338,12 @@
     "name": "get_category_results",
     "title": "分类选书与筛选",
     "description": "传 get_categories(mode=\"selection\") 的 categories[].selection（不是分类 ID）。filters 为筛选组 id 到 options[].id 的对象；翻页保持筛选条件并原样传 next_cursor，改筛选时清空 cursor。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1248,6 +1380,12 @@
     "name": "resolve_link",
     "title": "解析番茄书籍链接",
     "description": "本地解析 fanqienovel.com 书页或查询 changdunovel.com/t/ 分享短链，返回可传给 get_book_detail 的字符串 book_id。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1286,6 +1424,12 @@
     "name": "list_read_apis",
     "title": "查询只读接口目录",
     "description": "本地查询 call_read_api 可用的补充 GET 路径、参数与限制。支持分类、关键词或路径模板，默认隐藏纯别名。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1339,6 +1483,12 @@
     "name": "call_read_api",
     "title": "通用只读 API 调用（/api/v1/*）",
     "description": "优先使用具名工具；确需调用 call_read_api 时，先调用 list_read_apis 查清真实路径模板与参数，勿凭空猜测。仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，例如 /api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。path 只接受字母数字和 - _ . /；query 为键值对象。返回原始 JSON（过长会截断）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1392,6 +1542,12 @@
     "name": "get_chapter_digest",
     "title": "章节梗概",
     "description": "按章节 item_id 提炼约 100–150 字剧情、关键事件、人物与章末悬念（含剧透）。长章采样首尾；额度不足或模型异常时返回原文摘录，source 为 fallback。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -1504,6 +1660,12 @@
     "name": "get_chapter_digests",
     "title": "批量章节梗概",
     "description": "按输入顺序去重，批量返回章节剧情、事件、人物和悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。额度不足或模型异常时摘录首尾；剩余章节可用 pending_item_ids 继续请求。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -1688,6 +1850,13 @@
     "service": "bilibili",
     "name": "bili_resolve",
     "title": "解析链接与编号",
+    "annotations": {
+      "title": "解析链接与编号",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1763,6 +1932,13 @@
     "service": "bilibili",
     "name": "bili_search",
     "title": "搜索视频、用户和直播",
+    "annotations": {
+      "title": "搜索视频、用户和直播",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1840,6 +2016,13 @@
     "service": "bilibili",
     "name": "bili_hot_search",
     "title": "热搜词",
+    "annotations": {
+      "title": "热搜词",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1874,6 +2057,13 @@
     "service": "bilibili",
     "name": "bili_popular",
     "title": "热门视频",
+    "annotations": {
+      "title": "热门视频",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1933,6 +2123,13 @@
     "service": "bilibili",
     "name": "bili_video",
     "title": "视频详情与分 P",
+    "annotations": {
+      "title": "视频详情与分 P",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2044,6 +2241,13 @@
     "service": "bilibili",
     "name": "bili_overview",
     "title": "按画面变化生成视频导览与代表帧",
+    "annotations": {
+      "title": "按画面变化生成视频导览与代表帧",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2093,6 +2297,13 @@
     "service": "bilibili",
     "name": "bili_transcript",
     "title": "读取公开字幕或按分钟分块转写语音",
+    "annotations": {
+      "title": "读取公开字幕或按分钟分块转写语音",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2146,6 +2357,13 @@
     "service": "bilibili",
     "name": "bili_frames",
     "title": "定点截帧，局部解码失败时返回预览图",
+    "annotations": {
+      "title": "定点截帧，局部解码失败时返回预览图",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2193,6 +2411,13 @@
     "service": "bilibili",
     "name": "bili_related",
     "title": "相关视频",
+    "annotations": {
+      "title": "相关视频",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2240,6 +2465,13 @@
     "service": "bilibili",
     "name": "bili_comments",
     "title": "一级评论",
+    "annotations": {
+      "title": "一级评论",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2312,6 +2544,13 @@
     "service": "bilibili",
     "name": "bili_danmaku",
     "title": "时间段弹幕",
+    "annotations": {
+      "title": "时间段弹幕",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2358,6 +2597,13 @@
     "service": "bilibili",
     "name": "bili_user",
     "title": "用户资料",
+    "annotations": {
+      "title": "用户资料",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2425,6 +2671,13 @@
     "service": "bilibili",
     "name": "bili_season",
     "title": "番剧与剧集",
+    "annotations": {
+      "title": "番剧与剧集",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2520,6 +2773,13 @@
     "service": "bilibili",
     "name": "bili_live_areas",
     "title": "直播分区",
+    "annotations": {
+      "title": "直播分区",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2544,6 +2804,13 @@
     "service": "bilibili",
     "name": "bili_live_room",
     "title": "直播间信息",
+    "annotations": {
+      "title": "直播间信息",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2613,6 +2880,12 @@
     "name": "netease_search",
     "title": "搜索网易云音乐",
     "description": "按关键词搜索歌曲、歌手或歌单，返回对应类型的结果。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2817,6 +3090,12 @@
     "name": "netease_charts",
     "title": "音乐排行榜目录",
     "description": "浏览排行榜，用歌单 ID 查询榜单曲目。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2898,6 +3177,12 @@
     "name": "netease_playlist",
     "title": "歌单或榜单详情",
     "description": "按曲目顺序分页。partial 表示曲目 ID 不全或本页歌曲有缺失。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3059,6 +3344,12 @@
     "name": "netease_songs",
     "title": "批量查询歌曲",
     "description": "按输入顺序返回歌曲，未找到的 ID 另列。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3181,6 +3472,12 @@
     "name": "netease_artist",
     "title": "歌手资料与热门歌曲",
     "description": "查询歌手简介和热门歌曲。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3309,6 +3606,12 @@
     "name": "netease_album",
     "title": "专辑详情与曲目",
     "description": "按专辑原序分页查询曲目。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3479,6 +3782,12 @@
     "name": "netease_similar",
     "title": "相似歌曲或歌单",
     "description": "从一首歌曲发现相似歌曲或相关歌单。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3644,6 +3953,12 @@
     "name": "netease_lyrics",
     "title": "分页读取歌词与翻译",
     "description": "原文和翻译各按 LRC 文件行号分页，时间对应关系以各自时间戳为准。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3742,6 +4057,12 @@
     "name": "netease_comments",
     "title": "公开热评或最新评论",
     "description": "热评仅分页浏览上游公开首批，最新评论按时间分页。每条最多 300 字。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

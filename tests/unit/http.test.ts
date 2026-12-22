@@ -83,6 +83,7 @@ it("ignores forwarded IP, records low-cardinality tool errors only", async () =>
     JSON.stringify({
       jsonrpc: "2.0",
       method: "tools/call",
+      id: 1,
       params: { name: "search_works", arguments: { query: "private words" } },
     }),
     { ...env, EDGE_IP_GUARD: { limit }, EVENTS: { writeDataPoint } },
@@ -251,17 +252,20 @@ it.each([
   "trusts internal outcome %s and strips diagnostics",
   async (outcome, status) => {
     const writeDataPoint = vi.fn();
-    const r = await post('{"jsonrpc":"2.0","method":"ping","id":1}', {
-      ...env,
-      EVENTS: { writeDataPoint },
-      TOMATO_NOVEL: {
-        fetch: async () =>
-          new Response(null, {
-            status,
-            headers: { "X-MCP-Outcome": outcome, "X-MCP-Kv-Err": "1,0" },
-          }),
-      } as unknown as Fetcher,
-    });
+    const r = await post(
+      '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"search_works"},"id":1}',
+      {
+        ...env,
+        EVENTS: { writeDataPoint },
+        TOMATO_NOVEL: {
+          fetch: async () =>
+            new Response(null, {
+              status,
+              headers: { "X-MCP-Outcome": outcome, "X-MCP-Kv-Err": "1,0" },
+            }),
+        } as unknown as Fetcher,
+      },
+    );
     await Promise.all(waits);
     expect(writeDataPoint.mock.calls[0][0].blobs[3]).toBe(outcome);
     expect(r.headers.has("X-MCP-Kv-Err")).toBe(false);

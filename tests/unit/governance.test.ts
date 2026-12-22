@@ -2,7 +2,7 @@ import { it, expect, vi } from "vitest";
 import { Windows, limiter } from "../../gateway/policy/limits";
 import { scope } from "../../gateway/mcp/scope";
 import { runtime, settings } from "../../gateway/policy/runtime";
-import { handshake, search, run } from "../../gateway/codemode";
+import { hubTools, search, run } from "../../gateway/codemode";
 import type { Env } from "../../gateway/router";
 import { readFileSync } from "node:fs";
 vi.mock("../../gateway/codemode/wasm", () => ({
@@ -23,12 +23,10 @@ it("unions services and qualified names, subtracts exclusions before maintenance
   const a = scope(f, {
     bilibili: { enabled: false, maintenanceMessage: "offline" },
   });
-  expect(JSON.stringify(handshake("tools/list", "", a))).not.toMatch(
-    /bilibili|netease|offline/,
-  );
+  expect(JSON.stringify(hubTools(a))).not.toMatch(/bilibili|netease|offline/);
   expect(JSON.stringify(search({}, a))).not.toMatch(/bilibili|netease|offline/);
   expect(search({}, a).tools).toHaveLength(1);
-  expect(handshake("tools/list", "", a)).toMatchObject({
+  expect(hubTools(a)).toMatchObject({
     tools: [
       {},
       {},

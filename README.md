@@ -12,6 +12,13 @@
 - `POST /api/me/endpoints` 提交 `{name,config}`，最多 10 个。配置可选 `services`、`tools`、`exclude` 字符串数组；`/mcp/c/<id>` 只接受本人 Key，不接受查询参数。
 - 发布流水线用独立的 `CLOUDFLARE_D1_TOKEN` 在部署前应用 `gateway/migrations/`。运行配置按 `gateway/policy/runtime.ts` 的顶层字段名逐行存入 `runtime_config`，值为 JSON，实例缓存 20 秒。
 
+## MCP 协议版本
+
+`/mcp`、`/mcp/c/<id>` 和三个服务直连入口由 `gateway/mcp/` 统一处理。工具列表来自构建时校验的目录，改工具定义后运行 `npm run catalog`。所有入口只接受单条 JSON-RPC POST。
+
+- [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)：无需握手。每次请求在 `params._meta` 提供 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`（可为空对象），同时发送与正文一致的 `MCP-Protocol-Version`、`Mcp-Method`；调用工具还需 `Mcp-Name`。用 `server/discover` 查询版本和能力。定制或鉴权视图的发现和列表均为 `private`、`ttlMs: 0`。
+- 旧客户端用 `initialize` 协商，支持 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05` 和 SDK 历史兼容版 `2024-10-07`（按 11 月版字段）。未知握手版本回退到 `2025-11-25`。后续请求请带协商后的 `MCP-Protocol-Version`；缺省按 `2025-03-26` 返回，工具输出读 `content`。2025 年 3 月起提供工具注解，6 月起提供标题、输出 Schema 和可用的结构化结果。
+
 ## 统一接入 · Code Mode
 
 统一入口始终提供所有非维护服务的业务工具，匿名和带 Key 均可调用。按工具定制请使用账号页的专属端点。
@@ -38,7 +45,7 @@ npm run verify-mcp-hub
 npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.jsonc --local
 ```
 
-使用 Node.js 24。服务注册入口为 `shared/services.ts`，`npm run catalog` 离线生成 `catalog/tools.json` 并提交：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
+使用 Node.js 24。服务注册入口为 `shared/services.ts`，`npm run catalog` 离线生成 `catalog/tools.json` 和番茄 SDK 身份及使用说明 `catalog/tomato.json` 并提交：每个条目声明唯一 slug、工具、标签、全局限速档位和 service 绑定、固定 remote 源站或 inline 实现。新服务须实现内部 GET /health、POST /mcp，在 Worker 配置中声明相应绑定，并同步冒烟测试。门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。内存双窗口默认匿名 IP 全局及单服务各 600 次/分、120 次/10 秒，登录用户 1,200 次/分、240 次/10 秒。子调用不重扣入口额度；实际回源另计单服务全局额度，高成本工具独立计数。登录用户免个人日调用额度，仍受全站和媒体安全预算约束。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
 ## 意见箱与详情页
 

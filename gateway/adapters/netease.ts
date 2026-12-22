@@ -1,5 +1,4 @@
 import { invoke } from "../../servers/netease-music";
-export { handleRpc } from "../../servers/netease-music";
 export async function netease(
   id: string | number,
   name: string,

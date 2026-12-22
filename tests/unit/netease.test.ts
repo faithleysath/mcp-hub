@@ -378,6 +378,7 @@ it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
   ]) {
     const res = await gateway.fetch(
       new Request(url, {
+        headers: { "MCP-Protocol-Version": "2025-11-25" },
         method: "POST",
         body: JSON.stringify({
           jsonrpc: "2.0",

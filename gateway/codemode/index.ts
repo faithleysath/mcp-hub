@@ -7,83 +7,49 @@ import type { Env } from "../env";
 import { scope, type Scope } from "../mcp/scope";
 const all = scope();
 export { hub } from "../../shared/tools";
-export function handshake(
-  method: string,
-  version: string,
-  access: Scope = all,
-) {
-  switch (method) {
-    case "initialize":
+export function hubTools(access: Scope) {
+  const services = Object.keys(access.map);
+  const overview = catalog
+    .filter((e) => services.includes(e.slug))
+    .map((e) => `${e.slug}（${e.name}，${access.map[e.slug].length} 个工具）`)
+    .join("、");
+  return {
+    tools: tools.map((tool) => {
+      if (tool.name === "search_tools")
+        return {
+          ...tool,
+          description:
+            tool.description + " 当前可用服务：" + (overview || "无") + "。",
+        };
+      if (tool.name === "run_code") {
+        const example = index.find(
+          (t) =>
+            access.allowed.has(t.service + "." + t.name) &&
+            !("required" in t.inputSchema && t.inputSchema.required?.length),
+        );
+        if (!example) return tool;
+        return {
+          ...tool,
+          description:
+            tool.description +
+            ` 示例：return await hub.${normalize(example.service)}.${normalize(example.name)}({})`,
+        };
+      }
+      if (tool.name !== feedbackTool.name) return tool;
       return {
-        protocolVersion: [
-          "2024-11-05",
-          "2025-03-26",
-          "2025-06-18",
-          "2025-11-25",
-        ].includes(version)
-          ? version
-          : "2025-11-25",
-        capabilities: { tools: {} },
-        serverInfo: { name: "mcp-hub", version: "3" },
+        ...tool,
+        inputSchema: {
+          ...tool.inputSchema,
+          properties: {
+            ...tool.inputSchema.properties,
+            service: services.length
+              ? { type: "string", enum: services }
+              : { not: {} },
+          },
+        },
       };
-    case "tools/list": {
-      const services = Object.keys(access.map);
-      const overview = catalog
-        .filter((e) => services.includes(e.slug))
-        .map(
-          (e) => `${e.slug}（${e.name}，${access.map[e.slug].length} 个工具）`,
-        )
-        .join("、");
-      return {
-        tools: tools.map((tool) => {
-          if (tool.name === "search_tools")
-            return {
-              ...tool,
-              description:
-                tool.description +
-                " 当前可用服务：" +
-                (overview || "无") +
-                "。",
-            };
-          if (tool.name === "run_code") {
-            const example = index.find(
-              (t) =>
-                access.allowed.has(t.service + "." + t.name) &&
-                !(
-                  "required" in t.inputSchema && t.inputSchema.required?.length
-                ),
-            );
-            if (!example) return tool;
-            return {
-              ...tool,
-              description:
-                tool.description +
-                ` 示例：return await hub.${normalize(example.service)}.${normalize(example.name)}({})`,
-            };
-          }
-          if (tool.name !== feedbackTool.name) return tool;
-          return {
-            ...tool,
-            inputSchema: {
-              ...tool.inputSchema,
-              properties: {
-                ...tool.inputSchema.properties,
-                service: services.length
-                  ? { type: "string", enum: services }
-                  : { not: {} },
-              },
-            },
-          };
-        }),
-      };
-    }
-    case "ping":
-      return {};
-    case "resources/list":
-      return { resources: [] };
-    case "prompts/list":
-      return { prompts: [] };
-  }
+    }),
+  };
 }
 const normalize = (s: string) => s.replaceAll("-", "_");
 function resolve<T>(items: T[], name: string, key: (item: T) => string) {
@@ -150,7 +116,7 @@ export function search(
     services: Object.fromEntries(
       [...new Set(found.map((t) => t.service))].map((s) => [s, protection[s]]),
     ),
-    tools: found.map((t) => ({
+    tools: found.map(({ annotations: _, ...t }) => ({
       signature:
         "hub." +
         normalize(t.service) +

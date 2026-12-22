@@ -1,5 +1,15 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { rpc as bili } from "../../servers/bilibili";
 import { compatibility } from "../integration/harness";
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
+import tomato from "../../servers/tomato-novel/src";
+vi.mock("../../servers/tomato-novel/src/wasm-core", () => ({
+  setSignal: vi.fn(),
+  setWasmStorage: vi.fn(),
+  initWasm: vi.fn(),
+  wasmCall: vi.fn(),
+}));
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -59,12 +69,31 @@ async function fixture() {
         LIMITER: { className: "RateLimitDO", useSQLite: true },
         LEDGER: { className: "HubLedger", useSQLite: true },
       },
+      bindings: { BILIBILI_ORIGIN_KEY: "fixture" },
+      outboundService: async (r) => {
+        if (r.url === "https://bili-origin.isok.dev/mcp")
+          return bili(await r.json());
+        if (r.url.startsWith("https://music.163.com/api/"))
+          return Response.json({ code: 200, list: [] });
+        throw Error("Unexpected origin");
+      },
       serviceBindings: {
         TOMATO_NOVEL: async (r) => {
           forwarded++;
           for (const h of ["cookie", "authorization", "x-api-key"])
             expect(r.headers.has(h)).toBe(false);
-          const { id, params } = (await r.json()) as any;
+          const { id, params } = (await r.clone().json()) as any;
+          if (params?.name === "resolve_link") {
+            expect(r.headers.get("MCP-Protocol-Version")).toBe("2025-11-25");
+            return tomato.fetch(
+              new Request("https://internal/mcp", {
+                method: "POST",
+                headers: Object.fromEntries(r.headers),
+                body: await r.text(),
+              }),
+              { TOMATO_NOVEL_CONFIG: {} as KVNamespace },
+            );
+          }
           if (params?.arguments?.fixture === "large")
             return Response.json({
               jsonrpc: "2.0",
@@ -112,7 +141,7 @@ async function fixture() {
     ) =>
       mf.dispatchFetch(origin + path, {
         method: "POST",
-        headers,
+        headers: { "MCP-Protocol-Version": "2025-11-25", ...headers },
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
@@ -127,6 +156,292 @@ async function fixture() {
     throw err;
   }
 }
+const versions = [
+  "2026-07-28",
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+  "2024-10-07",
+];
+const modern = versions[0],
+  prefix = "io.modelcontextprotocol/";
+const metadata = {
+  [prefix + "protocolVersion"]: modern,
+  [prefix + "clientCapabilities"]: {},
+};
+const customPath = "/mcp/c/pf_abcdefghijkl";
+const routes = [
+  ["/mcp", 3, "search_tools", {}],
+  [customPath, 3, "search_tools", {}],
+  [
+    "/mcp/tomato-novel",
+    28,
+    "resolve_link",
+    { url: "https://fanqienovel.com/page/7663395604340411416" },
+  ],
+  ["/mcp/bilibili", 16, "bili_resolve", { input: "av170001" }],
+  ["/mcp/netease-music", 10, "netease_charts", {}],
+] as const;
+it.each(routes)(
+  "workerd: six wire versions and SDK v1 at %s",
+  async (path, count, name, args) => {
+    const { mf, db } = await fixture();
+    try {
+      const custom = path === customPath;
+      const key =
+        "mcp_live_" +
+        randomBytes(6).toString("base64url") +
+        "_" +
+        randomBytes(24).toString("base64url");
+      await db.exec("INSERT INTO users VALUES('u',1,'fixture','active',1)");
+      await db
+        .prepare(
+          "INSERT INTO api_keys(id,user_id,label,key_prefix,key_hash,created_at) VALUES('k','u','test','test',?,1)",
+        )
+        .bind(sha(key))
+        .run();
+      if (custom)
+        await db
+          .prepare("INSERT INTO code_endpoints VALUES(?,'u','test',?,1,1)")
+          .bind(
+            path.slice(7),
+            JSON.stringify({ tools: ["bilibili.bili_resolve"] }),
+          )
+          .run();
+      const auth: Record<string, string> = custom ? { "X-API-Key": key } : {};
+      const url = origin + path;
+      const cors = await mf.dispatchFetch(url, {
+        method: "OPTIONS",
+        headers: { Origin: origin },
+      });
+      expect(cors.status).toBe(204);
+      for (const header of [
+        "Mcp-Method",
+        "Mcp-Name",
+        "MCP-Protocol-Version",
+        "MCP-Session-Id",
+        "Authorization",
+        "X-API-Key",
+        "Content-Type",
+        "Accept",
+      ])
+        expect(
+          cors.headers.get("Access-Control-Allow-Headers")?.split(", "),
+        ).toContain(header);
+      const send = async (
+        method: string,
+        headers: Record<string, string>,
+        params: object = {},
+        notify = false,
+      ) => {
+        const r = await mf.dispatchFetch(url, {
+          method: "POST",
+          headers: {
+            ...auth,
+            ...headers,
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: notify ? undefined : 7,
+            method,
+            params,
+          }),
+        });
+        expect(r.headers.get("Cache-Control")).toBe("private, no-store");
+        if (r.status === 202) {
+          expect(await r.text()).toBe("");
+          return { status: r.status };
+        }
+        const msg = (await r.json()) as any;
+        expect(msg.id).toBe(notify ? null : 7);
+        return { status: r.status, ...msg };
+      };
+      for (const v of versions) {
+        const current = v === modern;
+        const call = async (
+          method: string,
+          params: Record<string, unknown> = {},
+          notify = false,
+        ) => {
+          const headers: Record<string, string> = {};
+          if (method !== "initialize" || current)
+            headers["MCP-Protocol-Version"] = v;
+          if (current) {
+            headers["Mcp-Method"] = method;
+            if (method === "tools/call")
+              headers["Mcp-Name"] = String(params.name);
+            params = { ...params, _meta: metadata };
+          }
+          const msg = await send(method, headers, params, notify);
+          expect(msg.status, JSON.stringify(msg.error)).toBe(
+            notify ? 202 : 200,
+          );
+          if (notify) return;
+          if (current) {
+            expect(msg.result.resultType).toBe("complete");
+            expect(msg.result._meta[prefix + "serverInfo"]).toMatchObject({
+              name: expect.any(String),
+              version: expect.any(String),
+            });
+            if (method !== "tools/call") {
+              expect(msg.result.cacheScope).toBe(custom ? "private" : "public");
+              expect(
+                Number.isInteger(msg.result.ttlMs) && msg.result.ttlMs >= 0,
+              ).toBe(true);
+            }
+          } else
+            for (const k of ["resultType", "ttlMs", "cacheScope"])
+              expect(msg.result).not.toHaveProperty(k);
+          return msg.result;
+        };
+        if (current)
+          expect(await call("server/discover")).toMatchObject({
+            supportedVersions: versions,
+            capabilities: { tools: {} },
+          });
+        else {
+          expect(
+            await call("initialize", {
+              protocolVersion: v,
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            }),
+          ).toMatchObject({ protocolVersion: v });
+          await call("notifications/initialized", {}, true);
+          expect(await call("ping")).toEqual({});
+        }
+        const tools = (await call("tools/list")).tools;
+        expect(tools).toHaveLength(count);
+        const structured = v >= "2025-06-18";
+        expect(!!tools.at(-1).title).toBe(structured);
+        expect(!!tools.at(-1).annotations).toBe(v >= "2025-03-26");
+        expect(!!tools.at(-1).outputSchema).toBe(structured);
+        const result = await call("tools/call", { name, arguments: args });
+        expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+        const value = JSON.parse(result.content[0].text);
+        if (custom) expect(value.tools).toHaveLength(1);
+        if (structured) expect(result.structuredContent).toEqual(value);
+        else expect(result).not.toHaveProperty("structuredContent");
+        const feedback = await call("tools/call", {
+          name: "submit_feedback",
+          arguments: {
+            ...(count === 3 ? { service: "bilibili" } : {}),
+            kind: "bug",
+            summary: "搜索结果不正确",
+            detail: "搜索结果完全不相关，请检查",
+          },
+        });
+        expect(feedback.isError).toBe(false);
+        expect(!!feedback.structuredContent).toBe(structured);
+        if (count === 3) {
+          const script = await call("tools/call", {
+            name: "run_code",
+            arguments: { code: "return 42" },
+          });
+          expect(JSON.parse(script.content[0].text).value).toBe(42);
+          expect(!!script.structuredContent).toBe(structured);
+        }
+      }
+      const client = new Client({ name: "fixture", version: "1" });
+      try {
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(url), {
+            requestInit: { headers: auth },
+            fetch: async (u, init) =>
+              mf.dispatchFetch(String(u), init as any) as any,
+          }),
+        );
+        expect(client.getServerVersion()?.name).toBeTruthy();
+        expect((await client.listTools()).tools).toHaveLength(count);
+        expect(
+          (await client.callTool({ name, arguments: args })).structuredContent,
+        ).toBeTruthy();
+      } finally {
+        await client.close();
+      }
+      const h = { "MCP-Protocol-Version": modern, "Mcp-Method": "tools/list" };
+      const p = { _meta: metadata };
+      expect(
+        (await send("tools/list", { ...h, Authorization: "Bearer " + key }, p))
+          .result.cacheScope,
+      ).toBe("private");
+      expect(
+        (await send("tools/list", {})).result.tools.at(-1),
+      ).not.toHaveProperty("outputSchema");
+      for (const method of [
+        "ping",
+        "initialize",
+        "notifications/initialized",
+        "unknown",
+      ])
+        expect(
+          await send(
+            method,
+            { ...h, "Mcp-Method": method },
+            p,
+            method.startsWith("notifications/"),
+          ),
+        ).toMatchObject({ status: 404, error: { code: -32601 } });
+      for (const headers of [
+        { "Mcp-Method": "tools/list" },
+        { "MCP-Protocol-Version": modern },
+        { ...h, "Mcp-Method": "tools/call" },
+        { ...h, "MCP-Protocol-Version": "bad" },
+        { ...h, "MCP-Protocol-Version": "2025-11-25" },
+      ] as Record<string, string>[])
+        expect(await send("tools/list", headers, p)).toMatchObject({
+          status: 400,
+          error: { code: -32020 },
+        });
+      for (const n of [undefined, "different"])
+        expect(
+          await send(
+            "tools/call",
+            {
+              ...h,
+              "Mcp-Method": "tools/call",
+              ...(n ? { "Mcp-Name": n } : {}),
+            },
+            { ...p, name, arguments: args },
+          ),
+        ).toMatchObject({ status: 400, error: { code: -32020 } });
+      for (const _meta of [
+        undefined,
+        { [prefix + "protocolVersion"]: modern },
+        { [prefix + "clientCapabilities"]: {} },
+      ])
+        expect(await send("tools/list", h, { _meta })).toMatchObject({
+          status: 400,
+          error: { code: -32602 },
+        });
+      for (const requested of ["bad", "2030-01-01"]) {
+        const future = requested !== "bad";
+        expect(
+          await send(
+            "tools/list",
+            { ...(future ? h : {}), "MCP-Protocol-Version": requested },
+            future
+              ? {
+                  _meta: {
+                    ...metadata,
+                    [prefix + "protocolVersion"]: requested,
+                  },
+                }
+              : {},
+          ),
+        ).toMatchObject({
+          status: 400,
+          error: { code: -32022, data: { requested, supported: versions } },
+        });
+      }
+    } finally {
+      await mf.dispose();
+    }
+  },
+);
 it("workerd: direct feedback contracts and QuickJS attachment, size and execution limits", async () => {
   const { mf, rpc } = await fixture();
   try {
@@ -344,7 +659,7 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
         (await (
           await mf.dispatchFetch(origin + path, {
             method: "POST",
-            headers: auth,
+            headers: { ...auth, "MCP-Protocol-Version": "2025-11-25" },
             body: JSON.stringify({
               jsonrpc: "2.0",
               id: 1,
