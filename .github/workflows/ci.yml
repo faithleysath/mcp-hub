@@ -45,6 +45,7 @@ jobs:
           echo '156.9.188.87 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH+qgjMvYtFABnlvD3wC/NbmGXIkHKKx29oxGYsdgjiX' > "$dir/hosts"
           sha=$(sha256sum build/bilibili.cjs | cut -d' ' -f1)
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=5 -o ServerAliveCountMax=72 -o ConnectTimeout=15 \
             -o UserKnownHostsFile="$dir/hosts" -i "$dir/key" bili-deploy@156.9.188.87 \
             "publish $GITHUB_SHA bilibili.cjs $sha" < build/bilibili.cjs
       - name: Apply D1 migrations
@@ -68,8 +69,12 @@ jobs:
           done
       - name: Verify custom domain and tools
         run: |
-          for attempt in {1..12}; do
+          for attempt in {1..14}; do
             if node scripts/smoke.ts; then exit 0; fi
-            sleep 10
+            case "$attempt" in
+              1|2|3) sleep $((2 ** attempt)) ;;
+              14) break ;;
+              *) sleep 10 ;;
+            esac
           done
           exit 1
