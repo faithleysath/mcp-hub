@@ -7,7 +7,7 @@ import { admission } from "./admin/admission";
 import { audit } from "./admin/audit";
 const pages: Record<string, (root: HTMLElement) => Promise<void>> = {
   运行监控: overview,
-  限流与预算: (root) => settings(root, false),
+  定价与额度: (root) => settings(root, false),
   成员与密钥: admission,
   变更记录: audit,
 };

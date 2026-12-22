@@ -1,15 +1,17 @@
 import { mediaOutputs } from "../../shared/media";
-import { runAI } from "../policy/ai";
-import type { Env } from "../env";
-import { Limited, limiter } from "../policy/limits";
-import { runtime } from "../policy/runtime";
-import { media as limits, aiBudget } from "../../shared/policy";
+import { models, runAI } from "../policy/ai";
+import { media } from "../../shared/policy";
 import { boundedBody } from "../../shared/crypto";
-import { models } from "../policy/ai";
-import { digestLimits } from "../../shared/policy";
-const day = 86400000;
+import type { Env } from "../env";
+import { Bill, Limited } from "../policy/credits";
+import { Meter, ask, lookup } from "../policy/inference";
 class Notice extends Error {}
-async function origin(env: Env, body: object, audio = false) {
+async function origin(
+  env: Env,
+  body: object,
+  parent: AbortSignal,
+  audio = false,
+) {
   const r = await fetch(
     "https://bili-origin.isok.dev/internal/" + (audio ? "audio" : "media"),
     {
@@ -20,7 +22,7 @@ async function origin(env: Env, body: object, audio = false) {
       },
       body: JSON.stringify(body),
       redirect: "manual",
-      signal: AbortSignal.timeout(22000),
+      signal: AbortSignal.any([parent, AbortSignal.timeout(22000)]),
     },
   );
   if (!r.ok) {
@@ -37,37 +39,166 @@ async function origin(env: Env, body: object, audio = false) {
   return boundedBody(r, audio ? 1048576 : 512 * 1024);
 }
 const json = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b));
+
+type Meta = {
+  video: string;
+  videoKey: string;
+  page: number;
+  cid: string;
+  language: string;
+  start: number;
+  end: number;
+};
+type Segment = { start: number; end: number; text: string };
+export function blocks({ start, end }: Meta) {
+  const offsets = [Math.floor(start / 60) * 60];
+  if (end > offsets[0] + 60) offsets.push(offsets[0] + 60);
+  return offsets;
+}
+
+async function infer(
+  env: Env,
+  m: Meta,
+  offset: number,
+  key: string,
+  meter: Meter,
+  signal: AbortSignal,
+) {
+  const slot = await meter.start(key, media.asr.perMinute, true);
+  if (slot?.hit) return { segments: slot.hit.value as Segment[], seconds: 0 };
+  if (slot?.busy) throw new Notice("转写正在使用中，请稍后再试");
+  if (!slot?.token) throw new Notice("AI 额度不足，请稍后再试");
+  let sent = false,
+    value: Segment[] | undefined;
+  try {
+    const bytes = await origin(
+      env,
+      { video: m.video, page: m.page, start: offset },
+      signal,
+      true,
+    );
+    if (!bytes.length || !env.AI) throw Error();
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192)
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    signal.throwIfAborted();
+    sent = true;
+    const output: any = await runAI(
+      env,
+      models.asr,
+      { audio: btoa(binary), language: m.language, vad_filter: true },
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]) },
+    );
+    const segments: Segment[] = output.segments
+      .map((s: any) => ({
+        start: offset + Math.max(0, +s.start),
+        end: offset + Math.min(60, +s.end),
+        text: String(s.text).trim(),
+      }))
+      .filter((s: Segment) => s.text && s.end > s.start);
+    const data = JSON.stringify(segments);
+    if (new TextEncoder().encode(data).length > 26000) throw Error();
+
+    if (!segments.length) throw Error();
+    const duration = Number(output.transcription_info?.duration);
+    value = segments;
+    return {
+      segments,
+      seconds:
+        Number.isFinite(duration) && duration > 0 ? Math.min(60, duration) : 60,
+    };
+  } finally {
+    await ask(env, "finish", { token: slot.token, sent, value });
+  }
+}
 export async function mediaCall(
   env: Env,
   id: number | string,
   tool: string,
   args: unknown,
-  ip: string,
-  miss?: () => Promise<void>,
+  bill: Bill,
+  signal: AbortSignal,
 ) {
+  const p = bill.config.prices;
+  let meter: Meter | undefined,
+    actual = 0;
+  const reserve = async (n: number) => {
+    meter = new Meter(env, bill, "bili_" + tool, n);
+    await meter.reserve();
+  };
   try {
-    const ledger = env.LEDGER.get(env.LEDGER.idFromName("global"));
-    const ask = async (data: object) => {
-      const response = await ledger.fetch("https://internal/media", {
-        method: "POST",
-        body: JSON.stringify({ tool, ip, ...data }),
-      });
-      if (!response.ok) throw Error("Budget unavailable");
-      const reply = await response.json<any>();
-      if (reply.error) throw new Notice(reply.error);
-      if (tool !== "transcript" && reply.ok !== true)
-        throw Error("Budget unavailable");
-      return reply;
-    };
     const transcript = tool === "transcript";
-    if (!transcript) await ask({});
-    await miss?.();
-    const reply = json(await origin(env, { tool, args }));
-    const data = transcript
-      ? reply.segments
-        ? reply
-        : await ask({ meta: reply })
-      : reply.structuredContent;
+    await reserve(
+      transcript
+        ? Math.min(p.subtitle, p.asrHit, p.asrBase)
+        : tool === "overview"
+          ? Math.max(p.overview, p.overviewHit)
+          : Math.max(p.frames, p.preview),
+    );
+    const reply = json(await origin(env, { tool, args }, signal));
+    let data = transcript ? reply : reply.structuredContent;
+    let price =
+      tool === "overview"
+        ? data.cached
+          ? p.overviewHit
+          : p.overview
+        : tool === "frames"
+          ? data.source === "dash"
+            ? p.frames
+            : p.preview
+          : p.subtitle;
+    if (transcript) {
+      const m: Meta = reply;
+      const offsets = reply.segments ? [] : blocks(m);
+      const keys = offsets.map((o) =>
+        [m.videoKey, m.cid, m.language, o].join(":"),
+      );
+      const hits = new Map(
+        (keys.length ? await lookup<Segment[]>(env, keys, true) : []).map(
+          (h) => [h.key, h.value],
+        ),
+      );
+      const missing = keys.length - hits.size;
+      const max = reply.segments
+        ? p.subtitle
+        : missing
+          ? Math.max(p.asrHit, p.asrBase + missing * p.minute)
+          : p.asrHit;
+      if (max !== Math.min(p.subtitle, p.asrHit, p.asrBase)) {
+        await meter!.settle(0);
+        meter = undefined;
+        await reserve(max);
+      }
+      if (!reply.segments) {
+        const segments: Segment[] = [];
+        let seconds = 0,
+          chargedMinutes = 0;
+        for (const [i, key] of keys.entries()) {
+          const hit = hits.get(key);
+          if (hit) {
+            segments.push(...hit);
+            continue;
+          }
+          const block = await infer(env, m, offsets[i], key, meter!, signal);
+          segments.push(...block.segments);
+          seconds += block.seconds;
+          if (block.seconds) chargedMinutes++;
+        }
+        data = {
+          source: "asr",
+          language: m.language,
+          start: m.start,
+          end: m.end,
+          segments: segments.filter((s) => s.end > m.start && s.start < m.end),
+          cached: !chargedMinutes,
+          chargedMinutes,
+        };
+        if (!data.segments.length) throw new Notice("未识别到有效语音");
+        price = seconds
+          ? p.asrBase + Math.ceil((seconds * p.minute) / 60)
+          : p.asrHit;
+      }
+    }
     const structuredContent =
       mediaOutputs[tool as keyof typeof mediaOutputs].parse(data);
     const result = {
@@ -89,6 +220,7 @@ export async function mediaCall(
       res.clone(),
       1024 * (transcript ? 128 : tool === "overview" ? 160 : 384),
     );
+    actual = price;
     return res;
   } catch (e) {
     if (e instanceof Limited) throw e;
@@ -108,251 +240,7 @@ export async function mediaCall(
       },
       { headers: { "X-MCP-Outcome": "tool_error" } },
     );
-  }
-}
-type Meta = {
-  video: string;
-  videoKey: string;
-  page: number;
-  cid: string;
-  language: string;
-  start: number;
-  end: number;
-};
-type Segment = { start: number; end: number; text: string };
-export function blocks({ start, end }: Meta) {
-  const offsets = [Math.floor(start / 60) * 60];
-  if (end > offsets[0] + 60) offsets.push(offsets[0] + 60);
-  return offsets;
-}
-export class MediaLedger {
-  private active?: { key: string; job: Promise<Segment[]> };
-  constructor(
-    private store: DurableObjectStorage,
-    private env: Env,
-  ) {
-    store.sql.exec(
-      "CREATE TABLE IF NOT EXISTS media_usage (k TEXT PRIMARY KEY,n INTEGER NOT NULL,expires INTEGER NOT NULL)",
-    );
-    store.sql.exec(
-      "CREATE TABLE IF NOT EXISTS transcript_cache (k TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)",
-    );
-  }
-  // Use the existing ASR minute counter so deploys and audio refunds preserve today's balance.
-  usage(now = Date.now()) {
-    return this.store.sql
-      .exec<{ k: string; n: number }>(
-        "SELECT k,n FROM media_usage WHERE expires>? AND k IN ('asr','digest')",
-        now,
-      )
-      .toArray()
-      .reduce(
-        (sum, r) => sum + r.n * (r.k === "asr" ? limits.asr.perMinute : 1),
-        0,
-      );
-  }
-  private fits(extra: number, now: number, cap: number) {
-    return this.usage(now) + extra <= cap - aiBudget.review;
-  }
-  reserveDigest(
-    ip: string,
-    n: number,
-    now = Date.now(),
-    budget = aiBudget.total,
-  ) {
-    if (!ip || !Number.isSafeInteger(n) || n < 1) return false;
-    return this.store.transactionSync(() => {
-      const sql = this.store.sql,
-        midnight = (Math.floor(now / day) + 1) * day;
-      sql.exec("DELETE FROM media_usage WHERE expires<=?", now);
-      const used = (key: string) =>
-        sql
-          .exec<{ n: number }>("SELECT n FROM media_usage WHERE k=?", key)
-          .toArray()[0]?.n ?? 0;
-      if (
-        !this.fits(n, now, budget) ||
-        used("digest") + n > digestLimits.neurons ||
-        (!ip.startsWith("user:") && used("digest:" + ip) >= digestLimits.ip)
-      )
-        return false;
-      for (const key of ip.startsWith("user:")
-        ? ["digest"]
-        : ["digest", "digest:" + ip])
-        sql.exec(
-          "INSERT INTO media_usage VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET n=n+excluded.n",
-          key,
-          key === "digest" ? n : 1,
-          midnight,
-        );
-      return true;
-    });
-  }
-  reserve(
-    tool: "overview" | "frames" | "asr",
-    ip: string,
-    video = "",
-    now = Date.now(),
-    budget = aiBudget.total,
-  ) {
-    const sql = this.store.sql,
-      midnight = (Math.floor(now / day) + 1) * day,
-      cap = limits[tool];
-    const rows: [string, number, number][] = [[tool, cap.total, midnight]];
-    if (!ip.startsWith("user:")) rows.push([tool + ":" + ip, cap.ip, midnight]);
-    if (tool === "overview")
-      rows.push(["minute:" + ip, limits.overview.minute, now + 60000]);
-    if (tool === "asr") {
-      rows.push(["video:" + video, limits.asr.video, midnight]);
-      // Ring-fence all feedback calls plus a margin, independently of today's submissions.
-      if (
-        limits.asr.total * limits.asr.perMinute > limits.asr.neurons ||
-        limits.asr.neurons + limits.asr.reserved > aiBudget.total
-      )
-        throw new Notice("保留意见箱额度，暂停转写");
-    }
-    return this.store.transactionSync(() => {
-      sql.exec("DELETE FROM media_usage WHERE expires<=?", now);
-      if (tool === "asr" && !this.fits(limits.asr.perMinute, now, budget))
-        throw new Notice("业务 AI 额度已用完");
-      for (const [key, max] of rows)
-        if (
-          (sql
-            .exec<{ n: number }>("SELECT n FROM media_usage WHERE k=?", key)
-            .toArray()[0]?.n ?? 0) >= max
-        )
-          throw new Notice("已达媒体额度上限，请稍后再试");
-      for (const [k, , expires] of rows)
-        sql.exec(
-          "INSERT INTO media_usage VALUES (?,1,?) ON CONFLICT(k) DO UPDATE SET n=n+1",
-          k,
-          expires,
-        );
-      return () =>
-        this.store.transactionSync(() => {
-          for (const [k] of rows)
-            sql.exec(
-              "UPDATE media_usage SET n=n-1 WHERE k=? AND expires=?",
-              k,
-              midnight,
-            );
-        });
-    });
-  }
-  private async infer(
-    m: Meta,
-    offset: number,
-    key: string,
-    ip: string,
-    budget: number,
-  ) {
-    const reservedDay = Math.floor(Date.now() / day);
-    const refund = this.reserve("asr", ip, m.videoKey, Date.now(), budget);
-    let audio = "";
-    try {
-      await limiter(this.env, await runtime(this.env.DB), null, ip).miss(
-        "bilibili",
-      );
-      const bytes = await origin(
-        this.env,
-        { video: m.video, page: m.page, start: offset },
-        true,
-      );
-      if (!bytes.length || !this.env.AI) throw Error();
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 8192)
-        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      audio = btoa(binary);
-    } catch (e) {
-      refund();
-      throw e;
-    }
-    if (Math.floor(Date.now() / day) !== reservedDay)
-      throw new Notice("额度重置，请重试");
-    const output: any = await runAI(
-      this.env,
-      models.asr,
-      { audio, language: m.language, vad_filter: true },
-      { signal: AbortSignal.timeout(45_000) },
-    );
-    const segments: Segment[] = output.segments
-      .map((s: any) => ({
-        start: offset + Math.max(0, +s.start),
-        end: offset + Math.min(60, +s.end),
-        text: String(s.text).trim(),
-      }))
-      .filter((s: Segment) => s.text && s.end > s.start);
-    const data = JSON.stringify(segments);
-    if (new TextEncoder().encode(data).length > 26000) throw Error();
-    this.store.sql.exec(
-      "INSERT OR REPLACE INTO transcript_cache VALUES (?,?,?)",
-      key,
-      data,
-      Date.now() + day,
-    );
-    return segments;
-  }
-  async handle(
-    {
-      tool,
-      ip,
-      meta: m,
-    }: {
-      tool: "overview" | "frames" | "transcript";
-      ip: string;
-      meta: Meta;
-    },
-    budget = aiBudget.total,
-  ) {
-    try {
-      if (tool !== "transcript") {
-        this.reserve(tool, ip);
-        return Response.json({ ok: true });
-      }
-      const sql = this.store.sql,
-        segments: Segment[] = [];
-      sql.exec("DELETE FROM transcript_cache WHERE expires<=?", Date.now());
-      let chargedMinutes = 0;
-      for (const offset of blocks(m)) {
-        const key = [m.videoKey, m.cid, m.language, offset].join(":");
-        const row = sql
-          .exec<{ data: string }>(
-            "SELECT data FROM transcript_cache WHERE k=?",
-            key,
-          )
-          .toArray()[0];
-        if (row) {
-          segments.push(...JSON.parse(row.data));
-          continue;
-        }
-        if (this.active && this.active.key !== key)
-          throw new Notice("转写正在使用中，请稍后再试");
-        if (!this.active) {
-          chargedMinutes++;
-          this.active = {
-            key,
-            job: this.infer(m, offset, key, ip, budget).finally(() => {
-              this.active = undefined;
-            }),
-          };
-        }
-        segments.push(...(await this.active.job));
-      }
-      return Response.json({
-        source: "asr",
-        language: m.language,
-        start: m.start,
-        end: m.end,
-        segments: segments.filter((s) => s.end > m.start && s.start < m.end),
-        cached: !chargedMinutes,
-        chargedMinutes,
-      });
-    } catch (e) {
-      return Response.json({
-        error:
-          e instanceof Notice
-            ? e.message
-            : "转写失败或 AI 额度不足，未自动重试",
-      });
-    }
+  } finally {
+    await (meter as Meter | undefined)?.settle(actual);
   }
 }

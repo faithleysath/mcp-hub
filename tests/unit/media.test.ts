@@ -1,5 +1,7 @@
 import { toToolSchema } from "../../shared/mcp";
-import { limiterFixture } from "../unit/limit-fixture";
+import { Bill } from "../../gateway/policy/credits";
+import { HubLedger } from "../../gateway/policy/ledger";
+import { settings, media } from "../../shared/policy";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 import { it, expect, vi, afterEach } from "vitest";
@@ -18,9 +20,7 @@ import {
   Reader,
   sidx,
 } from "../../servers/bilibili/stream";
-import { MediaLedger, blocks, mediaCall } from "../../gateway/features/media";
-import { Budget } from "../../gateway/policy/ledger";
-import { media } from "../../shared/policy";
+import { blocks, mediaCall } from "../../gateway/features/media";
 import type { Env } from "../../gateway/router";
 
 vi.mock("node:https", () => ({ get: vi.fn() }));
@@ -143,91 +143,7 @@ it("counts the overflowing chunk, stops the stream and refuses further reads", a
   await expect(reader.read(url, 1)).rejects.toThrow(Busy);
   expect(get).toHaveBeenCalledOnce();
 });
-it("enforces a reduced AI cap without imposing a personal daily quota on members", () => {
-  const ledger = new MediaLedger(storage(), {} as Env);
 
-  expect(ledger.reserveDigest("user:u", 1, Date.now(), 0)).toBe(false);
-
-  for (let i = 0; i < 11; i++)
-    expect(ledger.reserveDigest("user:u", 1, Date.now(), 3011)).toBe(true);
-  expect(ledger.reserveDigest("user:v", 1, Date.now(), 3011)).toBe(false);
-  expect(() =>
-    ledger.reserve("asr", "user:v", "video", Date.now(), 3011),
-  ).toThrow();
-});
-it("ring-fences feedback and enforces all three minute caps", () => {
-  const db = storage(),
-    budget = new Budget(db),
-    l = new MediaLedger(db, {} as Env);
-  expect(media.asr.total * media.asr.perMinute).toBe(6000);
-  for (let i = 0; i < 120; i++) {
-    l.reserve("asr", String(i % 6), String(i % 4));
-    if (i === 118) expect(() => l.reserve("asr", "0", "x")).toThrow();
-  }
-  expect(() => l.reserve("asr", "next", "next")).toThrow();
-  expect(budget.remaining().ai).toBe(50);
-  l.reserve("overview", "0");
-  const other = new MediaLedger(storage(), {} as Env);
-  for (let i = 0; i < 30; i++) other.reserve("asr", String(i), "same");
-  expect(() => other.reserve("asr", "another", "same")).toThrow();
-});
-it("times out inference, keeps its charge and releases the slot", async () => {
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  const timer = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockImplementation((ms) => timeout(ms === 45_000 ? 1 : ms));
-  try {
-    vi.stubGlobal(
-      "fetch",
-      async () =>
-        new Response(new Uint8Array([1]), {
-          headers: { "Content-Type": "audio/mpeg" },
-        }),
-    );
-    const run = vi
-      .fn(async (_model, _input, { signal }) => ({ segments: [] }))
-      .mockImplementationOnce(
-        (_model, _input, { signal }) =>
-          new Promise((_, reject) =>
-            signal.addEventListener("abort", () => reject(signal.reason)),
-          ),
-      );
-    const db = storage();
-    const ledger = new MediaLedger(db, {
-      LIMITER: limiterFixture,
-      AI: { run },
-      BILIBILI_ORIGIN_KEY: "test",
-    } as unknown as Env);
-    const call = async (start: number) =>
-      (
-        await ledger.handle({
-          tool: "transcript",
-          ip: "ip",
-          meta: {
-            start,
-            end: start + 30,
-            videoKey: "9",
-            video: "BV1xx411c7mD",
-            cid: "9",
-            language: "zh",
-            page: 1,
-          },
-        })
-      ).json<any>();
-    expect((await call(0)).error).toBeTruthy();
-    expect(timer).toHaveBeenCalledWith(45_000);
-    const signal = run.mock.calls[0][2].signal;
-    expect(signal).toBeInstanceOf(AbortSignal);
-    expect(signal.reason.name).toBe("TimeoutError");
-    expect((await call(60)).chargedMinutes).toBe(1);
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(
-      db.sql.exec("SELECT n FROM media_usage WHERE k='asr'").toArray()[0].n,
-    ).toBe(2);
-  } finally {
-    timer.mockRestore();
-  }
-});
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { tools } from "../../servers/bilibili/tools";
 const schemas = tools.map(toToolSchema);
@@ -245,18 +161,23 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   expect(blocks({ ...meta, end: 121 })).toEqual([60, 120]);
   const db = storage(),
     run = vi.fn(async () => ({
+      transcription_info: { duration: 12.5 },
       segments: [{ start: 6, end: 10, text: "你好" }],
     }));
   const env = {
-    LIMITER: limiterFixture,
     AI: { run },
     BILIBILI_ORIGIN_KEY: "test",
   } as unknown as Env;
-  const l = new MediaLedger(db, env);
+  const l = new HubLedger({ storage: db } as DurableObjectState);
   env.LEDGER = {
     idFromName: () => 1,
-    get: () => ({ fetch: (_: string, o: any) => l.handle(JSON.parse(o.body)) }),
+    get: () => ({
+      fetch: (url: string, o: any) => l.fetch(new Request(url, o)),
+    }),
   } as any;
+  const bill = new Bill({} as D1Database, { ipHash: "ip" }, settings.parse({}));
+  vi.spyOn(bill, "take").mockResolvedValue({ free_held: 110 } as any);
+  const finish = vi.spyOn(bill, "finish").mockResolvedValue();
   let fail = true;
   vi.stubGlobal("fetch", async (url: string) =>
     url.endsWith("/audio")
@@ -267,9 +188,26 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
       : Response.json(meta),
   );
   const call = async () =>
-    (await mediaCall(env, 1, "transcript", {}, "ip")).json<any>();
+    (
+      await mediaCall(
+        env,
+        1,
+        "transcript",
+        {},
+        bill,
+        new AbortController().signal,
+      )
+    ).json<any>();
   expect((await call()).result.isError).toBe(true);
   fail = false;
+  expect(
+    db.sql.exec("SELECT n FROM neurons WHERE pool='publicDaily'").toArray()[0]
+      .n,
+  ).toBe(0);
+  run.mockRejectedValueOnce(Error("timeout"));
+  expect((await call()).result.isError).toBe(true);
+  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
+  run.mockClear();
   const [a] = await Promise.all([call(), call()]);
   expect(a.result.structuredContent).toEqual(
     JSON.parse(a.result.content[0].text),
@@ -284,6 +222,26 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   expect(JSON.parse((await call()).result.content[0].text).cached).toBe(true);
   expect(run).toHaveBeenCalledTimes(1);
   expect(
-    db.sql.exec("SELECT n FROM media_usage WHERE k='asr'").toArray()[0].n,
-  ).toBe(1);
+    db.sql.exec("SELECT n FROM neurons WHERE pool='publicDaily'").toArray()[0]
+      .n,
+  ).toBe(100);
+  expect(finish).toHaveBeenCalledWith(expect.anything(), 31);
+  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
+});
+
+import { Inference } from "../../gateway/policy/inference";
+it("stops new public inference at 60%, keeps one ASR lease and never refunds sent calls", () => {
+  const ai = new Inference(storage()),
+    config = settings.parse({ publicHourly: 100 });
+  const start = (key: string, n: number, paid = false) =>
+    ai.start({ key, n, asr: true, paid, config });
+  const first = start("a", 60);
+  expect(first.token).toBeTruthy();
+  expect(start("a", 1)).toEqual({ busy: true });
+  expect(start("b", 1, true)).toEqual({ busy: true });
+  expect(ai.finish({ token: first.token!, sent: true })).toBe(true);
+  expect(ai.finish({ token: first.token!, sent: false })).toBe(false);
+  expect(start("b", 1)).toEqual({ denied: true });
+  expect(ai.usage()).toMatchObject({ publicHourly: 60, publicDaily: 60 });
+  expect(start("c", 1, true).pool).toBe("guaranteedDaily");
 });

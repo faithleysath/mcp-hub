@@ -100,58 +100,6 @@ it("requires confirmation after displaying the maintenance warning", () => {
   }
 });
 
-it("pasting an invitation only fills the field; Enter explicitly activates", async () => {
-  vi.useFakeTimers();
-  const fetch = vi.fn(async () =>
-    Response.json({ status: "pending", login: "guest" }),
-  );
-  const elements: HTMLElement[] = [];
-  vi.stubGlobal("fetch", fetch);
-  vi.stubGlobal("location", { reload: vi.fn() });
-  vi.stubGlobal("document", {
-    querySelector: () => ({ content: { cloneNode: vi.fn() } }),
-    createElement(tagName: string) {
-      const node = Object.assign(new EventTarget(), {
-        tagName,
-        append: vi.fn(),
-        setAttribute: vi.fn(),
-        classList: { add: vi.fn() },
-        click(this: EventTarget) {
-          this.dispatchEvent(new Event("click"));
-        },
-      });
-      elements.push(node as unknown as HTMLElement);
-      return node;
-    },
-  });
-  try {
-    await session();
-    await account(
-      { replaceChildren: vi.fn(), append: vi.fn() } as unknown as HTMLElement,
-      {},
-    );
-    expect(elements.find((n) => n.textContent === "激活账号")?.tagName).toBe(
-      "h2",
-    );
-    const field = elements.find(
-      (n) => n.tagName === "input",
-    ) as HTMLInputElement;
-    field.value = "example";
-    field.dispatchEvent(new Event("paste"));
-    await vi.runAllTimersAsync();
-    expect(fetch).toHaveBeenCalledOnce();
-    field.dispatchEvent(Object.assign(new Event("keydown"), { key: "Enter" }));
-    await vi.runAllTimersAsync();
-    expect(fetch).toHaveBeenCalledWith(
-      "/api/me/activate",
-      expect.objectContaining({ method: "POST" }),
-    );
-  } finally {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
-});
-
 it("switches auth, folds curl visually and copies the full command", async () => {
   const writeText = vi.fn();
   vi.useFakeTimers();

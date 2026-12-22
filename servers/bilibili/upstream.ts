@@ -175,6 +175,7 @@ export async function api(
   path: string,
   params: Record<string, string | number>,
   signal: AbortSignal,
+  onCache?: (hit:boolean)=>void,
 ): Promise<any> {
   const url = new URL(path, "https://api.bilibili.com");
   for (const [k, v] of Object.entries(params))
@@ -186,9 +187,11 @@ export async function api(
     if (hit.expires > Date.now()) {
       cache.set(key, hit);
       bytes += hit.size;
+      onCache?.(true);
       return JSON.parse(hit.value);
     }
   }
+  onCache?.(false);
   const xml = url.hostname === "comment.bilibili.com",
     nav = url.pathname === "/x/web-interface/nav";
   if (path.includes("/wbi/")) await sign(url, signal);

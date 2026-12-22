@@ -17,7 +17,6 @@ export interface Env extends AdminEnv {
   BILIBILI_ORIGIN_KEY: string;
   TOMATO_NOVEL: Fetcher;
   EDGE_IP_GUARD: RateLimit;
-  LIMITER: DurableObjectNamespace;
   EVENTS: AnalyticsEngineDataset;
   IP_SALT: string;
 }

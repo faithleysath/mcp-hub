@@ -3,7 +3,6 @@ export {
   settings,
   expensiveTools as expensive,
   type Config,
-  type Limits,
 } from "../../shared/policy";
 const defaults = settings.parse({});
 let cache: { db: D1Database; until: number; value: Config } | undefined;

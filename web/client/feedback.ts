@@ -68,7 +68,7 @@ if (box) {
     event.preventDefault();
     if (!token || sending) return;
     sending = send.disabled = true;
-    output.textContent = "正在审校…";
+    output.textContent = "正在提交…";
     try {
       const { service, kind, summary, detail } =
         form.elements as HTMLFormControlsCollection &

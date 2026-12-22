@@ -1,55 +1,16 @@
-import {
-  el,
-  row,
-  input,
-  button,
-  confirmButton,
-  vault,
-  submitOnEnter,
-} from "../ui.js";
+import { el, row, input, button, confirmButton } from "../ui.js";
 import { api } from "./api";
-import { step } from "./limits";
+
 export async function admission(root: HTMLElement) {
-  const invites = el("div"),
-    safe = el("div"),
-    allow = el("div"),
-    users = el("div");
-  let maxUses = 1;
-  const note = input("备注", "", 160),
-    expiry = input("到期时间");
-  expiry.type = "datetime-local";
-  const login = input("GitHub 登录名", "", 39);
+  const users = el("div");
   async function refresh() {
-    const [codes, names, people]: Record<string, string>[][] =
-      await Promise.all(["invites", "allowlist", "users"].map((p) => api(p)));
+    const people: Record<string, string>[] = await api("users");
     function remove(label: string, path: string) {
       return confirmButton(label, async () => {
         await api(path, "DELETE");
         await refresh();
       });
     }
-    invites.replaceChildren(
-      ...codes
-        .filter((c) => !c.revoked_at)
-        .map((c) =>
-          row(
-            el("code", c.code_prefix + "…"),
-            c.note,
-            el("small", c.used_count + "/" + c.max_uses),
-            c.expires_at ? new Date(c.expires_at).toLocaleString() : "长期",
-            remove("撤销", "invites/" + c.code_hash),
-          ),
-        ),
-    );
-    allow.replaceChildren(
-      ...names.map((n) =>
-        row(
-          "@" + n.github_login,
-          n.note,
-          remove("移除", "allowlist/" + n.github_login),
-        ),
-      ),
-    );
     users.replaceChildren(
       ...people.map((u) => {
         const path = "users/" + u.id,
@@ -64,12 +25,11 @@ export async function admission(root: HTMLElement) {
           toggle,
           el(
             "span",
-            { active: "已启用", pending: "待激活", disabled: "已封禁" }[
-              u.status
-            ],
+            { active: "已启用", disabled: "已封禁" }[u.status],
             "pill",
           ),
           u.endpoints + " 个端点",
+          el("strong", u.balance + " Credits"),
         );
         const count = u.active_keys + " 把 Key";
         if (Number(u.active_keys)) {
@@ -81,55 +41,64 @@ export async function admission(root: HTMLElement) {
           details.append(el("summary", count), actions);
           n.append(details);
         } else n.append(count);
+        const details = el("details", "", "fold"),
+          amount = input("充正扣负"),
+          reason = input("调整原因（必填）", "", 160);
+        amount.type = "number";
+        let key = crypto.randomUUID();
+        const review = el("div");
+        function reset() {
+          key = crypto.randomUUID();
+          review.replaceChildren();
+        }
+        amount.oninput = reason.oninput = reset;
+        details.append(
+          el("summary", "人工充扣"),
+          row(
+            amount,
+            reason,
+            button("核对", () => {
+              const delta = amount.valueAsNumber,
+                note = reason.value.trim();
+              if (!Number.isSafeInteger(delta) || !delta || !note)
+                throw Error("请输入非零整数和调整原因");
+              review.replaceChildren(
+                row(
+                  el(
+                    "strong",
+                    "@" +
+                      u.github_login +
+                      " · " +
+                      (delta > 0 ? "+" : "") +
+                      delta +
+                      " Credits · " +
+                      note,
+                  ),
+                  button(
+                    "确认充扣",
+                    async () => {
+                      await api(path + "/credits", "POST", {
+                        delta,
+                        reason: note,
+                        idempotencyKey: key,
+                      });
+                      await refresh();
+                    },
+                    "primary",
+                  ),
+                ),
+              );
+            }),
+          ),
+          review,
+        );
+        n.append(details);
         return n;
       }),
     );
   }
-  const people = el("section", "", "panel"),
-    access = el("section", "", "panel");
-  root.className = "dash people";
+  const people = el("section", "", "panel");
   people.append(el("h2", "成员与 API Key"), users);
-  root.append(people, access);
-  access.append(
-    el("h2", "邀请码"),
-    step("次数", 1, 100, (n) => (maxUses = n)),
-    row(
-      note,
-      expiry,
-      submitOnEnter(
-        note,
-        button(
-          "生成邀请码",
-          async () => {
-            const data = await api("invites", "POST", {
-              maxUses,
-              note: note.value,
-              expiresAt: expiry.value
-                ? new Date(expiry.value).getTime()
-                : undefined,
-            });
-            safe.append(vault(data.code));
-            await refresh();
-          },
-          "primary",
-        ),
-      ),
-    ),
-    safe,
-    invites,
-    el("h2", "白名单"),
-    row(
-      login,
-      submitOnEnter(
-        login,
-        button("添加", async () => {
-          await api("allowlist", "POST", { login: login.value });
-          login.value = "";
-          await refresh();
-        }),
-      ),
-    ),
-    allow,
-  );
+  root.append(people);
   await refresh();
 }

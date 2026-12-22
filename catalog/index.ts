@@ -14,4 +14,3 @@ export const catalog: Entry[] = services.map((e) => ({
     .map(({ name, title }) => ({ name, title })),
 }));
 export { endpoint } from "../shared/services.ts";
-export { tiers } from "../shared/policy.ts";

@@ -6,8 +6,9 @@ import {
   type Digest,
 } from "../../shared/tools";
 import { sha256Hex as digest } from "../../shared/crypto";
-import { Limited } from "../policy/limits";
-import { fallback, version } from "../features/digest";
+import { Limited, Bill } from "../policy/credits";
+import { Meter, lookup } from "../policy/inference";
+import { fallback, version, generate } from "../features/digest";
 import type { Env } from "../env";
 
 const ttl = new Map<string, number>();
@@ -129,7 +130,7 @@ export async function tomato(
   tool: string,
   args: unknown,
   body: Uint8Array,
-  ip: string,
+  bill: Bill,
   miss: () => Promise<void>,
   sandbox = false,
 ) {
@@ -174,155 +175,153 @@ export async function tomato(
   }
   if (tool !== digestTool.name && tool !== digestsTool.name)
     return call(tool, args, body);
-  const fail = (text: string) =>
-    Response.json(
-      {
-        jsonrpc: "2.0",
-        id,
-        result: { isError: true, content: [{ type: "text", text }] },
-      },
-      { headers: { "X-MCP-Outcome": "tool_error" } },
-    );
-  const success = (value: object, cached: boolean) =>
-    reply(
-      {
-        structuredContent: value,
-        content: [{ type: "text", text: JSON.stringify(value) }],
-      },
-      cached ? "hit" : "miss",
-    );
-  if (tool === digestTool.name) {
-    const parsed = digestArgs.safeParse(args);
-    if (!parsed.success)
-      return fail("请提供有效的 item_id，长 ID 请使用字符串。");
-    const value = await one(String(parsed.data.item_id), false);
-    return typeof value === "string"
-      ? fail(value)
-      : success(value, value.cached);
-  }
-  const parsed = digestsArgs.safeParse(args);
-  if (!parsed.success)
-    return fail(
-      "item_ids 须为 1–20 个章节 ID；章节和可选 book_id 须为 6–24 位数字，长 ID 请用字符串；max_generate 须为 0–5 的整数。",
-    );
-  const { item_ids, max_generate } = parsed.data;
-  const ids = [...new Set(item_ids)];
-  const ledger = env.LEDGER.get(env.LEDGER.idFromName("global"));
-  const res = await ledger.fetch("https://internal/digests", {
-    method: "POST",
-    body: JSON.stringify(ids),
-  });
-  if (!res.ok) return fail("无法查询梗概缓存，请稍后重试。");
-  const hits = await res.json<Digest[]>();
-  const ready = new Map(hits.map((hit) => [hit.item_id, hit]));
-  const missing = ids.filter((id) => !ready.has(id));
-  const pending_item_ids = missing.slice(max_generate);
-  const queue = missing.slice(0, max_generate);
-  let error: string | undefined;
-  async function worker() {
-    while (!error && queue.length) {
-      const item_id = queue.shift()!;
-      const value = await one(item_id, true);
-      if (typeof value === "string") error = item_id + "：" + value;
-      else ready.set(item_id, value);
+  const p = bill.config.prices;
+  let meter: Meter | undefined,
+    actual = 0,
+    fallbackOnly = false;
+  async function prepare(n: number) {
+    meter = new Meter(env, bill, tool, p.digest + p.chapter * n);
+    try {
+      await meter.reserve();
+    } catch (e) {
+      if (!(e instanceof Limited) || !n || sandbox) throw e;
+      fallbackOnly = true;
+      meter = new Meter(env, bill, tool, p.digest);
+      await meter.reserve();
     }
   }
-  await Promise.all([worker(), worker()]);
-  if (error) return fail(error);
-  const items = ids.flatMap((id) => ready.get(id) ?? []);
-  const cached = items.filter((item) => item.cached).length;
-  const fallbackCount = items.filter(
-    (item) => item.source === "fallback",
-  ).length;
-  const counts = {
-    requested: ids.length,
-    cached,
-    generated: items.length - cached - fallbackCount,
-    fallback: fallbackCount,
-    pending: pending_item_ids.length,
-  };
-  return success({ items, pending_item_ids, counts }, cached === ids.length);
-
-  async function one(
-    item_id: string,
-    checked: boolean,
-  ): Promise<Digest | string> {
-    const key = prefix + "digest/" + (await digest(version + item_id));
-    if (!checked) {
-      const edge = await read(key);
-      if (edge?.source === "ai") return { ...edge, cached: true };
-      const hit = await ask({});
-      if (hit) return hit;
-    }
-    async function ask(data: object) {
-      try {
-        const ledger = env.LEDGER.get(env.LEDGER.idFromName("global"));
-        const res = await ledger.fetch("https://internal/digest", {
-          method: "POST",
-          body: JSON.stringify({ item_id, ...data }),
-        });
-        if (sandbox && res.status === 429) throw new Limited(60);
-        if (!res.ok) return;
-        const row = await res.json<any>();
-        if (row?.value?.source !== "ai") return;
-        save(
-          ctx,
-          key,
-          row.value,
-          Math.floor((row.expires - Date.now()) / 1000),
-        );
-        return { ...row.value, cached: row.cached };
-      } catch (err) {
-        if (err instanceof Limited) throw err;
-        return;
-      }
-    }
-    async function chapter(offset: number) {
-      const name = "get_chapter_content",
-        input = { item_id, include_images: false, max_chars: 6000, offset };
-      const bytes = new TextEncoder().encode(
-        JSON.stringify({
+  try {
+    const fail = (text: string) =>
+      Response.json(
+        {
           jsonrpc: "2.0",
           id,
-          method: "tools/call",
-          params: { name, arguments: input },
-        }),
+          result: { isError: true, content: [{ type: "text", text }] },
+        },
+        { headers: { "X-MCP-Outcome": "tool_error" } },
       );
-      const res = await call(name, input, bytes);
-      if (sandbox && res.status === 429) throw new Limited(60);
-      if (!res.ok) return;
-      const { result } = await res.json<any>();
-      if (valid(name, result) && result.structuredContent?.item_id === item_id)
-        return result.structuredContent;
+    const success = (value: object, cached: boolean) =>
+      reply(
+        {
+          structuredContent: value,
+          content: [{ type: "text", text: JSON.stringify(value) }],
+        },
+        cached ? "hit" : "miss",
+      );
+    if (tool === digestTool.name) {
+      const parsed = digestArgs.safeParse(args);
+      if (!parsed.success)
+        return fail("请提供有效的 item_id，长 ID 请使用字符串。");
+      const item = String(parsed.data.item_id);
+      const [cached] = await lookup<Digest>(env, [version + item]);
+      await prepare(cached ? 0 : 1);
+      const value = cached
+        ? { ...cached.value, cached: true }
+        : await one(item);
+      if (typeof value !== "string")
+        actual =
+          p.digest + (value.source === "ai" && !value.cached ? p.chapter : 0);
+      return typeof value === "string"
+        ? fail(value)
+        : success(value, value.cached);
     }
-    const head = await chapter(0);
-    if (!head) return "未能读取章节正文，请核对 item_id 或稍后重试。";
-    const tail = head.has_more ? await chapter(head.total_chars - 1500) : head;
-    if (!tail) return "未能读取章末，请稍后重试。";
-    const content: string =
-      head === tail
-        ? head.content
-        : head.content.slice(0, 4500).toWellFormed() +
-          "\n[中间省略]\n" +
-          tail.content.toWellFormed();
-    const title = head.title || undefined;
-    signal.throwIfAborted();
-    const ai =
-      env.IP_SALT &&
-      (await ask({
-        content,
-        title,
-        ip: ip.startsWith("user:") ? ip : await digest(env.IP_SALT + ":" + ip),
-      }));
-    if (ai) return ai;
-    // Keep complete sentences on each side of the sampling gap.
-    const excerpt =
-      head === tail
-        ? content
-        : head.content.replace(/[^。！？!?\n]*$/u, "") +
-          "\n" +
-          tail.content.replace(/^[^。！？!?\n]*[。！？!?\n]/u, "");
-    return fallback({ item_id, title, content: excerpt });
+    const parsed = digestsArgs.safeParse(args);
+    if (!parsed.success)
+      return fail(
+        "item_ids 须为 1–20 个章节 ID；章节和可选 book_id 须为 6–24 位数字，长 ID 请用字符串；max_generate 须为 0–5 的整数。",
+      );
+    const { item_ids, max_generate } = parsed.data;
+    const ids = [...new Set(item_ids)];
+    const hits = (
+      await lookup<Digest>(
+        env,
+        ids.map((id) => version + id),
+      )
+    ).map((h) => ({ ...h.value, cached: true }) as Digest);
+    const ready = new Map(hits.map((hit) => [hit.item_id, hit]));
+    const missing = ids.filter((id) => !ready.has(id));
+    const pending_item_ids = missing.slice(max_generate);
+    const queue = missing.slice(0, max_generate);
+    await prepare(queue.length);
+    let error: string | undefined;
+    async function worker() {
+      while (!error && queue.length) {
+        const item_id = queue.shift()!;
+        const value = await one(item_id);
+        if (typeof value === "string") error = item_id + "：" + value;
+        else ready.set(item_id, value);
+      }
+    }
+    const tasks = await Promise.allSettled([worker(), worker()]);
+    for (const task of tasks) if (task.status === "rejected") throw task.reason;
+    if (error) return fail(error);
+    const items = ids.flatMap((id) => ready.get(id) ?? []);
+    const cached = items.filter((item) => item.cached).length;
+    const fallbackCount = items.filter(
+      (item) => item.source === "fallback",
+    ).length;
+    const counts = {
+      requested: ids.length,
+      cached,
+      generated: items.length - cached - fallbackCount,
+      fallback: fallbackCount,
+      pending: pending_item_ids.length,
+    };
+    actual = p.digest + counts.generated * p.chapter;
+    return success({ items, pending_item_ids, counts }, cached === ids.length);
+
+    async function one(item_id: string): Promise<Digest | string> {
+      async function chapter(offset: number) {
+        const name = "get_chapter_content",
+          input = { item_id, include_images: false, max_chars: 6000, offset };
+        const bytes = new TextEncoder().encode(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name, arguments: input },
+          }),
+        );
+        const res = await call(name, input, bytes);
+        if (sandbox && res.status === 429) throw new Limited(60);
+        if (!res.ok) return;
+        const { result } = await res.json<any>();
+        if (
+          valid(name, result) &&
+          result.structuredContent?.item_id === item_id
+        )
+          return result.structuredContent;
+      }
+      const head = await chapter(0);
+      if (!head) return "未能读取章节正文，请核对 item_id 或稍后重试。";
+      const tail = head.has_more
+        ? await chapter(head.total_chars - 1500)
+        : head;
+      if (!tail) return "未能读取章末，请稍后重试。";
+      const content: string =
+        head === tail
+          ? head.content
+          : head.content.slice(0, 4500).toWellFormed() +
+            "\n[中间省略]\n" +
+            tail.content.toWellFormed();
+      const title = head.title || undefined;
+      signal.throwIfAborted();
+      const ai =
+        !fallbackOnly &&
+        meter &&
+        (await generate(env, meter, { item_id, content, title }, signal));
+      if (ai) return ai;
+      // Keep complete sentences on each side of the sampling gap.
+      const excerpt =
+        head === tail
+          ? content
+          : head.content.replace(/[^。！？!?\n]*$/u, "") +
+            "\n" +
+            tail.content.replace(/^[^。！？!?\n]*[。！？!?\n]/u, "");
+      return fallback({ item_id, title, content: excerpt });
+    }
+  } finally {
+    await (meter as Meter | undefined)?.settle(actual);
   }
 }
 

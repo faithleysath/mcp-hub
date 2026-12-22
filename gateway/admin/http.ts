@@ -100,7 +100,7 @@ export async function admin(r: Request, env: Env) {
         {
           rows,
           used: await ledger.json(),
-          cap: (await runtime(env.DB)).aiDailyNeuronsCap,
+          cap: await runtime(env.DB),
         },
         { headers },
       );

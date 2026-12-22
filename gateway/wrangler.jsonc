@@ -53,10 +53,6 @@
       {
         "name": "LEDGER",
         "class_name": "HubLedger"
-      },
-      {
-        "name": "LIMITER",
-        "class_name": "RateLimitDO"
       }
     ]
   },
@@ -82,7 +78,8 @@
           "to": "HubLedger"
         }
       ]
-    }
+    },
+    { "tag": "v5", "deleted_classes": ["RateLimitDO"] }
   ],
   "ratelimits": [
     {

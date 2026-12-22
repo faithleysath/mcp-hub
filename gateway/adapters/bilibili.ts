@@ -1,5 +1,5 @@
 import { boundedBody } from "../../shared/crypto";
-import { Limited } from "../policy/limits";
+import { Limited } from "../policy/credits";
 const origin = "https://bili-origin.isok.dev";
 const ttl = new Map(
   Object.entries({
@@ -51,7 +51,11 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
           x.toString(16).padStart(2, "0"),
         ).join("");
       const hit = await caches.default.match(cacheKey).catch(() => undefined);
-      if (hit) return ok(await hit.json());
+      if (hit) {
+        const res = ok(await hit.json());
+        res.headers.set("X-MCP-Cache", "hit");
+        return res;
+      }
     }
     if (call) await call.miss();
     const res = await fetch(origin + (call ? "/mcp" : "/health"), {
@@ -66,6 +70,7 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
     });
     if (!res.ok) {
       void res.body?.cancel();
+      if (res.status === 400) return fail(400, "Invalid arguments");
       if (res.status !== 429) return fail(502, "Origin unavailable");
       const busy = fail(429, "busy", "busy");
       const retry = res.headers.get("Retry-After");
@@ -98,7 +103,11 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
       );
     }
     return Response.json(msg, {
-      headers: { "X-MCP-Outcome": res.headers.get("X-MCP-Outcome") ?? "ok" },
+      headers: {
+        "X-MCP-Outcome": res.headers.get("X-MCP-Outcome") ?? "ok",
+        "X-MCP-Cache":
+          res.headers.get("X-MCP-Cache") === "hit" ? "hit" : "miss",
+      },
     });
   } catch (err) {
     if (err instanceof Limited) throw err;

@@ -3,6 +3,7 @@ import { ToolError } from "./normalize";
 export const bookIdPattern = /^\d{6,24}$/;
 
 export async function resolveLink(input: string) {
+  let fetching=false;
   try {
     let url = new URL(input);
     for (let hop = 0; hop <= 3; hop++) {
@@ -20,17 +21,21 @@ export async function resolveLink(input: string) {
       }
       if (direct || hop === 3 || !/^\/t\/[\w-]+\/?$/.test(url.pathname)) break;
       url.search = url.hash = "";
+      fetching=true;
       const response = await fetch(url.href, {
         redirect: "manual",
         signal: AbortSignal.timeout(5_000),
       });
       await response.body?.cancel();
+      if(response.status===429||response.status>=500)throw Error();
+      fetching=false;
       const location = response.headers.get("Location");
       if (!location || ![301, 302, 303, 307, 308].includes(response.status))
         break;
       url = new URL(location, url);
     }
   } catch {
+    if(fetching)throw new ToolError("upstream_error","短链暂不可用","稍后重试",true);
     // URL and fetch exceptions can include the entire private share URL.
   }
   throw new ToolError(

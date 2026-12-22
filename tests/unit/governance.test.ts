@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { Windows, limiter } from "../../gateway/policy/limits";
+
 import { scope } from "../../gateway/mcp/scope";
 import { runtime, settings } from "../../gateway/policy/runtime";
 import { hubTools, search, run } from "../../gateway/codemode";
@@ -111,55 +111,12 @@ it("freezes only selected bindings, checks the host after normalization", async 
   ).rejects.toThrow("UNKNOWN_TOOL");
   expect(invoke).not.toHaveBeenCalled();
 });
-it("charges windows atomically, rotates on demand, and isolates shards", async () => {
-  const cap = { minute: 2, burst: 1 },
-    w = new Windows();
-  expect(w.take([["a", cap]], 0)).toBe(0);
-  expect(
-    w.take(
-      [
-        ["b", cap],
-        ["a", cap],
-      ],
-      1,
-    ),
-  ).toBe(10);
-  expect(w.take([["b", cap]], 1)).toBe(0);
-  expect(w.take([["a", cap]], 10000)).toBe(0);
-  expect(w.take([["a", cap]], 20000)).toBe(60);
-  expect(w.take([["a", cap]], 60000)).toBe(0);
-  const calls: [string, unknown[]][] = [];
-  const env = {
-    LIMITER: {
-      idFromName: (s: string) => s,
-      get: (s: string) => ({
-        fetch: async (_: string, o: { body: string }) => {
-          calls.push([s, JSON.parse(o.body)]);
-          return Response.json(0);
-        },
-      }),
-    },
-  } as unknown as Env;
-  const c = settings.parse({});
-  const anon = limiter(env, c, null, "00000041"),
-    user = limiter(env, c, "u", "abc");
-  await anon.entry("hub", "run_code");
-  await anon.entry("bilibili", "bili_video", true);
-  await anon.miss("bilibili");
-  await user.entry("bilibili", "bili_frames");
-  await user.entry("bilibili", "bili_frames", true);
-  expect(calls.map(([k, checks]) => [k, checks.length])).toEqual([
-    ["ip:1", 2],
-    ["svc:bilibili", 1],
-    ["user:u", 2],
-    ["user:u", 1],
-  ]);
-});
+
 it("validates each runtime row and expires the isolate cache", async () => {
   const all = vi.fn(async () => ({
     results: [
-      { key: "user", value_json: '{"minute":0,"burst":1}' },
-      { key: "aiDailyNeuronsCap", value_json: "0" },
+      { key: "ipLimit", value_json: "-1" },
+      { key: "extendedDaily", value_json: "0" },
       { key: "services", value_json: "{" },
     ],
   }));
@@ -167,8 +124,8 @@ it("validates each runtime row and expires the isolate cache", async () => {
   vi.useFakeTimers();
   try {
     expect(await runtime(db)).toMatchObject({
-      user: { minute: 1200 },
-      aiDailyNeuronsCap: 0,
+      ipLimit: 150,
+      extendedDaily: 0,
       services: {},
     });
     await runtime(db);

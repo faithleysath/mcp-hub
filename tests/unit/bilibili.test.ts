@@ -1,5 +1,5 @@
 import { toToolSchema } from "../../shared/mcp";
-import { limiterFixture } from "../unit/limit-fixture";
+import { creditDB } from "./credit-fixture";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -102,7 +102,8 @@ const limit = { limit: async () => ({ success: true }) };
 const events = vi.fn();
 const env = {
   EDGE_IP_GUARD: limit,
-  LIMITER: { ...limiterFixture },
+  DB: creditDB(),
+  IP_SALT: "test",
   EVENTS: { writeDataPoint: events },
   BILIBILI_ORIGIN_KEY: "test",
 } as unknown as Env;
@@ -171,6 +172,7 @@ it("cache stores only result, restores current id and records events", async () 
       id,
       jsonrpc: "2.0",
     });
+    expect(res.headers.get("X-MCP-Cache")).toBe(id === 41 ? "miss" : "hit");
     expect(await res.json()).toHaveProperty("id", id);
   }
   expect(await [...map.values()][0].json()).toEqual({ content: [] });

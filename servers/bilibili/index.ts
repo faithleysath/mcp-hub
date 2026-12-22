@@ -28,13 +28,15 @@ export function server() {
         if ((size += c.length) > 65536) return res.writeHead(413).end();
         chunks.push(c);
       }
+let hits=0,misses=0;
       const response = await handle(
         new Request("http://localhost" + req.url, {
           method: req.method,
           body: size ? Buffer.concat(chunks) : undefined,
         }),
-        api,
+        (path,params,signal)=>api(path,params,signal,hit=>{if(hit)hits++;else misses++}),
       );
+      if(hits&&!misses&&response.headers.get("X-MCP-Outcome")==="ok")response.headers.set("X-MCP-Cache","hit");
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(await response.text());
     } catch {

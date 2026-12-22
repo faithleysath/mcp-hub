@@ -357,13 +357,6 @@ export async function run(
     if (!ipHash || typeof code !== "string")
       throw new MetaError("Invalid code or configuration");
     if (signal.aborted) throw new MetaError("Timeout");
-    const permit = await env.LEDGER.get(env.LEDGER.idFromName("global")).fetch(
-      "https://internal/code",
-      { method: "POST", body: ipHash, signal },
-    );
-    if (signal.aborted) throw new MetaError("Timeout");
-    if (!permit.ok || (await permit.json()) !== true)
-      throw new MetaError("BUDGET_EXHAUSTED: code budget unavailable");
     const images: Image[] = [];
     let selected: number[] | undefined;
     const { quickjs } = await import("./quickjs");

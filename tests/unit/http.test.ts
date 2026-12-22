@@ -1,4 +1,4 @@
-import { limiterFixture } from "./limit-fixture";
+import { creditDB } from "./credit-fixture";
 
 import { wasmCall, initWasm } from "../../servers/tomato-novel/wasm-core";
 
@@ -11,14 +11,14 @@ vi.mock("../../servers/tomato-novel/wasm-core", () => ({
 import { it, expect, vi } from "vitest";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import gateway, { type Env } from "../../gateway/router";
-import { catalog, endpoint, tiers } from "../../catalog";
+import { catalog, endpoint } from "../../catalog";
 import { readFileSync } from "node:fs";
 
 import { boundedBody, TooLarge } from "../../shared/crypto";
 const ok = async () => ({ success: true });
 const env = {
   EDGE_IP_GUARD: { limit: ok },
-  LIMITER: { ...limiterFixture },
+  DB: creditDB(),
   TOMATO_NOVEL: {
     fetch: async () =>
       Response.json(
@@ -63,9 +63,7 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
         binding: e.binding,
         service: e.service,
       });
-    expect(config.ratelimits[0].simple.limit).toBeGreaterThan(
-      tiers[e.tier].minute,
-    );
+    expect(config.ratelimits[0].simple.limit).toBe(1500);
   }
   expect(catalog[0].tools).toHaveLength(27);
 });
@@ -124,16 +122,15 @@ it("ignores forwarded IP, records low-cardinality tool errors only", async () =>
   expect(point.blobs[6]).toMatch(/^[a-f0-9]{8}$/);
   expect(JSON.stringify(point)).not.toMatch(/private words|127\.0\.0\.1/);
 });
-it.each([60, 10])("429 for %s", async (retry) => {
+it.each([60])("429 for %s", async (retry) => {
   const writeDataPoint = vi.fn();
   const res = await post(
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     {
       ...env,
-      LIMITER: {
-        ...limiterFixture,
-        get: () => ({ fetch: async () => Response.json(retry) }),
-      } as unknown as Env["LIMITER"],
+      EDGE_IP_GUARD: {
+        limit: async () => ({ success: false }),
+      } as Env["EDGE_IP_GUARD"],
       EVENTS: { writeDataPoint },
     },
   );

@@ -1879,3 +1879,15 @@ aside .fold[open] {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.wallet,.price-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:16px;margin:20px 0}
+.wallet section{display:grid;align-content:start;gap:10px;background:#fff8d9;border:2px solid;border-radius:22px;padding:22px}
+.wallet section+section{background:#ddf3df}
+.wallet strong{font-size:1.35rem}
+.wallet progress{width:100%;accent-color:#28755a}
+.rate{display:block;font-size:14px;line-height:1.55;color:#365c46;margin:6px 0;white-space:normal}
+#account .tabs{flex-wrap:wrap}
+.price-group{border-bottom:1px solid #ddd;padding:20px 0}
+.price-grid label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.price-grid input{width:105px;min-width:0}
+.price-group .slider{margin:12px 0}

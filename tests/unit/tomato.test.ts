@@ -2,13 +2,12 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { toToolSchema } from "../../shared/mcp";
 import { digestTool, digestsTool } from "../../shared/tools";
 const ajv = new Ajv2020({ strict: false });
-import { limiterFixture } from "../unit/limit-fixture";
+import { creditDB } from "./credit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi, afterEach } from "vitest";
 import gateway, { type Env, HubLedger } from "../../gateway/router";
 import { canonical } from "../../gateway/adapters/tomato";
-import { MediaLedger } from "../../gateway/features/media";
-import { Budget, type Submission } from "../../gateway/policy/ledger";
+
 import { models } from "../../gateway/policy/ai";
 import { search } from "../../gateway/codemode";
 import { readFileSync } from "node:fs";
@@ -82,7 +81,7 @@ function setup() {
     IP_SALT: "test",
     EVENTS: { writeDataPoint: () => {} },
     EDGE_IP_GUARD: { limit },
-    LIMITER: { ...limiterFixture },
+    DB: creditDB(),
     LEDGER: {
       idFromName: () => 1,
       get: () => ({
@@ -91,7 +90,7 @@ function setup() {
       }),
     },
   } as unknown as Env;
-  const ledger = new HubLedger({ storage } as DurableObjectState, env);
+  const ledger = new HubLedger({ storage } as DurableObjectState);
   async function call(name: string, args: object, id: number | string = 1) {
     const req = new Request(
       "https://mcp.isok.dev/mcp" + (name === "run_code" ? "" : "/tomato-novel"),
@@ -120,7 +119,10 @@ function setup() {
           JSON.parse(msg.result.content[0].text),
         );
         expect(
-          ajv.validate(toToolSchema(tool).outputSchema, msg.result.structuredContent),
+          ajv.validate(
+            toToolSchema(tool).outputSchema,
+            msg.result.structuredContent,
+          ),
           JSON.stringify(ajv.errors),
         ).toBe(true);
       }
@@ -138,7 +140,6 @@ function setup() {
     fetch,
     db,
     storage,
-    media: new MediaLedger(storage, env),
   };
 }
 it("shares only business results across ids and canonicalizes nested arguments", async () => {
@@ -209,16 +210,13 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   });
   const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
   expect(
-    db.prepare("SELECT n FROM media_usage WHERE k='digest'").get()?.n,
+    db.prepare("SELECT n FROM neurons WHERE pool='publicDaily'").get()?.n,
   ).toBe(Math.ceil((bytes * 5500 + 320 * 36400) / 1e6));
   expect(await digest("123")).toEqual({ ...first, cached: true });
   cache.clear();
   expect(await digest(123)).toEqual({ ...first, cached: true });
   expect(run).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(
-    db.prepare("SELECT n FROM media_usage WHERE k LIKE 'digest:%'").get()?.n,
-  ).toBe(1);
 });
 it("rejects length stops and completes short valid summaries with attributed chapter text", async () => {
   const { run, digest, fetch } = setup();
@@ -281,30 +279,14 @@ it("never stores invalid generations or timeout fallbacks; reuses chapter cache"
   expect((await digest(1)).source).toBe("ai");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-it("falls back before inference at the IP or digest budget cap", async () => {
-  const { run, digest, media } = setup();
-  for (let i = 1; i <= 10; i++) expect((await digest(i)).source).toBe("ai");
-  expect((await digest(11)).source).toBe("fallback");
-  expect(run).toHaveBeenCalledTimes(10);
-  expect(media.reserveDigest("other", 1500)).toBe(false);
-  const other = setup();
-  expect(other.media.reserveDigest("x", 1500)).toBe(true);
-  expect((await other.digest(12)).source).toBe("fallback");
-  const { result } = await other.call("run_code", {
-    code: "try{await hub.tomato_novel.get_chapter_digest({item_id:12})}catch{}return 1",
-  });
-  expect(result.isError).toBe(true);
-  expect(result.content[0].text).toContain("429");
-  expect(result).not.toHaveProperty("structuredContent");
-  expect(other.run).not.toHaveBeenCalled();
-});
+
 const batch = "get_chapter_digests";
 const ids = ["100001", "100002", "100003", "100004", "100005"];
 it("reads all digest hits with one bound SQL query and no reservations", async () => {
   const { digest, call, run, storage, db, fetch } = setup();
   await digest(ids[1]);
   await digest(ids[0]);
-  const usage = () => db.prepare("SELECT * FROM media_usage").all();
+  const usage = () => db.prepare("SELECT * FROM neurons").all();
   const before = usage();
   run.mockClear();
   fetch.mockClear();
@@ -316,9 +298,9 @@ it("reads all digest hits with one bound SQL query and no reservations", async (
   expect(sql).toHaveBeenCalledTimes(1);
   expect(sql.mock.calls[0]).toEqual([
     expect.stringContaining("k IN (?,?)"),
+    expect.any(Number),
     expect.stringMatching(/:100001$/),
     expect.stringMatching(/:100002$/),
-    expect.any(Number),
   ]);
   expect(result.structuredContent).toMatchObject({
     items: ids
@@ -387,15 +369,13 @@ it("runs two generations at once and restores first occurrence order", async () 
 it.each(["ip", "global", "invalid JSON", "timeout"])(
   "never caches batch fallback: %s",
   async (reason) => {
-    const { call, run, db, media, digest } = setup();
-    if (reason === "ip") {
-      await digest(123);
-      db.exec(
-        "UPDATE media_usage SET n=10 WHERE k LIKE 'digest:%'; DELETE FROM digest_cache",
+    const { call, run, db } = setup();
+    if (reason === "ip" || reason === "global")
+      db.prepare("INSERT INTO neurons VALUES(?,?,?)").run(
+        reason === "ip" ? "publicHourly" : "publicDaily",
+        3000,
+        Date.now() + 60000,
       );
-      run.mockClear();
-    } else if (reason === "global")
-      expect(media.reserveDigest("other", 1500)).toBe(true);
     else if (reason === "timeout") run.mockRejectedValue(new Error("timeout"));
     else run.mockResolvedValue({ response: "{" });
     const { result } = await call(batch, { item_ids: ids, max_generate: 5 });
@@ -439,19 +419,4 @@ it("rejects invalid batches before deduplication or upstream work", async () => 
   }
   expect(fetch).not.toHaveBeenCalled();
   expect(sql).not.toHaveBeenCalled();
-});
-it("accounts for ASR reservations and refunds without touching the 3000 review pool", () => {
-  const { media, storage } = setup();
-  const budget = new Budget(storage);
-  const refunds = Array.from({ length: 91 }, (_, i) =>
-    media.reserve("asr", "ip" + i, "v" + i),
-  );
-  expect(media.reserveDigest("x", 1500)).toBe(false);
-  refunds[0]();
-  expect(media.reserveDigest("x", 1500)).toBe(true);
-  expect(() => media.reserve("asr", "xx", "vv")).toThrow();
-  expect(
-    budget.reserve("review", {} as Submission, undefined, Date.now(), 3000),
-  ).toBe(true);
-  expect(budget.reserve("review", {} as Submission)).toBe(false);
 });

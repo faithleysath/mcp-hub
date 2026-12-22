@@ -3,7 +3,7 @@ import { z } from "zod";
 import { plot } from "../../shared/tools";
 import { models, generation, output, cost } from "../policy/ai";
 import type { Env } from "../env";
-import type { MediaLedger } from "./media";
+import { ask, lookup, Meter } from "../policy/inference";
 
 export const version = models.digest + ":v3:";
 const system =
@@ -50,103 +50,62 @@ export function fallback({ item_id, title, content }: Chapter) {
     cached: false,
   };
 }
-export class DigestLedger {
-  constructor(
-    private sql: SqlStorage,
-    private media: MediaLedger,
-    private env: Env,
-  ) {
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS digest_cache (k TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)",
-    );
-  }
-  lookup(ids: string[]) {
-    const placeholders = ids.map(() => "?").join(",");
-    const rows = this.sql
-      .exec<{ data: string }>(
-        `SELECT data FROM digest_cache WHERE k IN (${placeholders}) AND expires>?`,
-        ...ids.map((id) => version + id),
-        Date.now(),
-      )
-      .toArray();
-    return Response.json(
-      rows.map((row) => ({ ...JSON.parse(row.data), cached: true })),
-    );
-  }
-  async handle(
-    {
-      item_id,
-      title,
-      content,
-      ip,
-    }: Partial<Chapter> & { item_id: string; ip: string },
-    budget: number,
-  ) {
-    const key = version + item_id;
-    const hit = this.sql
-      .exec<{ data: string; expires: number }>(
-        "SELECT data,expires FROM digest_cache WHERE k=? AND expires>?",
-        key,
-        Date.now(),
-      )
-      .toArray()[0];
-    if (hit)
-      return Response.json({
-        value: JSON.parse(hit.data),
-        expires: hit.expires,
-        cached: true,
-      });
-    if (!content || !this.env.AI) return Response.json(null);
-    const input = prompt(content);
-    if (
-      !this.media.reserveDigest(
-        ip,
-        cost(models.digest, input),
-        Date.now(),
-        budget,
-      )
-    )
-      return Response.json(null, { status: 429 });
-    try {
-      const result = await runAI(this.env, models.digest, input, {
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (
-        "choices" in result &&
-        Array.isArray(result.choices) &&
-        result.choices?.[0]?.finish_reason === "length"
-      )
-        return Response.json(null);
-      const data = generated.parse(output(result));
-      if (data.characters.some((name) => !content.includes(name)))
-        return Response.json(null);
-      // GLM sometimes stops after two sentences. Only add verbatim, complete closing paragraphs.
-      if (data.summary.length < 90) {
-        const prefix = data.summary + " 章末原文：";
-        let ending = "";
-        for (const line of content.split(/\n+/).reverse()) {
-          if (!line.trim()) continue;
-          const next = line.trim() + ending;
-          if (prefix.length + next.length > 150 || line.includes("[中间省略]"))
-            break;
-          ending = next;
-          if (prefix.length + ending.length >= 100) break;
-        }
-        if (ending) data.summary = prefix + ending;
-      }
-      plot.parse(data);
-      const value = { item_id, title, ...data, source: "ai" };
-      const expires = Date.now() + 30 * 86400000;
-      this.sql.exec("DELETE FROM digest_cache WHERE expires<=?", Date.now());
-      this.sql.exec(
-        "INSERT OR REPLACE INTO digest_cache VALUES (?,?,?)",
-        key,
-        JSON.stringify(value),
-        expires,
-      );
-      return Response.json({ value, expires, cached: false });
-    } catch {
-      return Response.json(null);
+export async function generate(
+  env: Env,
+  meter: Meter,
+  { item_id, title, content }: Chapter,
+  signal: AbortSignal,
+) {
+  if (!env.AI) return;
+  const key = version + item_id,
+    input = prompt(content);
+  const slot = await meter.start(key, cost(models.digest, input));
+  if (slot?.hit) return { ...slot.hit.value, cached: true };
+  if (slot?.busy) {
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      signal.throwIfAborted();
+      const [hit] = await lookup<object>(env, [key]);
+      if (hit) return { ...hit.value, cached: true };
     }
+  }
+  if (!slot?.token) return;
+  let sent = false,
+    value;
+  try {
+    signal.throwIfAborted();
+    sent = true;
+    const result = await runAI(env, models.digest, input, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+    });
+    if (
+      "choices" in result &&
+      Array.isArray(result.choices) &&
+      result.choices?.[0]?.finish_reason === "length"
+    )
+      return null;
+    const data = generated.parse(output(result));
+    if (data.characters.some((name) => !content.includes(name))) return null;
+    // GLM sometimes stops after two sentences. Only add verbatim, complete closing paragraphs.
+    if (data.summary.length < 90) {
+      const prefix = data.summary + " 章末原文：";
+      let ending = "";
+      for (const line of content.split(/\n+/).reverse()) {
+        if (!line.trim()) continue;
+        const next = line.trim() + ending;
+        if (prefix.length + next.length > 150 || line.includes("[中间省略]"))
+          break;
+        ending = next;
+        if (prefix.length + ending.length >= 100) break;
+      }
+      if (ending) data.summary = prefix + ending;
+    }
+    plot.parse(data);
+    value = { item_id, title, ...data, source: "ai" as const };
+    return { ...value, cached: false };
+  } catch {
+    return null;
+  } finally {
+    await ask(env, "finish", { token: slot.token, sent, value });
   }
 }

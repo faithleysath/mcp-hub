@@ -1,7 +1,8 @@
 import { type Entry } from "../../catalog";
 
 import { adapters } from "../adapters";
-import { limiter, Limited } from "../policy/limits";
+import { Bill, Limited, type Hold } from "../policy/credits";
+import { originPrice, expensiveTools } from "../../shared/policy";
 import type { Env } from "../env";
 export function error(
   status: number,
@@ -20,11 +21,10 @@ export function error(
   );
 }
 type Trusted = {
-  limits: ReturnType<typeof limiter>;
+  bill: Bill;
   env: Env;
   ctx: ExecutionContext;
   signal: AbortSignal;
-  ip: string;
   headers: Headers;
   id: string | number;
   modern?: boolean;
@@ -42,7 +42,14 @@ export async function invoke(
   trusted: Trusted,
   { e, tool, args }: { e: Entry; tool: string; args: unknown },
 ) {
-  const { env, ctx, signal, ip, headers, id, direct } = trusted;
+  const { env, ctx, headers, id, direct } = trusted;
+  const signal = AbortSignal.any([trusted.signal, AbortSignal.timeout(160000)]);
+  const bill = new Bill(
+    env.DB,
+    trusted.bill.actor,
+    trusted.bill.config,
+    !direct,
+  );
   const start = Date.now();
   const done = async (res: Response, limited = false) => {
     // Project only the external response, never cached values or run_code children.
@@ -54,11 +61,14 @@ export async function invoke(
     return trusted.finish(res, limited, e, tool, id, start);
   };
   try {
-    const miss = () => trusted.limits.miss(e.slug);
-    if (!direct) {
-      await trusted.limits.entry(e.slug, tool, true);
+    signal.throwIfAborted();
+    const ordinary = !expensiveTools.includes(tool);
+    const price = originPrice(bill.config, e.slug, tool);
+    let hold: Hold | undefined;
+    const miss = async () => {
+      if (ordinary && !hold) hold = await bill.take(tool, price);
       signal.throwIfAborted();
-    }
+    };
     const data = {
       jsonrpc: "2.0",
       method: "tools/call",
@@ -67,8 +77,10 @@ export async function invoke(
     };
     const body = new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return done(error(413, "64 KiB maximum", id));
-    return done(
-      await adapters[e.slug]({
+    let actual = 0,
+      response: Response;
+    try {
+      response = await adapters[e.slug]({
         env,
         ctx,
         headers,
@@ -77,7 +89,7 @@ export async function invoke(
         tool,
         data,
         body,
-        ip,
+        bill,
         miss,
         sandbox: !direct,
         fail: (status, message) =>
@@ -86,8 +98,39 @@ export async function invoke(
             message,
             status === 400 ? (trusted.modern ? undefined : null) : id,
           ),
-      }),
-    );
+      });
+      if (ordinary) {
+        const hit = response.headers.get("X-MCP-Cache") === "hit";
+        if (!hold)
+          hold = await bill.take(tool, hit ? bill.config.prices.hit : price);
+        const outcome = response.headers.get("X-MCP-Outcome");
+        let refund =
+          response.status >= 500 ||
+          response.status === 429 ||
+          outcome === "timeout";
+        if (!refund && outcome === "tool_error") {
+          const msg = await response.clone().json<any>();
+          const text = msg.result?.content?.[0]?.text;
+          try {
+            const failure = JSON.parse(text);
+            refund =
+              failure.retryable === true ||
+              /^(5\d\d |429 |网易云 (?:HTTP (?:429|5\d\d))|网易云请求(?:超时|失败)|工具调用超过 10 秒)/.test(
+                failure.error,
+              );
+          } catch {
+            /* Non-JSON validation error. */
+          }
+        }
+        if (!refund) actual = hit ? bill.config.prices.hit : price;
+      }
+    } finally {
+      if (hold) await bill.finish(hold, actual);
+      trusted.bill.paid += bill.paid;
+    }
+    const metered = new Response(response.body, response);
+    metered.headers.set("X-Free-Credits", String(bill.free));
+    return done(metered);
   } catch (err) {
     if (err instanceof Limited)
       return done(error(429, err.message, id, err.retry), true);

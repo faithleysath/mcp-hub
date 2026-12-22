@@ -10,7 +10,7 @@ afterEach(() => {
 const origin = "https://mcp.isok.dev";
 function setup() {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0001_init"])
+  for (const file of ["0001_init", "0002_credits"])
     db.exec(readFileSync("gateway/migrations/" + file + ".sql", "utf8"));
   const ok = { limit: async () => ({ success: true }) };
   const env = {
@@ -27,8 +27,9 @@ function setup() {
           },
         };
       },
-      batch: (list: any[]) => Promise.all(list.map((x) => x.run())),
+      batch: (list: any[]) => Promise.all(list.map((x) => x.all())),
     },
+    IP_SALT: "test",
     GITHUB_CLIENT_ID: "client",
     GITHUB_CLIENT_SECRET: "fixture",
     LOGIN_MINUTE: ok,
@@ -49,9 +50,7 @@ it.each([
 ])("GitHub admission preserves %s", async (status, expected, http) => {
   const { send, db } = setup();
   if (status !== "new")
-    db.prepare("INSERT INTO users VALUES('u',88,'old',?,1)").run(status);
-  if (status !== "active")
-    db.exec("INSERT INTO allowlist VALUES('mixed','',1)");
+    db.prepare("INSERT INTO users VALUES('u',88,'old',?,1,0)").run(status);
   vi.stubGlobal(
     "fetch",
     vi
@@ -116,7 +115,7 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
   const me = await send("/api/me", { headers });
   const { login, csrf } = await me.json<{ login: string; csrf: string }>();
   expect(login).toBe("me");
-  expect(db.prepare("SELECT status FROM users").get()?.status).toBe("pending");
+  expect(db.prepare("SELECT status FROM users").get()?.status).toBe("active");
   expect((await send("/auth/logout", { method: "POST", headers })).status).toBe(
     403,
   );

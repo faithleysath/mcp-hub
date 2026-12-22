@@ -1,4 +1,4 @@
-import { limiterFixture } from "./limit-fixture";
+import { creditDB } from "./credit-fixture";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import worker from "../../servers/tomato-novel";
@@ -9,7 +9,7 @@ import { catalog, endpoint } from "../../catalog";
 const ok = async () => ({ success: true });
 const env = {
   EDGE_IP_GUARD: { limit: ok },
-  LIMITER: { ...limiterFixture },
+  DB: creditDB(),
   TOMATO_NOVEL: {
     fetch: async () =>
       Response.json(

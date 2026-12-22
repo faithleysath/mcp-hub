@@ -27,7 +27,7 @@ beforeAll(async () => {
     }),
   );
   const db = await mf.getD1Database("DB");
-  for (const m of ["0001_init"])
+  for (const m of ["0001_init", "0002_credits"])
     await db.exec(
       readFileSync("gateway/migrations/" + m + ".sql", "utf8").replaceAll(
         "\n",
@@ -134,7 +134,7 @@ it("keeps the guide one click from copy and usage limits outside setup", async (
   );
   expect(guide).not.toMatch(/<h3>|X-API-Key/);
   const detail = files["servers/bilibili.html"];
-  expect(detail).toMatch(/<summary>使用限制<\/summary>.*转写/);
+  expect(detail).toMatch(/<summary>计价规则与物理安全阀<\/summary>.*转写/);
   expect(detail).not.toMatch(/9007199254740991|<span>可选<\/span>/);
   const setup = detail.split('<dialog id="setup"')[1].split("</dialog>")[0];
   expect(setup).toContain("Streamable HTTP");
@@ -151,7 +151,7 @@ it.each(["Origin", "X-Admin-CSRF", "Content-Type", "Cf-Access-Jwt-Assertion"])(
   "rejects invalid %s on writes",
   async (field) => {
     expect(
-      (await request("invites", "POST", {}, { [field]: "wrong" })).status,
+      (await request("config/reset", "POST", {}, { [field]: "wrong" })).status,
     ).toBe(403);
   },
 );
@@ -166,11 +166,11 @@ it("filters metrics only by enumerated dimensions", async () => {
   ).resolves.toMatchObject({ used: 12 });
 });
 it.each([
-  { aiDailyNeuronsCap: 0 },
-  { aiDailyNeuronsCap: 9001 },
-  { anonymous: { minute: -1, burst: 1 } },
-  { user: { minute: 1501, burst: 5 } },
-  { highCost: { bili_frames: { minute: 31, burst: 1 } } },
+  { ipLimit: -1 },
+  { extendedDaily: 100001 },
+  { publicDaily: 3001 },
+  { overrides: { bili_frames: 1 } },
+  { overrides: { resolve_link: -1 } },
   {
     services: {
       bilibili: { enabled: false, maintenanceMessage: "a".repeat(241) },
@@ -183,61 +183,78 @@ it.each([
 });
 it("invalidates cached config, audits and restores", async () => {
   await runtime(env.DB);
-  const c = settings.parse({ aiDailyNeuronsCap: 5000 });
+  const c = settings.parse({ extendedDaily: 5000 });
   expect((await request("config", "PUT", c)).status).toBe(200);
   expect(await runtime(env.DB)).toEqual(c);
   expect(await (await request("config")).json()).toEqual(c);
   expect((await request("config/reset", "POST", {})).status).toBe(200);
-  expect((await runtime(env.DB)).aiDailyNeuronsCap).toBe(9000);
+  expect((await runtime(env.DB)).extendedDaily).toBe(50000);
   const logs = (await (await request("audit")).json()) as any[];
   expect(logs).toContainEqual(
     expect.objectContaining({
       actor: email,
-      target: "aiDailyNeuronsCap",
+      target: "extendedDaily",
       before_json: "5000",
-      after_json: "9000",
+      after_json: "50000",
     }),
   );
 });
-it("keeps plaintext out of invites and audit, normalizes admission", async () => {
-  expect((await request("invites", "POST", { maxUses: 0 })).status).toBe(400);
-  const { code } = (await (
-    await request("invites", "POST", { maxUses: 2 })
-  ).json()) as any;
-  const list = (await (await request("invites")).json()) as any[];
-  expect(JSON.stringify(list)).not.toContain(code);
-  expect((await request("invites/" + list[0].code_hash, "DELETE")).status).toBe(
-    200,
+it("credits require a reason, idempotency key and sufficient balance", async () => {
+  await env.DB.exec(
+    "INSERT INTO users VALUES('member',22,'tester','active',0,0)",
   );
-  expect(await (await request("audit")).text()).not.toContain(code);
-  expect((await request("allowlist", "POST", { login: "MiXeD" })).status).toBe(
-    200,
-  );
-  expect(await (await request("allowlist")).json()).toMatchObject([
-    { github_login: "mixed" },
-  ]);
-  expect((await request("allowlist/Mixed", "DELETE")).status).toBe(200);
+  const adjust = (delta: number, idempotencyKey: string, reason = "人工入账") =>
+    request("users/member/credits", "POST", { delta, idempotencyKey, reason });
+  expect((await adjust(20, "key", " ")).status).toBe(400);
+  for (const r of await Promise.all([adjust(20, "key"), adjust(20, "key")]))
+    expect(r.status).toBe(200);
+  expect((await adjust(1, "key")).status).toBe(400);
+  expect((await adjust(-21, "over")).status).toBe(400);
+  expect((await adjust(-10, "debit")).status).toBe(200);
+  expect(
+    await env.DB.prepare("SELECT balance FROM users WHERE id='member'").first(
+      "balance",
+    ),
+  ).toBe(10);
+  for (const table of ["admin_audit_logs", "credit_ledger"])
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) n FROM " + table + " WHERE id LIKE 'admin:%'",
+      ).first("n"),
+    ).toBe(2);
+  await env.DB.exec("DELETE FROM users WHERE id='member'");
 });
 it("rolls back writes if audit storage rejects the transaction", async () => {
+  await env.DB.exec(
+    "INSERT INTO users VALUES('rollback',33,'test','active',0,0)",
+  );
   await env.DB.prepare(
     "CREATE TRIGGER no_audit BEFORE INSERT ON admin_audit_logs BEGIN SELECT RAISE(ABORT,'blocked'); END",
   ).run();
   try {
     expect(
-      (await request("allowlist", "POST", { login: "rollback" })).status,
+      (
+        await request("users/rollback/credits", "POST", {
+          delta: 9,
+          reason: "test",
+          idempotencyKey: "rollback",
+        })
+      ).status,
     ).toBe(503);
     expect(
       await env.DB.prepare(
-        "SELECT * FROM allowlist WHERE github_login='rollback'",
+        "SELECT * FROM credit_ledger WHERE user_id='rollback'",
       ).first(),
     ).toBeNull();
   } finally {
-    await env.DB.exec("DROP TRIGGER no_audit");
+    await env.DB.exec(
+      "DROP TRIGGER no_audit;DELETE FROM users WHERE id='rollback'",
+    );
   }
 });
 it("manages user lifecycle and revokes single or all keys", async () => {
   await env.DB.exec(
-    "INSERT INTO users VALUES('u',1,'test','pending',1); INSERT INTO api_keys VALUES('k','u','a','p','hash',1,NULL,NULL),('l','u','b','q','other',1,NULL,NULL)",
+    "INSERT INTO users VALUES('u',1,'test','active',1,0); INSERT INTO api_keys VALUES('k','u','a','p','hash',1,NULL,NULL),('l','u','b','q','other',1,NULL,NULL)",
   );
   for (const status of ["active", "disabled", "active"])
     expect((await request("users/u", "PATCH", { status })).status).toBe(200);

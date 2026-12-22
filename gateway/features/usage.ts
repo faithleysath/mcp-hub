@@ -23,24 +23,20 @@ function publish(rows: Row[]) {
   return counts;
 }
 export class UsageSnapshot {
-  private inFlight?: Promise<Counts | null>;
-  constructor(
-    private sql: SqlStorage,
-    private binding: AnalyticsSQLBinding,
-  ) {
+  constructor(private sql: SqlStorage) {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS usage_snapshot (id INTEGER PRIMARY KEY CHECK(id=1),checked INTEGER NOT NULL,data TEXT)",
     );
   }
-  async get() {
-    if (!this.inFlight)
-      this.inFlight = this.refresh().finally(() => {
-        this.inFlight = undefined;
-      });
-    const counts = await this.inFlight;
-    return counts ? Response.json(counts) : new Response(null, { status: 503 });
-  }
-  private async refresh() {
+  get(data?: { counts: Counts; checked: number }) {
+    if (data) {
+      this.sql.exec(
+        "UPDATE usage_snapshot SET data=? WHERE id=1 AND checked=?",
+        JSON.stringify(data.counts),
+        data.checked,
+      );
+      return true;
+    }
     const now = Date.now();
     const prior = this.sql
       .exec<{ checked: number; data: string | null }>(
@@ -56,22 +52,13 @@ export class UsageSnapshot {
         ),
       );
     };
-    if (prior && now - prior.checked < 900000) return stale();
+    if (prior && now - prior.checked < 900000) return { counts: stale() };
     // Reserve the interval before I/O, including failures and object restarts.
     this.sql.exec(
       "INSERT INTO usage_snapshot(id,checked) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked",
       now,
     );
-    try {
-      const counts = publish((await this.binding.query<Row>({ query })).data);
-      this.sql.exec(
-        "UPDATE usage_snapshot SET data=? WHERE id=1",
-        JSON.stringify(counts),
-      );
-      return counts;
-    } catch {
-      return stale();
-    }
+    return { counts: stale(), checked: now };
   }
 }
 export async function usage(r: Request, env: Env, ctx: ExecutionContext) {
@@ -92,7 +79,23 @@ export async function usage(r: Request, env: Env, ctx: ExecutionContext) {
       env.LEDGER.idFromName("global"),
     ).fetch("https://internal/usage");
     if (!snapshot.ok) throw Error();
-    const response = new Response(snapshot.body, {
+    let { counts, checked } = await snapshot.json<{
+      counts: Counts | null;
+      checked?: number;
+    }>();
+    if (checked) {
+      try {
+        counts = publish((await env.SQL.query<Row>({ query })).data);
+        await env.LEDGER.get(env.LEDGER.idFromName("global")).fetch(
+          "https://internal/usage",
+          { method: "POST", body: JSON.stringify({ counts, checked }) },
+        );
+      } catch {
+        /* Retain last successful snapshot. */
+      }
+    }
+    if (!counts) throw Error();
+    const response = Response.json(counts, {
       headers: {
         "Content-Type": "application/json",
         "Cache-Control": policy,

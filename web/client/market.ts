@@ -7,6 +7,50 @@ export async function market(states: States) {
     search = $<HTMLInputElement>("input[type=search]"),
     detail = $(".detail");
   const nodes = all(grid ? ".tile" : ".tool");
+  const pricing = await api("/api/pricing").catch(() => null);
+  if (pricing) {
+    const { prices: p, ipLimit, overrides } = pricing;
+    const notice = el(
+      "p",
+      "每 IP 每 5 分钟免费 " +
+        ipLimit +
+        " Credits · 1 Credit = $0.00001 · run_code " +
+        p.run_code +
+        " 起，子调用另计 · 检索和反馈免费",
+      "rate",
+    );
+    if (grid) grid.before(notice);
+    else $("aside .rate").replaceWith(notice);
+    for (const n of nodes) {
+      const slug = n.dataset.slug ?? detail.dataset.slug!,
+        tool = n.dataset.tool ?? "";
+      const special: Record<string, string> = {
+        bili_overview: "命中 " + p.overviewHit + " / 新算 " + p.overview,
+        bili_frames: "截帧 " + p.frames + " / 预览图 " + p.preview,
+        bili_transcript:
+          "官字 " +
+          p.subtitle +
+          " / 命中 " +
+          p.asrHit +
+          " / 新转写 " +
+          p.asrBase +
+          " + " +
+          p.minute +
+          " 每分钟（按秒）",
+        submit_feedback: "0",
+      };
+      const label =
+        special[tool] ??
+        (tool.startsWith("get_chapter_digest")
+          ? "基础 " + p.digest + " + 每新生成一章 " + p.chapter
+          : ["list_read_apis", "resolve_link"].includes(tool)
+            ? String(overrides[tool] ?? p.hit)
+            : "命中 " + p.hit + " / 回源 " + (overrides[tool] ?? p[slug]));
+      const rate = el("small", label + " Credits", "rate");
+      if (grid) $(".caption", n).append(rate);
+      else $("summary span", n).append(rate);
+    }
+  }
   const empty = el("p", "没有匹配结果", "empty");
   (grid || $("#toolrows")).after(empty);
 

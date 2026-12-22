@@ -86,6 +86,15 @@ it("resolves only trusted book links without disclosing share data", async ({
     clean(failure);
     expect(fetcher).toHaveBeenCalledTimes(1);
   }
+  for (const status of [400, 429, 502]) {
+    fetcher.mockClear().mockResolvedValueOnce(new Response(null, { status }));
+    const result = await resolve(short);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain(
+      status === 400 ? "invalid_link" : "upstream_error",
+    );
+    clean(result);
+  }
   fetcher.mockClear().mockRejectedValueOnce(new Error(location));
   const failure = await resolve(short);
   expect(failure.isError).toBe(true);

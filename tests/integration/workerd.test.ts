@@ -20,12 +20,12 @@ async function fixture() {
   const bundle = await build({
     stdin: {
       contents: `
- import gateway,{RateLimitDO,HubLedger} from "./gateway/worker";
- export {RateLimitDO,HubLedger};
+ import gateway,{HubLedger} from "./gateway/worker";
+ export {HubLedger};
  export default {fetch(r,env,ctx){
- const guard={limit:async()=>({success:true})};
- const LEDGER={idFromName:n=>env.LEDGER.idFromName(n),get:id=>({fetch:(url,init)=>url==="https://ledger/submit"?Response.json({decision:"duplicate",message:"已有反馈",number:7,url:"https://example.org/7"}):env.LEDGER.get(id).fetch(url,init)})};
- return gateway.fetch(r,{...env,LEDGER,FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
+ if(new URL(r.url).pathname==="/fixture/neurons")return env.LEDGER.get(env.LEDGER.idFromName("global")).fetch("https://internal/neurons");
+ const guard={limit:async()=>({success:true})};if(r.headers.has("X-Test-IP")){r=new Request(r);r.headers.set("CF-Connecting-IP",r.headers.get("X-Test-IP"))}
+ return gateway.fetch(r,{...env,AI:{run:async()=>({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],cliffhanger:null}})},FEEDBACK_GITHUB_TOKEN:"fixture",FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
  }}`,
       resolveDir: process.cwd(),
     },
@@ -66,11 +66,25 @@ async function fixture() {
       ...compatibility,
       d1Databases: ["DB"],
       durableObjects: {
-        LIMITER: { className: "RateLimitDO", useSQLite: true },
         LEDGER: { className: "HubLedger", useSQLite: true },
       },
       bindings: { BILIBILI_ORIGIN_KEY: "fixture" },
       outboundService: async (r) => {
+        if (r.url.startsWith("https://api.github.com/"))
+          return Response.json(
+            r.method === "GET"
+              ? ["hub", "tomato-novel", "bilibili", "netease-music"].map(
+                  (slug) => ({
+                    title: "[" + slug + "][bug] 搜索结果不正确",
+                    body:
+                      "来源：" +
+                      slug +
+                      " · web\n\n说明：搜索结果完全不相关,请检查",
+                    number: 7,
+                  }),
+                )
+              : { number: 7 },
+          );
         if (r.url === "https://bili-origin.isok.dev/mcp")
           return bili(await r.json());
         if (r.url.startsWith("https://music.163.com/api/"))
@@ -83,6 +97,26 @@ async function fixture() {
           for (const h of ["cookie", "authorization", "x-api-key"])
             expect(r.headers.has(h)).toBe(false);
           const { id, params } = (await r.clone().json()) as any;
+          if (params.name === "get_chapter_content") {
+            const chapter = {
+              item_id: params.arguments.item_id,
+              content: "小王出门。下雨了。小王归家。",
+              content_decrypted: true,
+            };
+            return Response.json(
+              {
+                jsonrpc: "2.0",
+                id,
+                result: {
+                  structuredContent: chapter,
+                  content: [{ type: "text", text: JSON.stringify(chapter) }],
+                },
+              },
+              { headers: { "X-MCP-Outcome": "ok" } },
+            );
+          }
+          if (params.arguments?.fixture === "fail")
+            return new Response(null, { status: 502 });
           if (params?.name === "resolve_link") {
             expect(r.headers.get("MCP-Protocol-Version")).toBe("2025-11-25");
             return tomato.fetch(
@@ -133,6 +167,32 @@ async function fixture() {
         ),
       );
     await migrate("0001_init");
+    await db.exec(
+      "INSERT INTO users VALUES('old',999,'old','pending',3);INSERT INTO web_sessions VALUES('old','old',4);INSERT INTO api_keys VALUES('old','old','label','prefix','old',2,NULL,NULL);INSERT INTO code_endpoints VALUES('old','old','label','{}',2,3);INSERT INTO runtime_config VALUES('legacy','{}',2,'admin');INSERT INTO admin_audit_logs VALUES('old','admin','action','target',NULL,NULL,1)",
+    );
+    const tables = [
+      "users",
+      "web_sessions",
+      "api_keys",
+      "code_endpoints",
+      "runtime_config",
+      "admin_audit_logs",
+    ];
+    const snapshot = () =>
+      Promise.all(
+        tables.map(
+          async (t) => (await db.prepare("SELECT * FROM " + t).all()).results,
+        ),
+      );
+    const before = await snapshot();
+    await migrate("0002_credits");
+    expect(await snapshot()).toEqual([
+      [{ ...before[0][0], status: "active", balance: 0 }],
+      ...before.slice(1),
+    ]);
+    await db.exec(
+      "INSERT INTO runtime_config VALUES('ipLimit','10000',1,'test')",
+    );
     const rpc = (
       path: string,
       headers: Record<string, string> = {},
@@ -224,7 +284,7 @@ it("workerd: hub feedback remains available during full maintenance", async () =
       expect(result.isError).toBe(service !== "hub");
       if (result.isError)
         expect(result).not.toHaveProperty("structuredContent");
-      else expect(result.structuredContent.decision).toBe("duplicate");
+      else expect(result.structuredContent.decision).toBe("create");
     }
   } finally {
     await mf.dispose();
@@ -242,7 +302,7 @@ it.each(routes)(
         randomBytes(6).toString("base64url") +
         "_" +
         randomBytes(24).toString("base64url");
-      await db.exec("INSERT INTO users VALUES('u',1,'fixture','active',1)");
+      await db.exec("INSERT INTO users VALUES('u',1,'fixture','active',1,0)");
       await db
         .prepare(
           "INSERT INTO api_keys(id,user_id,label,key_prefix,key_hash,created_at) VALUES('k','u','test','test',?,1)",
@@ -315,7 +375,9 @@ it.each(routes)(
           params: Record<string, unknown> = {},
           notify = false,
         ) => {
-          const headers: Record<string, string> = {};
+          const headers: Record<string, string> = {
+            "X-Test-IP": "192.0.2." + (versions.indexOf(v) + 1),
+          };
           if (method !== "initialize" || current)
             headers["MCP-Protocol-Version"] = v;
           if (current) {
@@ -416,7 +478,7 @@ it.each(routes)(
             detail: "搜索结果完全不相关，请检查",
           },
         });
-        expect(feedback.isError).toBe(false);
+        expect(feedback.isError, JSON.stringify(feedback.content)).toBe(false);
         expect(!!feedback.structuredContent).toBe(structured);
         if (count === 3) {
           const script = await call("tools/call", {
@@ -566,7 +628,7 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
       for (const invalid of [false, true]) {
         const res = await rpc(
           "/mcp/" + slug,
-          auth,
+          { "X-Test-IP": "192.0.2." + slug.length },
           "submit_feedback",
           invalid ? { ...args, service: slug } : args,
         );
@@ -630,13 +692,13 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
     await mf.dispose();
   }
 }, 30000);
-it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter and shared cache", async () => {
+it("workerd: migration, sessions, API keys, custom endpoints, credits and shared cache", async () => {
   const { mf, db, rpc, forwarded } = await fixture();
   try {
     async function session(uid: string, n: number, status: string) {
       const sid = randomBytes(32).toString("hex");
       await db
-        .prepare("INSERT INTO users VALUES(?,?,?,?,1)")
+        .prepare("INSERT INTO users VALUES(?,?,?,?,1,0)")
         .bind(uid, n, uid, status)
         .run();
       await db
@@ -649,10 +711,17 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
         "X-CSRF-Token": sha("csrf:" + sid),
       };
     }
+    await db
+      .prepare("INSERT INTO runtime_config VALUES('services',?,1,'test')")
+      .bind(
+        JSON.stringify({
+          bilibili: { enabled: false, maintenanceMessage: "maintenance" },
+        }),
+      )
+      .run();
     const owner = await session("u", 1, "active");
 
-    const pending = await session("p", 2, "pending"),
-      other = await session("o", 3, "pending");
+    const second = await session("p", 2, "active");
     const api = async (
       path: string,
       headers: Record<string, string>,
@@ -672,30 +741,14 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
     });
     const create = (h: typeof owner) =>
       api("/keys", h, "POST", { label: "client" });
-    expect((await create(pending)).status).toBe(403);
+
     expect(
       (await create({ ...owner, Origin: "https://invalid.example" })).status,
     ).toBe(403);
     expect((await create({ ...owner, "X-CSRF-Token": "wrong" })).status).toBe(
       403,
     );
-    const code = randomBytes(18).toString("hex");
-    await db
-      .prepare(
-        "INSERT INTO invite_codes(code_hash,code_prefix,created_at) VALUES(?,'a',1)",
-      )
-      .bind(sha(code))
-      .run();
-    const activate = (h: typeof owner) => api("/activate", h, "POST", { code });
-    const results = await Promise.all([activate(pending), activate(other)]);
-    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
-    const second = results[0].status === 200 ? pending : other;
-    expect((await activate(second)).status).toBe(409);
-    expect(
-      await db
-        .prepare("SELECT used_count FROM invite_codes")
-        .first("used_count"),
-    ).toBe(1);
+    expect((await api("/activate", owner, "POST", {})).status).toBe(404);
     const key = (await (await create(owner)).json()) as {
       key: string;
       id: string;
@@ -735,20 +788,7 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
       JSON.parse(
         ((await (await rpc(path, h)).json()) as any).result.content[0].text,
       );
-    await db
-      .prepare(
-        "INSERT INTO runtime_config VALUES('globalByService',?,1,'test')",
-      )
-      .bind(JSON.stringify({ "tomato-novel": { minute: 1, burst: 1 } }))
-      .run();
-    await db
-      .prepare("INSERT INTO runtime_config VALUES('services',?,1,'test')")
-      .bind(
-        JSON.stringify({
-          bilibili: { enabled: false, maintenanceMessage: "maintenance" },
-        }),
-      )
-      .run();
+
     for (const h of [
       { "X-API-Key": "" },
       { Authorization: "Basic x" },
@@ -833,7 +873,7 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
       if (t.name === "search_tools")
         expect(good.structuredContent.tools).toHaveLength(1);
       if (t.name === "submit_feedback")
-        expect(good.structuredContent.decision).toBe("duplicate");
+        expect(good.structuredContent.decision).toBe("create");
     }
     const raw = await call("run_code", {
       code: "console.info(1);console.warn(2);console.error(3);return (await hub.raw.tomato_novel.get_hot_search()).content[0].text",
@@ -845,7 +885,7 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
     for (const [code, reason] of [
       ["try{await hub.raw.tomato_novel.submit_feedback()}catch{}", "forbidden"],
       ["try{await hub.bilibili.bili_search()}catch{}", "not allowed"],
-      ["try{await hub.tomato_novel.get_hot_search({page:2})}catch{}", "429"],
+
       ["return )", "SyntaxError"],
       ["return null.x", "TypeError"],
       ["x".repeat(8193), "Code exceeds 8 KiB"],
@@ -855,19 +895,7 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
       expect(bad).not.toHaveProperty("structuredContent");
       expect(bad.content[0].text).toContain(reason);
       const { receipt } = JSON.parse(bad.content[0].text);
-      if (reason === "429")
-        expect(receipt).toMatchObject({
-          started: 1,
-          failed: 1,
-          calls: [
-            {
-              tool: "tomato-novel.get_hot_search",
-              code: "RATE_LIMITED",
-              status: "failed",
-            },
-          ],
-        });
-      else expect(receipt.started).toBe(0);
+      expect(receipt.started).toBe(0);
     }
     const partial = await call(
       "run_code",
@@ -877,7 +905,6 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
       "/mcp",
     );
     expect(partial.structuredContent.value).toBe("recovered");
-    expect((await rpc(path, bearer, tool, { page: 2 })).status).toBe(429);
     expect(forwarded()).toBe(1);
     expect(
       await db
@@ -896,3 +923,221 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
     await mf.dispose();
   }
 }, 30000);
+
+import {
+  reserve,
+  settleHold,
+  wallet,
+  network,
+} from "../../gateway/policy/credits";
+it("D1: conditional waterfall, reverse refunds, expiry and concurrent overdraft", async () => {
+  const { db, mf } = await fixture();
+  try {
+    expect(network("2001:db8:0:1234::1")).toBe(
+      network("2001:0db8:0:1234:1234::5"),
+    );
+    expect(network("127.0.0.1")).toBe("127.0.0.1");
+    const actor = { userId: "old", ipHash: "shared" };
+    const now = 600001;
+    const state = async (t = now) =>
+      wallet(db as unknown as D1Database, "old", "shared", 150, t);
+    const take = (cost: number, t = now) =>
+      reserve(db as unknown as D1Database, actor, "digest", cost, 150, {
+        open: true,
+        now: t,
+      });
+    await db.exec("UPDATE users SET balance=100");
+    await reserve(
+      db as unknown as D1Database,
+      { ipHash: "shared" },
+      "local",
+      100,
+      150,
+      { now },
+    );
+    await expect(take(151)).rejects.toThrow("BUDGET_EXHAUSTED");
+    expect(await state()).toMatchObject({ balance: 100, used: 100 });
+    const hold = await take(120);
+    expect(hold).toMatchObject({ free_held: 50, paid_held: 70 });
+    expect(await state()).toMatchObject({ balance: 30, used: 150 });
+    const settle = (h: typeof hold, n: number, t = now) =>
+      settleHold(db as unknown as D1Database, h, n, t);
+    expect(
+      await Promise.all([settle(hold, 60), settle(hold, 60)]).then((a) =>
+        a.sort(),
+      ),
+    ).toEqual([0, 10]);
+    expect(await state()).toMatchObject({ balance: 90, used: 150 });
+    const next = now + 300000;
+    await settle(await take(200, next), 12, next);
+    expect(await state(next)).toMatchObject({ balance: 90, used: 12 });
+    const cross = await take(200, next + 250000);
+    await settle(cross, 1, next + 300000);
+    expect(await state(next + 300000)).toMatchObject({ balance: 90, used: 0 });
+    const orphan = await take(210, next + 300000);
+    expect(await state(next + 480000)).toMatchObject({ balance: 90, used: 0 });
+    expect(await settle(orphan, 210, next + 480000)).toBe(0);
+    expect(
+      await db
+        .prepare("SELECT status FROM credit_holds WHERE id=?")
+        .bind(orphan.id)
+        .first("status"),
+    ).toBe("expired");
+    const results = await Promise.allSettled(
+      Array.from({ length: 24 }, () => take(20, next + 480000)),
+    );
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(12);
+    expect(await state(next + 480000)).toMatchObject({ balance: 0, used: 150 });
+    expect((await take(240, next + 660000)).paid_held).toBe(90);
+  } finally {
+    await mf.dispose();
+  }
+});
+async function member(
+  db: Awaited<ReturnType<typeof fixture>>["db"],
+  limit: number,
+  balance: number,
+) {
+  const key =
+    "mcp_live_" +
+    randomBytes(6).toString("base64url") +
+    "_" +
+    randomBytes(24).toString("base64url");
+  await db.batch([
+    db
+      .prepare("UPDATE runtime_config SET value_json=? WHERE key='ipLimit'")
+      .bind(String(limit)),
+    db.prepare("UPDATE users SET balance=?").bind(balance),
+    db.prepare("UPDATE api_keys SET key_hash=?").bind(sha(key)),
+  ]);
+  return { "X-API-Key": key };
+}
+it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
+  "workerd: budget cannot be swallowed by %s",
+  async (attempt) => {
+    const { db, rpc, mf } = await fixture();
+    try {
+      const auth = await member(db, 12, 12);
+      const call = async (code: string) =>
+        ((await (await rpc("/mcp", auth, "run_code", { code })).json()) as any)
+          .result;
+      await call("return 1");
+      expect(
+        (await db.prepare("SELECT * FROM credit_ledger").all()).results,
+      ).toHaveLength(0);
+      const r = await call(
+        "const f=()=>hub.tomato_novel.get_hot_search({page:99});" +
+          attempt +
+          ";return 'escaped'",
+      );
+      expect(r.isError).toBe(true);
+      expect(r.content[0].text).toContain("BUDGET_EXHAUSTED");
+      expect(
+        (
+          await db
+            .prepare("SELECT delta,balance_after FROM credit_ledger")
+            .all()
+        ).results,
+      ).toEqual([{ delta: -8, balance_after: 4 }]);
+      await db.exec("UPDATE users SET balance=100");
+      await call(
+        "await hub.tomato_novel.get_hot_search({page:2});return hub.tomato_novel.get_hot_search({page:3})",
+      );
+      expect(
+        (
+          await db
+            .prepare(
+              "SELECT delta,balance_after FROM credit_ledger ORDER BY rowid",
+            )
+            .all()
+        ).results,
+      ).toEqual([
+        { delta: -8, balance_after: 4 },
+        { delta: -30, balance_after: 70 },
+      ]);
+      const res = await rpc("/mcp/tomato-novel", auth, "get_hot_search", {
+        fixture: "fail",
+      });
+      expect(res.status).toBe(502);
+      expect(
+        await db.prepare("SELECT balance FROM users").first("balance"),
+      ).toBe(70);
+    } finally {
+      await mf.dispose();
+    }
+  },
+);
+it.each(["guaranteedDaily", "extendedDaily"])(
+  "workerd: full public pool switches to paid-only %s",
+  async (pool) => {
+    const { db, rpc, mf } = await fixture();
+    try {
+      const auth = await member(db, 150, 250);
+      await db.exec(
+        pool === "guaranteedDaily"
+          ? "INSERT INTO runtime_config VALUES('publicHourly','0',1,'test')"
+          : "INSERT INTO runtime_config VALUES('anonFreeAiEnabled','false',1,'test')",
+      );
+      if (pool === "extendedDaily")
+        await db.exec(
+          "INSERT INTO runtime_config VALUES('guaranteedDaily','0',1,'test')",
+        );
+      const call = async (h: Record<string, string>) =>
+        (
+          (await (
+            await rpc("/mcp/tomato-novel", h, "get_chapter_digest", {
+              item_id: "100001",
+            })
+          ).json()) as any
+        ).result.structuredContent;
+      expect((await call({})).source).toBe("fallback");
+      expect((await call(auth)).source).toBe("ai");
+      expect(
+        await db.prepare("SELECT balance FROM users").first("balance"),
+      ).toBe(145);
+      expect((await call(auth)).cached).toBe(true);
+      expect(
+        await db.prepare("SELECT used FROM ip_windows").first("used"),
+      ).toBe(10);
+      const usage = (await (
+        await mf.dispatchFetch(origin + "/fixture/neurons")
+      ).json()) as Record<string, number>;
+      expect(usage[pool]).toBeGreaterThan(0);
+      expect(usage.publicDaily).toBe(0);
+    } finally {
+      await mf.dispose();
+    }
+  },
+);
+
+it("workerd: anonymous fixed and variable share /64, zero ledger, retry and exhausted wallet", async () => {
+  const { db, rpc, mf } = await fixture();
+  try {
+    const auth = await member(db, 15, 0);
+    const path = "/mcp/tomato-novel";
+    const first = { "X-Test-IP": "2001:db8:1:2::1" },
+      second = { "X-Test-IP": "2001:db8:1:2::2" };
+    const anon = await rpc(path, first, "get_hot_search");
+    expect(anon.status).toBe(200);
+    await anon.text();
+    const hit = await rpc(path, { ...auth, ...second }, "get_hot_search");
+    expect(hit.headers.get("X-MCP-Cache")).toBe("hit");
+    const blocked = await rpc(path, second, "get_hot_search", { page: 2 });
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(await db.prepare("SELECT used FROM ip_windows").first("used")).toBe(
+      11,
+    );
+    expect(
+      await db.prepare("SELECT count(*) n FROM credit_ledger").first("n"),
+    ).toBe(0);
+    const pricing = await mf.dispatchFetch(origin + "/api/pricing");
+    expect(pricing.headers.get("Cache-Control")).toContain("max-age=60");
+    expect(await pricing.json()).toMatchObject({
+      ipLimit: 15,
+      prices: { hit: 1, chapter: 100 },
+    });
+  } finally {
+    await mf.dispose();
+  }
+});

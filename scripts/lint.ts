@@ -4,7 +4,7 @@ import { API } from "typescript/sync";
 import { SyntaxKind as K, type Node } from "typescript/ast";
 import { dirname, join } from "node:path";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { aiBudget, media, expensiveTools } from "../shared/policy";
+import { aiBudget, expensiveTools } from "../shared/policy";
 import { services, type Service } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
@@ -24,11 +24,11 @@ export function artifact(path: string, src: string) {
 export function configErrors(
   w: any,
   names = tools.map((t) => t.name),
-  cost = aiBudget.review + media.asr.neurons,
+  cost = aiBudget.public + aiBudget.guaranteed,
 ) {
   const errors: string[] = [];
   if (expensiveTools.some((n) => !names.includes(n))) errors.push("expensive");
-  if (cost > 9000 || aiBudget.total !== 9000) errors.push("budget");
+  if (cost > 9000 || aiBudget.extended > 100000) errors.push("budget");
   if (
     w.workers_dev !== false ||
     w.preview_urls !== false ||
@@ -48,8 +48,10 @@ export function configErrors(
       tag: "v4",
       renamed_classes: [{ from: "FeedbackLedger", to: "HubLedger" }],
     },
+    { tag: "v5", deleted_classes: ["RateLimitDO"] },
   ];
   if (
+    w.durable_objects?.bindings?.length !== 1 ||
     JSON.stringify(w.migrations) !== JSON.stringify(expected) ||
     !w.durable_objects?.bindings?.some(
       (b: { name: string; class_name: string }) =>

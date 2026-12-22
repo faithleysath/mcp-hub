@@ -2,7 +2,97 @@ import { feedbackTargets, feedbackTool, kinds } from "../../shared/tools";
 import { boundedBody } from "../../shared/crypto";
 import type { Env } from "../env";
 import { clean } from "./review";
-import { failure } from "../policy/ledger";
+import type { Submission } from "../policy/ledger";
+import { ask } from "../policy/inference";
+import { network } from "../policy/credits";
+const repo = "faithleysath/mcp-hub",
+  base = "https://github.com/" + repo + "/issues/";
+export const failure = (message = "暂时无法提交反馈，请稍后再试。") =>
+  Response.json({ decision: "error", message, url: base + "new" });
+
+function safe(s: string) {
+  return s.replace(/[`<>@#&[\]\\*_~!|]/g, (c) =>
+    String.fromCharCode(c.charCodeAt(0) + 0xfee0),
+  );
+}
+export function template({ service, channel, feedback: f }: Submission) {
+  return {
+    labels: [
+      f.kind === "feature" ? "enhancement" : f.kind,
+      ...(service === "hub" ? ["hub"] : []),
+    ],
+    title: "[" + service + "][" + f.kind + "] " + safe(f.summary),
+    body: [
+      "来源：" + service + " · " + channel,
+      "说明：" + safe(f.detail),
+      f.tool_name && "工具：" + safe(f.tool_name),
+      f.repro && "复现：" + safe(f.repro),
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  };
+}
+
+async function processFeedback(env: Env, s: Submission) {
+  const reserve = (action: string, issue?: number) =>
+    ask<boolean>(env, "feedback", { s, action, issue });
+  if (!env.FEEDBACK_GITHUB_TOKEN || !feedbackTargets.includes(s.service))
+    return failure();
+  if (!(await reserve("submit")))
+    return failure("请勿重复提交，或今日反馈额度已用完。");
+  async function github(path: string, data?: object) {
+    const r = await fetch(
+      "https://api.github.com/repos/" + repo + "/issues" + path,
+      {
+        method: data ? "POST" : "GET",
+        headers: {
+          "User-Agent": "mcp-hub-feedback",
+          Accept: "application/vnd.github+json",
+          Authorization: "Bearer " + env.FEEDBACK_GITHUB_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: data ? JSON.stringify(data) : undefined,
+        redirect: "manual",
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!r.ok) throw Error("GitHub unavailable");
+    return r.json<any>();
+  }
+
+  const data = template(s);
+  const issues = await github("?state=open&sort=updated&per_page=30");
+  const duplicate = issues.find(
+    (x: any) =>
+      !x.pull_request &&
+      x.title === data.title &&
+      x.body?.split("\n\n")[1] === data.body.split("\n\n")[1],
+  );
+  if (duplicate) {
+    const n = duplicate.number;
+    if (!Number.isSafeInteger(n) || n < 1) return failure();
+    if (await reserve("vote", n))
+      await github("/" + n + "/comments", {
+        body: "+1 · MCP Hub 收到一条相同反馈。",
+      });
+    return Response.json({
+      decision: "duplicate",
+      number: n,
+      url: base + n,
+      message: "已有相同反馈 #" + n,
+    });
+  }
+  if (!(await reserve("create")))
+    return failure("新建额度已用完或仍在冷却，请稍后再试。");
+  const { number } = await github("", data);
+  if (!Number.isSafeInteger(number) || number < 1) return failure();
+  return Response.json({
+    decision: "create",
+    number,
+    url: base + number,
+    message: "已创建反馈 #" + number,
+  });
+}
 
 import { sha256Hex as digest } from "../../shared/crypto";
 function ledger(env: Env) {
@@ -16,7 +106,7 @@ export async function submit(
   token?: string,
 ) {
   try {
-    const ip = r.headers.get("CF-Connecting-IP") || "127.0.0.1";
+    const ip = network(r.headers.get("CF-Connecting-IP") || "127.0.0.1");
     if (!env.IP_SALT || !(await env.FEEDBACK_MINUTE.limit({ key: ip })).success)
       return failure("提交过于频繁，请一分钟后再试。");
     if (token === undefined) {
@@ -70,17 +160,14 @@ export async function submit(
       )
         return failure("人机验证失败，请重试。");
     }
-    return await ledger(env).fetch("https://ledger/submit", {
-      method: "POST",
-      body: JSON.stringify({
-        service,
-        feedback,
-        channel: token === undefined ? "mcp" : "web",
-        ip: await digest(env.IP_SALT + "|feedback|" + ip),
-        fingerprint: await digest(
-          JSON.stringify([service, feedback.summary, feedback.detail]),
-        ),
-      }),
+    return await processFeedback(env, {
+      service,
+      feedback,
+      channel: token === undefined ? "mcp" : "web",
+      ip: await digest(env.IP_SALT + "|feedback|" + ip),
+      fingerprint: await digest(
+        JSON.stringify([service, feedback.summary, feedback.detail]),
+      ),
     });
   } catch {
     return failure();

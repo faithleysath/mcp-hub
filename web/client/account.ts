@@ -12,6 +12,7 @@ import {
   vault,
   submitOnEnter,
   on,
+  problem,
 } from "./ui.js";
 import { base, connect } from "./connect";
 import type { States } from "./ui";
@@ -68,7 +69,15 @@ function picker(
   paint();
 }
 
-let me: { csrf: string; status: string; login: string } | null;
+let me: {
+  balance: number;
+  used: number;
+  limit: number;
+  resetsAt: number;
+  csrf: string;
+  status: string;
+  login: string;
+} | null;
 export async function api(path: string, method = "GET", body?: unknown) {
   const res = await fetch(path, {
     method,
@@ -83,7 +92,7 @@ export async function api(path: string, method = "GET", body?: unknown) {
       res.status === 409
         ? "已达数量上限"
         : res.status === 400
-          ? "请检查名称、邀请码或工具选择"
+          ? "请检查名称或工具选择"
           : "操作未完成，请刷新后检查登录状态",
     );
   return res.status === 204 ? null : res.json();
@@ -123,30 +132,69 @@ export async function account(root: HTMLElement, states: States) {
       }),
     ),
   );
-  if (me.status === "pending") {
-    const code = input("粘贴邀请码", "", 256),
-      activate = button(
-        "激活",
-        async () => {
-          await api("/api/me/activate", "POST", { code: code.value.trim() });
-          location.reload();
-        },
-        "primary",
-      );
-    submitOnEnter(code, activate);
-    const card = row(el("h2", "激活账号"), code, activate);
-    card.classList.add("center");
-    root.append(card);
-    return;
+  const free = el("section"),
+    balance = el("section"),
+    progress = el("progress"),
+    time = el("small"),
+    wallet = el("div", "", "wallet");
+  progress.setAttribute("aria-label", "本窗口免费额度已用");
+  const amount = el("strong"),
+    total = el("strong");
+  free.append(el("small", "当前 IP · 5 分钟免费池"), amount, progress, time);
+  balance.append(
+    el("small", "个人余额"),
+    total,
+    el(
+      "small",
+      "免费额度用完后自动扣余额。公共 AI 池不足时，新推理可全额从余额支付。",
+    ),
+  );
+  wallet.append(free, balance);
+  root.append(wallet);
+  async function tick() {
+    if (!me || !root.isConnected) return;
+    if (Date.now() >= me.resetsAt) me = await api("/api/me");
+    if (!me) return;
+    progress.max = me.limit || 1;
+    progress.value = me.used;
+    amount.textContent = me.used + " / " + me.limit + " Credits 已用";
+    total.textContent = me.balance.toLocaleString() + " Credits";
+    const left = Math.max(0, Math.ceil((me.resetsAt - Date.now()) / 1000));
+    time.textContent =
+      Math.floor(left / 60) +
+      ":" +
+      String(left % 60).padStart(2, "0") +
+      " 后重置";
+    setTimeout(() => tick().catch(problem), 1000);
+  }
+  await tick();
+  const ledger = el("section");
+  ledger.hidden = true;
+  async function loadLedger() {
+    const rows = await api("/api/me/ledger");
+    ledger.replaceChildren(
+      el("h2", rows.length ? "最近 100 条余额变动" : "暂无余额变动"),
+      ...rows.map((x: any) =>
+        row(
+          el("small", new Date(x.created_at).toLocaleString()),
+          el("code", x.kind === "admin" ? "人工调整" : x.ref),
+          x.note || "",
+          el("strong", (x.delta > 0 ? "+" : "") + x.delta),
+          "余额 " + x.balance_after,
+        ),
+      ),
+    );
   }
   const keyPanel = el("section"),
     endpointPanel = el("section"),
     safe = el("div");
   const tabs = el("div", "", "tabs");
-  root.append(tabs, safe, keyPanel, endpointPanel);
-  segment(tabs, ["API Key", "自定义端点"], "API Key", (v) => {
+  root.append(tabs, safe, keyPanel, endpointPanel, ledger);
+  segment(tabs, ["API Key", "自定义端点", "余额流水"], "API Key", (v) => {
     keyPanel.hidden = v !== "API Key";
-    endpointPanel.hidden = !keyPanel.hidden;
+    endpointPanel.hidden = v !== "自定义端点";
+    ledger.hidden = v !== "余额流水";
+    if (!ledger.hidden) loadLedger().catch(problem);
   });
   endpointPanel.hidden = true;
   async function showKeys() {
@@ -220,7 +268,10 @@ export async function account(root: HTMLElement, states: States) {
     const instructions = el("details", "", "fold");
     instructions.append(
       el("summary", "Code Mode · 仅限本人的 API Key"),
-      el("p", "使用 X-API-Key 请求头传入本人的 API Key，享受独立限流。"),
+      el(
+        "p",
+        "使用 X-API-Key 请求头传入本人的 API Key，使用共享免费额度及个人余额。",
+      ),
     );
     endpointPanel.replaceChildren(
       row(el("small", items.length + " / 10"), add),

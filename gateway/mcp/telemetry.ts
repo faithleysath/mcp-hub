@@ -62,7 +62,11 @@ export function telemetry(
             h,
             auth,
           ],
-          doubles: [Date.now() - began, bytes.byteLength],
+          doubles: [
+            Date.now() - began,
+            bytes.byteLength,
+            Number(res.headers.get("X-Free-Credits") ?? 0),
+          ],
         }),
       ),
     );

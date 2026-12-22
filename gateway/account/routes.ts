@@ -4,6 +4,8 @@ import { origin, deny, session, login, logout, github } from "./identity";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 import { sha256Hex as digest } from "../../shared/crypto";
 import { randomId } from "./keys";
+import { wallet, hashIP } from "../policy/credits";
+import { runtime } from "../policy/runtime";
 import { selection } from "../mcp/scope";
 
 const name = z.string().trim().min(1).max(64);
@@ -31,7 +33,7 @@ async function route(r: Request, env: Env) {
   if (
     !resource &&
     p !== "/api/me" &&
-    p !== "/api/me/activate" &&
+    p !== "/api/me/ledger" &&
     p !== "/auth/logout"
   )
     return deny(404);
@@ -41,6 +43,15 @@ async function route(r: Request, env: Env) {
     return Response.json({ status: "disabled" }, { status: 401 });
   if (p === "/api/me" && method === "GET")
     return Response.json({
+      ...(await wallet(
+        db,
+        user.id,
+        await hashIP(
+          r.headers.get("CF-Connecting-IP") || "127.0.0.1",
+          env.IP_SALT,
+        ),
+        (await runtime(db)).ipLimit,
+      )),
       login: user.login,
       status: user.status,
       csrf: user.csrf,
@@ -62,30 +73,17 @@ async function route(r: Request, env: Env) {
       return null;
     }
   }
-  if (p === "/api/me/activate" && method === "POST") {
-    if (user.status !== "pending") return deny(409);
-    const input = z
-      .strictObject({ code: z.string().min(1).max(256) })
-      .safeParse(await body());
-    if (!input.success) return deny(400);
-    // D1 batch executes both statements in one transaction on the same connection.
-    const [, activated] = await db.batch([
-      db
-        .prepare(
-          `UPDATE invite_codes SET used_count=used_count+1 WHERE code_hash=? AND used_count<max_uses AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)
- AND EXISTS(SELECT 1 FROM users WHERE id=? AND status='pending')`,
-        )
-        .bind(await digest(input.data.code), now, uid),
-      db
-        .prepare(
-          "UPDATE users SET status='active' WHERE id=? AND status='pending' AND changes()=1 RETURNING id",
-        )
-        .bind(uid),
-    ]);
-    return activated.results.length
-      ? Response.json({ status: "active" })
-      : deny(400);
-  }
+  if (p === "/api/me/ledger" && method === "GET")
+    return Response.json(
+      (
+        await db
+          .prepare(
+            "SELECT delta,balance_after,kind,ref,note,created_at FROM credit_ledger WHERE user_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100",
+          )
+          .bind(uid)
+          .all()
+      ).results,
+    );
   if (!resource) return deny(405);
   if (user.status !== "active") return deny();
   const keys = resource[1] === "keys",

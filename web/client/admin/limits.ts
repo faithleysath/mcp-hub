@@ -5,14 +5,10 @@ import {
   type ServiceSlug,
 } from "../../../shared/services";
 import {
-  tiers,
-  highCostDefault,
   configSchema,
   settings as dto,
-  expensiveTools as costly,
-  aiBudget,
   type Config,
-  type Limits,
+  expensiveTools,
 } from "../../../shared/policy";
 declare const SERVICE_CARDS: {
   slug: ServiceSlug;
@@ -28,6 +24,7 @@ export function step(
   value: number,
   max: number,
   change: (v: number) => void,
+  min = 1,
 ) {
   const range = el("input"),
     out = el("input"),
@@ -35,7 +32,7 @@ export function step(
   range.type = "range";
   out.type = "number";
   for (const item of [range, out]) {
-    item.min = "1";
+    item.min = String(min);
     item.max = String(max);
     item.value = String(value);
     item.required = true;
@@ -61,14 +58,6 @@ export function step(
   );
   return n;
 }
-function fill(c: Config) {
-  for (const s of [...registry.map((e) => e.slug), "hub"] as const)
-    c.anonymousByService[s] ??= { ...c.anonymous };
-  for (const { slug: s } of registry)
-    c.globalByService[s] ??= { ...tiers.global };
-  for (const name of costly) c.highCost[name] ??= { ...highCostDefault };
-  return c;
-}
 export let dirty = false;
 addEventListener("beforeunload", (e) => {
   if (dirty) {
@@ -79,24 +68,21 @@ addEventListener("beforeunload", (e) => {
 export async function settings(root: HTMLElement, access: boolean) {
   let saved = dto.parse(await api("config")),
     config = structuredClone(saved);
-  if (!access) fill(config);
+
   if (!root.isConnected) return;
   const editor = el("div", "", access ? "panel control" : "panel policies"),
     bar = row();
   root.append(editor, bar);
   bar.classList.add("dirty");
-  const summaries: (() => void)[] = [];
+
   function changed() {
-    summaries.forEach((refresh) => refresh());
-    dirty =
-      JSON.stringify(config) !==
-      JSON.stringify(access ? saved : fill(structuredClone(saved)));
+    dirty = JSON.stringify(config) !== JSON.stringify(saved);
     bar.hidden = !dirty;
   }
   function restore(next: Config) {
     saved = next;
     config = structuredClone(saved);
-    if (!access) fill(config);
+
     render();
   }
   bar.append(
@@ -116,20 +102,20 @@ export async function settings(root: HTMLElement, access: boolean) {
     button("撤销", () => restore(saved)),
   );
   function render() {
-    summaries.length = 0;
     editor.replaceChildren();
     changed();
-    if (access) {
+    {
       const head = row(
         el("h2", "服务控制"),
         button(
-          "调整限流",
+          "定价与额度",
           () => ($("#tabs").children[1] as HTMLElement).click(),
           "soft compact",
         ),
       );
       head.classList.add("spread");
-      editor.append(head);
+      if (access) editor.append(head);
+      else editor.append(el("h2", "服务维护"));
       for (const { slug, poster, count, url } of SERVICE_CARDS) {
         const state = config.services[slug] ?? { enabled: true };
         const link = el("a"),
@@ -171,117 +157,139 @@ export async function settings(root: HTMLElement, access: boolean) {
         );
         editor.append(line);
       }
-      return;
+
+      if (access) return;
     }
-    function preset(scale: number) {
-      const c = fill({
-        ...dto.parse({}),
-        anonymousByService: {},
-        globalByService: {},
-        highCost: {},
-        aiDailyNeuronsCap: scale < 1 ? 6000 : aiBudget.total,
-        services: config.services,
-      });
-      for (const v of [
-        c.anonymous,
-        c.user,
-        ...Object.values(c.anonymousByService),
-        ...Object.values(c.globalByService),
-        ...Object.values(c.highCost),
-      ]) {
-        if (!v) continue;
-        v.minute = Math.round(v.minute * scale);
-        v.burst = Math.round(v.burst * scale);
-      }
-      config = c;
-      render();
+    const section = (title: string, ...children: HTMLElement[]) => {
+      const card = el("section", "", "price-group");
+      card.append(el("h2", title), ...children);
+      return card;
+    };
+    const fields = (
+      key:
+        | "ipLimit"
+        | "publicDaily"
+        | "publicHourly"
+        | "guaranteedDaily"
+        | "extendedDaily",
+      name: string,
+      max: number,
+    ) =>
+      step(
+        name,
+        config[key],
+        max,
+        (n) => {
+          config[key] = n;
+          changed();
+        },
+        0,
+      );
+    const enabled = button("匿名新推理", () => {
+      config.anonFreeAiEnabled = !config.anonFreeAiEnabled;
+      enabled.setAttribute("aria-checked", String(config.anonFreeAiEnabled));
+      changed();
+    });
+    enabled.setAttribute("role", "switch");
+    enabled.setAttribute("aria-checked", String(config.anonFreeAiEnabled));
+    const labels: Record<keyof Config["prices"], string> = {
+      hit: "缓存 / 本地",
+      bilibili: "B 站回源",
+      "netease-music": "网易云回源",
+      "tomato-novel": "番茄回源",
+      overviewHit: "导览命中",
+      overview: "导览新算",
+      frames: "视频截帧",
+      preview: "预览图降级",
+      subtitle: "官方字幕",
+      asrHit: "转写命中",
+      asrBase: "转写起步",
+      minute: "每分钟转写",
+      digest: "梗概起步",
+      chapter: "每章新生成",
+      run_code: "沙箱起步",
+    };
+    const prices = el("div", "", "price-grid");
+    for (const key of Object.keys(labels) as (keyof typeof labels)[]) {
+      const label = el("label", labels[key]),
+        field = input(labels[key], String(config.prices[key]));
+      field.type = "number";
+      field.min = "1";
+      field.max = "10000";
+      field.required = true;
+      field.oninput = () => {
+        config.prices[key] = field.valueAsNumber;
+        changed();
+      };
+      label.append(field);
+      prices.append(label);
     }
-    editor.append(
-      row(
-        ...["保守", "标准", "宽松"].map((v, i) =>
-          button(v, () => preset([0.5, 1, 1.25][i])),
+    const name = input("普通工具名"),
+      amount = input("回源价", "1");
+    amount.type = "number";
+    const list = el("div");
+    function overrides() {
+      list.replaceChildren(
+        ...Object.entries(config.overrides).map(([k, v]) =>
+          row(
+            el("code", k),
+            String(v),
+            button("移除", () => {
+              delete config.overrides[k];
+              overrides();
+              changed();
+            }),
+          ),
         ),
-        confirmButton(
-          "恢复默认",
-          async () => restore(await api("config/reset", "POST")),
-          "恢复默认也会解除维护，确认恢复？",
+      );
+    }
+    overrides();
+    editor.prepend(
+      section(
+        "IP 免费池",
+        fields("ipLimit", "Credits / 5 分钟", 1000000),
+        el("small", "同一 IP 的匿名与登录请求共享。余额自动支付差额。"),
+      ),
+      section(
+        "工具价目表 · Credits",
+        prices,
+        el("h3", "单工具覆写"),
+        row(
+          name,
+          amount,
+          button("添加", () => {
+            const k = name.value.trim();
+            if (!/^[a-z][a-z0-9_]{0,79}$/.test(k) || expensiveTools.includes(k))
+              throw Error("请填写普通工具名");
+            config.overrides[k] = configSchema.shape.overrides.valueType.parse(
+              amount.valueAsNumber,
+            );
+            overrides();
+            changed();
+          }),
         ),
+        list,
+      ),
+      section(
+        "AI 安全阀 · Neurons",
+        enabled,
+        el(
+          "p",
+          "公共日池或小时池使用达到 60% 暂停匿名推理。公共与保障日池合计不超过 9,000。",
+        ),
+        fields("publicDaily", "公共 / 日", 9000),
+        fields("publicHourly", "公共 / 时", 9000),
+        fields("guaranteedDaily", "余额保障 / 日", 9000),
+        fields("extendedDaily", "付费扩展 / 日", 100000),
       ),
     );
-    function group(label: string, value: () => string) {
-      const details = el("details", "", "fold");
-      const summary = el("summary", label),
-        count = el("small");
-      const refresh = () => (count.textContent = value());
-      summaries.push(refresh);
-      refresh();
-      summary.append(count);
-      details.append(summary);
-      editor.append(details);
-      return details;
-    }
-    function pair(
-      label: string,
-      v: Limits,
-      max = 1500,
-      parent: HTMLElement = editor,
-    ) {
-      const card = el("article");
-      card.append(
-        el("b", label),
-        step("每分钟", v.minute, max, (n) => {
-          v.minute = n;
-          changed();
-        }),
-        step("每 10 秒", v.burst, max === 30 ? 10 : max / 5, (n) => {
-          v.burst = n;
-          changed();
-        }),
-      );
-      parent.append(card);
-    }
-    pair("全局匿名 IP", config.anonymous);
-    pair("登录用户", config.user);
     editor.append(
-      el("h2", "AI 预算"),
-      step("Neurons / 日", config.aiDailyNeuronsCap, aiBudget.total, (n) => {
-        config.aiDailyNeuronsCap = n;
-        changed();
-      }),
+      confirmButton(
+        "恢复默认",
+        async () => restore(await api("config/reset", "POST")),
+        "恢复默认也会解除维护，确认恢复？",
+      ),
     );
-    for (const { slug: s, name: label } of [
-      ...registry,
-      { slug: "hub" as const, name: "Code Mode" },
-    ]) {
-      const anon = config.anonymousByService[s]!;
-      const global = s === "hub" ? undefined : config.globalByService[s]!;
-      const service = group(
-        label,
-        () =>
-          "匿名 " +
-          anon.minute +
-          (global ? " · 全局 " + global.minute : "") +
-          " 次/分",
-      );
-      if (s === "bilibili")
-        service.append(
-          el("p", "hk-vps · 并发 3 / 每分钟 100 次 / 媒体 2 GiB 每日。"),
-        );
-      pair("匿名 IP", anon, 1500, service);
-      if (global) pair("全局", global, 1200, service);
-    }
-    const expensive = group("高成本工具", () => {
-      const custom = costly.filter((name) => {
-        const v = config.highCost[name]!;
-        return (
-          v.minute !== highCostDefault.minute ||
-          v.burst !== highCostDefault.burst
-        );
-      });
-      return custom.length + " 项已自定义";
-    });
-    for (const name of costly)
-      pair(name, config.highCost[name]!, 30, expensive);
   }
   render();
 }

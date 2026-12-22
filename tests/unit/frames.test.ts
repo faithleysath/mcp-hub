@@ -4,6 +4,9 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { tools } from "../../servers/bilibili/tools";
 const schemas = tools.map(toToolSchema);
 import { mediaCall } from "../../gateway/features/media";
+import { Bill } from "../../gateway/policy/credits";
+import { settings } from "../../shared/policy";
+import { creditDB } from "./credit-fixture";
 import { strip } from "../../gateway/codemode";
 import type { Env } from "../../gateway/env";
 import { canvas } from "../../servers/bilibili/vision";
@@ -49,7 +52,14 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
           ? { video: "av123", timestamps: [6] }
           : { video: "av123" };
       const { result: data } = await (
-        await mediaCall(env, 1, tool, args, "ip")
+        await mediaCall(
+          env,
+          1,
+          tool,
+          args,
+          new Bill(creditDB(), { ipHash: "ip" }, settings.parse({})),
+          new AbortController().signal,
+        )
       ).json<any>();
       expect(data.structuredContent).toEqual(JSON.parse(data.content[0].text));
       const schema = schemas.find(

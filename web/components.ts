@@ -8,7 +8,7 @@ export const escape = (s: string) =>
     .replaceAll('"', "&quot;");
 import type { Entry } from "../catalog/index.ts";
 import { I } from "./shell.ts";
-import { media, digestLimits } from "../shared/policy.ts";
+
 const cards: Record<
   ServiceSlug,
   { order: number; description: string; title?: string; poster?: number }
@@ -80,12 +80,8 @@ export function parameters(schema: any) {
     : "无需参数";
 }
 export const metrics: Record<ServiceSlug, string[]> = {
-  bilibili: ["媒体 2 GiB/日", "转写 " + media.asr.total + " 分钟/日"],
-  "tomato-novel": [
-    "排队 ≤ 8",
-    "超时 27s",
-    "梗概 " + digestLimits.neurons + " Neurons/日",
-  ],
+  bilibili: ["媒体 2 GiB/日", "转写并发 1", "香港出口 100 次/分 · 并发 3"],
+  "tomato-novel": ["排队 ≤ 8", "超时 27s", "正文请求串行"],
   "netease-music": ["只读", "上游 ≤ 6s", "输出 ≤ 32 KiB"],
 };
 export function picker() {

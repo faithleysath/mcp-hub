@@ -1,4 +1,4 @@
-import { limiterFixture } from "../unit/limit-fixture";
+import { creditDB } from "./credit-fixture";
 import { Ajv } from "ajv";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
@@ -6,14 +6,13 @@ import { it, expect, vi, afterEach } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
-import { Budget, reviewCost } from "../../gateway/policy/ledger";
-import { prompt } from "../../gateway/features/review";
+
 import { UsageSnapshot } from "../../gateway/features/usage";
 import { run as execute, search, strip } from "../../gateway/codemode";
 import { scope } from "../../gateway/mcp/scope";
 import { quickjs } from "../../gateway/codemode/quickjs";
 import { catalog } from "../../catalog";
-import { aiBudget, media } from "../../shared/policy";
+
 vi.mock("../../gateway/codemode/wasm", () => ({
   default: Reflect.construct(WebAssembly.Module, [
     readFileSync(
@@ -191,13 +190,11 @@ it("discovers compact definitions and limits attachments", () => {
 it("SDK handshake, shared IP pipeline, images, notification and feedback isolation", async () => {
   const limit = vi.fn(async () => ({ success: true })),
     writeDataPoint = vi.fn();
-  const ledger = vi.fn(async (url: string) =>
-    Response.json(url.endsWith("/code") ? true : { ok: true }),
-  );
+  const ledger = vi.fn();
   const env = {
     IP_SALT: "local",
     EDGE_IP_GUARD: { limit },
-    LIMITER: { ...limiterFixture },
+    DB: creditDB(),
     EVENTS: { writeDataPoint },
     LEDGER: { get: () => ({ fetch: ledger }), idFromName: vi.fn() },
     BILIBILI_ORIGIN_KEY: "test",
@@ -323,10 +320,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   ]);
   expect(limit).toHaveBeenCalledTimes(1);
   expect(limit).toHaveBeenCalledWith({ key: "192.0.2.8" });
-  expect(ledger).toHaveBeenCalledWith(
-    "https://internal/media",
-    expect.anything(),
-  );
+  expect(ledger).not.toHaveBeenCalled();
   await Promise.all(waits);
   expect(writeDataPoint.mock.calls.map(([p]) => p.blobs[0])).toEqual(
     expect.arrayContaining(["hub", "tomato-novel", "bilibili"]),
@@ -334,24 +328,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   expect(
     (await invoke("return hub.bilibili.submit_feedback({})")).isError,
   ).toBe(true);
-  env.LIMITER.get = vi
-    .fn()
-    .mockReturnValueOnce(limiterFixture.get())
-    .mockReturnValueOnce({ fetch: async () => Response.json(10) })
-    .mockImplementation(limiterFixture.get);
-  expect((await invoke("return hub.bilibili.bili_overview()")).isError).toBe(
-    true,
-  );
-  expect(origin).toHaveBeenCalledTimes(1);
-  ledger
-    .mockResolvedValueOnce(Response.json(true))
-    .mockResolvedValueOnce(new Response(null, { status: 503 }));
-  expect((await invoke("return hub.bilibili.bili_frames()")).isError).toBe(
-    true,
-  );
-  expect(origin).toHaveBeenCalledTimes(1);
-  ledger.mockResolvedValueOnce(Response.json(false));
-  expect((await invoke("return 1")).isError).toBe(true);
+
   expect(
     writeDataPoint.mock.calls.some(
       ([p]) =>
@@ -706,19 +683,7 @@ it("dispatches every registered business tool through the same callback", async 
       );
     }
 });
-it("reserves review and run_code budgets atomically", () => {
-  const b = new Budget(storage()),
-    now = 1;
-  const input = prompt("内容", []);
-  expect(reviewCost(input)).toBeGreaterThan(reviewCost(input, true));
-  expect(b.reserve("review", {} as any, undefined, now, 3000)).toBe(true);
-  expect(b.reserve("review", {} as any, undefined, now, 1)).toBe(false);
-  expect(b.remaining(now).ai).toBe(49);
-  expect(media.asr.total * media.asr.perMinute + aiBudget.review).toBe(
-    aiBudget.total,
-  );
-  for (let i = 0; i < 11; i++) expect(b.code("ip", now)).toBe(i < 10);
-});
+
 it("redacts usage, coalesces refresh, serves stale, rejects query before cache", async () => {
   vi.useFakeTimers();
   const row = {
@@ -738,17 +703,7 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
       ],
     })
     .mockRejectedValue(Error());
-  const store = storage(),
-    snap = new UsageSnapshot(store.sql, { query } as any);
-  const [res] = await Promise.all([snap.get(), snap.get()]);
-  expect(await res.json()).toEqual({ bilibili: { bili_video: 5 } });
-  expect(query).toHaveBeenCalledTimes(1);
-  vi.advanceTimersByTime(900001);
-  expect(await (await snap.get()).json()).toEqual({
-    bilibili: { bili_video: 5 },
-  });
-  await new UsageSnapshot(store.sql, { query } as any).get();
-  expect(query).toHaveBeenCalledTimes(2);
+  const snap = new UsageSnapshot(storage().sql);
   const match = vi.fn(),
     put = vi.fn(async () => {});
   vi.stubGlobal("caches", { default: { match, put } });
@@ -756,8 +711,14 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
     gateway.fetch(
       new Request("https://mcp.isok.dev/api/usage" + suffix),
       {
+        SQL: { query },
         LEDGER: {
-          get: () => ({ fetch: () => snap.get() }),
+          get: () => ({
+            fetch: async (_: string, init?: RequestInit) =>
+              Response.json(
+                snap.get(init ? JSON.parse(String(init.body)) : undefined),
+              ),
+          }),
           idFromName: vi.fn(),
         },
       } as unknown as Env,
@@ -769,6 +730,11 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
     "s-maxage=600",
   );
   expect(put).toHaveBeenCalledTimes(1);
+  expect(await (await get("")).json()).toEqual({ bilibili: { bili_video: 5 } });
+  expect(query).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(900001);
+  expect(await (await get("")).json()).toEqual({ bilibili: { bili_video: 5 } });
+  expect(query).toHaveBeenCalledTimes(2);
   match.mockResolvedValueOnce(
     Response.json(
       {},
@@ -778,5 +744,5 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
   expect((await get("")).headers.get("Cache-Control")).toBe(
     "public, max-age=300, s-maxage=600",
   );
-  expect(put).toHaveBeenCalledTimes(1);
+  expect(put).toHaveBeenCalledTimes(3);
 });

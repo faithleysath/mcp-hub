@@ -100,18 +100,16 @@ export async function github(r: Request, env: Env) {
     ttl = 604800;
   const user = await env.DB.prepare(
     `INSERT INTO users(id,github_id,github_login,created_at,status)
-     VALUES(?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM allowlist WHERE github_login=lower(?)) THEN 'active' ELSE 'pending' END)
-     ON CONFLICT(github_id) DO UPDATE SET github_login=excluded.github_login,
-     status=CASE WHEN users.status='pending' THEN excluded.status ELSE users.status END RETURNING id,status`,
+     VALUES(?,?,?,?,'active') ON CONFLICT(github_id) DO UPDATE SET github_login=excluded.github_login RETURNING id,status`,
   )
-    .bind(crypto.randomUUID(), id, login, now, login)
+    .bind(crypto.randomUUID(), id, login, now)
     .first<{ id: string; status: string }>();
   if (user?.status === "disabled")
     return new Response("账号已停用，请联系管理员。", {
       status: 403,
       headers: { "Content-Type": "text/plain;charset=utf-8" },
     });
-  if (!user || !["active", "pending"].includes(user.status)) return deny();
+  if (!user || user.status !== "active") return deny();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM web_sessions WHERE expires_at<=?").bind(now),
     env.DB.prepare("INSERT INTO web_sessions VALUES(?,?,?)").bind(
@@ -130,7 +128,7 @@ export async function session(r: Request, env: Env) {
   if (!/^[a-f0-9]{64}$/.test(sid)) return null;
   const hash = await digest(sid);
   const row = await env.DB.prepare(
-    "SELECT u.id,u.github_login AS login,u.status FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE session_hash=? AND expires_at>? AND u.status IN ('active','pending','disabled')",
+    "SELECT u.id,u.github_login AS login,u.status FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE session_hash=? AND expires_at>? AND u.status IN ('active','disabled')",
   )
     .bind(hash, Date.now())
     .first<{ id: string; login: string; status: string }>();

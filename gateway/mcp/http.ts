@@ -9,11 +9,10 @@ import { hub, run, search, success } from "../codemode";
 import { submit } from "../features/feedback";
 import { authenticate } from "../account/keys";
 import { runtime } from "../policy/runtime";
-import { limiter, Limited } from "../policy/limits";
+import { Bill, hashIP, Limited } from "../policy/credits";
 import { selection, scope, type Selection } from "../mcp/scope";
 
 import type { Env } from "../env";
-import { sha256Hex as digest } from "../../shared/crypto";
 import { telemetry } from "./telemetry";
 import { invoke, error } from "./invoke";
 const methods = [
@@ -114,8 +113,13 @@ export async function rpc(
     if (state?.enabled === false)
       return finish(error(503, state.maintenanceMessage || "服务维护中", id));
     const access = scope(filter, config.services);
-    const ipHash = await digest(env.IP_SALT + ":" + ip);
-    const limits = limiter(env, config, user, ipHash);
+    const ipHash = await hashIP(ip, env.IP_SALT);
+    const bill = new Bill(
+      env.DB,
+      { ipHash, userId: user || undefined },
+      config,
+      e.kind === "hub",
+    );
     const body = await boundedBody(r, 65536);
     let data;
     try {
@@ -145,7 +149,7 @@ export async function rpc(
           ? feedbackTool.name
           : (e.tools.find((t) => t.name === data.params?.name)?.name ??
             "other");
-    await limits.entry(e.slug, tool);
+
     const agent = String(
       method === "initialize"
         ? (data.params?.clientInfo?.name ?? "")
@@ -214,7 +218,7 @@ export async function rpc(
       env,
       ctx,
       signal: r.signal,
-      ip: user ? "user:" + user : ip,
+      bill,
       headers: new Headers({
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
@@ -222,7 +226,6 @@ export async function rpc(
       }),
       id,
       finish,
-      limits,
     };
     if (e.kind === "hub") {
       const { arguments: args = {} } = data.params ?? {};
@@ -235,24 +238,36 @@ export async function rpc(
             throw new MetaError(
               "Invalid run_code arguments: provide only code as a non-empty string",
             );
-          result = await run(
-            env,
-            user ? "user:" + user : env.IP_SALT ? ipHash : "",
-            parsed.data.code,
-            (entry, name, input, signal) =>
-              invoke(
-                {
-                  ...trusted,
-                  id: 1,
-                  signal,
-                },
-                { e: entry, tool: name, args: input },
-              ),
-            access,
-            r.signal,
-          );
+          const base = await bill.take("run_code", config.prices.run_code);
+          await bill.finish(base, config.prices.run_code);
+          const running: Promise<Response>[] = [];
+          try {
+            result = await run(
+              env,
+              ipHash,
+              parsed.data.code,
+              (entry, name, input, signal) => {
+                const child = invoke(
+                  {
+                    ...trusted,
+                    id: 1,
+                    signal,
+                  },
+                  { e: entry, tool: name, args: input },
+                );
+                running.push(child);
+                return child;
+              },
+              access,
+              r.signal,
+            );
+          } finally {
+            await Promise.allSettled(running);
+            await bill.flush();
+          }
         } else throw new MetaError("Unknown tool");
       } catch (err) {
+        if (err instanceof Limited) throw err;
         const message =
           err instanceof MetaError ? err.message : "Execution failed";
         result = {
@@ -274,6 +289,7 @@ export async function rpc(
           {
             headers: {
               "X-MCP-Outcome": "isError" in result ? "tool_error" : "ok",
+              "X-Free-Credits": String(bill.free),
             },
           },
         ),

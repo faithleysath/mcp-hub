@@ -61,7 +61,7 @@ function chart(
   axis.classList.add("spread", "axis");
   return [metrics, graph, axis];
 }
-function gauge(used: number, cap: number) {
+function gauge(title: string, used: number, cap: number) {
   const card = el("section", "", "panel budget"),
     meter = el("div", "", "meter"),
     ring = svg("svg"),
@@ -84,7 +84,7 @@ function gauge(used: number, cap: number) {
     el("span", ratio === 1 ? "已熔断" : "今日已用"),
   );
   const head = row(
-    el("h2", "AI 安全阀"),
+    el("h2", title),
     button(
       "调整",
       () => ($("#tabs").children[1] as HTMLElement).click(),
@@ -120,7 +120,12 @@ export async function overview(root: HTMLElement) {
     );
     if (version !== request) return;
     result.replaceChildren(...chart(rows));
-    dash.replaceChildren(panel, gauge(used, cap));
+    dash.replaceChildren(
+      panel,
+      gauge("免费公共池", used.publicDaily, cap.publicDaily),
+      gauge("余额保障池", used.guaranteedDaily, cap.guaranteedDaily),
+      gauge("付费扩展池", used.extendedDaily, cap.extendedDaily),
+    );
   }
   segment(windows, ["24h", "7d", "30d"], period, (v) => {
     period = v;
