@@ -25,6 +25,7 @@ if (box) {
   const clear = () => {
     token = "";
     send.disabled = true;
+    send.textContent = "正在验证…";
   };
   function expand() {
     if (location.hash === "#feedback") openFeedback();
@@ -33,34 +34,30 @@ if (box) {
   $(".inbox").addEventListener("click", openFeedback);
   function openFeedback() {
     showDialog(box!, $(".inbox"));
-    const quota = document.querySelector("#quota")!;
-    fetch("/api/feedback/quota")
-      .then((r) => r.json())
-      .then((q) => {
-        quota.textContent = Number.isInteger(q.ai)
-          ? "审校 " + q.ai + " · 工单 " + q.issues
-          : "额度暂不可用";
-      })
-      .catch(() => (quota.textContent = "额度暂不可用"));
     if (document.querySelector("#turnstile")) return;
     const script = document.createElement("script");
     script.id = "turnstile";
     script.src =
       "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    script.onerror = () =>
-      (output.textContent = "验证组件加载失败，请刷新重试。");
+    script.onerror = () => (send.textContent = "验证组件加载失败，请刷新重试");
     script.onload = () => {
       widget = turnstile.render("#challenge", {
         sitekey: "0x4AAAAAAG3bnXcGNc081v37",
         size: "flexible",
+        appearance: "interaction-only",
+        "before-interactive-callback": () => {
+          send.textContent = "请完成上方验证";
+        },
         callback: (value: string) => {
           token = value;
+          send.textContent = "提交公开反馈 ↗";
           send.disabled = sending;
         },
         "expired-callback": clear,
         "error-callback": () => {
           clear();
-          output.textContent = "验证失败，请刷新重试。";
+          send.textContent = "验证失败，请刷新重试";
+          return true;
         },
       });
     };

@@ -122,6 +122,8 @@ it("uses the deployed edge budgets and static routes", async () => {
     15,
   );
   expect(files["servers/bilibili.html"]).toContain("120 分钟");
+  expect(files["servers/index.html"]).not.toContain("tabs tags");
+  expect(files["servers/index.html"]).toContain('type="search"');
   expect(files["404.html"]).toContain("404");
   expect(readFileSync("web/client/main.ts", "utf8")).not.toContain(
     "/api/catalog",
@@ -129,7 +131,9 @@ it("uses the deployed edge budgets and static routes", async () => {
   for (const e of catalog) {
     const page = files["servers/" + e.slug + ".html"];
     expect(page.match(/class="tool"/g)).toHaveLength(e.tools.length);
-    expect(page).toContain("<code>tool_name</code>");
+    expect(page).not.toMatch(/直连工具|手动提交 GitHub Issue|id="quota"/);
+    expect(page).toContain('id="counter">0 / 600');
+    for (const tag of e.tags) expect(page).toContain(`<span>${tag}</span>`);
     const sample: Record<string, string> = {
       bilibili: "aid",
       "tomato-novel": "book_id",

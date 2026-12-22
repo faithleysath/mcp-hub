@@ -1,4 +1,4 @@
-import { $, all, el, showDialog, button, segment, on } from "./ui.js";
+import { $, all, el, showDialog, button, on } from "./ui.js";
 import { base, connect } from "./connect";
 import { api } from "./account";
 import type { States } from "./ui";
@@ -9,25 +9,20 @@ export async function market(states: States) {
   const nodes = all(grid ? ".tile" : ".tool");
   const empty = el("p", "没有匹配结果", "empty");
   (grid || $("#toolrows")).after(empty);
-  let hot = false,
-    tag = "全部";
+
   function layout() {
     clear.hidden = !search.value;
     const q = search.value.trim().toLowerCase();
     const visible = nodes.filter((n) => {
       const { tags = "", slug = "", search = "" } = n.dataset;
-      n.hidden =
-        !(tag === "全部" || tags.split(" ").includes(tag)) ||
-        ![slug, tags, search, n.textContent]
-          .join(" ")
-          .toLowerCase()
-          .includes(q);
+      n.hidden = ![slug, tags, search, n.textContent]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
       return !n.hidden;
     });
     empty.hidden = !!visible.length;
     if (!grid) return;
-    if (hot)
-      visible.sort((a, b) => Number(b.dataset.count) - Number(a.dataset.count));
     const cols = Array.from(
       {
         length: innerWidth < 650 ? 1 : innerWidth < 980 ? 2 : 3,
@@ -45,16 +40,7 @@ export async function market(states: States) {
     search.focus();
     layout();
   }
-  empty.append(
-    button(
-      "重置筛选",
-      () => {
-        if (grid) $(".tags button").click();
-        clearSearch();
-      },
-      "plain",
-    ),
-  );
+  empty.append(button("清空搜索", clearSearch, "plain"));
   const clear = $<HTMLButtonElement>(".clear-search");
   on(clear, clearSearch);
   document.addEventListener("keydown", (e) => {
@@ -97,19 +83,6 @@ export async function market(states: States) {
     layout();
     return;
   }
-  segment($(".sort"), ["默认", "热度"], "默认", (v) => {
-    hot = v === "热度";
-    layout();
-  });
-  segment(
-    $(".tags"),
-    all(".tags button").map((b) => b.textContent!),
-    tag,
-    (v) => {
-      tag = v;
-      layout();
-    },
-  );
   addEventListener("resize", layout);
   layout();
   const counts = await api("/api/usage");
@@ -118,7 +91,6 @@ export async function market(states: States) {
       (a, b) => a + Number(b),
       0,
     );
-    n.dataset.count = String(count);
     if (count)
       $(".heat", n).textContent = " · 7d " + count.toLocaleString() + " 次";
   }

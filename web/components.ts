@@ -8,7 +8,6 @@ export const escape = (s: string) =>
     .replaceAll('"', "&quot;");
 import type { Entry } from "../catalog/index.ts";
 import { I } from "./shell.ts";
-import { feedbackTool } from "../shared/tools.ts";
 import { media, digestLimits } from "../shared/policy.ts";
 const cards: Record<
   ServiceSlug,
@@ -44,15 +43,15 @@ export function address(value: string) {
 export const search = (hint: string) =>
   `<div class="search">${I("search")}<input type="search" aria-label="${hint}" placeholder="${hint}" aria-keyshortcuts="/"><button class="clear-search icon" type="button" aria-label="清空搜索" hidden>${I("x", 16)}</button></div>`;
 export function mailbox(e: Entry) {
-  return `<dialog id="feedback" aria-label="反馈给维护者"><div class="row spread"><h2>反馈给维护者</h2>${close}</div><small id="quota"></small>
-<form><p>提交后可能公开到 GitHub。请勿填写隐私、凭据或链接。</p>
+  return `<dialog id="feedback" aria-label="反馈给维护者"><div class="row spread"><h2>反馈给维护者</h2>${close}</div>
+<form>
 <input type="hidden" name="service" value="${e.slug}">
 <fieldset><legend>类型</legend>${["故障报告", "功能建议", "使用咨询"].map((label, i) => '<label><input type="radio" name="kind" value="' + ["bug", "feature", "question"][i] + '" ' + (!i ? "checked" : "") + "><span>" + label + "</span></label>").join("")}</fieldset>
 <label class="wide">一句话概括<input type="text" name="summary" autofocus required maxlength="80" placeholder="在哪里遇到了什么问题？"></label>
-<label class="wide"><span id="counter">0 / 600</span>详细说明 · 与概括合计 12–600 字<textarea rows="4" name="detail" required maxlength="600" placeholder="可以写下工具名、复现步骤、错误码与预期结果"></textarea></label>
+<label class="wide"><span class="row spread">详细说明<small id="counter">0 / 600</small></span><textarea rows="4" name="detail" required maxlength="600" placeholder="可以写下工具名、复现步骤、错误码与预期结果"></textarea></label>
 
-<div id="challenge"></div><button class="primary" type="submit" disabled>提交公开反馈 ↗</button>
-<output aria-live="polite"></output><a href="https://github.com/faithleysath/mcp-hub/issues/new">手动提交 GitHub Issue ↗</a></form><details><summary>直连工具 · submit_feedback</summary>${parameters(feedbackTool.inputSchema)}</details></dialog>`;
+<div id="challenge"></div><button class="primary" type="submit" disabled>正在验证…</button>
+<output aria-live="polite"></output></form></dialog>`;
 }
 export function parameters(schema: any) {
   const rows = Object.entries<any>(schema.properties ?? {}).map(([key, p]) => {
