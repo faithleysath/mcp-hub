@@ -196,7 +196,7 @@ export const quickjs: CodeSandbox = {
               },
             ),
           );
-        if (pending.size < codeMode.parallel) start();
+        if (!queue.length && pending.size < codeMode.parallel) start();
         else queue.push({ d, start });
         return d.handle.dup();
       }).consume((h) => c.setProp(c.global, "bridge", h));
@@ -227,25 +227,7 @@ export const quickjs: CodeSandbox = {
             }
             continue;
           }
-          if (pending.size) {
-            const { d, value, reject } = await Promise.race([
-              timeout,
-              ...pending.values(),
-            ]);
-            check();
-            if (reject)
-              c.newError({ name: "ToolError", message: value }).consume((h) =>
-                d.reject(h),
-              );
-            else c.newString(value).consume((h) => d.resolve(h));
-            pending.delete(d);
-            d.dispose();
-            queue.shift()?.start();
-            continue;
-          }
           const state = c.getPromiseState(p);
-          if (state.type === "pending")
-            throw new MetaError("Unresolved promise");
           if (state.type === "rejected") {
             const name = state.error.consume((h) =>
               c.typeof(h) === "string" ? c.getString(h) : "",
@@ -259,6 +241,27 @@ export const quickjs: CodeSandbox = {
                     : reasons.Error),
             );
           }
+          // Let guest continuations reject the script before refilling a slot.
+          while (queue.length && pending.size < codeMode.parallel)
+            queue.shift()!.start();
+          if (pending.size) {
+            if (state.type === "fulfilled") state.value.dispose();
+            const { d, value, reject } = await Promise.race([
+              timeout,
+              ...pending.values(),
+            ]);
+            check();
+            if (reject)
+              c.newError({ name: "ToolError", message: value }).consume((h) =>
+                d.reject(h),
+              );
+            else c.newString(value).consume((h) => d.resolve(h));
+            pending.delete(d);
+            d.dispose();
+            continue;
+          }
+          if (state.type === "pending")
+            throw new MetaError("Unresolved promise");
           const json = state.value.consume((h) => {
             if (c.typeof(h) !== "string") throw new MetaError("Invalid result");
             return c.getString(h);

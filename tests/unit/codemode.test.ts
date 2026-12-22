@@ -285,6 +285,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     "run_code",
     "submit_feedback",
   ]);
+  expect(listed[1].description).toContain("catch ToolError with try/catch");
   const invoke = (code: string) =>
     client.callTool({ name: "run_code", arguments: { code } });
   for (const [code, reason] of [
@@ -468,6 +469,41 @@ it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
     await result.catch((e) =>
       expect(JSON.stringify(e.receipt)).not.toMatch(/SECRET|internal|private/),
     );
+  },
+);
+it.each([false, true])(
+  "drops queued calls on uncaught script errors (await first: %s)",
+  async (awaitFirst) => {
+    const invoke = vi.fn().mockImplementation(() => new Promise(() => {}));
+    if (awaitFirst)
+      invoke.mockResolvedValueOnce(Response.json({ result: { content: [] } }));
+    await expect(
+      execute(
+        sandboxEnv,
+        "ip",
+        `const f=hub.tomato_novel.get_hot_search;
+         const first=f(); f(); f(); f();
+         ${awaitFirst ? "await first;" : ""}
+         throw new Error("stop")`,
+        invoke,
+      ),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Script threw"),
+      receipt: {
+        started: 2,
+        succeeded: awaitFirst ? 1 : 0,
+        failed: 0,
+        unconfirmed: awaitFirst ? 1 : 2,
+        calls: [
+          awaitFirst
+            ? { status: "succeeded" }
+            : { status: "unconfirmed", code: "INTERRUPTED" },
+          { status: "unconfirmed", code: "INTERRUPTED" },
+        ],
+      },
+    });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    for (const call of invoke.mock.calls) expect(call[3].aborted).toBe(true);
   },
 );
 it("excludes queued calls and marks only in-flight calls unconfirmed on hard stop", async () => {

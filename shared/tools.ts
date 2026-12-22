@@ -219,7 +219,7 @@ export const tools = [
     title: "运行只读工具脚本",
     annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
     description:
-      "Discover with hub.api(), return await hub.<service>.<tool>(args) for unwrapped data, and select images with hub.images.keep(indices); 6 read-only calls, 25 seconds, 16 KiB for {value, logs}, receipts on failure.",
+      "Discover with hub.api(), return await hub.<service>.<tool>(args) for unwrapped data, catch ToolError with try/catch, and select images with hub.images.keep(indices); 6 read-only calls, 25 seconds, 16 KiB for {value, logs}, receipts on failure.",
     inputSchema: inputSchema(runArgs),
     outputSchema: {
       type: "object",
