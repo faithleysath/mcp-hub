@@ -102,7 +102,7 @@ const outputs = {
   }),
   get_category_results: z.looseObject({
     items: z.array(z.looseObject({ book_id: str, title: str, author: str, author_id: str, abstract: str })),
-    returned: num, next_cursor: z.union([str, num]).nullable(), has_more: bool, filters: z.array(z.unknown()),
+    returned: num, next_cursor: str.nullable(), has_more: bool, filters: z.array(z.unknown()),
   }),
   list_read_apis: z.looseObject({
     total: num, returned: num, ...cursor, categories: z.array(str), usage_tip: str,
@@ -128,7 +128,7 @@ function rows(value: unknown): N.JsonObject[] {
 }
 
 function cursorPage(data: N.JsonObject, items: N.JsonObject[]) {
-  const next_cursor = data.nextCursor ?? null;
+  const next_cursor = N.text(data.nextCursor) || null;
   return {items, returned:items.length, next_cursor, has_more:next_cursor !== null};
 }
 

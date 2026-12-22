@@ -327,11 +327,12 @@ it("carries selection and filter tokens from category tiles to cursor pages", as
   reply({
     items: [{ bookId: 7, title: "书籍", authorId: 8 }],
     filters: [{ id: "order", options: [{ id: "o_2" }] }],
-    nextCursor: "40",
+    nextCursor: 40,
   });
   const result = await call("get_category_results", {
     selection: page.categories[0].selection,
   });
+  expect(result.next_cursor).toBe("40");
   expect(result.items[0]).toMatchObject({ book_id: "7", author_id: "8" });
   const group = result.filters[0];
   reply({
@@ -356,6 +357,7 @@ it("carries selection and filter tokens from category tiles to cursor pages", as
   expect(clipped).not.toHaveProperty("next_offset");
   reply({ items: [], nextCursor: null });
   expect(await call("get_category_results", { selection })).toMatchObject({
+    next_cursor: null,
     items: [],
     has_more: false,
   });

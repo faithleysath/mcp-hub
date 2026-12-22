@@ -92,6 +92,14 @@ it.each([
     search({ query }).tools.some((t) => t.signature.includes("." + name + "(")),
   ).toBe(true);
 });
+it("renders nullable JSON Schema type arrays as unions", () => {
+  const rank = search({ tool: "get_rank_board" }).tools[0].signature;
+  expect(rank).toContain("rank_name:string|null");
+  expect(rank).toContain("next_offset?:number|null");
+  expect(search({ tool: "get_category_results" }).tools[0].signature).toContain(
+    "next_cursor:string|null",
+  );
+});
 it("discovers compact definitions and limits attachments", () => {
   const found = search({ detail: true }).tools;
   expect(found).toHaveLength(51);

@@ -2413,7 +2413,6 @@
         "next_cursor": {
           "type": [
             "string",
-            "number",
             "null"
           ]
         },

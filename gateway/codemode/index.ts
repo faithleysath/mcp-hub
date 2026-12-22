@@ -82,6 +82,12 @@ function signature(p: any, depth = 4): string {
       x.anyOf ? x.anyOf.flatMap(branches) : [signature(x, depth)];
     return [...new Set(branches(p))].join("|");
   }
+  if (Array.isArray(p.type)) {
+    const types = p.type.map((type: string) =>
+      signature({ ...p, type }, depth),
+    );
+    return [...new Set(types)].join("|");
+  }
   if (p.type === "array")
     return "Array<" + signature(p.items ?? {}, depth - 1) + ">";
   if (p.type === "object")
