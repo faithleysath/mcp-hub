@@ -90,6 +90,54 @@ it.each(versions)(
     expect(input.structuredContent.ok).toBe(true);
   },
 );
+it("validates defined capability types without closing extension points", async () => {
+  const h = new Headers({
+    "Mcp-Method": "tools/list",
+    "MCP-Protocol-Version": current,
+  });
+  const check = (caps: unknown) =>
+    negotiate(
+      h,
+      {
+        method: "tools/list",
+        params: { _meta: { ...meta, [prefix + "clientCapabilities"]: caps } },
+      },
+      null,
+    );
+  expect(
+    check({
+      roots: {},
+      sampling: { tools: {}, context: {}, future: false },
+      elicitation: { form: {}, url: {} },
+      experimental: { demo: { nested: [1] } },
+      extensions: { "org.example/foo": {} },
+      future: [1],
+    }),
+  ).toBe(current);
+  for (const bad of [
+    null,
+    [],
+    false,
+    { roots: 0 },
+    { sampling: [] },
+    { sampling: { context: null } },
+    { sampling: { tools: false } },
+    { elicitation: 1 },
+    { elicitation: { form: [] } },
+    { elicitation: { url: "x" } },
+    { experimental: null },
+    { experimental: { demo: [] } },
+    { extensions: [] },
+    { extensions: { "org.example/foo": false } },
+  ]) {
+    const r = check(bad) as Response;
+    expect(r.status).toBe(400);
+    expect(await r.json()).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32602, message: expect.any(String) },
+    });
+  }
+});
 it("distinguishes legacy defaults from metadata and validates encoded names", async () => {
   const h = new Headers({
     "Mcp-Method": "tools/call",

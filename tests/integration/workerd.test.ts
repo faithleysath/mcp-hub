@@ -256,7 +256,8 @@ it.each(routes)(
           return { status: r.status };
         }
         const msg = (await r.json()) as any;
-        expect(msg.id).toBe(notify ? null : 7);
+        if (notify) expect(msg).not.toHaveProperty("id");
+        else expect(msg.id).toBe(7);
         return { status: r.status, ...msg };
       };
       for (const v of versions) {
@@ -417,6 +418,30 @@ it.each(routes)(
           status: 400,
           error: { code: -32602 },
         });
+      for (const caps of [{ roots: false }, { sampling: { tools: [] } }]) {
+        expect(
+          await send("tools/list", h, {
+            _meta: { ...metadata, [prefix + "clientCapabilities"]: caps },
+          }),
+        ).toMatchObject({ status: 400, error: { code: -32602 } });
+      }
+      for (const invalid of [null, [], false, 0, "x"]) {
+        expect(
+          await send(
+            "tools/call",
+            { ...h, "Mcp-Method": "tools/call", "Mcp-Name": name },
+            { ...p, name, arguments: invalid },
+          ),
+        ).toMatchObject({ status: 400, error: { code: -32602 } });
+      }
+      expect(await send("tools/list", h, {}, true)).toMatchObject({
+        status: 400,
+        error: { code: -32602 },
+      });
+      expect(await send("tools/list", h, p, true)).toMatchObject({
+        status: 400,
+        error: { code: -32600 },
+      });
       for (const requested of ["bad", "2030-01-01"]) {
         const future = requested !== "bad";
         expect(

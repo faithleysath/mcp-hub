@@ -76,6 +76,30 @@ it("rejects batches, malformed and oversized JSON, accepts exact boundary", asyn
   expect((await post(ping.padEnd(65537))).status).toBe(413);
   await expect(boundedBody(new Response("12345"), 4)).rejects.toThrow(TooLarge);
 });
+it("omits invalid ids only for modern errors, including before dispatch", async () => {
+  for (const version of ["2026-07-28", "2025-11-25"]) {
+    for (const body of [
+      "{",
+      ...[null, [], false, 1.25].map((id) =>
+        JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" }),
+      ),
+    ]) {
+      const r = await gateway.fetch(
+        new Request(endpoint(catalog[0]), {
+          method: "POST",
+          headers: { "MCP-Protocol-Version": version },
+          body,
+        }),
+        env,
+        ctx,
+      );
+      expect(r.status).toBe(400);
+      const msg = await r.json();
+      if (version === "2026-07-28") expect(msg).not.toHaveProperty("id");
+      else expect(msg).toHaveProperty("id", null);
+    }
+  }
+});
 it("ignores forwarded IP, records low-cardinality tool errors only", async () => {
   const limit = vi.fn(ok);
   const writeDataPoint = vi.fn();

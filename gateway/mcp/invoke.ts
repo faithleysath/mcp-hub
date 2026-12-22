@@ -14,7 +14,7 @@ import { sha256Hex as digest } from "../../shared/crypto";
 export function error(
   status: number,
   message: string,
-  id: string | number | null,
+  id: string | number | null | undefined,
   retry?: number,
   code = status === 400 ? -32600 : -32000,
 ) {
@@ -35,6 +35,7 @@ type Trusted = {
   ip: string;
   headers: Headers;
   id: string | number;
+  modern?: boolean;
   direct?: (result: Record<string, unknown>) => object;
   finish: (
     res: Response,
@@ -96,7 +97,10 @@ export async function invoke(
       e.slug === "bilibili" &&
       ["bili_frames", "bili_overview", "bili_transcript"].includes(tool)
     ) {
-      if (String(id).length > 256) return done(error(400, "Invalid id", null));
+      if (String(id).length > 256)
+        return done(
+          error(400, "Invalid id", trusted.modern ? undefined : null),
+        );
       if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
         return done(error(503, "Service unavailable", id));
       return done(

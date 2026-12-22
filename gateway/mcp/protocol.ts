@@ -18,6 +18,30 @@ const prefix = "io.modelcontextprotocol/";
 type Endpoint = Entry | typeof hub;
 type Rpc = { method: string; params?: Record<string, any> };
 
+function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function validCapabilities(value: unknown) {
+  if (!object(value)) return false;
+  const { roots, sampling, elicitation, experimental, extensions } = value;
+  if (roots !== undefined && !object(roots)) return false;
+  for (const [group, keys] of [
+    [sampling, ["context", "tools"]],
+    [elicitation, ["form", "url"]],
+  ] as const) {
+    if (
+      group !== undefined &&
+      (!object(group) ||
+        keys.some((k) => group[k] !== undefined && !object(group[k])))
+    )
+      return false;
+  }
+  return [experimental, extensions].every(
+    (map) =>
+      map === undefined || (object(map) && Object.values(map).every(object)),
+  );
+}
+
 function decodeName(value: string | null) {
   if (!value || !/^[ -~]+$/.test(value)) return null;
   if (!value.startsWith("=?base64?")) return value;
@@ -37,7 +61,7 @@ function decodeName(value: string | null) {
 export function negotiate(
   headers: Headers,
   { method, params }: Rpc,
-  id: string | number | null,
+  id: string | number | null | undefined,
 ) {
   const header = headers.get("MCP-Protocol-Version");
   const meta = params?._meta;
@@ -45,7 +69,11 @@ export function negotiate(
   const capabilities = meta?.[prefix + "clientCapabilities"];
   const invalid = (code: number, message: string, data?: object) =>
     Response.json(
-      { jsonrpc: "2.0", id, error: { code, message, data } },
+      {
+        jsonrpc: "2.0",
+        id: modernRequest ? (id ?? undefined) : id,
+        error: { code, message, data },
+      },
       { status: 400 },
     );
   const mismatch = () => invalid(-32020, "Header mismatch");
@@ -70,12 +98,7 @@ export function negotiate(
     headers.get("Mcp-Method") !== method
   )
     return mismatch();
-  if (
-    typeof version !== "string" ||
-    !capabilities ||
-    typeof capabilities !== "object" ||
-    Array.isArray(capabilities)
-  )
+  if (typeof version !== "string" || !validCapabilities(capabilities))
     return invalid(-32602, "Required protocol metadata missing or invalid");
   if (version !== header) return mismatch();
   if (!supported.includes(version)) return unsupported(version);
@@ -93,6 +116,12 @@ export function negotiate(
     )
       return mismatch();
   }
+  if (
+    method === "tools/call" &&
+    params?.arguments !== undefined &&
+    !object(params.arguments)
+  )
+    return invalid(-32602, "Tool arguments must be an object");
   return modern;
 }
 

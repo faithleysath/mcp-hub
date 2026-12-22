@@ -71,7 +71,9 @@ export async function rpc(
     cors.set("Allow", "POST");
     return new Response(null, { status: 405, headers: cors });
   }
-  let id: string | number | null = null;
+  // Modern errors omit an unavailable id; legacy clients expect null.
+  let id: string | number | null | undefined =
+    r.headers.get("MCP-Protocol-Version") === modern ? undefined : null;
   const start = Date.now(),
     ip = r.headers.get("CF-Connecting-IP") || "127.0.0.1";
   let auth = "anon";
@@ -83,7 +85,7 @@ export async function rpc(
     tool,
     client,
     auth,
-    id,
+    id: id ?? null,
   }));
   try {
     if (!(await env.EDGE_IP_GUARD.limit({ key: ip })).success)
@@ -119,14 +121,19 @@ export async function rpc(
     try {
       data = JSON.parse(new TextDecoder().decode(body));
     } catch {
-      return finish(error(400, "Parse error", null, undefined, -32700));
+      return finish(error(400, "Parse error", id, undefined, -32700));
     }
     if (typeof data?.id === "string" || Number.isInteger(data?.id))
       id = data.id;
+    else if (
+      data?.params?._meta?.["io.modelcontextprotocol/protocolVersion"] ===
+      modern
+    )
+      id = undefined;
     if (
       !data ||
       Array.isArray(data) ||
-      (Object.hasOwn(data, "id") && id === null) ||
+      (Object.hasOwn(data, "id") && id == null) ||
       typeof data.method !== "string" ||
       data.jsonrpc !== "2.0"
     )
@@ -152,7 +159,7 @@ export async function rpc(
     if (version instanceof Response) return finish(version);
     const wire = protocol(e, version, custom || !!user);
     if (method !== "tools/call") {
-      if (version !== modern && id === null)
+      if (version !== modern && id == null)
         return finish(new Response(null, { status: 202 }));
       const result = wire.control(method, access);
       if (!result)
@@ -165,10 +172,10 @@ export async function rpc(
             -32601,
           ),
         );
-      if (id === null) return finish(error(400, "Request id required", null));
+      if (id == null) return finish(error(400, "Request id required", id));
       return finish(Response.json({ jsonrpc: "2.0", id, result }));
     }
-    if (id === null) return finish(error(400, "Request id required", null));
+    if (id == null) return finish(error(400, "Request id required", id));
     if (version === modern && tool === "other")
       return finish(error(400, "Unknown tool", id, undefined, -32602));
     if (tool === feedbackTool.name) {
@@ -265,7 +272,7 @@ export async function rpc(
       );
     }
     return await invoke(
-      { ...trusted, direct: wire.call },
+      { ...trusted, direct: wire.call, modern: version === modern },
       { e, tool, args: data.params?.arguments },
     );
   } catch (err) {
