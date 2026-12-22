@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createRpcHandler, TransportFault } from "../../shared/mcp";
+import { remote } from "../../gateway/adapters/bilibili";
 import { manifest } from "../../servers/bilibili/manifest";
 import { fail } from "../../servers/bilibili/tools";
 import type { api } from "../../servers/bilibili/upstream";
@@ -41,4 +42,33 @@ it("maps typed backpressure, not error message prefixes, to HTTP 429", async () 
   const timeout = await call("bili_popular");
   expect(timeout.headers.get("X-MCP-Outcome")).toBe("timeout");
   expect((await timeout.json<any>()).result).not.toHaveProperty("outcome");
+});
+
+it("forwards Retry-After and busy from the Bilibili RPC handler", async () => {
+  const tool = "bili_search";
+  const data = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: tool, arguments: { keyword: "test" } },
+  };
+  fetcher.mockRejectedValueOnce(new TransportFault(429));
+  const origin = vi.spyOn(globalThis, "fetch").mockImplementation((url, init) =>
+    handle(new Request(url, init), fetcher),
+  );
+  try {
+    const response = await remote(new AbortController().signal, "fixture", {
+      data,
+      body: new TextEncoder().encode(JSON.stringify(data)),
+      id: data.id,
+      tool,
+      ctx: {} as ExecutionContext,
+      miss: async () => {},
+    });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("10");
+    expect(response.headers.get("X-MCP-Outcome")).toBe("busy");
+  } finally {
+    origin.mockRestore();
+  }
 });

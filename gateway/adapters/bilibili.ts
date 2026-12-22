@@ -66,9 +66,11 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
     });
     if (!res.ok) {
       void res.body?.cancel();
-      return res.status === 429
-        ? fail(429, "busy", "busy")
-        : fail(502, "Origin unavailable");
+      if (res.status !== 429) return fail(502, "Origin unavailable");
+      const busy = fail(429, "busy", "busy");
+      const retry = res.headers.get("Retry-After");
+      if (retry !== null) busy.headers.set("Retry-After", retry);
+      return busy;
     }
     if (call && res.status === 202) return new Response(null, { status: 202 });
     const msg = JSON.parse(
