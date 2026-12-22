@@ -21,12 +21,14 @@ export interface CodeSandbox {
     call: Dispatch,
     signal: AbortSignal,
     allowedMap: Record<string, string[]>,
+    local?: (input: unknown, keep: boolean) => unknown,
   ): Promise<{ value: unknown; logs: string[] }>;
 }
 let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 const setup = (allowedMap: Record<string, string[]>) => `
-((bridge,log,deny)=>{
+((bridge,log,deny,local)=>{
+ delete globalThis.local
  delete globalThis.bridge;delete globalThis.log;delete globalThis.deny
  for(const f of [function(){},async function(){},function*(){},async function*(){}])
    Object.defineProperty(Object.getPrototypeOf(f),"constructor",{value:undefined,writable:false,configurable:false})
@@ -47,13 +49,17 @@ const setup = (allowedMap: Record<string, string[]>) => `
      for(const tool of names)service[tool]=service[tool.replaceAll("-","_")]=a=>call(slug,tool,a)
      hub[slug]=hub[slug.replaceAll("-","_")]=guard(service,slug)
    }
-   if(!raw)hub.raw=bindings(true)
+   if(!raw){
+     hub.raw=bindings(true)
+     hub.api=input=>decode(local(encode(input),false))
+     hub.images=Object.freeze({keep:indices=>{local(encode(indices),true)}})
+   }
    return guard(hub)
  }
  Object.defineProperty(globalThis,"hub",{value:bindings(false)})
  globalThis.print=(...a)=>log(a.map(x=>typeof x==="string"?x:encode(x)).join(" "))
  globalThis.console={log:print,info:print,warn:print,error:print}
-})(bridge,log,deny)
+})(bridge,log,deny,local)
 `;
 // Only fixed diagnostics cross the trust boundary, never a guest message or stack.
 function denied(service: string, tool: string) {
@@ -74,7 +80,7 @@ const reasons: Record<string, string> = {
   Error: "Script threw an error: check explicit throw statements",
 };
 export const quickjs: CodeSandbox = {
-  async run(code, call, signal, allowedMap) {
+  async run(code, call, signal, allowedMap, local) {
     if (bytes(code) > 8192) throw new MetaError("Code exceeds 8 KiB");
     const q = await (engine ??= newQuickJSWASMModuleFromVariant(
       newVariant(variant, { wasmModule }),
@@ -83,6 +89,7 @@ export const quickjs: CodeSandbox = {
       rt = c.runtime;
     let ticks = 0,
       calls = 0,
+      queries = 0,
       size = 0,
       failed = "";
     const logs: string[] = [];
@@ -127,6 +134,27 @@ export const quickjs: CodeSandbox = {
       c.newFunction("deny", (s, k) => {
         failed = denied(c.getString(s), c.getString(k));
       }).consume((h) => c.setProp(c.global, "deny", h));
+      c.newFunction("local", (input, mode) => {
+        const keep = c.eq(mode, c.true);
+        if (!keep && ++queries > 12) failed = "hub.api limit: 12 queries";
+        if (failed || !local) return c.undefined;
+        try {
+          const raw =
+            c.typeof(input) === "string" ? c.getString(input) : undefined;
+          if (raw && bytes(raw) > 8192)
+            throw new MetaError("Local arguments exceed 8 KiB");
+          const result = JSON.stringify(
+            local(raw ? JSON.parse(raw) : undefined, keep),
+          );
+          if (bytes(result) > 32768)
+            throw new MetaError("hub.api result exceeds 32 KiB");
+          return c.newString(result);
+        } catch (err) {
+          failed =
+            err instanceof MetaError ? err.message : "Invalid local arguments";
+          return c.undefined;
+        }
+      }).consume((h) => c.setProp(c.global, "local", h));
       c.newFunction("bridge", (service, tool, input, mode) => {
         if (++calls > codeMode.calls) failed = "Tool call limit";
         if (failed) return c.undefined;

@@ -55,7 +55,11 @@ it("omits empty enums when all tools are under maintenance", () => {
   expect(list[2].inputSchema.properties?.service).toMatchObject({
     enum: ["hub"],
   });
-  expect(search({}, empty)).toEqual({ tools: [], notice: empty.notice });
+  expect(search({}, empty)).toEqual({
+    tools: [],
+    total: 0,
+    notice: empty.notice,
+  });
 });
 it("freezes only selected bindings, checks the host after normalization", async () => {
   const invoke = vi.fn();

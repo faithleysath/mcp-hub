@@ -228,10 +228,7 @@ export async function rpc(
       const { arguments: args = {} } = data.params ?? {};
       let result;
       try {
-        if (tool === "search_tools")
-          result = success(
-            search(args, access, user ? config.user : config.anonymous),
-          );
+        if (tool === "search_tools") result = success(search(args, access));
         else if (tool === "run_code") {
           const parsed = runArgs.safeParse(args);
           if (!parsed.success)
@@ -260,7 +257,15 @@ export async function rpc(
           err instanceof MetaError ? err.message : "Execution failed";
         result = {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: message }) }],
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                error: message,
+                receipt: err instanceof MetaError ? err.receipt : undefined,
+              }),
+            },
+          ],
         };
       }
       return finish(

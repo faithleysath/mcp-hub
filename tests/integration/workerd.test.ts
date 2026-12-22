@@ -382,7 +382,12 @@ it.each(routes)(
               "hub.bilibili.bili_resolve(args)",
             );
           if (structured)
-            expect(tools[0].outputSchema.required).toEqual(["tools"]);
+            expect(tools[0].outputSchema.required).toEqual(["tools", "total"]);
+          expect(tools[0].inputSchema.properties.limit.maximum).toBe(50);
+          expect(tools[0].inputSchema.properties.cursor.type).toBe("string");
+          expect(JSON.stringify(tools[0])).not.toMatch(
+            /\$schema|9007199254740991/,
+          );
         }
         expect(!!tools.at(-1).title).toBe(structured);
         expect(!!tools.at(-1).annotations).toBe(v >= "2025-03-26");
@@ -390,7 +395,11 @@ it.each(routes)(
         const result = await call("tools/call", { name, arguments: args });
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
-        if (count === 3) expect(Object.keys(value)).toEqual(["tools"]);
+        if (count === 3) {
+          expect(value.total).toBe(custom ? 1 : 51);
+          expect(value.nextCursor).toBe(custom ? undefined : "20");
+          expect(value).not.toHaveProperty("limits");
+        }
         if (custom) expect(value.tools).toHaveLength(1);
         if (structured) expect(result.structuredContent).toEqual(value);
         else expect(result).not.toHaveProperty("structuredContent");
@@ -408,10 +417,12 @@ it.each(routes)(
         if (count === 3) {
           const script = await call("tools/call", {
             name: "run_code",
-            arguments: { code: "print(42)" },
+            arguments: {
+              code: "print(42);return hub.api().reduce((n,s)=>n+s.count,0)",
+            },
           });
           expect(JSON.parse(script.content[0].text)).toEqual({
-            value: null,
+            value: value.total,
             logs: ["42"],
           });
           expect(!!script.structuredContent).toBe(structured);
@@ -587,6 +598,11 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
       images: [{ kind: "image", index: 0, mimeType: "image/png" }],
     });
     expect(image.content[1].data).toBe("eA==");
+    const discarded = await run(
+      "await hub.tomato_novel.get_hot_search({fixture:'image'});hub.images.keep([]);return hub.api({limit:1}).nextCursor",
+    );
+    expect(discarded.content).toHaveLength(1);
+    expect(discarded.structuredContent.value).toBe("1");
     for (const code of [
       "while(true){}",
       "for(let i=0;i<7;i++)await hub.tomato_novel.get_hot_search()",
@@ -595,6 +611,15 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
       expect(bad.content[0].text).toMatch(/interrupted|limit/);
+      const { receipt } = JSON.parse(bad.content[0].text);
+      if (code.startsWith("for"))
+        expect(receipt).toMatchObject({
+          started: 6,
+          succeeded: 6,
+          failed: 0,
+          unconfirmed: 0,
+        });
+      expect(receipt.calls).toHaveLength(receipt.started);
       expect(bad).not.toHaveProperty("structuredContent");
     }
   } finally {
@@ -736,7 +761,9 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
     expect((await find(custom, { ...auth, ...bearer })).tools).toHaveLength(1);
     for (const headers of [bearer, {}]) {
       const result = await find("/mcp", headers);
-      expect(result.tools).toHaveLength(36);
+      expect(result.total).toBe(36);
+      expect(result.tools).toHaveLength(20);
+      expect(result.nextCursor).toBe("20");
       expect(result.notice).toContain("维护");
       expect(JSON.stringify(result)).not.toContain("bilibili");
     }
@@ -823,6 +850,20 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
       expect(bad.isError).toBe(true);
       expect(bad).not.toHaveProperty("structuredContent");
       expect(bad.content[0].text).toContain(reason);
+      const { receipt } = JSON.parse(bad.content[0].text);
+      if (reason === "429")
+        expect(receipt).toMatchObject({
+          started: 1,
+          failed: 1,
+          calls: [
+            {
+              tool: "tomato-novel.get_hot_search",
+              code: "RATE_LIMITED",
+              status: "failed",
+            },
+          ],
+        });
+      else expect(receipt.started).toBe(0);
     }
     const partial = await call(
       "run_code",

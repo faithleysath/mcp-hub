@@ -141,6 +141,12 @@ export const searchArgs = z.strictObject({
     ),
   service: z.string().optional().describe("Exact service slug."),
   tool: z.string().optional().describe("Exact tool name."),
+  limit: z.int().min(1).max(50).optional().describe("Page size (default 20)."),
+  cursor: z
+    .string()
+    .regex(/^(0|[1-9][0-9]{0,8})$/)
+    .optional()
+    .describe("Use nextCursor with the same filters."),
   detail: z
     .boolean()
     .optional()
@@ -162,6 +168,10 @@ export const feedbackTargets = [
 export const feedbackServiceDescription =
   "Use hub for search_tools, run_code, protocol, rate limits or custom endpoints; otherwise choose the affected service.";
 const schema = feedbackTool.inputSchema;
+function inputSchema(args: z.ZodObject) {
+  const { $schema, ...schema } = z.toJSONSchema(args, { target: "draft-7" });
+  return schema;
+}
 const readOnly = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -174,13 +184,15 @@ export const tools = [
     title: "发现可用工具",
     annotations: readOnly,
     description:
-      "All space-separated terms must match, ignoring case and treating - and _ as equivalent. Set detail=true for full schemas. Signatures show the automatically unwrapped value you get after await.",
-    inputSchema: z.toJSONSchema(searchArgs, { target: "draft-7" }),
+      "Find tools by all space-separated terms (case-insensitive, - equals _); use nextCursor to page and detail=true for schemas.",
+    inputSchema: inputSchema(searchArgs),
     outputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["tools"],
+      required: ["tools", "total"],
       properties: {
+        total: { type: "integer", minimum: 0 },
+        nextCursor: { type: "string" },
         notice: { type: "string" },
         tools: {
           type: "array",
@@ -207,8 +219,8 @@ export const tools = [
     title: "运行只读工具脚本",
     annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
     description:
-      "Use return await hub.<service>.<tool>(args) for unwrapped results without JSON.parse; catch ToolError with try/catch. Filter fields in JavaScript to keep {value, logs} within 16 KiB and explicitly return a value or get null. The read-only sandbox allows 6 calls in 25 seconds with no network, timers, or feedback.",
-    inputSchema: z.toJSONSchema(runArgs, { target: "draft-7" }),
+      "Discover with hub.api(), return await hub.<service>.<tool>(args) for unwrapped data, and select images with hub.images.keep(indices); 6 read-only calls, 25 seconds, 16 KiB for {value, logs}, receipts on failure.",
+    inputSchema: inputSchema(runArgs),
     outputSchema: {
       type: "object",
       additionalProperties: false,

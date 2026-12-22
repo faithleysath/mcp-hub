@@ -29,8 +29,10 @@
 claude mcp add --transport http hub "https://mcp.isok.dev/mcp"
 ```
 
-- `search_tools({ query?, service?, tool?, detail? })` 查询构建时生成的业务工具签名和额度。使用 `detail: true` 查看参数定义。
-- `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`。也可用 `hub.call("tomato-novel", "get_hot_search", {})`。返回 MCP result，图片以零起始 index 关联外层附件（最多 4 张，超出为 null）。大响应裁剪后标记 truncated。
+- `search_tools({ query?, service?, tool?, detail?, limit?, cursor? })` 返回当前端点的工具签名与命中总数 `total`，不返回额度。默认每页 20 条，最多 50 条；简版按 12 KiB 分页，`detail: true` 附参数和返回定义，按 24 KiB 分页。保持筛选条件不变，把 `nextCursor` 传给 `cursor` 继续查询。
+- `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`，也可用 `hub.call("tomato-novel", "get_hot_search", {})`。默认自动解包，`hub.raw` 保留 MCP result。单工具结果超过 64 KiB 抛出可捕获的 `RESULT_TOO_LARGE`。策略中止不可捕获；脚本失败时从 `content[0].text` 解析 `{ error, receipt }`，查看成功、失败和仍未确认的调用，避免重复执行。
+  - `hub.api()` 同步列出服务，传服务名查看工具列表，传 `"服务名.工具名"` 查看详细签名，也可传与 `search_tools` 相同的筛选对象。每次脚本最多查询 12 次，不占业务调用次数。
+  - 默认附带前 4 张图片（索引从 0 开始，超出为 null）。取图后用 `hub.images.keep([2, 0])` 按指定顺序保留，重复索引只取第一次，`[]` 丢弃全部。
 - `submit_feedback` 需额外指定 service，仅限用户明确同意后独立调用，禁止脚本提交。
 
 Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。匿名每 IP 每分钟 10 次、每天 100 次，登录用户每分钟 10 次，全站每天 1,000 次。各业务原有限流与预算仍生效。全站 AI 默认日预算 9,000 Neurons（反馈独占 3,000，降级另扣；转写和梗概共享 6,000，免费额度内留 1,000 余量）。`gateway/policy/ai.ts` 集中定义模型、费率和生成参数，所有生成调用关闭思考模式。

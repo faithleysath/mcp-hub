@@ -10,6 +10,7 @@ import { Budget, reviewCost } from "../../gateway/policy/ledger";
 import { prompt } from "../../gateway/features/review";
 import { UsageSnapshot } from "../../gateway/features/usage";
 import { run as execute, search, strip } from "../../gateway/codemode";
+import { scope } from "../../gateway/mcp/scope";
 import { quickjs } from "../../gateway/codemode/quickjs";
 import { catalog } from "../../catalog";
 import { aiBudget, media } from "../../shared/policy";
@@ -92,6 +93,43 @@ it.each([
     search({ query }).tools.some((t) => t.signature.includes("." + name + "(")),
   ).toBe(true);
 });
+it("ranks exact names and titles first, paging stable ties by count and UTF-8 bytes", () => {
+  expect(
+    search({ query: "GET-CHAPTER-DIGEST", detail: true, limit: 1 }).tools[0]
+      .name,
+  ).toBe("get_chapter_digest");
+  const page = search({ query: "搜索", detail: true, limit: 3 });
+  expect(page.tools.map((t) => t.name)).toEqual([
+    "search_works",
+    "bili_search",
+    "netease_search",
+  ]);
+  expect(
+    search({ query: "搜索", detail: true, cursor: page.nextCursor }).tools.map(
+      (t) => t.name,
+    ),
+  ).toEqual(["get_hot_search", "bili_hot_search"]);
+  expect(search({ query: "bilibili" })).toEqual(
+    search({ service: "bilibili" }),
+  );
+  const first = search({ limit: 50 });
+  expect(first.tools.length).toBeLessThan(50);
+  expect(first.tools.length).toBeGreaterThan(0);
+  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(12288);
+  const second = search({ limit: 50, cursor: first.nextCursor });
+  expect(
+    [...first.tools, ...second.tools].map((t) => t.signature.split("(")[0]),
+  ).toEqual(
+    catalog.flatMap((e) =>
+      e.tools.map((t) => "hub." + e.slug.replaceAll("-", "_") + "." + t.name),
+    ),
+  );
+  expect(second).not.toHaveProperty("nextCursor");
+  for (const cursor of ["", "00", "-1", "52", " 1", "2.5", "1e3", 1])
+    expect(() => search({ cursor })).toThrow(/cursor/);
+  for (const limit of [0, 51, 1.1, "1"])
+    expect(() => search({ limit })).toThrow(/limit/);
+});
 it("renders nullable JSON Schema type arrays as unions", () => {
   const rank = search({ tool: "get_rank_board" }).tools[0].signature;
   expect(rank).toContain("rank_name:string|null");
@@ -101,7 +139,17 @@ it("renders nullable JSON Schema type arrays as unions", () => {
   );
 });
 it("discovers compact definitions and limits attachments", () => {
-  const found = search({ detail: true }).tools;
+  const found = [];
+  let cursor: string | undefined;
+  do {
+    const page = search({ detail: true, limit: 50, cursor });
+    expect(page.total).toBe(51);
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
+    expect(page.tools.length).toBeGreaterThan(0);
+    found.push(...page.tools);
+    cursor = page.nextCursor;
+    if (cursor) expect(cursor).toBe(String(found.length));
+  } while (cursor);
   expect(found).toHaveLength(51);
   for (const t of found) {
     expect(t.description?.trim()).toBeTruthy();
@@ -209,7 +257,9 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   const validate = new Ajv().compile(listed[0].outputSchema!);
   for (const detail of [false, true]) {
     const result = search({ detail });
-    expect(Object.keys(result)).toEqual(["tools"]);
+    expect(result.total).toBe(51);
+    expect(result.nextCursor).toBe(String(result.tools.length));
+    expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
     expect(validate({ ...result, limits: {} })).toBe(false);
   }
@@ -316,6 +366,136 @@ const sandboxEnv = {
     get: () => ({ fetch: async () => Response.json(true) }),
   },
 } as unknown as Env;
+it("discovers only scoped tools synchronously without spending business calls", async () => {
+  const access = scope(
+    { services: ["bilibili"], tools: ["tomato-novel.get_hot_search"] },
+    { bilibili: { enabled: false, maintenanceMessage: "offline" } },
+  );
+  const invoke = vi.fn(async () => Response.json({ result: { content: [] } }));
+  const script = (code: string) =>
+    execute(sandboxEnv, "ip", code, invoke, access);
+  const result = await script(
+    `return [hub.api(),hub.api("tomato_novel"),await hub.api("tomato-novel.get-hot-search"),hub.api({limit:1}),hub.api("bilibili"),hub.api("tomato_novel.get_book_detail"),hub.api("netease-music")]`,
+  );
+  expect(result.structuredContent.value).toEqual([
+    [{ service: "tomato-novel", name: expect.any(String), count: 1 }],
+    search({}, access).tools,
+    search({ detail: true }, access).tools[0],
+    search({}, access),
+    [],
+    null,
+    [],
+  ]);
+  expect(invoke).not.toHaveBeenCalled();
+  await script(
+    "for(let i=0;i<12;i++)hub.api();for(let i=0;i<6;i++)await hub.tomato_novel.get_hot_search()",
+  );
+  expect(invoke).toHaveBeenCalledTimes(6);
+  await expect(
+    script("try{for(let i=0;i<13;i++)hub.api()}catch{}"),
+  ).rejects.toThrow(/12 queries/);
+  await expect(script("hub.api({unknown:1})")).rejects.toThrow(
+    /Invalid search/,
+  );
+});
+it("keeps chosen image indices in guest order and rejects bad selections", async () => {
+  const content = Array.from({ length: 5 }, (_, i) => ({
+    type: "image",
+    mimeType: "image/png",
+    data: String(i),
+  }));
+  const script = (code: string) =>
+    execute(
+      sandboxEnv,
+      "ip",
+      "await hub.tomato_novel.get_hot_search();" + code,
+      async () => Response.json({ result: { content } }),
+    );
+  expect((await script("")).content.slice(1)).toEqual(content.slice(0, 4));
+  const kept = await script(
+    "hub.images.keep([2,0,2]);return Object.isFrozen(hub.images)",
+  );
+  expect(kept.structuredContent.value).toBe(true);
+  expect(kept.content.slice(1)).toEqual([content[2], content[0]]);
+  expect((await script("hub.images.keep([])")).content).toHaveLength(1);
+  for (const bad of [
+    "",
+    "0",
+    "null",
+    "{}",
+    "[-1]",
+    "[1.5]",
+    "[4]",
+    "['1']",
+    "[null]",
+  ])
+    await expect(script("hub.images.keep(" + bad + ")")).rejects.toThrow(
+      /non-negative integer indices/,
+    );
+});
+it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
+  "reports sanitized policy failures despite %s",
+  async (end) => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ result: { content: [] } }))
+      .mockResolvedValueOnce(
+        new Response("https://internal/SECRET", {
+          status: 429,
+          headers: { "Retry-After": "17" },
+        }),
+      );
+    const tool = "tomato-novel.get_hot_search";
+    const result = execute(
+      sandboxEnv,
+      "ip",
+      "const f=()=>hub.tomato_novel.get_hot_search({private:'SECRET'});await f();" +
+        end,
+      invoke,
+    );
+    await expect(result).rejects.toMatchObject({
+      receipt: {
+        started: 2,
+        succeeded: 1,
+        failed: 1,
+        unconfirmed: 0,
+        calls: [
+          { tool, status: "succeeded" },
+          { tool, status: "failed", code: "RATE_LIMITED", retryAfter: 17 },
+        ],
+      },
+    });
+    await result.catch((e) =>
+      expect(JSON.stringify(e.receipt)).not.toMatch(/SECRET|internal|private/),
+    );
+  },
+);
+it("excludes queued calls and marks only in-flight calls unconfirmed on hard stop", async () => {
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockImplementation(() => new Promise(() => {}));
+  await expect(
+    execute(
+      sandboxEnv,
+      "ip",
+      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled([f(),f(),f()])",
+      invoke,
+    ),
+  ).rejects.toMatchObject({
+    receipt: {
+      started: 2,
+      succeeded: 0,
+      failed: 1,
+      unconfirmed: 1,
+      calls: [
+        { status: "failed", code: "MAINTENANCE" },
+        { status: "unconfirmed", code: "INTERRUPTED" },
+      ],
+    },
+  });
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
 it("unwraps structured, text and image results, preserves raw and rejects only business failures", async () => {
   const invoke = vi.fn(async (_e: unknown, _name: string, args: any) => {
     const text = (text: string) => ({ type: "text", text });
@@ -446,7 +626,14 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
       undefined,
       abort.signal,
     ),
-  ).rejects.toThrow("Timeout");
+  ).rejects.toMatchObject({
+    message: "Timeout",
+    receipt: {
+      started: 1,
+      unconfirmed: 1,
+      calls: [{ status: "unconfirmed", code: "TIMEOUT" }],
+    },
+  });
   for (const js of [
     "while(true){}",
     "for(let i=0;i<7;i++)await hub.x.y()",

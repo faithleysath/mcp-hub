@@ -1,4 +1,4 @@
-import { MetaError, ToolError } from "./errors";
+import { MetaError, ToolError, type Call } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, type Entry } from "../../catalog";
 import {
@@ -12,11 +12,19 @@ import type { Env } from "../env";
 import { scope, type Scope } from "../mcp/scope";
 const all = scope();
 export { hub } from "../../shared/tools";
+function overview(access: Scope) {
+  return catalog
+    .filter((e) => access.map[e.slug])
+    .map((e) => ({
+      service: e.slug,
+      name: e.name,
+      count: access.map[e.slug].length,
+    }));
+}
 export function hubTools(access: Scope) {
   const services = Object.keys(access.map);
-  const overview = catalog
-    .filter((e) => services.includes(e.slug))
-    .map((e) => `${e.slug} (${e.name}, ${access.map[e.slug].length})`)
+  const summary = overview(access)
+    .map((e) => `${e.service} (${e.name}, ${e.count})`)
     .join(", ");
   const service = services.length ? { enum: services } : { not: {} };
   return {
@@ -45,7 +53,7 @@ export function hubTools(access: Scope) {
       return {
         ...tool,
         description: search
-          ? tool.description + ` Available services: ${overview || "none"}.`
+          ? tool.description + ` Available services: ${summary || "none"}.`
           : tool.description,
         inputSchema: {
           ...tool.inputSchema,
@@ -132,11 +140,13 @@ function detailSchema(t: object) {
     }),
   );
 }
-export function search(input: unknown, access: Scope = all, _limits?: unknown) {
+export function search(input: unknown, access: Scope = all) {
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
     throw new MetaError(
-      "Invalid search_tools arguments: check types and remove unknown fields",
+      parsed.error.issues.some((i) => i.path[0] === "cursor")
+        ? "Invalid cursor: use nextCursor from the previous page"
+        : "Invalid search_tools arguments: check types, limit (1–50) and unknown fields",
     );
   const a = parsed.data;
   const fold = (s: string) => normalize(s.toLowerCase());
@@ -144,8 +154,9 @@ export function search(input: unknown, access: Scope = all, _limits?: unknown) {
     .split(/\s+/)
     .filter(Boolean);
   // Only fall back to broad metadata when no tool matches directly.
-  const direct = [],
-    related = [];
+  type Match = { t: (typeof index)[number]; rank: number };
+  const direct: Match[] = [],
+    related: Match[] = [];
   for (const t of index) {
     if (
       !access.allowed.has(t.service + "." + t.name) ||
@@ -158,19 +169,43 @@ export function search(input: unknown, access: Scope = all, _limits?: unknown) {
       [t.service, service.names, t.name, t.description, t.title].join(" "),
     );
     const extra = terms.filter((term) => !haystack.includes(term));
-    if (!extra.length) direct.push(t);
-    else if (extra.every((term) => service.metadata.includes(term)))
-      related.push(t);
+    if (!extra.every((term) => service.metadata.includes(term))) continue;
+    const name = fold(t.name),
+      slug = fold(t.service),
+      title = fold(t.title);
+    const rank = terms.includes(name)
+      ? 3
+      : terms.includes(slug)
+        ? 2
+        : terms.some((term) => name.includes(term) || title.includes(term))
+          ? 1
+          : 0;
+    (extra.length ? related : direct).push({ t, rank });
   }
-  const found = direct.length ? direct : related;
+  const found = (direct.length ? direct : related).sort(
+    (a, b) => b.rank - a.rank,
+  );
+  const total = found.length,
+    offset = Number(a.cursor ?? 0);
+  if (offset > total)
+    throw new MetaError("Invalid cursor: offset exceeds total");
   const notice =
     access.notice ||
     (!found.length
       ? "No matches. Choose a service from the service enum and omit query to browse its tools."
       : "");
-  return {
-    ...(notice ? { notice } : {}),
-    tools: found.map(({ annotations: _, ...t }) => ({
+  const page = [];
+  const header = { total, ...(notice ? { notice } : {}) };
+  // Reserve the largest possible cursor before adding whole entries.
+  let remaining =
+    (a.detail ? 24576 : 12288) -
+    encoder.encode(
+      JSON.stringify({ ...header, nextCursor: String(total), tools: [] }),
+    ).length;
+  for (const {
+    t: { annotations: _, ...t },
+  } of found.slice(offset, offset + (a.limit ?? 20))) {
+    const item = {
       signature:
         "hub." +
         normalize(t.service) +
@@ -183,8 +218,30 @@ export function search(input: unknown, access: Scope = all, _limits?: unknown) {
         ">",
       title: t.title,
       ...(a.detail ? detailSchema(t) : {}),
-    })),
+    };
+    remaining -=
+      encoder.encode(JSON.stringify(item)).length + (page.length ? 1 : 0);
+    if (remaining < 0 && page.length) break;
+    page.push(item);
+  }
+  const next = offset + page.length;
+  return {
+    ...header,
+    tools: page,
+    ...(next < total ? { nextCursor: String(next) } : {}),
   };
+}
+function discover(input: unknown, access: Scope) {
+  if (input === undefined) return overview(access);
+  if (typeof input !== "string") return search(input, access);
+  const [service, tool, ...rest] = input.split(".");
+  if (!service || tool === "" || rest.length)
+    throw new MetaError("Use service or service.tool");
+  const page = search({ service, tool, detail: !!tool, limit: 50 }, access);
+  if (tool) return page.tools[0] ?? null;
+  if (page.nextCursor)
+    throw new MetaError("Use hub.api({service, cursor}) to page through tools");
+  return page.tools;
 }
 type Image = { type: "image"; mimeType: string; data: string };
 const encoder = new TextEncoder();
@@ -285,20 +342,21 @@ export async function run(
   access: Scope = all,
   parent?: AbortSignal,
 ) {
-  if (typeof code === "string" && encoder.encode(code).length > 8192)
-    throw new MetaError("Code exceeds 8 KiB");
-  if (!access.allowed.size)
-    throw new MetaError("No tools available in this endpoint");
-  if (!ipHash || typeof code !== "string")
-    throw new MetaError("Invalid code or configuration");
+  const calls: Call[] = [];
   const stop = new AbortController();
   const signal = AbortSignal.any([
     AbortSignal.timeout(25000),
     stop.signal,
     ...(parent ? [parent] : []),
   ]);
-  if (signal.aborted) throw new MetaError("Timeout");
   try {
+    if (typeof code === "string" && encoder.encode(code).length > 8192)
+      throw new MetaError("Code exceeds 8 KiB");
+    if (!access.allowed.size)
+      throw new MetaError("No tools available in this endpoint");
+    if (!ipHash || typeof code !== "string")
+      throw new MetaError("Invalid code or configuration");
+    if (signal.aborted) throw new MetaError("Timeout");
     const permit = await env.LEDGER.get(env.LEDGER.idFromName("global")).fetch(
       "https://internal/code",
       { method: "POST", body: ipHash, signal },
@@ -307,6 +365,7 @@ export async function run(
     if (!permit.ok || (await permit.json()) !== true)
       throw new MetaError("BUDGET_EXHAUSTED: code budget unavailable");
     const images: Image[] = [];
+    let selected: number[] | undefined;
     const { quickjs } = await import("./quickjs");
     const output = await quickjs.run(
       code,
@@ -325,30 +384,91 @@ export async function run(
           );
         if (!args || typeof args !== "object" || Array.isArray(args))
           failure(400, "");
-        const response = await invoke(e, target.name, args, signal);
-        if (!response.ok) {
-          const text = await response.text();
-          if (
-            ![400, 401, 403, 404, 413, 422, 429, 503].includes(response.status)
-          )
-            throw new MetaError("Tool unavailable: " + response.status);
-          failure(response.status, text, target.inputSchema);
+        const call: Call = {
+          tool: e.slug + "." + target.name,
+          status: "unconfirmed",
+        };
+        calls.push(call);
+        let response: Response | undefined;
+        try {
+          response = await invoke(e, target.name, args, signal);
+          if (!response.ok) {
+            const text = await response.text();
+            if (
+              ![400, 401, 403, 404, 413, 422, 429, 503].includes(
+                response.status,
+              )
+            )
+              throw new MetaError("Tool unavailable: " + response.status);
+            failure(response.status, text, target.inputSchema);
+          }
+          const msg = await response.json<any>();
+          if (msg.result?.isError || msg.error)
+            failure(
+              msg.error?.code,
+              JSON.stringify(msg.error ?? msg.result),
+              target.inputSchema,
+            );
+          if (!Array.isArray(msg.result?.content))
+            throw new MetaError("Invalid tool response");
+          const result = strip(msg.result, images, raw);
+          if (!signal.aborted) call.status = "succeeded";
+          return result;
+        } catch (err) {
+          if (!signal.aborted) {
+            call.status = "failed";
+            call.code =
+              err instanceof MetaError || err instanceof ToolError
+                ? (/^(BUDGET_EXHAUSTED|BUSY|RATE_LIMITED|MAINTENANCE|TOOL_NOT_ALLOWED|NOT_FOUND|LIMIT_EXCEEDED|INVALID_ARGUMENTS|REQUEST_FAILED|RESULT_TOO_LARGE)(?=[: ])/.exec(
+                    err.message,
+                  )?.[0] ?? "TOOL_UNAVAILABLE")
+                : "TOOL_UNAVAILABLE";
+            const retry = response?.headers.get("Retry-After");
+            if (
+              retry &&
+              /^\d+$/.test(retry) &&
+              Number.isSafeInteger(Number(retry))
+            )
+              call.retryAfter = Number(retry);
+          }
+          throw err;
         }
-        const msg = await response.json<any>();
-        if (msg.result?.isError || msg.error)
-          failure(
-            msg.error?.code,
-            JSON.stringify(msg.error ?? msg.result),
-            target.inputSchema,
-          );
-        if (!Array.isArray(msg.result?.content))
-          throw new MetaError("Invalid tool response");
-        return strip(msg.result, images, raw);
       },
       signal,
       access.map,
+      (input, keep) => {
+        if (!keep) return discover(input, access);
+        if (
+          !Array.isArray(input) ||
+          input.some((i) => !Number.isInteger(i) || i < 0 || i >= images.length)
+        )
+          throw new MetaError(
+            "hub.images.keep expects an array of non-negative integer indices within the collected images",
+          );
+        selected = [...new Set<number>(input)];
+        return null;
+      },
     );
-    return success(output, images);
+    return success(output, selected?.map((i) => images[i]) ?? images);
+  } catch (err) {
+    const error = signal.aborted
+      ? "Timeout"
+      : err instanceof MetaError
+        ? err.message
+        : "Execution failed";
+    const receipt = {
+      started: calls.length,
+      succeeded: 0,
+      failed: 0,
+      unconfirmed: 0,
+      calls,
+    };
+    for (const call of calls) {
+      receipt[call.status]++;
+      if (call.status === "unconfirmed")
+        call.code = signal.aborted ? "TIMEOUT" : "INTERRUPTED";
+    }
+    throw new MetaError(error, receipt);
   } finally {
     stop.abort();
   }

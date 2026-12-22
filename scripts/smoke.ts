@@ -138,7 +138,7 @@ export async function smoke() {
         "hub",
         ...live.map((e) => e.slug),
       ]);
-      assert.deepEqual(search.outputSchema.required, ["tools"]);
+      assert.deepEqual(search.outputSchema.required, ["tools", "total"]);
       assert.match(run.inputSchema.properties.code.description, /return/);
       assert.match(run.description, /16 KiB/);
       assert.equal(feedback.inputSchema.properties.detail.minLength, 10);
@@ -201,39 +201,45 @@ export async function smoke() {
   );
   assert.equal((await fetch(base + "/mcp/code")).status, 404);
   assert.equal((await fetch(base + "/mcp/fq")).status, 404);
-  const hub = await fetch(base + "/mcp", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "MCP-Protocol-Version": "2025-11-25",
-      Accept: "application/json, text/event-stream",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "search_tools", arguments: {} },
-    }),
-  });
-  assert.equal(hub.status, 200);
-  const discovery = (await hub.json()) as {
-    result: { content: { text: string }[]; structuredContent: unknown };
-  };
-  const payload = JSON.parse(discovery.result.content[0].text);
-  for (const t of payload.tools)
-    assert.doesNotMatch(t.signature, /Promise<unknown>/);
+  const signatures: string[] = [];
+  let cursor: string | undefined;
+  const total = live.reduce((n, e) => n + e.tools.length, 0);
+  do {
+    const hub = await fetch(base + "/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "search_tools", arguments: { cursor } },
+      }),
+    });
+    assert.equal(hub.status, 200);
+    const discovery = (await hub.json()) as {
+      result: { content: { text: string }[]; structuredContent: unknown };
+    };
+    const payload = JSON.parse(discovery.result.content[0].text);
+    assert.deepEqual(discovery.result.structuredContent, payload);
+    assert.equal(payload.total, total);
+    assert.equal(!!payload.notice, live.length !== catalog.length);
+    assert.ok(!("limits" in payload));
+    for (const t of payload.tools) {
+      assert.doesNotMatch(t.signature, /Promise<unknown>/);
+      signatures.push(t.signature.split("(")[0]);
+    }
+    cursor = payload.nextCursor;
+    if (cursor) {
+      assert.ok(payload.tools.length > 0 && signatures.length < total);
+      assert.equal(cursor, String(signatures.length));
+    }
+  } while (cursor);
   assert.deepEqual(
-    Object.keys(payload).sort(),
-    live.length === catalog.length ? ["tools"] : ["notice", "tools"],
-  );
-  assert.deepEqual(
-    discovery.result.structuredContent,
-    JSON.parse(discovery.result.content[0].text),
-  );
-  assert.deepEqual(
-    payload.tools
-      .map((t: { signature: string }) => t.signature.split("(")[0])
-      .sort(),
+    signatures.sort(),
     live
       .flatMap((e) =>
         e.tools.map((t) => "hub." + e.slug.replaceAll("-", "_") + "." + t.name),
