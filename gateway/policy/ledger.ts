@@ -2,7 +2,7 @@ import { runAI } from "./ai";
 import { runtime } from "./runtime";
 import { UsageSnapshot } from "../features/usage";
 import { aiBudget } from "../../shared/policy";
-import type { Feedback } from "../../shared/tools";
+import { feedbackTargets, type Feedback } from "../../shared/tools";
 import type { Env } from "../env";
 import { parse, prompt, type Issue } from "../features/review";
 
@@ -27,7 +27,10 @@ function safe(s: string) {
 }
 export function template({ service, channel, feedback: f }: Submission) {
   return {
-    labels: [f.kind === "feature" ? "enhancement" : f.kind],
+    labels: [
+      f.kind === "feature" ? "enhancement" : f.kind,
+      ...(service === "hub" ? ["hub"] : []),
+    ],
     title: "[" + service + "][" + f.kind + "] " + safe(f.summary),
     body: [
       "来源：" + service + " · " + channel,
@@ -109,12 +112,24 @@ export class HubLedger {
       });
     try {
       const s = await r.json<Submission>();
-      if (!this.env.FEEDBACK_GITHUB_TOKEN || !this.env.AI) return failure();
+      if (
+        !feedbackTargets.includes(s.service) ||
+        !this.env.FEEDBACK_GITHUB_TOKEN ||
+        !this.env.AI
+      )
+        return failure();
       // Reserve before external I/O. Never retry an ambiguous GitHub write.
       if (!this.budget.remaining().ai || !this.budget.reserve("submit", s))
         return failure("请勿重复提交，或今日反馈额度已用完。");
-      const open = await this.candidates().catch(() => null);
-      if (!open) return failure("暂时无法查询已有反馈，请稍后再试。");
+      const candidates = await this.candidates().catch(() => null);
+      if (!candidates) return failure("暂时无法查询已有反馈，请稍后再试。");
+      const open = candidates.filter(
+        ([, title]) =>
+          !feedbackTargets.some(
+            (target) =>
+              target !== s.service && title.startsWith("[" + target + "]"),
+          ),
+      );
       const input = prompt(s.service + " " + JSON.stringify(s.feedback), open);
       if (
         !this.budget.reserve(
@@ -169,10 +184,10 @@ export class HubLedger {
       if (!Number.isSafeInteger(number) || number < 1) throw Error();
       this.cache = {
         until: Date.now() + 300000,
-        open: [[number, data.title, data.body.slice(0, 160)], ...open].slice(
-          0,
-          10,
-        ) as Issue[],
+        open: [
+          [number, data.title, data.body.slice(0, 160)],
+          ...candidates,
+        ].slice(0, 10) as Issue[],
       };
       return Response.json({
         decision,

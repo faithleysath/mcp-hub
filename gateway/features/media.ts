@@ -1,3 +1,4 @@
+import { mediaOutputs } from "../../shared/media";
 import { runAI } from "../policy/ai";
 import type { Env } from "../env";
 import { Limited, limiter } from "../policy/limits";
@@ -61,18 +62,32 @@ export async function mediaCall(
     const transcript = tool === "transcript";
     if (!transcript) await ask({});
     await miss?.();
-    let result = json(await origin(env, { tool, args }));
-    if (transcript) {
-      const data = result.segments ? result : await ask({ meta: result });
-      result = { content: [{ type: "text", text: JSON.stringify(data) }] };
-    }
+    const reply = json(await origin(env, { tool, args }));
+    const data = transcript
+      ? reply.segments
+        ? reply
+        : await ask({ meta: reply })
+      : reply.structuredContent;
+    const structuredContent =
+      mediaOutputs[tool as keyof typeof mediaOutputs].parse(data);
+    const result = {
+      structuredContent,
+      content: [
+        { type: "text", text: JSON.stringify(structuredContent) },
+        ...(transcript
+          ? []
+          : reply.content.filter(
+              (block: { type: string }) => block.type === "image",
+            )),
+      ],
+    };
     const res = Response.json(
       { jsonrpc: "2.0", id, result },
       { headers: { "X-MCP-Outcome": "ok" } },
     );
     await boundedBody(
       res.clone(),
-      1024 * (transcript ? 64 : tool === "overview" ? 160 : 384),
+      1024 * (transcript ? 128 : tool === "overview" ? 160 : 384),
     );
     return res;
   } catch (e) {

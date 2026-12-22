@@ -183,6 +183,53 @@ const routes = [
   ["/mcp/bilibili", 16, "bili_resolve", { input: "av170001" }],
   ["/mcp/netease-music", 10, "netease_charts", {}],
 ] as const;
+it("workerd: hub feedback remains available during full maintenance", async () => {
+  const { mf, db } = await fixture();
+  try {
+    const services = Object.fromEntries(
+      ["bilibili", "tomato-novel", "netease-music"].map((k) => [
+        k,
+        { enabled: false, maintenanceMessage: "offline" },
+      ]),
+    );
+    await db
+      .prepare("INSERT INTO runtime_config VALUES('services',?,1,'test')")
+      .bind(JSON.stringify(services))
+      .run();
+    async function send(method: string, params = {}) {
+      const res = await mf.dispatchFetch(origin + "/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      return ((await res.json()) as any).result;
+    }
+    const list = await send("tools/list");
+    expect(list.tools.at(-1).inputSchema.properties.service.enum).toEqual([
+      "hub",
+    ]);
+    for (const service of ["hub", "portal", "bilibili", undefined]) {
+      const result = await send("tools/call", {
+        name: "submit_feedback",
+        arguments: {
+          service,
+          kind: "bug",
+          summary: "搜索异常",
+          detail: "search_tools 查询工具时出现错误",
+        },
+      });
+      expect(result.isError).toBe(service !== "hub");
+      if (result.isError)
+        expect(result).not.toHaveProperty("structuredContent");
+      else expect(result.structuredContent.decision).toBe("duplicate");
+    }
+  } finally {
+    await mf.dispose();
+  }
+});
 it.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
   async (path, count, name, args) => {
@@ -298,19 +345,24 @@ it.each(routes)(
               expect(msg.result).not.toHaveProperty(k);
           return msg.result;
         };
+        const hello = current
+          ? await call("server/discover")
+          : await call("initialize", {
+              protocolVersion: v,
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            });
+        if (count === 3)
+          expect(hello.instructions).toMatch(
+            /search_tools.*run_code.*submit_feedback.*explicit consent/,
+          );
         if (current)
-          expect(await call("server/discover")).toMatchObject({
+          expect(hello).toMatchObject({
             supportedVersions: versions,
             capabilities: { tools: {} },
           });
         else {
-          expect(
-            await call("initialize", {
-              protocolVersion: v,
-              capabilities: {},
-              clientInfo: { name: "test", version: "1" },
-            }),
-          ).toMatchObject({ protocolVersion: v });
+          expect(hello.protocolVersion).toBe(v);
           await call("notifications/initialized", {}, true);
           expect(await call("ping")).toEqual({});
         }
@@ -321,9 +373,10 @@ it.each(routes)(
         for (const key of ["tool_name", "repro"])
           expect(tools.at(-1).inputSchema.properties[key].maxLength).toBe(587);
         if (count === 3) {
-          expect(tools[0].inputSchema.properties.service.enum).toEqual(
-            tools.at(-1).inputSchema.properties.service.enum,
-          );
+          expect(tools.at(-1).inputSchema.properties.service.enum).toEqual([
+            "hub",
+            ...tools[0].inputSchema.properties.service.enum,
+          ]);
           if (custom)
             expect(tools[1].description).toContain(
               "hub.bilibili.bili_resolve(args)",
@@ -344,7 +397,7 @@ it.each(routes)(
         const feedback = await call("tools/call", {
           name: "submit_feedback",
           arguments: {
-            ...(count === 3 ? { service: "bilibili" } : {}),
+            ...(count === 3 ? { service: "hub" } : {}),
             kind: "bug",
             summary: "搜索结果不正确",
             detail: "搜索结果完全不相关，请检查",

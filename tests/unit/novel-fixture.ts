@@ -60,15 +60,15 @@ async function connect() {
     expect(body).toBe(JSON.stringify(data));
     expect(body.length).toBeLessThanOrEqual(60000);
     expect(!!r.isError, name + " " + data.code).toBe(error);
-    if (error)
+    if (error) {
+      expect(r).not.toHaveProperty("structuredContent");
       expect(data).toMatchObject({
         code: expect.any(String),
         message: expect.any(String),
         retryable: expect.any(Boolean),
         next_action: expect.any(String),
       });
-    else if (tools.find((t) => t.name === name)?.outputSchema)
-      expect(r.structuredContent).toEqual(data);
+    } else expect(r.structuredContent).toEqual(data);
     return data;
   }
   return { client, tools, trace, call };

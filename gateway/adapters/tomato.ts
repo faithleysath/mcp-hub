@@ -53,7 +53,7 @@ export function canonical(args: unknown) {
       : v,
   );
 }
-const prefix = "https://mcp.isok.dev/_tomato/v1/";
+const prefix = "https://mcp.isok.dev/_tomato/v2/";
 async function read(key: string) {
   try {
     return await (await caches.default.match(key))?.json<any>();

@@ -1,5 +1,4 @@
-import { feedbackTool, kinds } from "../../shared/tools";
-import { catalog } from "../../catalog";
+import { feedbackTargets, feedbackTool, kinds } from "../../shared/tools";
 import { boundedBody } from "../../shared/crypto";
 import type { Env } from "../env";
 import { clean } from "./review";
@@ -97,10 +96,7 @@ export async function web(r: Request, env: Env) {
     const { service, feedback, token } = JSON.parse(
       new TextDecoder().decode(await boundedBody(r, 16384)),
     );
-    if (
-      typeof token !== "string" ||
-      !(service === "portal" || catalog.some((e) => e.slug === service))
-    )
+    if (typeof token !== "string" || !feedbackTargets.includes(service))
       return failure("请检查服务和人机验证。");
     return await submit(r, env, service, feedback, token);
   } catch {

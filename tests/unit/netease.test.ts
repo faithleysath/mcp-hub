@@ -297,10 +297,11 @@ it("rejects invalid IDs, extra fields and invalid limits before fetch", async ()
     { song_id: "1".repeat(21) },
     { song_id: "1", cookie: "bad" },
     { song_id: "1", offset: -1 },
-  ])
-    expect(await invoke("netease_comments", args)).toMatchObject({
-      isError: true,
-    });
+  ]) {
+    const result = await invoke("netease_comments", args);
+    expect(result).toMatchObject({ isError: true });
+    expect(result).not.toHaveProperty("structuredContent");
+  }
   expect(
     await invoke("netease_songs", { song_ids: Array(21).fill("1") }),
   ).toMatchObject({ isError: true });

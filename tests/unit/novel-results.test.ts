@@ -24,6 +24,26 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
     reply({ code: "42", message: "private detail" });
     expect((await call(name, args, true)).code).toBe("business_42");
   }
+  reply([1, 2]);
+  expect(await call("call_read_api", { path: "/api/v1/test" })).toEqual({
+    data: [1, 2],
+  });
+  reply({ data: { tab_item: [{ tab_type: 2 }] } });
+  expect((await call("get_homepage", {})).items).toEqual([]);
+  reply({ data: [{ search_tag_data: [{ title: "推荐" }] }] });
+  expect((await call("get_hot_search", {})).topics).toEqual([
+    { title: "推荐" },
+  ]);
+  reply({});
+  expect((await call("get_rank_catalog", {})).available).toBe(false);
+  reply({});
+  expect((await call("get_related_works", { book_id: 1 })).items).toEqual([]);
+  for (const comment of [[], [{ comment_id: 1, text: "好" }]]) {
+    reply({ data: { comment } });
+    expect(
+      (await call("get_book_comments", { book_id: 1 })).comments?.length ?? 0,
+    ).toBe(comment.length);
+  }
   reply({ code: 42 });
   expect(
     (await call("call_read_api", { path: "/api/v1/test", allow_codes: [42] }))

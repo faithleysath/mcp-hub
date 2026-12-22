@@ -1,4 +1,9 @@
 import { it, expect, vi } from "vitest";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { schemas } from "../../servers/bilibili/tools";
+import { mediaCall } from "../../gateway/features/media";
+import { strip } from "../../gateway/codemode";
+import type { Env } from "../../gateway/env";
 import { canvas } from "../../servers/bilibili/vision";
 import { Reader } from "../../servers/bilibili/stream";
 import { mediaServer } from "../../servers/bilibili/media";
@@ -26,19 +31,46 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
   try {
     await new Promise<void>((ok) => app.once("listening", ok));
     const port = (app.address() as any).port;
-    const data = await (
-      await fetch("http://127.0.0.1:" + port + "/internal/media", {
-        method: "POST",
-        body: JSON.stringify({
-          tool: "frames",
-          args: { video: "av123", timestamps: [6] },
-        }),
-      })
-    ).json<any>();
-    expect(data.structuredContent.source).toBe("videoshot_fallback");
-    expect(data.structuredContent.frames[0].actual).toBe(5);
-    expect(data.content[1].mimeType).toBe("image/jpeg");
+    const localFetch = fetch;
+    vi.stubGlobal("fetch", (_: string, init: RequestInit) =>
+      localFetch("http://127.0.0.1:" + port + "/internal/media", init),
+    );
+    const env = {
+      LEDGER: {
+        idFromName: () => 1,
+        get: () => ({ fetch: () => Response.json({ ok: true }) }),
+      },
+    } as unknown as Env;
+    for (const tool of ["frames", "overview"]) {
+      const args =
+        tool === "frames"
+          ? { video: "av123", timestamps: [6] }
+          : { video: "av123" };
+      const { result: data } = await (
+        await mediaCall(env, 1, tool, args, "ip")
+      ).json<any>();
+      expect(data.structuredContent).toEqual(JSON.parse(data.content[0].text));
+      const schema = schemas.find(
+        (s) => s.name === "bili_" + tool,
+      )!.outputSchema;
+      const validate = new Ajv2020({ strict: false }).compile(schema);
+      expect(
+        validate(data.structuredContent),
+        JSON.stringify(validate.errors),
+      ).toBe(true);
+      if (tool === "frames") {
+        expect(data.structuredContent.source).toBe("videoshot_fallback");
+        expect(data.structuredContent.frames[0].actual).toBe(5);
+      }
+      const images: any[] = [];
+      expect(JSON.parse(strip(data, images))).toEqual({
+        ...data.structuredContent,
+        images: [{ kind: "image", index: 0, mimeType: "image/jpeg" }],
+      });
+      expect(images).toEqual([data.content[1]]);
+    }
   } finally {
+    vi.unstubAllGlobals();
     app.close();
     vi.restoreAllMocks();
   }

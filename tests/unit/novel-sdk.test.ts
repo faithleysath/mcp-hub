@@ -216,7 +216,7 @@ it("dispatches every listed template through the real read-only path guard", asy
   expect(paths.size).toBe(total);
 });
 
-it("uses real Streamable HTTP including GET downgrade and validates five output schemas", async ({
+it("uses real Streamable HTTP including GET downgrade and validates output schemas", async ({
   onTestFinished,
 }) => {
   const { client, tools, trace, call } = await connect();
@@ -228,17 +228,7 @@ it("uses real Streamable HTTP including GET downgrade and validates five output 
     "tools/list:200",
   ]);
   expect(tools).toHaveLength(28);
-  expect(tools.filter((t) => t.outputSchema).map((t) => t.name)).toEqual([
-    "search_works",
-    "get_book_detail",
-    "get_book_directory",
-    "get_chapter_content",
-    "get_book_tones",
-    "resolve_link",
-    "get_chapter_digest",
-    "get_chapter_digests",
-    "submit_feedback",
-  ]);
+  expect(tools.every((t) => t.outputSchema?.type === "object")).toBe(true);
   for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
     expect(t.title).toMatch(/[\u4e00-\u9fff]/);
     expect(t.annotations).toMatchObject({

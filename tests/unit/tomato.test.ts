@@ -1,3 +1,6 @@
+import { Ajv } from "ajv";
+import { digestTool, digestsTool } from "../../shared/tools";
+const ajv = new Ajv({ strict: false });
 import { limiterFixture } from "../unit/limit-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi, afterEach } from "vitest";
@@ -102,11 +105,26 @@ function setup() {
         }),
       },
     );
-    return (
+    const msg = await (
       await gateway.fetch(req, env, {
         waitUntil: () => {},
       } as unknown as ExecutionContext)
     ).json<any>();
+    const tool = [digestTool, digestsTool].find((t) => t.name === name);
+    if (tool && msg.result) {
+      if (msg.result.isError)
+        expect(msg.result).not.toHaveProperty("structuredContent");
+      else {
+        expect(msg.result.structuredContent).toEqual(
+          JSON.parse(msg.result.content[0].text),
+        );
+        expect(
+          ajv.validate(tool.outputSchema, msg.result.structuredContent),
+          JSON.stringify(ajv.errors),
+        ).toBe(true);
+      }
+    }
+    return msg;
   }
   const digest = async (id: number | string) =>
     (await call("get_chapter_digest", { item_id: id })).result

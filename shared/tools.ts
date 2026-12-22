@@ -160,7 +160,13 @@ export const runArgs = z.strictObject({
     .min(1)
     .describe("Async JavaScript function body; explicitly return the result."),
 });
-export const feedbackServiceDescription = "Service this feedback concerns.";
+export const feedbackServices = (slugs: string[]) => ["hub", ...slugs];
+export const feedbackTargets = [
+  ...feedbackServices(services.map((e) => e.slug)),
+  "portal",
+];
+export const feedbackServiceDescription =
+  "Use hub for search_tools, run_code, protocol, rate limits or custom endpoints; otherwise choose the affected service.";
 const schema = feedbackTool.inputSchema;
 const readOnly = {
   readOnlyHint: true,
@@ -228,7 +234,7 @@ export const tools = [
         ...schema.properties,
         service: {
           type: "string",
-          enum: services.map((e) => e.slug),
+          enum: feedbackServices(services.map((e) => e.slug)),
           description: feedbackServiceDescription,
         },
       },

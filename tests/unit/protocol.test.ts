@@ -4,6 +4,13 @@ import { hub } from "../../shared/tools";
 import { scope } from "../../gateway/mcp/scope";
 import { negotiate, protocol } from "../../gateway/mcp/protocol";
 
+import {
+  InitializeResultSchema,
+  SUPPORTED_PROTOCOL_VERSIONS,
+} from "@modelcontextprotocol/sdk/types.js";
+import { readFileSync } from "node:fs";
+import { Ajv } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
 const versions = [
   "2024-10-07",
   "2024-11-05",
@@ -23,6 +30,28 @@ it.each(versions)(
   (version) => {
     const modern = version === current;
     const structured = version >= "2025-06-18";
+    // Official modelcontextprotocol/modelcontextprotocol schema/<version>/schema.json.
+    // October is SDK-only; the gateway projects November fields for it.
+    const dir = process.env.MCP_SCHEMA_DIR;
+    const validate = (() => {
+      if (!dir) return;
+      const schema = JSON.parse(
+        readFileSync(
+          dir +
+            "/" +
+            (version === "2024-10-07" ? "2024-11-05" : version) +
+            ".json",
+          "utf8",
+        ),
+      );
+      const Validator = schema.$defs ? Ajv2020 : Ajv;
+      const key = schema.$defs ? "$defs" : "definitions";
+      return new Validator({ strict: false, validateFormats: false }).compile({
+        [key]: schema[key],
+        $ref:
+          "#/" + key + "/" + (modern ? "DiscoverResult" : "InitializeResult"),
+      });
+    })();
     const input = {
       structuredContent: { ok: true },
       content: [{ type: "text", text: '{"ok":true}' }],
@@ -36,6 +65,23 @@ it.each(versions)(
       [hub, scope({ services: ["bilibili"] }), true],
     ] as const) {
       const wire = protocol(e, version, privateView);
+      const hello = JSON.parse(
+        JSON.stringify(
+          wire.control(modern ? "server/discover" : "initialize", access),
+        ),
+      );
+      if (e.kind === "hub")
+        expect(hello.instructions).toMatch(
+          /search_tools.*run_code.*submit_feedback.*explicit consent/,
+        );
+      if (!modern) {
+        expect(SUPPORTED_PROTOCOL_VERSIONS).toContain(version);
+        expect(InitializeResultSchema.parse(hello).instructions).toBe(
+          hello.instructions,
+        );
+      }
+      if (validate)
+        expect(validate(hello), JSON.stringify(validate.errors)).toBe(true);
       const list: any = wire.control("tools/list", access);
       expect(list.tools.map((t: any) => t.name)).toEqual([
         ...e.tools.map((t) => t.name),
@@ -46,6 +92,7 @@ it.each(versions)(
         expect(!!t.title).toBe(structured);
         expect(t.inputSchema.type).toBe("object");
         if (!structured) expect(t).not.toHaveProperty("outputSchema");
+        else expect(t.outputSchema.type).toBe("object");
       }
       expect(!!list.tools.at(-1).outputSchema).toBe(structured);
       const call: any = wire.call(input);

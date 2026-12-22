@@ -67,6 +67,10 @@ async function checkProtocol(path: string, online: boolean) {
     assert.ok(Number.isInteger(result.ttlMs) && result.ttlMs >= 0);
   }
   if (path === "/mcp") {
+    assert.match(
+      discover.instructions,
+      /search_tools.*run_code.*submit_feedback.*explicit consent/,
+    );
     const called = await post("tools/call", true);
     assert.equal(called.resultType, "complete");
     assert.deepEqual(
@@ -116,9 +120,13 @@ export async function smoke() {
     });
     assert.equal(r.status, 200);
     const { result } = (await r.json()) as any;
-    if (method === "initialize")
+    if (method === "initialize") {
       assert.equal(result.protocolVersion, "2025-11-25");
-    else {
+      assert.match(
+        result.instructions,
+        /search_tools.*run_code.*submit_feedback.*explicit consent/,
+      );
+    } else {
       const [search, run, feedback] = result.tools;
       if (live.length)
         assert.deepEqual(
@@ -126,6 +134,10 @@ export async function smoke() {
           live.map((e) => e.slug),
         );
       else assert.deepEqual(search.inputSchema.properties.service.not, {});
+      assert.deepEqual(feedback.inputSchema.properties.service.enum, [
+        "hub",
+        ...live.map((e) => e.slug),
+      ]);
       assert.deepEqual(search.outputSchema.required, ["tools"]);
       assert.match(run.inputSchema.properties.code.description, /return/);
       assert.match(run.description, /16 KiB/);
@@ -208,6 +220,8 @@ export async function smoke() {
     result: { content: { text: string }[]; structuredContent: unknown };
   };
   const payload = JSON.parse(discovery.result.content[0].text);
+  for (const t of payload.tools)
+    assert.doesNotMatch(t.signature, /Promise<unknown>/);
   assert.deepEqual(
     Object.keys(payload).sort(),
     live.length === catalog.length ? ["tools"] : ["notice", "tools"],
@@ -264,7 +278,11 @@ export async function smoke() {
       const { result } = (await r.json()) as {
         result: {
           serverInfo: { name: string };
-          tools: { name: string; outputSchema?: unknown }[];
+          tools: {
+            name: string;
+            description?: string;
+            outputSchema?: { type?: string };
+          }[];
           protocolVersion: string;
         };
       };
@@ -277,13 +295,15 @@ export async function smoke() {
           result.tools.find((t) => t.name === "submit_feedback"),
           directFeedback,
         );
+        for (const tool of result.tools) {
+          assert.ok(tool.description?.trim());
+          assert.equal(tool.outputSchema?.type, "object");
+        }
         if (entry.slug === "tomato-novel") {
           assert.equal(result.tools.length, 28);
-          assert.equal(result.tools.filter((t) => t.outputSchema).length, 9);
         }
         if (entry.slug === "bilibili") {
           assert.equal(result.tools.length, 16);
-          assert.equal(result.tools.filter((t) => t.outputSchema).length, 10);
           const response = await fetch(base + "/mcp/bilibili", {
             method: "POST",
             headers: {

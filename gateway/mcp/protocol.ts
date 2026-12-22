@@ -136,7 +136,12 @@ export function protocol(e: Endpoint, version: string, privateView: boolean) {
             version: "1.0.0",
           };
   const capabilities = { tools: {} };
-  const instructions = e.kind === "service" ? tomato.instructions : undefined;
+  const instructions =
+    e.kind === "hub"
+      ? "Start with search_tools to discover available tools. Use run_code to combine read-only calls and filter the results. Call submit_feedback only with the user's explicit consent."
+      : e.kind === "service"
+        ? tomato.instructions
+        : undefined;
   const current = version === modern;
   const structured = version >= "2025-06-18";
   function result(value: Record<string, any>, cacheable = false) {

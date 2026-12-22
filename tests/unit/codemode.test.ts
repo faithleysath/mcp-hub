@@ -95,6 +95,11 @@ it.each([
 it("discovers compact definitions and limits attachments", () => {
   const found = search({ detail: true }).tools;
   expect(found).toHaveLength(51);
+  for (const t of found) {
+    expect(t.description?.trim()).toBeTruthy();
+    expect(t.outputSchema?.type).toBe("object");
+    expect(t.signature).not.toContain("Promise<unknown>");
+  }
   expect(JSON.stringify(found)).not.toMatch(
     /\$schema|9007199254740991|string\|string/,
   );
@@ -146,8 +151,21 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
       ),
     },
   } as unknown as Env;
+  const overview = {
+    video: "av123",
+    page: 1,
+    duration: 30,
+    source: "videoshot",
+    cached: false,
+    coverage: { start: 0, end: 30, complete: true },
+    sampling: { count: 1, method: "index" },
+    segments: [{ start: 0, end: 30, layout: "A" }],
+    peaks: [],
+    frames: [{ time: 0, edge_density: 0 }],
+  };
   const origin = vi.fn(async () =>
     Response.json({
+      structuredContent: overview,
       content: [{ type: "image", mimeType: "image/jpeg", data: "PIXELS" }],
     }),
   );
@@ -236,6 +254,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
       type: "text",
       text: JSON.stringify({
         value: {
+          ...overview,
           images: [{ kind: "image", mimeType: "image/jpeg", index: 0 }],
         },
         logs: [],

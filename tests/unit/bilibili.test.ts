@@ -31,7 +31,7 @@ for (const [key, args] of Object.entries(cases))
   it("bili_" + key + " normal / nullable / long / error", async () => {
     const name = "bili_" + key;
     const schema = schemas.find((x) => x.name === name)!;
-    const validate = schema.outputSchema && ajv.compile(schema.outputSchema);
+    const validate = ajv.compile(schema.outputSchema);
     for (const s of ["正常", null, "字".repeat(10000)]) {
       const item = {
         title: s,
@@ -74,10 +74,8 @@ for (const [key, args] of Object.entries(cases))
         continue;
       }
       expect(result).not.toHaveProperty("isError");
-      if (validate) {
-        expect(validate(json)).toBe(true);
-        expect(result).toHaveProperty("structuredContent", json);
-      } else expect(result).not.toHaveProperty("structuredContent");
+      expect(validate(json)).toBe(true);
+      expect(result).toHaveProperty("structuredContent", json);
       expect(result.content[0].text.length).toBeLessThan(5000);
     }
     const bad = await invoke(
@@ -145,7 +143,7 @@ it("official SDK handshake and resolver through fixed gateway", async () => {
   );
   const { tools } = await client.listTools();
   expect(tools).toHaveLength(16);
-  expect(tools.filter((t) => t.outputSchema)).toHaveLength(10);
+  expect(tools.filter((t) => t.outputSchema)).toHaveLength(16);
   expect(
     (
       await client.callTool({

@@ -3,7 +3,7 @@
     "service": "tomato-novel",
     "name": "search_works",
     "title": "搜索作品（小说/短剧/漫剧/漫画/听书）",
-    "description": "按关键词搜索 novel-sound 的五类内容。搜索默认 all，video 含短剧和漫剧。返回归一化后的条目（kind/id/title/author/cover 等）、has_more 与 next_offset；翻页时把 next_offset 传给下一次的 offset。注意：video 返回的条目里 kind=manju 表示漫剧，id 是 series_id；kind=video 的 id 也是 series_id，episode_id 是当前集 vid。",
+    "description": "按关键词搜索番茄小说、听书、漫画、短剧或漫剧。默认 all，剧集选 video；按 kind 区分类型，用 next_offset 翻页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -137,7 +137,7 @@
     "service": "tomato-novel",
     "name": "get_homepage",
     "title": "首页推荐流 / 频道列表",
-    "description": "获取首页分类推荐流。默认 book，drama 为短剧，video 为视频。返回归一化条目 items、频道列表 channels 以及翻页游标 next_offset / session_id / cell_id（翻页时原样带回）。听书/看剧/视频/漫剧频道内部走两段式 series-feed；首次调用会返回 cell_id。若 offset>0 且带上了 cell_id，会直接续页。",
+    "description": "获取首页频道和推荐作品，默认 book。翻页时将 next_offset 传给 offset，并带回非空的 session_id 和 cell_id。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -215,6 +215,104 @@
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "tab_type": {
+          "type": "number"
+        },
+        "tab_title": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tab_type": {
+                "type": "number"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tab_type",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "cell_id": {
+          "type": "string"
+        },
+        "used_series_feed": {
+          "type": "boolean"
+        },
+        "next_page_hint": {
+          "type": "string"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tab_type",
+        "tab_title",
+        "items",
+        "channels",
+        "session_id",
+        "cell_id",
+        "used_series_feed",
+        "has_more",
+        "next_offset"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -261,6 +359,91 @@
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "category_tab": {
+          "type": "number"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "hot_categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "selection": {
+                "type": "string"
+              },
+              "book_num": {
+                "type": "number"
+              },
+              "cover": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "category_tab",
+        "categories",
+        "total",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -278,6 +461,37 @@
       "type": "object",
       "properties": {},
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "hot": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": {}
+          }
+        }
+      },
+      "required": [
+        "topics"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -295,13 +509,70 @@
       "type": "object",
       "properties": {},
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "rank_id": {
+          "type": "string"
+        },
+        "ranks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "algo_type": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "algo_type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "available",
+        "rank_id",
+        "ranks",
+        "categories"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
     "service": "tomato-novel",
     "name": "get_rank_board",
     "title": "排行榜榜单内容",
-    "description": "获取指定榜单的一页内容。rank_name 例如“推荐榜”“完本榜”“巅峰榜”“新书榜”“漫剧榜”“短剧榜”；也可直接给 algo_type 或 rank_id。category_id 用 get_rank_catalog 的 categories[].id（0=全部）。返回带 rank 序号的条目、has_more 与 next_offset。",
+    "description": "获取指定榜单的一页内容。rank_name 例如“推荐榜”“完本榜”“巅峰榜”“新书榜”“漫剧榜”“短剧榜”；也可直接给 algo_type 或 rank_id。category_id 用 get_rank_catalog 的 categories[].id（0=全部）。返回带 rank 序号的条目和 has_more，有 next_offset 时可续页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -360,6 +631,84 @@
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "rank_id": {
+          "type": "string"
+        },
+        "rank_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "algo_type": {
+          "type": "number"
+        },
+        "category_id": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "count": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "rank": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "rank"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "rank_id",
+        "rank_name",
+        "algo_type",
+        "category_id",
+        "offset",
+        "count",
+        "has_more"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -843,6 +1192,52 @@
         "item_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "tone_id": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "backup_url": {
+          "type": "string"
+        },
+        "is_encrypt": {
+          "type": "boolean"
+        },
+        "encryption_key": {
+          "type": "string"
+        },
+        "duration_seconds": {
+          "type": "number"
+        },
+        "url_valid_seconds": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "book_id",
+        "item_id",
+        "tone_id",
+        "available"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -911,13 +1306,91 @@
         "item_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "tone_id": {
+          "type": "string"
+        },
+        "genre": {
+          "type": "number"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "cue_count": {
+          "type": "number"
+        },
+        "cues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start_ms": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "start_ms",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "item_id",
+        "tone_id",
+        "genre",
+        "available",
+        "cue_count",
+        "cues",
+        "total",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
     "service": "tomato-novel",
     "name": "get_series_detail",
     "title": "短剧 / 漫剧系列详情",
-    "description": "获取短剧或漫剧系列的详情：标题、简介、封面、集数、播放量、演员表 cast、分类、原著书卡 original_book，以及分页剧集 episodes（vid/index/title/duration）。series_id 来自 search_works(tab_type=video) 或 get_homepage 条目的 id。",
+    "description": "获取短剧或漫剧系列的详情：标题、简介、封面、集数、播放量、演员表 cast、分类、原著书卡 original_book，以及分页剧集 episodes（vid/index/title/duration_seconds）。series_id 来自 search_works(tab_type=video) 或 get_homepage 条目的 id。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -958,6 +1431,79 @@
         "series_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "intro": {
+          "type": "string"
+        },
+        "episode_count": {
+          "type": "number"
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "vid": {
+                "type": "string"
+              },
+              "index": {
+                "type": "number"
+              },
+              "title": {
+                "type": "string"
+              },
+              "duration_seconds": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "series_id",
+        "episodes",
+        "total",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1020,6 +1566,63 @@
         "book_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "book_id": {
+          "type": "string"
+        },
+        "count": {
+          "type": "number"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "item_id",
+        "book_id",
+        "count",
+        "images",
+        "total",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1069,6 +1672,61 @@
         "book_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "total_count": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "count": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        }
+      },
+      "required": [
+        "book_id",
+        "offset",
+        "count",
+        "has_more"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1116,6 +1774,56 @@
         "item_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "comment_source": {
+          "type": "number"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "total": {
+          "type": "number"
+        },
+        "paragraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "paragraph_index": {
+                "type": "number"
+              },
+              "count": {
+                "type": "number"
+              },
+              "comment_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "paragraph_index",
+              "count"
+            ],
+            "additionalProperties": {}
+          }
+        }
+      },
+      "required": [
+        "item_id",
+        "comment_source",
+        "available",
+        "total"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1151,13 +1859,59 @@
         "book_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "count": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": {}
+          }
+        }
+      },
+      "required": [
+        "book_id",
+        "count",
+        "items"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
     "service": "tomato-novel",
     "name": "get_author_profile",
     "title": "作者主页",
-    "description": "按作者 user_id 获取作者资料（昵称、头像、简介、粉丝数、作品数、等级）及其作品列表。",
+    "description": "将作者 user_id 传入 author_id，获取作者资料（昵称、头像、简介、粉丝数、作品数、等级）及其作品列表。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1198,6 +1952,72 @@
         "author_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "follower_count": {
+          "type": "number"
+        },
+        "works": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "works",
+        "total",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1251,6 +2071,54 @@
         "item_ids"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "summaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "item_id",
+              "summary",
+              "truncated"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "returned": {
+          "type": "number"
+        },
+        "missing_item_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "book_id",
+        "summaries",
+        "returned",
+        "missing_item_ids"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1285,6 +2153,53 @@
         "item_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "book_id": {
+          "type": "string"
+        },
+        "book_title": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "chapter_number": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "word_count": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "book_id",
+        "book_title",
+        "author",
+        "title",
+        "chapter_number",
+        "word_count",
+        "version"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1331,6 +2246,90 @@
         "book_id"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "matched": {
+          "type": "boolean"
+        },
+        "series_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_matched_item_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "series_id": {
+                "type": "string"
+              },
+              "video_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "item_id",
+              "series_id",
+              "video_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "book_id",
+        "matched",
+        "series_id",
+        "last_matched_item_id",
+        "chapters",
+        "total",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1373,6 +2372,68 @@
         "selection"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "book_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "author_id": {
+                "type": "string"
+              },
+              "abstract": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "book_id",
+              "title",
+              "author",
+              "author_id",
+              "abstract"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "returned": {
+          "type": "number"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "filters": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "required": [
+        "items",
+        "returned",
+        "next_cursor",
+        "has_more",
+        "filters"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1476,13 +2537,130 @@
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "usage_tip": {
+          "type": "string"
+        },
+        "apis": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "path_params": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "type",
+                    "description"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "query_params": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "type",
+                    "description"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "required": [
+              "path",
+              "category",
+              "summary",
+              "path_params",
+              "query_params"
+            ],
+            "additionalProperties": {}
+          }
+        }
+      },
+      "required": [
+        "total",
+        "returned",
+        "has_more",
+        "next_offset",
+        "categories",
+        "usage_tip",
+        "apis"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
     "service": "tomato-novel",
     "name": "call_read_api",
     "title": "通用只读 API 调用（/api/v1/*）",
-    "description": "优先使用具名工具；确需调用 call_read_api 时，先调用 list_read_apis 查清真实路径模板与参数，勿凭空猜测。仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，例如 /api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。path 只接受字母数字和 - _ . /；query 为键值对象。返回原始 JSON（过长会截断）。",
+    "description": "优先使用具名工具；确需调用 call_read_api 时，先调用 list_read_apis 查清真实路径模板与参数，勿凭空猜测。仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，例如 /api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。path 只接受字母数字和 - _ . /；query 为键值对象。返回原始对象；非对象 JSON 放在 data 中，过长时仅返回 preview。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1535,6 +2713,16 @@
         "path"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {},
+        "code": {},
+        "preview": {}
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
     }
   },
   {
@@ -1850,6 +3038,7 @@
     "service": "bilibili",
     "name": "bili_resolve",
     "title": "解析链接与编号",
+    "description": "从哔哩哔哩完整链接或 BV、AV、UID 等编号提取字符串 ID 和分 P；不支持短链。",
     "annotations": {
       "title": "解析链接与编号",
       "readOnlyHint": true,
@@ -1932,6 +3121,7 @@
     "service": "bilibili",
     "name": "bili_search",
     "title": "搜索视频、用户和直播",
+    "description": "按关键词搜索视频、用户或直播间，返回首批匹配项的编号、标题和作者。",
     "annotations": {
       "title": "搜索视频、用户和直播",
       "readOnlyHint": true,
@@ -2016,6 +3206,7 @@
     "service": "bilibili",
     "name": "bili_hot_search",
     "title": "热搜词",
+    "description": "获取当前热搜关键词列表，可用于搜索建议。",
     "annotations": {
       "title": "热搜词",
       "readOnlyHint": true,
@@ -2057,6 +3248,7 @@
     "service": "bilibili",
     "name": "bili_popular",
     "title": "热门视频",
+    "description": "列出热门视频的 BV 号、AV 号、标题、UP 主和播放量。",
     "annotations": {
       "title": "热门视频",
       "readOnlyHint": true,
@@ -2123,6 +3315,7 @@
     "service": "bilibili",
     "name": "bili_video",
     "title": "视频详情与分 P",
+    "description": "按 BV 或 AV 查询视频详情、分 P 和 cid，可选标签；cid 可用于查询弹幕。",
     "annotations": {
       "title": "视频详情与分 P",
       "readOnlyHint": true,
@@ -2241,6 +3434,7 @@
     "service": "bilibili",
     "name": "bili_overview",
     "title": "按画面变化生成视频导览与代表帧",
+    "description": "按画面变化分段，返回覆盖时间、变化峰值和代表帧；images=false 可省略拼图。",
     "annotations": {
       "title": "按画面变化生成视频导览与代表帧",
       "readOnlyHint": true,
@@ -2291,12 +3485,157 @@
         "video"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "video": {
+          "type": "string"
+        },
+        "page": {
+          "type": "number"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string",
+          "const": "videoshot"
+        },
+        "cached": {
+          "type": "boolean"
+        },
+        "coverage": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "number"
+            },
+            "end": {
+              "type": "number"
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "nextStart": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "start",
+            "end",
+            "complete"
+          ],
+          "additionalProperties": false
+        },
+        "sampling": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "number"
+            },
+            "method": {
+              "type": "string",
+              "const": "index"
+            }
+          },
+          "required": [
+            "count",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number"
+              },
+              "layout": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "layout"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "peaks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time": {
+                "type": "number"
+              },
+              "pixel": {
+                "type": "number"
+              },
+              "hist": {
+                "type": "number"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "time",
+              "pixel",
+              "hist",
+              "score"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time": {
+                "type": "number"
+              },
+              "edge_density": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "time",
+              "edge_density"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "video",
+        "page",
+        "duration",
+        "source",
+        "cached",
+        "coverage",
+        "sampling",
+        "segments",
+        "peaks",
+        "frames"
+      ],
+      "additionalProperties": false
     }
   },
   {
     "service": "bilibili",
     "name": "bili_transcript",
     "title": "读取公开字幕或按分钟分块转写语音",
+    "description": "按秒读取指定语言的字幕，自动模式缺字幕时用 ASR 语音转写，每次最多 60 秒。",
     "annotations": {
       "title": "读取公开字幕或按分钟分块转写语音",
       "readOnlyHint": true,
@@ -2351,12 +3690,73 @@
         "video"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "asr",
+            "subtitle"
+          ]
+        },
+        "language": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "end": {
+          "type": "number"
+        },
+        "cached": {
+          "type": "boolean"
+        },
+        "chargedMinutes": {
+          "type": "number"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "source",
+        "language",
+        "start",
+        "end",
+        "cached",
+        "segments"
+      ],
+      "additionalProperties": false
     }
   },
   {
     "service": "bilibili",
     "name": "bili_frames",
     "title": "定点截帧，局部解码失败时返回预览图",
+    "description": "按秒截取最多 4 张视频画面，跨度不超过 60 秒；解码失败时降级为预览图，actual 为实际时间。",
     "annotations": {
       "title": "定点截帧，局部解码失败时返回预览图",
       "readOnlyHint": true,
@@ -2405,12 +3805,66 @@
         "timestamps"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "video": {
+          "type": "string"
+        },
+        "page": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "dash",
+            "videoshot_fallback"
+          ]
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "requested": {
+                "type": "number"
+              },
+              "actual": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "requested",
+              "actual",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "video",
+        "page",
+        "source",
+        "frames"
+      ],
+      "additionalProperties": false
     }
   },
   {
     "service": "bilibili",
     "name": "bili_related",
     "title": "相关视频",
+    "description": "按 BV 或 AV 获取相关推荐视频及播放量。",
     "annotations": {
       "title": "相关视频",
       "readOnlyHint": true,
@@ -2459,12 +3913,54 @@
         "video"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bvid": {
+                "type": "string"
+              },
+              "aid": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "views": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "bvid",
+              "aid",
+              "title",
+              "author",
+              "views"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
     }
   },
   {
     "service": "bilibili",
     "name": "bili_comments",
     "title": "一级评论",
+    "description": "按视频 aid 读取首批一级评论、作者 UID 和评论正文。",
     "annotations": {
       "title": "一级评论",
       "readOnlyHint": true,
@@ -2544,6 +4040,7 @@
     "service": "bilibili",
     "name": "bili_danmaku",
     "title": "时间段弹幕",
+    "description": "按分 P 的 cid 和时间范围读取弹幕文本与出现时间（秒）。",
     "annotations": {
       "title": "时间段弹幕",
       "readOnlyHint": true,
@@ -2591,12 +4088,42 @@
         "cid"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "time",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
     }
   },
   {
     "service": "bilibili",
     "name": "bili_user",
     "title": "用户资料",
+    "description": "按 UID 查询用户昵称、签名和粉丝数，可选关注数与等级。",
     "annotations": {
       "title": "用户资料",
       "readOnlyHint": true,
@@ -2671,6 +4198,7 @@
     "service": "bilibili",
     "name": "bili_season",
     "title": "番剧与剧集",
+    "description": "传 ss 或 ep 其中之一，分页查询番剧标题、总集数与剧集编号。",
     "annotations": {
       "title": "番剧与剧集",
       "readOnlyHint": true,
@@ -2773,6 +4301,7 @@
     "service": "bilibili",
     "name": "bili_live_areas",
     "title": "直播分区",
+    "description": "分页列出直播分区的编号、名称和上级分区。",
     "annotations": {
       "title": "直播分区",
       "readOnlyHint": true,
@@ -2798,12 +4327,50 @@
         }
       },
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "parent": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "parent",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "total",
+        "items"
+      ],
+      "additionalProperties": false
     }
   },
   {
     "service": "bilibili",
     "name": "bili_live_room",
     "title": "直播间信息",
+    "description": "按直播间编号查询开播状态、在线人数和主播 UID，可选主播昵称。",
     "annotations": {
       "title": "直播间信息",
       "readOnlyHint": true,
@@ -3089,7 +4656,7 @@
     "service": "netease-music",
     "name": "netease_charts",
     "title": "音乐排行榜目录",
-    "description": "浏览排行榜，用歌单 ID 查询榜单曲目。",
+    "description": "分页浏览排行榜目录；将榜单 ID 传给 netease_playlist 查询曲目。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3343,7 +4910,7 @@
     "service": "netease-music",
     "name": "netease_songs",
     "title": "批量查询歌曲",
-    "description": "按输入顺序返回歌曲，未找到的 ID 另列。",
+    "description": "按歌曲 ID 批量查询歌手、专辑和时长，按输入顺序返回，缺失 ID 见 missing_ids。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3952,7 +5519,7 @@
     "service": "netease-music",
     "name": "netease_lyrics",
     "title": "分页读取歌词与翻译",
-    "description": "原文和翻译各按 LRC 文件行号分页，时间对应关系以各自时间戳为准。",
+    "description": "按歌曲 ID 获取歌词和可选翻译，按各自的 LRC 行号分页，时间以各自时间戳为准。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,

@@ -2,7 +2,7 @@ import { type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 
 import { modern, negotiate, protocol } from "./protocol";
-import { feedbackTool, runArgs } from "../../shared/tools";
+import { feedbackServices, feedbackTool, runArgs } from "../../shared/tools";
 import { MetaError } from "../codemode/errors";
 import { hub, run, search, success } from "../codemode";
 
@@ -183,7 +183,10 @@ export async function rpc(
       const service = e.kind === "hub" ? args.service : e.slug;
       if (e.kind === "hub") delete args.service;
       const invalid =
-        typeof service !== "string" || !Object.hasOwn(access.map, service);
+        typeof service !== "string" ||
+        !(e.kind === "hub"
+          ? feedbackServices(Object.keys(access.map)).includes(service)
+          : Object.hasOwn(access.map, service));
       const reply = invalid
         ? {
             decision: "reject",

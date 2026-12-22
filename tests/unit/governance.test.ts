@@ -37,7 +37,11 @@ it("unions services and qualified names, subtracts exclusions before maintenance
           "return await hub.tomato_novel.get_hot_search({})",
         ),
       },
-      { inputSchema: { properties: { service: { enum: ["tomato-novel"] } } } },
+      {
+        inputSchema: {
+          properties: { service: { enum: ["hub", "tomato-novel"] } },
+        },
+      },
     ],
   });
 });
@@ -47,10 +51,10 @@ it("omits empty enums when all tools are under maintenance", () => {
     { bilibili: { enabled: false, maintenanceMessage: "offline" } },
   );
   const list = hubTools(empty).tools;
-  for (const i of [0, 2]) {
-    expect(list[i].inputSchema.properties?.service).toMatchObject({ not: {} });
-    expect(list[i].inputSchema.properties?.service).not.toHaveProperty("enum");
-  }
+  expect(list[0].inputSchema.properties?.service).toMatchObject({ not: {} });
+  expect(list[2].inputSchema.properties?.service).toMatchObject({
+    enum: ["hub"],
+  });
   expect(search({}, empty)).toEqual({ tools: [], notice: empty.notice });
 });
 it("freezes only selected bindings, checks the host after normalization", async () => {

@@ -3,6 +3,7 @@ import index from "../../catalog/tools.json";
 import { catalog, type Entry } from "../../catalog";
 import {
   feedbackServiceDescription,
+  feedbackServices,
   feedbackTool,
   tools,
   searchArgs,
@@ -52,7 +53,7 @@ export function hubTools(access: Scope) {
             ...tool.inputSchema.properties,
             service: {
               type: "string",
-              ...service,
+              ...(search ? service : { enum: feedbackServices(services) }),
               description: search
                 ? searchArgs.shape.service.description
                 : feedbackServiceDescription,

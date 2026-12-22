@@ -111,7 +111,7 @@ export const tools = [
   tool(
     "charts",
     "音乐排行榜目录",
-    "浏览排行榜，用歌单 ID 查询榜单曲目。",
+    "分页浏览排行榜目录；将榜单 ID 传给 netease_playlist 查询曲目。",
     3600,
     small,
     z.object({ charts: z.array(playlist), ...page }),
@@ -162,7 +162,7 @@ export const tools = [
   tool(
     "songs",
     "批量查询歌曲",
-    "按输入顺序返回歌曲，未找到的 ID 另列。",
+    "按歌曲 ID 批量查询歌手、专辑和时长，按输入顺序返回，缺失 ID 见 missing_ids。",
     21600,
     { song_ids: z.array(id).min(1).max(20) },
     z.object(batch),
@@ -240,7 +240,7 @@ export const tools = [
   tool(
     "lyrics",
     "分页读取歌词与翻译",
-    "原文和翻译各按 LRC 文件行号分页，时间对应关系以各自时间戳为准。",
+    "按歌曲 ID 获取歌词和可选翻译，按各自的 LRC 行号分页，时间以各自时间戳为准。",
     3600,
     {
       song_id: id,

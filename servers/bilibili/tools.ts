@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { api, Fault } from "./upstream";
 import { id, bv, video, limit } from "./shared";
+import { mediaOutputs } from "../../shared/media";
 const page = {
   page: z.int().min(1).max(10000).default(1),
   limit: limit(50, 20),
@@ -83,7 +84,14 @@ const inputs = {
   live_areas: page,
   live_room: { room: id, master: z.boolean().default(false) },
 };
-const outputs: Record<string, z.ZodObject> = {
+const outputs: Record<keyof typeof inputs, z.ZodObject> = {
+  related: z.object({ items: z.array(vid) }),
+  live_areas: z.object({
+    total: num,
+    items: z.array(z.object({ id: str, parent: str, name: str })),
+  }),
+  danmaku: z.object({ items: z.array(z.object({ time: num, text: str })) }),
+  ...mediaOutputs,
   resolve: ids,
   search: z.object({
     items: z.array(z.object({ id: str, title: str, author: str })),
@@ -125,21 +133,87 @@ const outputs: Record<string, z.ZodObject> = {
   }),
 };
 const defs = [
-  { name: "bili_resolve", title: "解析链接与编号" },
-  { name: "bili_search", title: "搜索视频、用户和直播" },
-  { name: "bili_hot_search", title: "热搜词" },
-  { name: "bili_popular", title: "热门视频" },
-  { name: "bili_video", title: "视频详情与分 P" },
-  { name: "bili_overview", title: "按画面变化生成视频导览与代表帧" },
-  { name: "bili_transcript", title: "读取公开字幕或按分钟分块转写语音" },
-  { name: "bili_frames", title: "定点截帧，局部解码失败时返回预览图" },
-  { name: "bili_related", title: "相关视频" },
-  { name: "bili_comments", title: "一级评论" },
-  { name: "bili_danmaku", title: "时间段弹幕" },
-  { name: "bili_user", title: "用户资料" },
-  { name: "bili_season", title: "番剧与剧集" },
-  { name: "bili_live_areas", title: "直播分区" },
-  { name: "bili_live_room", title: "直播间信息" },
+  {
+    name: "bili_resolve",
+    title: "解析链接与编号",
+    description:
+      "从哔哩哔哩完整链接或 BV、AV、UID 等编号提取字符串 ID 和分 P；不支持短链。",
+  },
+  {
+    name: "bili_search",
+    title: "搜索视频、用户和直播",
+    description:
+      "按关键词搜索视频、用户或直播间，返回首批匹配项的编号、标题和作者。",
+  },
+  {
+    name: "bili_hot_search",
+    title: "热搜词",
+    description: "获取当前热搜关键词列表，可用于搜索建议。",
+  },
+  {
+    name: "bili_popular",
+    title: "热门视频",
+    description: "列出热门视频的 BV 号、AV 号、标题、UP 主和播放量。",
+  },
+  {
+    name: "bili_video",
+    title: "视频详情与分 P",
+    description:
+      "按 BV 或 AV 查询视频详情、分 P 和 cid，可选标签；cid 可用于查询弹幕。",
+  },
+  {
+    name: "bili_overview",
+    title: "按画面变化生成视频导览与代表帧",
+    description:
+      "按画面变化分段，返回覆盖时间、变化峰值和代表帧；images=false 可省略拼图。",
+  },
+  {
+    name: "bili_transcript",
+    title: "读取公开字幕或按分钟分块转写语音",
+    description:
+      "按秒读取指定语言的字幕，自动模式缺字幕时用 ASR 语音转写，每次最多 60 秒。",
+  },
+  {
+    name: "bili_frames",
+    title: "定点截帧，局部解码失败时返回预览图",
+    description:
+      "按秒截取最多 4 张视频画面，跨度不超过 60 秒；解码失败时降级为预览图，actual 为实际时间。",
+  },
+  {
+    name: "bili_related",
+    title: "相关视频",
+    description: "按 BV 或 AV 获取相关推荐视频及播放量。",
+  },
+  {
+    name: "bili_comments",
+    title: "一级评论",
+    description: "按视频 aid 读取首批一级评论、作者 UID 和评论正文。",
+  },
+  {
+    name: "bili_danmaku",
+    title: "时间段弹幕",
+    description: "按分 P 的 cid 和时间范围读取弹幕文本与出现时间（秒）。",
+  },
+  {
+    name: "bili_user",
+    title: "用户资料",
+    description: "按 UID 查询用户昵称、签名和粉丝数，可选关注数与等级。",
+  },
+  {
+    name: "bili_season",
+    title: "番剧与剧集",
+    description: "传 ss 或 ep 其中之一，分页查询番剧标题、总集数与剧集编号。",
+  },
+  {
+    name: "bili_live_areas",
+    title: "直播分区",
+    description: "分页列出直播分区的编号、名称和上级分区。",
+  },
+  {
+    name: "bili_live_room",
+    title: "直播间信息",
+    description: "按直播间编号查询开播状态、在线人数和主播 UID，可选主播昵称。",
+  },
 ].map((t) => {
   const key = t.name.slice(5) as keyof typeof inputs;
   const input = z.strictObject(inputs[key]),
@@ -151,7 +225,7 @@ const defs = [
     schema: {
       ...t,
       inputSchema: z.toJSONSchema(input, { io: "input" }),
-      ...(output ? { outputSchema: z.toJSONSchema(output) } : {}),
+      outputSchema: z.toJSONSchema(output),
       annotations: {
         title: t.title,
         readOnlyHint: true,
@@ -416,10 +490,10 @@ export async function invoke(name: string, args: unknown, fetcher: Api = api) {
     const signal = AbortSignal.timeout(18000);
     const value = await call(def.key, input.data, signal, fetcher);
     signal.throwIfAborted();
-    const result = def.output ? def.output.parse(value) : value;
+    const result = def.output.parse(value);
     return {
       content: [{ type: "text", text: JSON.stringify(result) }],
-      ...(def.output ? { structuredContent: result } : {}),
+      structuredContent: result,
     };
   } catch (e: any) {
     const message =

@@ -227,6 +227,8 @@ it("times out inference, keeps its charge and releases the slot", async () => {
     timer.mockRestore();
   }
 });
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { schemas } from "../../servers/bilibili/tools";
 it("coordinates bounded audio, singleflight, refunds and absolute aligned cached segments", async () => {
   const meta = {
     start: 63,
@@ -267,7 +269,16 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   expect((await call()).result.isError).toBe(true);
   fail = false;
   const [a] = await Promise.all([call(), call()]);
-  expect(JSON.parse(a.result.content[0].text).segments[0].start).toBe(66);
+  expect(a.result.structuredContent).toEqual(
+    JSON.parse(a.result.content[0].text),
+  );
+  const schema = schemas.find(
+    (s) => s.name === "bili_transcript",
+  )!.outputSchema;
+  expect(
+    new Ajv2020({ strict: false }).validate(schema, a.result.structuredContent),
+  ).toBe(true);
+  expect(a.result.structuredContent.segments[0].start).toBe(66);
   expect(JSON.parse((await call()).result.content[0].text).cached).toBe(true);
   expect(run).toHaveBeenCalledTimes(1);
   expect(
