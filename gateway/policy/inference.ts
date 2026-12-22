@@ -8,6 +8,8 @@ type RequestSlot = {
   asr: boolean;
   n: number;
   paid: boolean;
+  batchEstimate?: number;
+  batch?: boolean;
   config: Config;
 };
 type Slot = { token: string; pool: Pool };
@@ -70,7 +72,10 @@ export class Inference {
         expires: r.expires,
       }));
   }
-  start({ key, asr, n, paid, config: c }: RequestSlot, now = Date.now()) {
+  start(
+    { key, asr, n, paid, batchEstimate, batch, config: c }: RequestSlot,
+    now = Date.now(),
+  ) {
     return this.store.transactionSync(() => {
       const sql = this.store.sql;
       sql.exec("DELETE FROM jobs WHERE expires<=?", now);
@@ -102,6 +107,15 @@ export class Inference {
             u.publicHourly >= c.publicHourly * 0.6))
       )
         return { denied: true };
+      // Choose one funding source before dispatch; charge Neurons only for individual jobs.
+      if (
+        !paid &&
+        batchEstimate &&
+        batchEstimate > n &&
+        (u.publicDaily + batchEstimate > c.publicDaily * 0.6 ||
+          u.publicHourly + batchEstimate > c.publicHourly * 0.6)
+      )
+        return { switchPool: true };
       const token = crypto.randomUUID();
       for (const p of pool === "publicDaily"
         ? [pool, "publicHourly"]
@@ -122,7 +136,7 @@ export class Inference {
         pool,
         n,
         now,
-        now + (asr ? 75000 : 30000),
+        now + (asr ? 75000 : batch ? 180000 : 30000),
       );
       return { token, pool };
     });
@@ -199,6 +213,11 @@ export function lookup<T>(env: Env, keys: string[], asr = false) {
 export class Meter {
   private hold?: Hold;
   private attempted = false;
+  batchEstimate = 0;
+  private staged: { token: string; value: object }[] = [];
+  stage(token: string, value: object) {
+    this.staged.push({ token, value });
+  }
   private queue = Promise.resolve();
   constructor(
     private env: Env,
@@ -213,11 +232,12 @@ export class Meter {
     // Serialize slot admission, not inference: never switch funding after dispatch.
     const task = this.queue.then(async () => {
       if (!this.hold) return;
-      const request = () =>
+      const request = (estimate = this.attempted ? 0 : this.batchEstimate) =>
         ask<
           Partial<Slot> & {
             hit?: { value: any };
             denied?: boolean;
+            switchPool?: boolean;
             busy?: boolean;
           }
         >(this.env, "start", {
@@ -225,17 +245,20 @@ export class Meter {
           n,
           asr,
           config: this.bill.config,
+          batchEstimate: estimate,
+          batch: !!this.batchEstimate,
           paid: !this.hold!.free_held,
         });
       let slot = await request();
       if (
-        slot.denied &&
+        (slot.denied || slot.switchPool) &&
         !this.attempted &&
         this.hold.free_held &&
         this.bill.actor.userId
       ) {
         if (await skipFreePool(this.bill.db, this.hold)) slot = await request();
       }
+      if (slot.switchPool) slot = await request(0);
       if (slot.token) this.attempted = true;
       return slot;
     });
@@ -246,6 +269,21 @@ export class Meter {
     return task;
   }
   async settle(actual: number) {
-    if (this.hold) await this.bill.finish(this.hold, actual);
+    if (!this.hold) return;
+    let publish = false;
+    try {
+      await this.bill.finish(this.hold, actual);
+      publish = actual > 0 && !!this.hold.settled;
+    } finally {
+      await Promise.allSettled(
+        this.staged.map(({ token, value }) =>
+          ask(this.env, "finish", {
+            token,
+            sent: true,
+            value: publish ? value : undefined,
+          }),
+        ),
+      );
+    }
   }
 }

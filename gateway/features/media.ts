@@ -170,6 +170,7 @@ export async function mediaCall(
         await reserve(max);
       }
       if (!reply.segments) {
+        if (missing > 1) meter!.batchEstimate = missing * media.asr.perMinute;
         const segments: Segment[] = [];
         let seconds = 0,
           chargedMinutes = 0;

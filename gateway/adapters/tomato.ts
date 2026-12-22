@@ -8,7 +8,12 @@ import {
 import { sha256Hex as digest } from "../../shared/crypto";
 import { Limited, Bill } from "../policy/credits";
 import { Meter, lookup } from "../policy/inference";
-import { fallback, version, generate } from "../features/digest";
+import {
+  fallback,
+  version,
+  generate,
+  estimateDigest,
+} from "../features/digest";
 import type { Env } from "../env";
 
 const ttl = new Map<string, number>();
@@ -217,7 +222,7 @@ export async function tomato(
       await prepare(cached ? 0 : 1);
       const value = cached
         ? { ...cached.value, cached: true }
-        : await one(item);
+        : await one(await readChapter(item));
       if (typeof value !== "string")
         actual =
           p.digest + (value.source === "ai" && !value.cached ? p.chapter : 0);
@@ -243,18 +248,30 @@ export async function tomato(
     const pending_item_ids = missing.slice(max_generate);
     const queue = missing.slice(0, max_generate);
     await prepare(queue.length);
-    let error: string | undefined;
-    async function worker() {
-      while (!error && queue.length) {
-        const item_id = queue.shift()!;
-        const value = await one(item_id);
-        if (typeof value === "string") error = item_id + "：" + value;
-        else ready.set(item_id, value);
+    async function parallel<T>(
+      items: T[],
+      process: (item: T) => Promise<void>,
+    ) {
+      async function worker() {
+        while (items.length) await process(items.shift()!);
       }
+      const tasks = await Promise.allSettled([worker(), worker()]);
+      for (const task of tasks)
+        if (task.status === "rejected") throw task.reason;
     }
-    const tasks = await Promise.allSettled([worker(), worker()]);
-    for (const task of tasks) if (task.status === "rejected") throw task.reason;
-    if (error) return fail(error);
+    const chapters = new Map<string, Awaited<ReturnType<typeof readChapter>>>();
+    await parallel([...queue], async (id) => {
+      chapters.set(id, await readChapter(id));
+    });
+    for (const [id, chapter] of chapters) {
+      if (typeof chapter === "string") return fail(id + "：" + chapter);
+      if (meter && !fallbackOnly)
+        meter.batchEstimate += estimateDigest(chapter.content);
+    }
+    await parallel(queue, async (id) => {
+      const value = await one(chapters.get(id)!);
+      if (typeof value !== "string") ready.set(id, value);
+    });
     const items = ids.flatMap((id) => ready.get(id) ?? []);
     const cached = items.filter((item) => item.cached).length;
     const fallbackCount = items.filter(
@@ -267,10 +284,14 @@ export async function tomato(
       fallback: fallbackCount,
       pending: pending_item_ids.length,
     };
+    const response = success(
+      { items, pending_item_ids, counts },
+      cached === ids.length,
+    );
     actual = p.digest + counts.generated * p.chapter;
-    return success({ items, pending_item_ids, counts }, cached === ids.length);
+    return response;
 
-    async function one(item_id: string): Promise<Digest | string> {
+    async function readChapter(item_id: string) {
       async function chapter(offset: number) {
         const name = "get_chapter_content",
           input = { item_id, include_images: false, max_chars: 6000, offset };
@@ -306,11 +327,6 @@ export async function tomato(
             tail.content.toWellFormed();
       const title = head.title || undefined;
       signal.throwIfAborted();
-      const ai =
-        !fallbackOnly &&
-        meter &&
-        (await generate(env, meter, { item_id, content, title }, signal));
-      if (ai) return ai;
       // Keep complete sentences on each side of the sampling gap.
       const excerpt =
         head === tail
@@ -318,7 +334,15 @@ export async function tomato(
           : head.content.replace(/[^。！？!?\n]*$/u, "") +
             "\n" +
             tail.content.replace(/^[^。！？!?\n]*[。！？!?\n]/u, "");
-      return fallback({ item_id, title, content: excerpt });
+      return { item_id, title, content, excerpt };
+    }
+    async function one(
+      chapter: Awaited<ReturnType<typeof readChapter>>,
+    ): Promise<Digest | string> {
+      if (typeof chapter === "string") return chapter;
+      const ai =
+        !fallbackOnly && meter && (await generate(env, meter, chapter, signal));
+      return ai || fallback({ ...chapter, content: chapter.excerpt });
     }
   } finally {
     await (meter as Meter | undefined)?.settle(actual);

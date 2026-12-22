@@ -48,7 +48,7 @@ export async function invoke(
     env.DB,
     trusted.bill.actor,
     trusted.bill.config,
-    !direct,
+    trusted.bill.runId,
   );
   const start = Date.now();
   const done = async (res: Response, limited = false) => {
@@ -126,7 +126,6 @@ export async function invoke(
       }
     } finally {
       if (hold) await bill.finish(hold, actual);
-      trusted.bill.paid += bill.paid;
     }
     const metered = new Response(response.body, response);
     metered.headers.set("X-Free-Credits", String(bill.free));

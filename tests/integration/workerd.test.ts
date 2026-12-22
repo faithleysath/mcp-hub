@@ -25,7 +25,12 @@ async function fixture() {
  export default {fetch(r,env,ctx){
  if(new URL(r.url).pathname==="/fixture/neurons")return env.LEDGER.get(env.LEDGER.idFromName("global")).fetch("https://internal/neurons");
  const guard={limit:async()=>({success:true})};if(r.headers.has("X-Test-IP")){r=new Request(r);r.headers.set("CF-Connecting-IP",r.headers.get("X-Test-IP"))}
- return gateway.fetch(r,{...env,AI:{run:async()=>({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],cliffhanger:null}})},FEEDBACK_GITHUB_TOKEN:"fixture",FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
+ const ledger=env.LEDGER.get(env.LEDGER.idFromName("global"));
+ if(r.headers.has("X-Fail-Second")){
+ let starts=0;
+ env={...env,LEDGER:{idFromName:()=>1,get:()=>({fetch:(url,init)=>url.endsWith("/start")&&++starts===2?Response.json(null,{status:503}):ledger.fetch(url,init)})}};
+ }
+ return gateway.fetch(r,{...env,AI:{run:async(model)=>model.includes("whisper")?{segments:[{start:0,end:60,text:"测试"}]}:({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],cliffhanger:null}})},FEEDBACK_GITHUB_TOKEN:"fixture",FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
  }}`,
       resolveDir: process.cwd(),
     },
@@ -85,6 +90,24 @@ async function fixture() {
                 )
               : { number: 7 },
           );
+        if (r.url.endsWith("/internal/media")) {
+          const {
+            args: { video },
+          } = (await r.json()) as any;
+          return Response.json({
+            video,
+            videoKey: video,
+            cid: "9",
+            page: 1,
+            start: 30,
+            end: video === "av99" ? 90 : 60,
+            language: "zh",
+          });
+        }
+        if (r.url.endsWith("/internal/audio"))
+          return new Response(new Uint8Array([1]), {
+            headers: { "Content-Type": "audio/mpeg" },
+          });
         if (r.url === "https://bili-origin.isok.dev/mcp")
           return bili(await r.json());
         if (r.url.startsWith("https://music.163.com/api/"))
@@ -927,6 +950,7 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
 import {
   reserve,
   settleHold,
+  skipFreePool,
   wallet,
   network,
 } from "../../gateway/policy/credits";
@@ -1012,6 +1036,156 @@ async function member(
   ]);
   return { "X-API-Key": key };
 }
+it("D1: sandbox writes survive disconnect; refunds, expiry and rollback reconcile without flush", async () => {
+  const { db, mf } = await fixture();
+  try {
+    await member(db, 0, 300);
+    const d = db as unknown as D1Database,
+      actor = { userId: "old", ipHash: "ip" },
+      runId = crypto.randomUUID();
+    const state = async (delta: number) => {
+      const rows = (await db.prepare("SELECT * FROM credit_ledger").all())
+        .results;
+      expect(rows).toHaveLength(delta ? 1 : 0);
+      if (delta)
+        expect(rows[0]).toMatchObject({
+          id: runId,
+          delta,
+          balance_after: 300 + delta,
+          note: expect.stringContaining("run_code"),
+        });
+      expect(
+        await db.prepare("SELECT balance FROM users").first("balance"),
+      ).toBe(300 + delta);
+    };
+    const zero = await reserve(d, actor, "origin", 15, 0, {
+      runId: crypto.randomUUID(),
+    });
+    await settleHold(d, zero, 0);
+    await state(0);
+    await reserve(d, actor, "run_code", 10, 0, { runId });
+    await state(-10);
+    const child = await reserve(d, actor, "origin", 15, 0, { runId });
+    await state(-25);
+    await settleHold(d, child, 0);
+    await state(-10);
+    const ai = await reserve(d, actor, "digest", 105, 50, {
+      runId,
+      open: true,
+    });
+    await state(-65);
+    expect(await skipFreePool(d, ai)).toBe(true);
+    await state(-115);
+    await settleHold(d, ai, 5);
+    await settleHold(d, ai, 5);
+    await state(-15);
+    const now = Date.now();
+    await reserve(d, actor, "asr", 110, 0, { runId, open: true, now });
+    await state(-125);
+    await wallet(d, "old", "ip", 0, now + 180000);
+    await state(-15);
+    await db
+      .prepare(
+        "CREATE TRIGGER reject_summary BEFORE UPDATE ON credit_ledger BEGIN SELECT RAISE(ABORT,'blocked'); END",
+      )
+      .run();
+    await expect(
+      reserve(d, actor, "origin", 15, 0, { runId }),
+    ).rejects.toThrow();
+    await state(-15);
+    await db.exec("DROP TRIGGER reject_summary");
+  } finally {
+    await mf.dispose();
+  }
+});
+it("workerd: failed second digest retains sent Neurons but refunds the batch and publishes nothing", async () => {
+  const { db, rpc, mf } = await fixture();
+  try {
+    const auth = await member(db, 0, 300),
+      path = "/mcp/tomato-novel",
+      item_ids = ["100001", "100002"];
+    const failed = await rpc(
+      path,
+      { ...auth, "X-Fail-Second": "1" },
+      "get_chapter_digests",
+      { item_ids },
+    );
+    expect(failed.status).toBe(502);
+    expect(await db.prepare("SELECT balance FROM users").first("balance")).toBe(
+      300,
+    );
+    expect(
+      await db.prepare("SELECT count(*) n FROM credit_ledger").first("n"),
+    ).toBe(0);
+    const usage = (await (
+      await mf.dispatchFetch(origin + "/fixture/neurons")
+    ).json()) as any;
+    expect(usage.guaranteedDaily).toBeGreaterThan(0);
+    const read = async (max_generate: number) =>
+      (
+        (await (
+          await rpc(path, auth, "get_chapter_digests", {
+            item_ids,
+            max_generate,
+          })
+        ).json()) as any
+      ).result.structuredContent.counts;
+    expect(await read(0)).toMatchObject({ cached: 0, pending: 2 });
+    expect(await read(2)).toMatchObject({ generated: 2 });
+    expect(await read(0)).toMatchObject({ cached: 2 });
+  } finally {
+    await mf.dispose();
+  }
+});
+it.each(["asr", "digest"])(
+  "workerd: 200/400 hourly usage switches the entire %s batch before inference",
+  async (kind) => {
+    const { db, rpc, mf } = await fixture();
+    try {
+      const auth = await member(db, 150, 300);
+      const usage = async () =>
+        (await (
+          await mf.dispatchFetch(origin + "/fixture/neurons")
+        ).json()) as any;
+      for (let i = 1; i <= 4; i++) {
+        const res = await rpc(
+          "/mcp/bilibili",
+          { "X-Test-IP": "192.0.2." + i },
+          "bili_transcript",
+          { video: "av" + i },
+        );
+        expect(
+          ((await res.json()) as any).result.structuredContent.chargedMinutes,
+        ).toBe(1);
+      }
+      expect((await usage()).publicHourly).toBe(200);
+      const res =
+        kind === "asr"
+          ? await rpc("/mcp/bilibili", auth, "bili_transcript", {
+              video: "av99",
+            })
+          : await rpc("/mcp/tomato-novel", auth, "get_chapter_digests", {
+              item_ids: ["100001", "100002"],
+            });
+      const value = ((await res.json()) as any).result.structuredContent;
+      expect(
+        kind === "asr" ? value.chargedMinutes : value.counts.generated,
+      ).toBe(2);
+      const after = await usage();
+      expect(after.publicHourly).toBe(200);
+      if (kind === "asr") expect(after.guaranteedDaily).toBe(100);
+      else expect(after.guaranteedDaily).toBeGreaterThan(40);
+      expect(
+        await db.prepare("SELECT balance FROM users").first("balance"),
+      ).toBe(kind === "asr" ? 90 : 95);
+      expect(
+        await db.prepare("SELECT sum(used) n FROM ip_windows").first("n"),
+      ).toBe(440);
+    } finally {
+      await mf.dispose();
+    }
+  },
+);
 it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
   "workerd: budget cannot be swallowed by %s",
   async (attempt) => {

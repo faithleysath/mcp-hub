@@ -50,6 +50,9 @@ export function fallback({ item_id, title, content }: Chapter) {
     cached: false,
   };
 }
+export function estimateDigest(content: string) {
+  return cost(models.digest, prompt(content));
+}
 export async function generate(
   env: Env,
   meter: Meter,
@@ -106,6 +109,7 @@ export async function generate(
   } catch {
     return null;
   } finally {
-    await ask(env, "finish", { token: slot.token, sent, value });
+    if (value && meter.batchEstimate) meter.stage(slot.token, value);
+    else await ask(env, "finish", { token: slot.token, sent, value });
   }
 }

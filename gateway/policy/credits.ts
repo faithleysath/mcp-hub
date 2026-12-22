@@ -28,6 +28,28 @@ const query =
   (db: D1Database) =>
   (s: string, ...params: unknown[]) =>
     db.prepare(s).bind(...params);
+// A sandbox hold is keyed by runId:uuid so lazy expiry can reconcile it after Worker loss.
+const summarize = ` ON CONFLICT(id) DO UPDATE SET delta=credit_ledger.delta+excluded.delta,
+ balance_after=excluded.balance_after,note=credit_ledger.note||'; '||excluded.note`;
+function runAdjustment(
+  db: D1Database,
+  runId: string,
+  uid: string,
+  tool: string,
+  delta: number,
+  now: number,
+) {
+  // Must follow the guarded users.balance mutation in this batch.
+  return query(db)(
+    `INSERT INTO credit_ledger SELECT ?,id,?,balance,'sandbox','run_code',?,?
+ FROM users WHERE id=? AND changes()=1` + summarize,
+    runId,
+    delta,
+    tool + ": " + delta,
+    now,
+    uid,
+  );
+}
 export function expire(db: D1Database, user: string | null, now: number) {
   const sql = query(db),
     where = (user ? "user_id=? AND " : "") + "status='open' AND expires_at<=?",
@@ -40,6 +62,18 @@ export function expire(db: D1Database, user: string | null, now: number) {
     ),
     sql(
       `UPDATE users SET balance=balance+x.n FROM (SELECT user_id,sum(paid_held) n FROM credit_holds WHERE ${where} GROUP BY user_id) x WHERE id=x.user_id AND x.n>0`,
+      ...args,
+    ),
+    sql(
+      `INSERT INTO credit_ledger SELECT substr(h.id,1,instr(h.id,':')-1),u.id,sum(h.paid_held),u.balance,'sandbox','run_code',
+ group_concat(h.tool||' expired: '||h.paid_held,'; '),?
+ FROM (SELECT * FROM credit_holds WHERE ${where}) h JOIN users u ON u.id=h.user_id WHERE h.id LIKE '%:%' AND h.paid_held>0
+ GROUP BY substr(h.id,1,instr(h.id,':')-1),u.id` + summarize,
+      now,
+      ...args,
+    ),
+    sql(
+      `DELETE FROM credit_ledger WHERE delta=0 AND id IN (SELECT substr(id,1,instr(id,':')-1) FROM credit_holds WHERE ${where} AND instr(id,':')>0)`,
       ...args,
     ),
     sql(`UPDATE credit_holds SET status='expired' WHERE ${where}`, ...args),
@@ -71,8 +105,9 @@ export type Hold = Split & {
   actor: Actor;
   window: number;
   open: boolean;
+  settled?: boolean;
   tool: string;
-  defer: boolean;
+  runId?: string;
 };
 export async function reserve(
   db: D1Database,
@@ -80,16 +115,21 @@ export async function reserve(
   tool: string,
   cost: number,
   limit: number,
-  { open = false, skipFree = false, defer = false, now = Date.now() } = {},
+  {
+    open = false,
+    skipFree = false,
+    runId,
+    now = Date.now(),
+  }: { open?: boolean; skipFree?: boolean; runId?: string; now?: number } = {},
 ): Promise<Hold> {
   if (!Number.isSafeInteger(cost) || cost < 1) throw Error("Invalid cost");
   const { userId: user, ipHash: ip } = actor,
-    id = crypto.randomUUID(),
+    id = (runId ? runId + ":" : "") + crypto.randomUUID(),
     w = Math.floor(now / windowMs),
     sql = query(db),
     ttl = now + 180000;
   const failure = new Limited(Math.ceil(((w + 1) * windowMs - now) / 1000));
-  const base = { id, actor, window: w, open, tool, defer };
+  const base = { id, actor, window: w, open, tool, runId };
   if (!user) {
     const take = sql(
       `INSERT INTO ip_windows SELECT ?,?,? WHERE ?<=?
@@ -121,9 +161,10 @@ export async function reserve(
     if (!result.results.length) throw failure;
     return { ...base, free_held: cost, paid_held: 0 };
   }
+  const expired = expire(db, user, now);
   const free = skipFree ? 0 : limit;
   const commands = [
-    ...expire(db, user, now),
+    ...expired,
     sql(
       "INSERT INTO ip_windows VALUES(?,?,0) ON CONFLICT(ip_hash) DO UPDATE SET window_id=excluded.window_id,used=0 WHERE window_id<excluded.window_id",
       ip,
@@ -155,8 +196,19 @@ export async function reserve(
       id,
     ),
   ];
+  if (runId)
+    commands.push(
+      sql(
+        `INSERT INTO credit_ledger SELECT ?,u.id,-paid_held,balance,'sandbox','run_code',tool||': '||(-paid_held),?
+ FROM users u JOIN credit_holds h ON u.id=h.user_id WHERE h.id=? AND paid_held>0` +
+          summarize,
+        runId,
+        now,
+        id,
+      ),
+    );
   if (!open) {
-    if (!defer)
+    if (!runId)
       commands.push(
         sql(
           "INSERT INTO credit_ledger SELECT h.id,u.id,-paid_held,balance,'tool',tool,NULL,? FROM users u JOIN credit_holds h ON u.id=h.user_id WHERE h.id=? AND paid_held>0",
@@ -168,7 +220,8 @@ export async function reserve(
       sql("DELETE FROM credit_holds WHERE id=? AND status='ephemeral'", id),
     );
   }
-  const split = (await db.batch<Split>(commands))[4].results[0];
+  const split = (await db.batch<Split>(commands))[expired.length + 1]
+    .results[0];
   if (!split) throw failure;
   return { ...base, ...split };
 }
@@ -191,6 +244,9 @@ export async function skipFreePool(db: D1Database, h: Hold) {
       h.free_held,
       uid,
     ),
+    ...(h.runId
+      ? [runAdjustment(db, h.runId, uid, h.tool, -h.free_held, Date.now())]
+      : []),
     sql(
       "UPDATE ip_windows SET used=used-? WHERE ip_hash=? AND window_id=? AND changes()=1",
       h.free_held,
@@ -216,6 +272,13 @@ export async function settleHold(
     back = paid - net,
     unused = Math.max(0, free - actual),
     sql = query(db);
+  const refund =
+    h.runId && back
+      ? [
+          runAdjustment(db, h.runId, actor.userId!, h.tool, back, now),
+          sql("DELETE FROM credit_ledger WHERE id=? AND delta=0", h.runId),
+        ]
+      : [];
   if (!h.open) {
     if (actual === free + paid) return paid;
     const commands = [];
@@ -236,7 +299,8 @@ export async function settleHold(
           actor.userId,
         ),
       );
-      if (!h.defer)
+      if (h.runId) commands.push(...refund);
+      else
         commands.push(
           sql(
             "INSERT INTO credit_ledger SELECT ?,id,?,balance,'refund',?,NULL,? FROM users WHERE id=?",
@@ -263,6 +327,7 @@ export async function settleHold(
         id,
       ),
     );
+  commands.push(...refund);
   if (unused && Math.floor(now / windowMs) === w)
     commands.push(
       sql(
@@ -274,7 +339,7 @@ export async function settleHold(
         id,
       ),
     );
-  if (net && !h.defer)
+  if (net && !h.runId)
     commands.push(
       sql(
         "INSERT INTO credit_ledger SELECT ?,id,?,balance,'tool',?,NULL,? FROM users WHERE id=?" +
@@ -293,37 +358,26 @@ export async function settleHold(
       id,
     ),
   );
-  return (await db.batch(commands)).at(-1)!.results.length ? net : 0;
+  h.settled = !!(await db.batch(commands)).at(-1)!.results.length;
+  return h.settled ? net : 0;
 }
 export class Bill {
-  paid = 0;
   free = 0;
   constructor(
     readonly db: D1Database,
     readonly actor: Actor,
     readonly config: Config,
-    readonly nested = false,
+    readonly runId?: string,
   ) {}
   take(tool: string, n: number, open = false, skipFree = false) {
     return reserve(this.db, this.actor, tool, n, this.config.ipLimit, {
       open,
       skipFree,
-      defer: this.nested,
+      runId: this.runId,
     });
   }
   async finish(h: Hold, n: number) {
-    const paid = await settleHold(this.db, h, n);
+    await settleHold(this.db, h, n);
     this.free += Math.min(n, h.free_held);
-    this.paid += paid;
-  }
-  async flush() {
-    if (this.paid > 0)
-      await query(this.db)(
-        "INSERT INTO credit_ledger SELECT ?,id,?,balance,'sandbox','run_code',NULL,? FROM users WHERE id=?",
-        crypto.randomUUID(),
-        -this.paid,
-        Date.now(),
-        this.actor.userId,
-      ).run();
   }
 }

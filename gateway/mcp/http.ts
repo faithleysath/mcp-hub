@@ -118,7 +118,7 @@ export async function rpc(
       env.DB,
       { ipHash, userId: user || undefined },
       config,
-      e.kind === "hub",
+      e.kind === "hub" ? crypto.randomUUID() : undefined,
     );
     const body = await boundedBody(r, 65536);
     let data;
@@ -263,7 +263,6 @@ export async function rpc(
             );
           } finally {
             await Promise.allSettled(running);
-            await bill.flush();
           }
         } else throw new MetaError("Unknown tool");
       } catch (err) {
