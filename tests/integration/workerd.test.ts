@@ -236,6 +236,7 @@ it.each(routes)(
     const { mf, db } = await fixture();
     try {
       const custom = path === customPath;
+      const serverName = custom || path === "/mcp" ? "mcp-hub" : path.slice(5);
       const key =
         "mcp_live_" +
         randomBytes(6).toString("base64url") +
@@ -331,7 +332,7 @@ it.each(routes)(
           if (current) {
             expect(msg.result.resultType).toBe("complete");
             expect(msg.result._meta[prefix + "serverInfo"]).toMatchObject({
-              name: expect.any(String),
+              name: serverName,
               version: expect.any(String),
             });
             if (method !== "tools/call") {
@@ -352,6 +353,9 @@ it.each(routes)(
               capabilities: {},
               clientInfo: { name: "test", version: "1" },
             });
+        if (!current) expect(hello.serverInfo.name).toBe(serverName);
+        if (serverName === "tomato-novel")
+          expect(hello.instructions).not.toContain("tomato-novel-mcp");
         if (count === 3)
           expect(hello.instructions).toMatch(
             /search_tools.*run_code.*submit_feedback.*explicit consent/,

@@ -644,10 +644,6 @@ aside .poster {
 aside h1 {
   font-size: clamp(30px, 2.75vw, 40px);
 }
-aside h1 small {
-  letter-spacing: 0;
-  font-size: 0.53em;
-}
 aside p {
   margin: 16px 0 24px;
   max-width: 34ch;

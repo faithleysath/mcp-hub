@@ -4,6 +4,8 @@ import { assets, pages } from "../../scripts/build";
 import { headers } from "../../shared/security";
 import { panel } from "../../web/pages/admin";
 import { panel as generated } from "#admin-html";
+import { catalog } from "../../catalog";
+import { title } from "../../web/components";
 
 function cacheRules(url: string) {
   let matches = false;
@@ -32,6 +34,14 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
     expect(cacheRules(path)).toEqual([
       "Cache-Control: public, no-transform, max-age=0, must-revalidate",
     ]);
+});
+
+it("uses the market title unchanged on each service page", async () => {
+  const html = await pages(await assets());
+  for (const entry of catalog)
+    expect(html[`servers/${entry.slug}.html`]).toContain(
+      `<h1>${title(entry)}</h1>`,
+    );
 });
 
 it("preloads the same optional font before CSS on public and Access pages", async () => {
