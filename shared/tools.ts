@@ -79,7 +79,7 @@ export const feedbackTool = {
   name: "submit_feedback",
   title: "提交公开反馈",
   description:
-    "经用户明确同意后提交故障、建议或问题，可能公开创建 GitHub Issue 或附议。请勿包含隐私、凭据、链接。正文合计 12–600 字。",
+    "Only open or endorse a public GitHub issue with the user's explicit consent. Never include private information, credentials, or links.",
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -102,21 +102,22 @@ export const feedbackTool = {
     additionalProperties: false,
     required: ["kind", "summary", "detail"],
     properties: {
-      kind: { type: "string", enum: kinds, description: "故障、建议或咨询" },
+      kind: { type: "string", enum: kinds, description: "Feedback category." },
       summary: {
         type: "string",
         minLength: 1,
         maxLength: 80,
-        description: "一句话概括",
+        description: "One-sentence summary.",
       },
       detail: {
         type: "string",
-        minLength: 1,
+        minLength: 10,
         maxLength: 600,
-        description: "实际情况和预期效果",
+        description:
+          "Actual and expected behavior. Use 12–600 characters across all feedback text.",
       },
-      tool_name: { type: "string", description: "涉及的工具名" },
-      repro: { type: "string", description: "复现步骤" },
+      tool_name: { type: "string", description: "Affected tool name." },
+      repro: { type: "string", description: "Steps to reproduce." },
     },
   },
 };
@@ -130,12 +131,28 @@ export type Feedback = {
 
 import { services } from "./services";
 export const searchArgs = z.strictObject({
-  query: z.string().optional(),
-  service: z.string().optional(),
-  tool: z.string().optional(),
-  detail: z.boolean().optional(),
+  query: z
+    .string()
+    .optional()
+    .describe(
+      "Keywords in service names, tool names, titles, or descriptions.",
+    ),
+  service: z.string().optional().describe("Exact service slug."),
+  tool: z.string().optional().describe("Exact tool name."),
+  detail: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include full tool schemas instead of just titles and signatures.",
+    ),
 });
-export const runArgs = z.strictObject({ code: z.string().min(1) });
+export const runArgs = z.strictObject({
+  code: z
+    .string()
+    .min(1)
+    .describe("Async JavaScript function body; explicitly return the result."),
+});
+export const feedbackServiceDescription = "Service this feedback concerns.";
 const schema = feedbackTool.inputSchema;
 const readOnly = {
   readOnlyHint: true,
@@ -149,20 +166,19 @@ export const tools = [
     title: "发现可用工具",
     annotations: readOnly,
     description:
-      "按 query 空格分词全部匹配（忽略大小写，- 与 _ 等价），service/tool 精确筛选。detail=true 附完整定义。签名表示 await 后自动拆包的值，无需 JSON.parse；hub.raw.<服务>.<工具> 返回 MCP 结果。",
+      "All space-separated terms must match, ignoring case and treating - and _ as equivalent. Set detail=true for full schemas. Signatures show the automatically unwrapped value you get after await.",
     inputSchema: z.toJSONSchema(searchArgs, { target: "draft-7" }),
     outputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["limits", "services", "tools"],
+      required: ["tools"],
       properties: {
-        limits: { type: "object" },
         notice: { type: "string" },
-        services: { type: "object", additionalProperties: { type: "string" } },
         tools: {
           type: "array",
           items: {
             type: "object",
+            additionalProperties: false,
             required: ["signature", "title"],
             properties: {
               signature: { type: "string" },
@@ -183,7 +199,7 @@ export const tools = [
     title: "运行只读工具脚本",
     annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
     description:
-      "传异步 JS 函数体，按 search_tools 签名写 return await hub.<服务>.<工具>({}) 或 hub.call(service,tool,args)。默认自动拆包 structuredContent 或单文本 JSON/纯文本，无需 JSON.parse。hub.raw.<服务>.<工具> 返回原始 MCP 结果；图片替换为外层附件索引（从 0 起，最多 4 张，超出为 null），默认附 images。业务失败可 catch；越权、限额和超时终止脚本。返回 {value,logs}，支持 print 和 console.log/info/warn/error。无网络、定时器或反馈。最多 6 次调用、并发 2，代码 8 KiB、单工具 64 KiB、输出 16 KiB、25 秒。",
+      "Use return await hub.<service>.<tool>(args) to get the unwrapped result without JSON.parse; handle tool errors with try/catch. Without an explicit return, value is null. The read-only sandbox returns {value, logs} and allows up to 6 calls in 25 seconds, with no network, timers, or feedback.",
     inputSchema: z.toJSONSchema(runArgs, { target: "draft-7" }),
     outputSchema: {
       type: "object",
@@ -202,7 +218,11 @@ export const tools = [
       required: ["service", ...schema.required],
       properties: {
         ...schema.properties,
-        service: { type: "string", enum: services.map((e) => e.slug) },
+        service: {
+          type: "string",
+          enum: services.map((e) => e.slug),
+          description: feedbackServiceDescription,
+        },
       },
     },
   },

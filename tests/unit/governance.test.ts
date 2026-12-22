@@ -28,11 +28,30 @@ it("unions services and qualified names, subtracts exclusions before maintenance
   expect(search({}, a).tools).toHaveLength(1);
   expect(hubTools(a)).toMatchObject({
     tools: [
-      {},
-      {},
+      {
+        description: expect.stringContaining("tomato-novel ("),
+        inputSchema: { properties: { service: { enum: ["tomato-novel"] } } },
+      },
+      {
+        description: expect.stringContaining(
+          "return await hub.tomato_novel.get_hot_search({})",
+        ),
+      },
       { inputSchema: { properties: { service: { enum: ["tomato-novel"] } } } },
     ],
   });
+});
+it("omits empty enums when all tools are under maintenance", () => {
+  const empty = scope(
+    { services: ["bilibili"] },
+    { bilibili: { enabled: false, maintenanceMessage: "offline" } },
+  );
+  const list = hubTools(empty).tools;
+  for (const i of [0, 2]) {
+    expect(list[i].inputSchema.properties?.service).toMatchObject({ not: {} });
+    expect(list[i].inputSchema.properties?.service).not.toHaveProperty("enum");
+  }
+  expect(search({}, empty)).toEqual({ tools: [], notice: empty.notice });
 });
 it("freezes only selected bindings, checks the host after normalization", async () => {
   const invoke = vi.fn();

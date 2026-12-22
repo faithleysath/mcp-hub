@@ -1,8 +1,12 @@
 import { MetaError } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, type Entry } from "../../catalog";
-import { feedbackTool, tools, searchArgs } from "../../shared/tools";
-import { codeMode, protection, tiers } from "../../shared/policy";
+import {
+  feedbackServiceDescription,
+  feedbackTool,
+  tools,
+  searchArgs,
+} from "../../shared/tools";
 import type { Env } from "../env";
 import { scope, type Scope } from "../mcp/scope";
 const all = scope();
@@ -11,40 +15,46 @@ export function hubTools(access: Scope) {
   const services = Object.keys(access.map);
   const overview = catalog
     .filter((e) => services.includes(e.slug))
-    .map((e) => `${e.slug}（${e.name}，${access.map[e.slug].length} 个工具）`)
-    .join("、");
+    .map((e) => `${e.slug} (${e.name}, ${access.map[e.slug].length})`)
+    .join(", ");
+  const service = services.length ? { enum: services } : { not: {} };
   return {
     tools: tools.map((tool) => {
-      if (tool.name === "search_tools")
-        return {
-          ...tool,
-          description:
-            tool.description + " 当前可用服务：" + (overview || "无") + "。",
-        };
       if (tool.name === "run_code") {
-        const example = index.find(
+        const available = index.filter((t) =>
+          access.allowed.has(t.service + "." + t.name),
+        );
+        const simple = available.find(
           (t) =>
-            access.allowed.has(t.service + "." + t.name) &&
             !("required" in t.inputSchema && t.inputSchema.required?.length),
         );
+        const example = simple ?? available[0];
         if (!example) return tool;
+        const args = simple ? "{}" : "args";
         return {
           ...tool,
           description:
             tool.description +
-            ` 示例：return await hub.${normalize(example.service)}.${normalize(example.name)}({})`,
+            ` Example: return await hub.${normalize(example.service)}.${normalize(example.name)}(${args})`,
         };
       }
-      if (tool.name !== feedbackTool.name) return tool;
+      const search = tool.name === "search_tools";
       return {
         ...tool,
+        description: search
+          ? tool.description + ` Available services: ${overview || "none"}.`
+          : tool.description,
         inputSchema: {
           ...tool.inputSchema,
           properties: {
             ...tool.inputSchema.properties,
-            service: services.length
-              ? { type: "string", enum: services }
-              : { not: {} },
+            service: {
+              type: "string",
+              ...service,
+              description: search
+                ? searchArgs.shape.service.description
+                : feedbackServiceDescription,
+            },
           },
         },
       };
@@ -83,11 +93,7 @@ function signature(p: any, depth = 4): string {
     );
   return p.type === "integer" ? "number" : (p.type ?? "unknown");
 }
-export function search(
-  input: unknown,
-  access: Scope = all,
-  limits = tiers.global,
-) {
+export function search(input: unknown, access: Scope = all, _limits?: unknown) {
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
     throw new MetaError(
@@ -111,11 +117,7 @@ export function search(
     return terms.every((term) => haystack.includes(term));
   });
   return {
-    limits: { ...limits, codeMode },
     ...(access.notice ? { notice: access.notice } : {}),
-    services: Object.fromEntries(
-      [...new Set(found.map((t) => t.service))].map((s) => [s, protection[s]]),
-    ),
     tools: found.map(({ annotations: _, ...t }) => ({
       signature:
         "hub." +

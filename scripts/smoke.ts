@@ -91,6 +91,7 @@ export async function smoke() {
     (await health.json()) as Parameters<typeof active>[1],
   );
   await checkProtocol("/mcp", true);
+  let directFeedback;
   for (const method of ["initialize", "tools/list"]) {
     const r = await fetch(base + "/mcp", {
       method: "POST",
@@ -118,6 +119,22 @@ export async function smoke() {
     if (method === "initialize")
       assert.equal(result.protocolVersion, "2025-11-25");
     else {
+      const [search, run, feedback] = result.tools;
+      if (live.length)
+        assert.deepEqual(
+          search.inputSchema.properties.service.enum,
+          live.map((e) => e.slug),
+        );
+      else assert.deepEqual(search.inputSchema.properties.service.not, {});
+      assert.deepEqual(search.outputSchema.required, ["tools"]);
+      assert.match(run.inputSchema.properties.code.description, /return/);
+      assert.equal(feedback.inputSchema.properties.detail.minLength, 10);
+      directFeedback = structuredClone(feedback);
+      delete directFeedback.inputSchema.properties.service;
+      directFeedback.inputSchema.required =
+        directFeedback.inputSchema.required.filter(
+          (key: string) => key !== "service",
+        );
       for (const tool of result.tools) {
         assert.ok(tool.title && tool.annotations);
         assert.equal(tool.inputSchema.additionalProperties, false);
@@ -187,13 +204,18 @@ export async function smoke() {
   const discovery = (await hub.json()) as {
     result: { content: { text: string }[]; structuredContent: unknown };
   };
+  const payload = JSON.parse(discovery.result.content[0].text);
+  assert.deepEqual(
+    Object.keys(payload).sort(),
+    live.length === catalog.length ? ["tools"] : ["notice", "tools"],
+  );
   assert.deepEqual(
     discovery.result.structuredContent,
     JSON.parse(discovery.result.content[0].text),
   );
   assert.deepEqual(
-    JSON.parse(discovery.result.content[0].text)
-      .tools.map((t: { signature: string }) => t.signature.split("(")[0])
+    payload.tools
+      .map((t: { signature: string }) => t.signature.split("(")[0])
       .sort(),
     live
       .flatMap((e) =>
@@ -248,6 +270,10 @@ export async function smoke() {
         if (entry.kind === "service")
           assert.equal(result.serverInfo.name, entry.service);
       } else {
+        assert.deepEqual(
+          result.tools.find((t) => t.name === "submit_feedback"),
+          directFeedback,
+        );
         if (entry.slug === "tomato-novel") {
           assert.equal(result.tools.length, 28);
           assert.equal(result.tools.filter((t) => t.outputSchema).length, 9);

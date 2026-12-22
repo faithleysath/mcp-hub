@@ -317,12 +317,25 @@ it.each(routes)(
         const tools = (await call("tools/list")).tools;
         expect(tools).toHaveLength(count);
         const structured = v >= "2025-06-18";
+        expect(tools.at(-1).inputSchema.properties.detail.minLength).toBe(10);
+        if (count === 3) {
+          expect(tools[0].inputSchema.properties.service.enum).toEqual(
+            tools.at(-1).inputSchema.properties.service.enum,
+          );
+          if (custom)
+            expect(tools[1].description).toContain(
+              "hub.bilibili.bili_resolve(args)",
+            );
+          if (structured)
+            expect(tools[0].outputSchema.required).toEqual(["tools"]);
+        }
         expect(!!tools.at(-1).title).toBe(structured);
         expect(!!tools.at(-1).annotations).toBe(v >= "2025-03-26");
         expect(!!tools.at(-1).outputSchema).toBe(structured);
         const result = await call("tools/call", { name, arguments: args });
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
+        if (count === 3) expect(Object.keys(value)).toEqual(["tools"]);
         if (custom) expect(value.tools).toHaveLength(1);
         if (structured) expect(result.structuredContent).toEqual(value);
         else expect(result).not.toHaveProperty("structuredContent");
@@ -340,9 +353,12 @@ it.each(routes)(
         if (count === 3) {
           const script = await call("tools/call", {
             name: "run_code",
-            arguments: { code: "return 42" },
+            arguments: { code: "print(42)" },
           });
-          expect(JSON.parse(script.content[0].text).value).toBe(42);
+          expect(JSON.parse(script.content[0].text)).toEqual({
+            value: null,
+            logs: ["42"],
+          });
           expect(!!script.structuredContent).toBe(structured);
         }
       }
@@ -716,7 +732,7 @@ it("workerd: migration, sessions, invites, API keys, custom endpoints, limiter a
           ? feedback
           : t.name === "run_code"
             ? { code: "return 1" }
-            : { query: "TOMATO_novel hot-search" };
+            : { service: "tomato_novel", query: "TOMATO_novel hot-search" };
       const bad = await call(t.name, { ...args, unexpected: 1 });
       expect(bad.isError).toBe(true);
       expect(bad).not.toHaveProperty("structuredContent");

@@ -1,4 +1,5 @@
 import { limiterFixture } from "../unit/limit-fixture";
+import { Ajv } from "ajv";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { it, expect, vi, afterEach } from "vitest";
@@ -144,9 +145,20 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     expect(bad.isError).toBe(true);
     expect(bad).not.toHaveProperty("structuredContent");
   }
+  const validate = new Ajv().compile(listed[0].outputSchema!);
+  for (const detail of [false, true]) {
+    const result = search({ detail });
+    expect(Object.keys(result)).toEqual(["tools"]);
+    expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
+    expect(validate({ ...result, limits: {} })).toBe(false);
+  }
   const found = await client.callTool({
     name: "search_tools",
-    arguments: { query: "TOMATO_novel  GET-CHAPTER-DIGESTS", detail: true },
+    arguments: {
+      service: "tomato_novel",
+      query: "TOMATO_novel  GET-CHAPTER-DIGESTS",
+      detail: true,
+    },
   });
   expect(found.structuredContent).toMatchObject({
     tools: [

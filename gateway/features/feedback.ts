@@ -32,6 +32,8 @@ export async function submit(
         typeof input.summary !== "string" ||
         [...input.summary].length > 80 ||
         typeof input.detail !== "string" ||
+        [...input.detail].length <
+          feedbackTool.inputSchema.properties.detail.minLength ||
         [...input.detail].length > 600
       )
         return Response.json({
