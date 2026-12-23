@@ -44,15 +44,15 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(Object.keys(toolTitles).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
   );
-  expect(market).toContain("章节正文 get_chapter_content Chapter content");
+  expect(market).toContain("tomato-novel.get_chapter_content Chapter content 章节正文");
   expect(html["servers/tomato-novel.html"]).toContain(
     "<b>get_chapter_content</b><span>章节正文</span>",
   );
   expect(html["servers/tomato-novel.html"]).toContain(
-    "Read illustrated chapter text.",
+    "阅读正文和插图，可按关键词定位片段或查看前后章。",
   );
   expect(html["account.html"]).toContain(
-    'title="get_chapter_content" aria-pressed="true">章节正文</button>',
+    'title="tomato-novel.get_chapter_content" aria-pressed="true">章节正文</button>',
   );
   expect(market).not.toMatch(/class="rate"|命中|回源|Credits/);
   for (const entry of catalog)

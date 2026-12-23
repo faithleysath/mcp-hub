@@ -71,7 +71,7 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
         new TextEncoder().encode(JSON.stringify(call.data.params)),
       );
       cacheKey =
-        "https://mcp.isok.dev/__bili/v2/" +
+        "https://mcp.isok.dev/__bili/v3/" +
         Array.from(new Uint8Array(digest), (x) =>
           x.toString(16).padStart(2, "0"),
         ).join("");

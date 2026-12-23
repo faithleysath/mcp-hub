@@ -1,4 +1,5 @@
-import { toolTitles } from "../web/copy/tool-titles.zh-CN";
+import { keywords } from "../shared/tool-keywords";
+import { toolTitles, toolDescriptions } from "../web/copy/tool-titles.zh-CN";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
@@ -64,6 +65,7 @@ export async function assets() {
         entries.map(({ slug, tools }, i) => ({
           slug,
           count: tools.length,
+          ids: tools.map((t) => slug + "." + t.name),
           poster: posters[i],
           url: urls.get("/files/" + posters[i] + ".svg"),
         })),
@@ -100,12 +102,20 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   const names = new Set(discovery.map((t) => t.id));
   if (
     names.size !== discovery.length ||
-    names.size !== Object.keys(toolTitles).length ||
+    [toolTitles, toolDescriptions, keywords].some(
+      (map) => names.size !== Object.keys(map).length,
+    ) ||
     discovery.some(
-      (t) => !Object.hasOwn(toolTitles, t.id) || !toolTitles[t.id].trim(),
+      (t) =>
+        t.id !== t.service + "." + t.name ||
+        !toolTitles[t.id]?.trim() ||
+        !toolDescriptions[t.id]?.trim() ||
+        !keywords[t.id]?.trim(),
     )
   )
-    throw new Error("Chinese tool titles must match the catalog exactly");
+    throw new Error(
+      "Portal copy and search keywords must match the catalog exactly",
+    );
   const html = await readFile("web/index.html", "utf8");
   const files: Record<string, string> = {};
   function page(path: string, name: string, main: string, active = path) {
@@ -125,10 +135,19 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     const image = posters[i];
     const poster = `<div class="poster poster${image}"><img width="420" height="${[350, 225, 262][image]}" src="/files/${image}.svg" alt=""></div>`;
     const badge = '<span class="tag online status">在线</span>';
+    const searchTerms = (t: (typeof tools)[number]) =>
+      [
+        t.id,
+        t.title,
+        toolTitles[t.id],
+        toolDescriptions[t.id],
+        keywords[t.id],
+        t.description,
+      ].join(" ");
     const docs = tools
       .map(
         (t) =>
-          `<details class="tool" data-tool="${escape(t.name)}"><summary><b>${escape(t.name)}</b><span>${escape(toolTitles[t.id])}</span>${I("plus")}</summary><div class="params"><p>${escape(t.description || "")}</p>${parameters(t.inputSchema)}${address(e.slug + "." + t.name)}</div></details>`,
+          `<details class="tool" data-tool="${escape(t.id)}" data-search="${escape(searchTerms(t))}"><summary><b>${escape(t.name)}</b><span>${escape(toolTitles[t.id])}</span>${I("plus")}</summary><div class="params"><p>${escape(toolDescriptions[t.id])}</p>${parameters(t.inputSchema)}${address(t.id)}</div></details>`,
       )
       .join("");
     page(
@@ -137,7 +156,7 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
       detail(e, i, poster, badge, tools, docs),
       "servers",
     );
-    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map((t) => [toolTitles[t.id], t.name, t.title].join(" ")).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 <small class="heat"></small></strong></div></a>`;
+    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map(searchTerms).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 <small class="heat"></small></strong></div></a>`;
   });
   page("servers/index", "服务市场", servers(cards), "servers");
   page("account", "我的空间", account());

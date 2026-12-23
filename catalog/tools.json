@@ -8655,7 +8655,7 @@
     "service": "bilibili",
     "name": "get_overview",
     "title": "Visual video overview",
-    "description": "Segment video by scene changes and return time coverage, peaks and keyframes. Set images=false to skip the contact sheet.",
+    "description": "Segment video by scene changes and return time coverage, peaks and keyframes. Set include_images=false to skip the contact sheet.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,

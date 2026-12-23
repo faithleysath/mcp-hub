@@ -138,7 +138,14 @@ export async function smoke() {
         "hub",
         ...live.map((e) => e.slug),
       ]);
-      assert.deepEqual(search.outputSchema.required, ["tools", "total"]);
+      assert.deepEqual(search.outputSchema.required, [
+        "items",
+        "total",
+        "limit",
+        "returned",
+        "cursor",
+        "next_cursor",
+      ]);
       assert.match(run.inputSchema.properties.code.description, /return/);
       assert.match(run.description, /16 read-only calls, 60s, 32 KiB/);
       assert.equal(feedback.inputSchema.properties.detail.minLength, 10);
@@ -228,13 +235,19 @@ export async function smoke() {
     assert.equal(payload.total, total);
     assert.equal(!!payload.notice, live.length !== catalog.length);
     assert.ok(!("limits" in payload));
-    for (const t of payload.tools) {
+    assert.equal(payload.returned, payload.items.length);
+    for (const t of payload.items) {
+      assert.ok(
+        live.some((e) =>
+          e.tools.some((tool) => e.slug + "." + tool.name === t.id),
+        ),
+      );
       assert.doesNotMatch(t.signature, /Promise<unknown>/);
       signatures.push(t.signature.split("(")[0]);
     }
-    cursor = payload.nextCursor;
+    cursor = payload.next_cursor;
     if (cursor) {
-      assert.ok(payload.tools.length > 0 && signatures.length < total);
+      assert.ok(payload.items.length > 0 && signatures.length < total);
       assert.equal(cursor, String(signatures.length));
     }
   } while (cursor);
@@ -317,12 +330,12 @@ export async function smoke() {
               jsonrpc: "2.0",
               method: "tools/call",
               id: 2,
-              params: { name: "netease_charts", arguments: { limit: 1 } },
+              params: { name: "get_charts", arguments: { limit: 1 } },
             }),
           });
           assert.equal(response.status, 200);
           const { result } = (await response.json()) as any;
-          assert.match(result.structuredContent.charts[0].id, /^\d+$/);
+          assert.match(result.structuredContent.items[0].id, /^\d+$/);
           assert.ok(result.structuredContent.freshness.ttl_sec > 0);
         }
         if (entry.slug === "bilibili") {
@@ -338,7 +351,7 @@ export async function smoke() {
               method: "tools/call",
               id: 2,
               params: {
-                name: "bili_resolve",
+                name: "resolve_link",
                 arguments: { input: "av170001" },
               },
             }),

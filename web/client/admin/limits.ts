@@ -1,4 +1,5 @@
 import { $, el, row, input, button, confirmButton } from "../ui.js";
+import { toolTitles } from "../../copy/tool-titles.zh-CN";
 import { api } from "./api";
 import {
   services as registry,
@@ -13,6 +14,7 @@ import {
 declare const SERVICE_CARDS: {
   slug: ServiceSlug;
   count: number;
+  ids: string[];
   poster: number;
   url: string;
 }[];
@@ -183,11 +185,11 @@ export async function settings(root: HTMLElement, access: boolean) {
 
     const labels: Record<keyof Config["prices"], string> = {
       hit: "缓存 / 本地",
-      bilibili: "B 站回源",
-      "netease-music": "网易云回源",
-      "tomato-novel": "番茄回源",
+      bilibili: "B 站未命中",
+      "netease-music": "网易云未命中",
+      "tomato-novel": "番茄未命中",
       overviewHit: "导览命中",
-      overview: "导览新算",
+      overview: "生成导览",
       frames: "视频截帧",
       preview: "预览图降级",
       subtitle: "官方字幕",
@@ -213,9 +215,23 @@ export async function settings(root: HTMLElement, access: boolean) {
       label.append(field);
       prices.append(label);
     }
-    const name = input("普通工具名"),
-      amount = input("回源价", "1");
+    const name = el("select"),
+      amount = input("工具单价", String(config.prices.hit));
+    name.setAttribute("aria-label", "选择工具");
+    for (const { slug, ids } of SERVICE_CARDS) {
+      const group = el("optgroup");
+      group.label = services[slug];
+      for (const id of ids) {
+        if (expensiveTools.includes(id)) continue;
+        const option = el("option", toolTitles[id] + " · " + id);
+        option.value = id;
+        group.append(option);
+      }
+      name.append(group);
+    }
     amount.type = "number";
+    amount.min = "1";
+    amount.max = "10000";
     const list = el("div");
     function overrides() {
       list.replaceChildren(
@@ -242,20 +258,24 @@ export async function settings(root: HTMLElement, access: boolean) {
       section(
         "工具价目表 · Credits",
         prices,
-        el("h3", "单工具覆写"),
+        el("h3", "单独设置工具价格"),
+        el(
+          "p",
+          "普通工具设置未命中价，本地工具设置调用价。单价不能低于缓存价。",
+        ),
         row(
           name,
           amount,
-          button("添加", () => {
-            const k = name.value.trim();
+          button("设置价格", () => {
+            const price = amount.valueAsNumber;
             if (
-              !/^[a-z-]+\.[a-z][a-z0-9_]{0,79}$/.test(k) ||
-              expensiveTools.includes(k)
+              !Number.isInteger(price) ||
+              price < config.prices.hit ||
+              price > 10000 ||
+              price < 1
             )
-              throw Error("请填写普通工具名");
-            config.overrides[k] = configSchema.shape.overrides.valueType.parse(
-              amount.valueAsNumber,
-            );
+              throw Error("请输入不低于缓存价、最多 10000 的整数");
+            config.overrides[name.value] = price;
             overrides();
             changed();
           }),
@@ -263,7 +283,7 @@ export async function settings(root: HTMLElement, access: boolean) {
         list,
       ),
       section(
-        "AI 安全阀 · Neurons",
+        "AI 每日限额 · Neurons",
         el(
           "p",
           "按 UTC 日重置。使用 IP 免费额度计入免费 AI 池，全额自付计入付费 AI 池。",

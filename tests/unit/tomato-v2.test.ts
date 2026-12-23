@@ -347,7 +347,14 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
       );
     }
     const isLong = a.item_id === "900001";
-    const data = isLong
+    const data = a.item_id === "900005" ? {
+      item_id: a.item_id,
+      content_decrypted: true,
+      content: a.offset === 47500 ? "山羊头出现了。" : "齐夏来到空屋。",
+      has_more: a.offset !== 47500,
+      next_offset: a.offset + 12000,
+      total_chars: 50000,
+    } : isLong
       ? a.offset === 0
         ? {
             item_id: "900001",
@@ -480,6 +487,15 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
   });
   expect(run).toHaveBeenCalledTimes(3); // 2 chunk extractions + 1 merge
   expect((await usedCredits()) - beforeLong).toBe(105); // 5 base + 100 (1 chapter, NOT 205/305)
+
+  run.mockClear();
+  const sampled = await callGw("get_chapter_digest", { item_id: "900005" }, "198.51.100.5");
+  expect(sampled.body.result.structuredContent).toMatchObject({ coverage: "sampled", source: "ai" });
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(run.mock.calls[0][1].messages[1].content).正文).toEqual({
+    开头: "齐夏来到空屋。",
+    结尾: "山羊头出现了。",
+  });
 
   // 4. Batch get_chapter_digests isolates failing chapter 900002 without aborting 900003 or charging AI fee for 900002
   run.mockClear();

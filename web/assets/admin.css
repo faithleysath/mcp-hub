@@ -1,6 +1,18 @@
 .admin .row {
   flex-wrap: wrap;
 }
+.price-group select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  background: white;
+  font: inherit;
+}
+.price-group code {
+  overflow-wrap: anywhere;
+}
 .admin .segments {
   flex-wrap: nowrap;
 }

@@ -41,7 +41,7 @@ export function canonical(args: unknown) {
       : v,
   );
 }
-const prefix = "https://mcp.isok.dev/_tomato/v3/";
+const prefix = "https://mcp.isok.dev/_tomato/v4/";
 async function read(key: string) {
   try {
     return await (await caches.default.match(key))?.json<any>();
@@ -577,10 +577,6 @@ export async function tomato(
       const tailRes = await fetchPage(tailOffset, 2500);
       if ("err" in tailRes) return tailRes.err;
       const tailContent = tailRes.page.content;
-      const sampled =
-        head.content.slice(0, 6000).toWellFormed() +
-        "\n[中间省略]\n" +
-        tailContent.toWellFormed();
       const excerpt =
         head.content.slice(0, 3000).replace(/[^。！？!?\n]*$/u, "") +
         "\n" +
@@ -589,9 +585,9 @@ export async function tomato(
       return {
         item_id,
         title,
-        content: sampled,
+        head: head.content.slice(0, 6000).toWellFormed(),
+        tail: tailContent.toWellFormed(),
         excerpt,
-        chunks: [sampled],
         coverage: "sampled",
       };
     }

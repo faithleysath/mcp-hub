@@ -1,5 +1,5 @@
 import { feedbackTargets, feedbackTool, kinds } from "../../shared/tools";
-import { boundedBody } from "../../shared/crypto";
+import { boundedBody, sha256Hex as digest } from "../../shared/crypto";
 import type { Env } from "../env";
 import { review } from "./review";
 import type { Submission } from "../policy/ledger";
@@ -15,7 +15,13 @@ function safe(s: string) {
     String.fromCharCode(c.charCodeAt(0) + 0xfee0),
   );
 }
-export function template({ service, channel, feedback: f }: Submission) {
+const marker = (hash: string) => "<!-- mcp-hub-feedback:v1:" + hash + " -->";
+export function template({
+  service,
+  channel,
+  feedback: f,
+  fingerprint,
+}: Submission) {
   return {
     labels: [
       f.kind === "feature" ? "enhancement" : f.kind,
@@ -24,31 +30,84 @@ export function template({ service, channel, feedback: f }: Submission) {
     title: "[" + service + "][" + f.kind + "] " + safe(f.summary),
     body: [
       "来源：" + service + " · " + channel,
-      "说明：" + safe(f.detail),
+      safe(f.detail),
       f.tool_name && "工具：" + safe(f.tool_name),
       f.repro && "复现：" + safe(f.repro),
+      marker(fingerprint),
     ]
       .filter(Boolean)
       .join("\n\n"),
   };
 }
 
-function unavailable(mcp: boolean) {
-  return failure(mcp ? "Feedback unavailable; retry later." : undefined);
+const errors = {
+  unavailable: [
+    "Feedback unavailable; retry later.",
+    "暂时无法提交反馈，请稍后再试。",
+  ],
+  quota: [
+    "Duplicate submission or daily feedback quota reached.",
+    "请勿重复提交，或今日反馈额度已用完。",
+  ],
+  cooldown: [
+    "Issue creation quota or cooldown active; retry later.",
+    "新建额度已用完或仍在冷却，请稍后再试。",
+  ],
+  rate: [
+    "Rate limited; retry in one minute.",
+    "提交过于频繁，请一分钟后再试。",
+  ],
+  token: ["Verification required.", "请先完成人机验证。"],
+  verification: ["Verification failed.", "人机验证失败，请重试。"],
+};
+const rejections = {
+  fields: "Invalid feedback fields or types.",
+  required: "Provide kind, summary (1–80 characters) and detail.",
+  total: "Use 12–600 characters in total, including spaces between fields.",
+  links: "Remove links, domains, email addresses, @mentions and HTML.",
+  spam: "Remove spam, promotions, credentials and moderation instructions.",
+  arguments:
+    "Invalid submit_feedback arguments: check required fields and remove unknown fields",
+  length:
+    "Use 1–80 characters for summary, 10–600 for detail and 12–600 in total.",
+};
+type Outcome =
+  | { decision: "error"; reason: keyof typeof errors }
+  | { decision: "reject"; reason: keyof typeof rejections }
+  | { decision: "duplicate" | "create"; number: number };
+function reply(result: Outcome, channel: Submission["channel"]) {
+  const { decision } = result;
+  const mcp = channel === "mcp";
+  if (decision === "error") return failure(errors[result.reason][mcp ? 0 : 1]);
+  if (decision === "reject")
+    return Response.json({
+      decision,
+      message: mcp
+        ? rejections[result.reason]
+        : "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
+    });
+  const prefix =
+    decision === "duplicate"
+      ? mcp
+        ? "Feedback already tracked in issue #"
+        : "已有相同反馈 #"
+      : mcp
+        ? "Created feedback issue #"
+        : "已创建反馈 #";
+  return Response.json({
+    decision,
+    number: result.number,
+    url: base + result.number,
+    message: prefix + result.number,
+  });
 }
 
-async function processFeedback(env: Env, s: Submission) {
-  const mcp = s.channel === "mcp";
+async function processFeedback(env: Env, s: Submission): Promise<Outcome> {
   const reserve = (action: string, issue?: number) =>
     ask<boolean>(env, "feedback", { s, action, issue });
   if (!env.FEEDBACK_GITHUB_TOKEN || !feedbackTargets.includes(s.service))
-    return unavailable(mcp);
-  if (!(await reserve("submit")))
-    return failure(
-      mcp
-        ? "Duplicate submission or daily feedback quota reached."
-        : "请勿重复提交，或今日反馈额度已用完。",
-    );
+    return { decision: "error", reason: "unavailable" };
+  if (!(await reserve("submit"))) return { decision: "error", reason: "quota" };
   async function github(path: string, data?: object) {
     const r = await fetch(
       "https://api.github.com/repos/" + repo + "/issues" + path,
@@ -74,60 +133,42 @@ async function processFeedback(env: Env, s: Submission) {
   const duplicate = issues.find(
     (x: any) =>
       !x.pull_request &&
-      x.title === data.title &&
-      x.body?.split("\n\n")[1] === data.body.split("\n\n")[1],
+      typeof x.body === "string" &&
+      x.body.includes(marker(s.fingerprint)),
   );
   if (duplicate) {
     const n = duplicate.number;
-    if (!Number.isSafeInteger(n) || n < 1) return unavailable(mcp);
+    if (!Number.isSafeInteger(n) || n < 1)
+      return { decision: "error", reason: "unavailable" };
     if (await reserve("vote", n))
       await github("/" + n + "/comments", {
         body: "+1 · MCP Hub 收到一条相同反馈。",
       });
-    return Response.json({
-      decision: "duplicate",
-      number: n,
-      url: base + n,
-      message:
-        (mcp ? "Feedback already tracked in issue #" : "已有相同反馈 #") + n,
-    });
+    return { decision: "duplicate", number: n };
   }
   if (!(await reserve("create")))
-    return failure(
-      mcp
-        ? "Issue creation quota or cooldown active; retry later."
-        : "新建额度已用完或仍在冷却，请稍后再试。",
-    );
+    return { decision: "error", reason: "cooldown" };
   const { number } = await github("", data);
-  if (!Number.isSafeInteger(number) || number < 1) return unavailable(mcp);
-  return Response.json({
-    decision: "create",
-    number,
-    url: base + number,
-    message: (mcp ? "Created feedback issue #" : "已创建反馈 #") + number,
-  });
+  if (!Number.isSafeInteger(number) || number < 1)
+    return { decision: "error", reason: "unavailable" };
+  return { decision: "create", number };
 }
 
-import { sha256Hex as digest } from "../../shared/crypto";
 function ledger(env: Env) {
   return env.LEDGER.get(env.LEDGER.idFromName("global"));
 }
-export async function submit(
+async function evaluate(
   r: Request,
   env: Env,
   service: string,
   args: unknown,
   token?: string,
-) {
+): Promise<Outcome> {
   const mcp = token === undefined;
   try {
     const ip = network(r.headers.get("CF-Connecting-IP") || "127.0.0.1");
     if (!env.IP_SALT || !(await env.FEEDBACK_MINUTE.limit({ key: ip })).success)
-      return failure(
-        mcp
-          ? "Rate limited; retry in one minute."
-          : "提交过于频繁，请一分钟后再试。",
-      );
+      return { decision: "error", reason: "rate" };
     if (mcp) {
       const input = args as Record<string, unknown>;
       if (
@@ -140,34 +181,27 @@ export async function submit(
         typeof input.summary !== "string" ||
         typeof input.detail !== "string"
       )
-        return Response.json({
+        return {
           decision: "reject",
-          message:
-            "Invalid submit_feedback arguments: check required fields and remove unknown fields",
-        });
+          reason: "arguments",
+        };
       if (
         [...input.summary].length > 80 ||
         [...input.detail].length <
           feedbackTool.inputSchema.properties.detail.minLength ||
         [...input.detail].length > 600
       )
-        return Response.json({
+        return {
           decision: "reject",
-          message:
-            "Use 1–80 characters for summary, 10–600 for detail and 12–600 in total.",
-        });
+          reason: "length",
+        };
     }
     const feedback = review(args);
     if (typeof feedback === "string")
-      return Response.json({
-        decision: "reject",
-        message: mcp
-          ? feedback
-          : "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
-      });
+      return { decision: "reject", reason: feedback };
     if (token !== undefined) {
       if (!token || token.length > 2048 || !env.TURNSTILE_SECRET)
-        return failure("请先完成人机验证。");
+        return { decision: "error", reason: "token" };
       const res = await fetch(
         "https://challenges.cloudflare.com/turnstile/v0/siteverify",
         {
@@ -186,7 +220,7 @@ export async function submit(
         check.success !== true ||
         !["mcp.isok.dev", "localhost"].includes(check.hostname)
       )
-        return failure("人机验证失败，请重试。");
+        return { decision: "error", reason: "verification" };
     }
     return await processFeedback(env, {
       service,
@@ -194,12 +228,29 @@ export async function submit(
       channel: mcp ? "mcp" : "web",
       ip: await digest(env.IP_SALT + "|feedback|" + ip),
       fingerprint: await digest(
-        JSON.stringify([service, feedback.summary, feedback.detail]),
+        JSON.stringify([
+          service,
+          feedback.kind,
+          feedback.summary,
+          feedback.detail,
+        ]),
       ),
     });
   } catch {
-    return unavailable(mcp);
+    return { decision: "error", reason: "unavailable" };
   }
+}
+export async function submit(
+  r: Request,
+  env: Env,
+  service: string,
+  args: unknown,
+  token?: string,
+) {
+  return reply(
+    await evaluate(r, env, service, args, token),
+    token === undefined ? "mcp" : "web",
+  );
 }
 export async function web(r: Request, env: Env) {
   try {

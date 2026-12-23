@@ -299,7 +299,7 @@ export const mediaTools = {
     name: "get_overview",
     title: "Visual video overview",
     description:
-      "Segment video by scene changes and return time coverage, peaks and keyframes. Set images=false to skip the contact sheet.",
+      "Segment video by scene changes and return time coverage, peaks and keyframes. Set include_images=false to skip the contact sheet.",
     input: z.strictObject(inputs.overview),
     output: outputs.overview,
   }),

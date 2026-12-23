@@ -111,11 +111,18 @@ async function fixture(interrupt?: {
             r.method === "GET"
               ? ["hub", "tomato-novel", "bilibili", "netease-music"].map(
                   (slug) => ({
-                    title: "[" + slug + "][bug] 搜索结果不正确",
+                    title: "Edited title",
                     body:
-                      "来源：" +
-                      slug +
-                      " · web\n\n说明：搜索结果完全不相关,请检查",
+                      "Edited body\n<!-- mcp-hub-feedback:v1:" +
+                      sha(
+                        JSON.stringify([
+                          slug,
+                          "bug",
+                          "搜索结果不正确",
+                          "搜索结果完全不相关,请检查",
+                        ]),
+                      ) +
+                      " -->",
                     number: 7,
                   }),
                 )
@@ -1449,9 +1456,9 @@ it("workerd: one free Credit keeps the entire inference in the free pool", async
     const res = await rpc("/mcp/bilibili", auth, "get_transcript", {
       video: "av1",
     });
-    expect(
-      ((await res.json()) as any).result.structuredContent.charged_minutes,
-    ).toBe(1);
+    expect(((await res.json()) as any).result).toMatchObject({
+      structuredContent: { charged_minutes: 1 },
+    });
     expect(
       await (await mf.dispatchFetch(origin + "/fixture/neurons")).json(),
     ).toEqual({ freeDaily: 50, paidDaily: 0 });

@@ -29,12 +29,12 @@ export const toolTitles: Record<string, string> = {
   "tomato-novel.get_book_adaptation": "改编映射",
   "tomato-novel.get_category_results": "分类选书",
   "tomato-novel.resolve_link": "解析书链",
-  "tomato-novel.list_read_apis": "接口目录",
+  "tomato-novel.list_read_apis": "模板目录",
   "tomato-novel.call_read_api": "补充查询",
   "tomato-novel.get_chapter_digest": "章节梗概",
   "tomato-novel.get_chapter_digests": "批量梗概",
   "bilibili.resolve_link": "解析编号",
-  "bilibili.search": "搜索视频与用户",
+  "bilibili.search": "搜索视频、用户与直播",
   "bilibili.get_hot_search": "热搜词",
   "bilibili.get_popular": "热门视频",
   "bilibili.get_video": "视频详情",
@@ -66,11 +66,111 @@ export const toolTitles: Record<string, string> = {
   "netease-music.get_style_catalog": "曲风图谱",
   "netease-music.get_podcast": "播客详情",
   "netease-music.discover_podcasts": "发现播客",
-  "netease-music.get_mv": "MV资料",
-  "netease-music.discover_mvs": "发现MV",
+  "netease-music.get_mv": "MV 资料",
+  "netease-music.discover_mvs": "发现 MV",
   "netease-music.list_artists": "歌手目录",
   "netease-music.get_recommended_public": "公共精选",
   "netease-music.get_covers": "官方封面",
   "netease-music.list_read_apis": "模板目录",
   "netease-music.call_read_api": "补充查询",
+};
+
+export const toolDescriptions: Record<string, string> = {
+  "tomato-novel.search_works":
+    "搜索小说、短剧、漫剧、漫画和有声书，可按字数或评分筛选。",
+  "tomato-novel.get_homepage": "查看首页频道与推荐作品。",
+  "tomato-novel.list_categories":
+    "浏览小说或剧集分类，选书模式可获取筛选凭据。",
+  "tomato-novel.get_hot_search": "查看热搜榜、热门标签或搜索框推荐词。",
+  "tomato-novel.get_rank_catalog": "查询榜单编号、排行算法和分类。",
+  "tomato-novel.get_rank_board": "查看巅峰榜、新书榜、完结榜等榜单及作品名次。",
+  "tomato-novel.get_book_detail": "查看作者、简介、评分、字数与首末章节编号。",
+  "tomato-novel.get_book_directory":
+    "按章节或分卷浏览，可按序号、章节编号或标题定位。",
+  "tomato-novel.get_chapter_content":
+    "阅读正文和插图，可按关键词定位片段或查看前后章。",
+  "tomato-novel.search_in_book": "查找书内章节和段落，可只看精确匹配。",
+  "tomato-novel.get_book_quotes": "查看全书或指定章节的热门划线与书摘。",
+  "tomato-novel.get_chapter_comments": "阅读章评、回复或按段落展示的弹幕。",
+  "tomato-novel.get_book_circle": "浏览读者话题和书圈动态。",
+  "tomato-novel.get_audiobook_voices": "查看可选旁白音色、有声书时长和热度。",
+  "tomato-novel.get_audio_source": "获取单章临时音频地址，过期后重新查询。",
+  "tomato-novel.get_chapter_timeline": "查看同步字幕或段落对应的毫秒时间点。",
+  "tomato-novel.get_series_detail":
+    "查看短剧、漫剧的分集信息及关联剧集和小说。",
+  "tomato-novel.get_manga_images": "按阅读顺序列出漫画单章的公开图片。",
+  "tomato-novel.get_book_comments": "查看读者书评、评分统计、热门评论和标签。",
+  "tomato-novel.get_chapter_reviews":
+    "按段落查看评论数量和编号，不含评论正文。",
+  "tomato-novel.get_related_works": "查找原著、改编作品、读者推荐或同榜作品。",
+  "tomato-novel.search_characters": "按角色名跨书搜索，结果按作品分组。",
+  "tomato-novel.get_author_profile": "查看作者简介、粉丝数和作品列表。",
+  "tomato-novel.get_chapter_summaries":
+    "批量读取平台提供的章节预览，不生成 AI 梗概。",
+  "tomato-novel.get_media_comments":
+    "查看有声书、漫画章节评论或按时段查看听书弹幕。",
+  "tomato-novel.get_series_comments": "查看剧评、热评、评论回复或单集弹幕。",
+  "tomato-novel.get_item_info":
+    "从章节编号反查所属作品、标题、字数和发布时间。",
+  "tomato-novel.get_book_adaptation": "查找小说章节对应的短剧或漫剧集数。",
+  "tomato-novel.get_category_results":
+    "用分类选书凭据筛选作品，不直接传分类编号。",
+  "tomato-novel.resolve_link": "从番茄书页、畅读短链或分享文案提取作品编号。",
+  "tomato-novel.list_read_apis": "查看 6 个补充查询模板及各自支持的参数。",
+  "tomato-novel.call_read_api":
+    "按模板编号查询频道、读者故事、分享或剧集信息。",
+  "tomato-novel.get_chapter_digest":
+    "生成含剧透的剧情梗概，列出关键事件、人物、设定和章末悬念。",
+  "tomato-novel.get_chapter_digests":
+    "按输入顺序去重并生成多章梗概，可继续处理剩余章节。",
+  "bilibili.resolve_link": "从完整链接或编号识别资源与分集，不支持短链。",
+  "bilibili.search": "搜索视频、用户或直播间，返回首批匹配结果。",
+  "bilibili.get_hot_search": "查看当前热门搜索词。",
+  "bilibili.get_popular": "查看热门视频、作者、播放量和视频编号。",
+  "bilibili.get_video": "查看视频信息和各分集编号，可选标签。",
+  "bilibili.get_overview":
+    "按画面变化划分片段，查看时间范围、变化峰值和代表帧。",
+  "bilibili.get_transcript": "按语言读取字幕，或将最长 60 秒的语音转成文字。",
+  "bilibili.get_frames": "在 60 秒内截取最多四帧，无法解码时可能返回预览图。",
+  "bilibili.get_related": "按视频编号查找相关推荐和播放量。",
+  "bilibili.get_comments": "查看视频首页的一级评论、作者和正文。",
+  "bilibili.get_danmaku": "按分集编号和时间段查看弹幕及发送时间点。",
+  "bilibili.get_user": "查看昵称、简介和粉丝数，可附关注数与等级。",
+  "bilibili.get_season": "按季度或单集编号查看番剧信息和分集列表。",
+  "bilibili.list_live_areas": "浏览直播分区及其上级分类。",
+  "bilibili.get_live_room": "查看开播状态、人气和主播编号，可附主播名。",
+  "netease-music.search":
+    "搜索歌曲、专辑、歌手、歌单、歌词、MV、播客、声音或用户。",
+  "netease-music.get_search_discovery":
+    "查看热搜、默认提示、搜索补全或跨类型匹配。",
+  "netease-music.resolve_link":
+    "从官方链接、短链或分享文案提取资源类型、编号和网址。",
+  "netease-music.get_charts": "浏览榜单、曲目预览或歌手排行。",
+  "netease-music.discover_playlists":
+    "按分类或热门标签发现歌单，也可浏览精品歌单。",
+  "netease-music.get_playlist": "查看歌单信息或按原顺序分页读取曲目。",
+  "netease-music.get_songs": "按输入顺序查询歌曲、收费状态和权限，可补查音质。",
+  "netease-music.get_lyrics": "读取普通或逐字歌词，可附翻译和音译。",
+  "netease-music.get_artist": "查看简介、热门歌曲、作品、MV 或相似歌手。",
+  "netease-music.get_album": "查看专辑介绍、曲目和互动数据。",
+  "netease-music.find_similar":
+    "从歌曲查找相似歌曲和歌单，或从歌手查找相似歌手。",
+  "netease-music.get_comments": "阅读推荐、热门或最新评论。",
+  "netease-music.get_comment_replies": "按资源编号和父评论编号查看楼中楼。",
+  "netease-music.get_song_insights":
+    "查看歌曲百科、副歌起止时间、红心数和创作人员。",
+  "netease-music.get_new_releases": "分地区浏览新歌、新碟或查看精选专辑。",
+  "netease-music.get_style_catalog":
+    "查看曲风介绍及相关歌曲、专辑、歌手和歌单。",
+  "netease-music.get_podcast": "查看播客或单集资料，或获取官方声音歌词文件。",
+  "netease-music.discover_podcasts": "浏览播客分类、热门频道、播客榜和节目榜。",
+  "netease-music.get_mv": "查看 MV 信息、互动数据和相似作品，不提供播放地址。",
+  "netease-music.discover_mvs": "浏览 MV 排行榜、全部作品或首发内容。",
+  "netease-music.list_artists": "按地区、歌手类型和首字母筛选。",
+  "netease-music.get_recommended_public":
+    "查看公开推荐的歌单、歌曲、MV 和电台节目。",
+  "netease-music.get_covers": "查询资源的官方封面地址，歌曲使用专辑封面。",
+  "netease-music.list_read_apis": "查看 16 个补充查询模板及各自支持的参数。",
+  "netease-music.call_read_api":
+    "按模板编号和指定参数查询，不接受自定义网址或路径。",
 };

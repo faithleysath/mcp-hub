@@ -73,11 +73,11 @@ function buildPrompt(
 export type ChapterInput = {
   item_id: string;
   title?: string;
-  content: string;
   excerpt?: string;
-  chunks?: string[];
-  coverage?: "full" | "sampled";
-};
+} & (
+  | { coverage?: "full"; content: string; chunks?: string[] }
+  | { coverage: "sampled"; head: string; tail: string; excerpt: string }
+);
 
 function splitIntoOrderedChunks(content: string): string[] {
   if (content.length <= DIRECT_MAX_CHARS) return [content];
@@ -113,17 +113,18 @@ function splitIntoOrderedChunks(content: string): string[] {
 }
 
 function resolveChunks(chapter: ChapterInput): string[] {
+  if (chapter.coverage === "sampled")
+    return [chapter.head + "\n" + chapter.tail];
   if (chapter.chunks && chapter.chunks.length > 0) return chapter.chunks;
   return splitIntoOrderedChunks(chapter.content);
 }
 
-export function fallback({
-  item_id,
-  title,
-  content,
-  excerpt,
-}: ChapterInput): Digest {
-  const sourceText = excerpt ?? content;
+export function fallback(chapter: ChapterInput): Digest {
+  const { item_id, title } = chapter;
+  const sourceText =
+    chapter.coverage === "sampled"
+      ? chapter.excerpt
+      : (chapter.excerpt ?? chapter.content);
   const sentences = sourceText
     .split(/(?<=[。！？!?])(?![”’」』])|(?<=[。！？!?][”’」』])|\n+/u)
     .map((x) => x.trim())
@@ -146,6 +147,12 @@ export function fallback({
   };
 }
 
+function directBody(chapter: ChapterInput, text: string) {
+  return chapter.coverage === "sampled"
+    ? { 开头: chapter.head, 结尾: chapter.tail }
+    : text;
+}
+
 export function estimateDigest(chapter: string | ChapterInput): number {
   const input: ChapterInput =
     typeof chapter === "string" ? { item_id: "", content: chapter } : chapter;
@@ -157,7 +164,7 @@ export function estimateDigest(chapter: string | ChapterInput): number {
         system,
         {
           ...(input.title ? { 标题: input.title } : {}),
-          正文: chunks[0] ?? "",
+          正文: directBody(input, chunks[0]),
         },
         DIRECT_MAX_TOKENS,
       ),
@@ -227,7 +234,7 @@ function padShortSummary(summary: string, content: string): string {
   for (const line of content.split(/\n+/).reverse()) {
     if (!line.trim()) continue;
     const next = line.trim() + ending;
-    if (prefix.length + next.length > 260 || line.includes("[中间省略]")) break;
+    if (prefix.length + next.length > 260) break;
     ending = next;
     if (prefix.length + ending.length >= 100) break;
   }
@@ -255,6 +262,7 @@ async function callAndParse(
   verifyText: string,
   signal: AbortSignal,
   timeoutMs = 20_000,
+  ending = verifyText,
 ) {
   const result = await runAI(env, models.digest, input, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
@@ -269,7 +277,7 @@ async function callAndParse(
   if (data.characters.some((name) => !verifyText.includes(name))) return null;
   // Drop hallucinated, character-duplicate, or duplicate terms instead of discarding an otherwise valid digest.
   data.terms = sanitizeTerms(data.terms, verifyText, data.characters);
-  data.summary = padShortSummary(data.summary, verifyText);
+  data.summary = padShortSummary(data.summary, ending);
   return plot.parse(data);
 }
 
@@ -312,12 +320,19 @@ export async function generate(
         system,
         {
           ...(title ? { 标题: title } : {}),
-          正文: chunks[0] ?? chapter.content,
+          正文: directBody(chapter, chunks[0]),
         },
         DIRECT_MAX_TOKENS,
       );
       usedNeurons += cost(models.digest, input);
-      finalData = await callAndParse(env, input, fullText, signal, 20_000);
+      finalData = await callAndParse(
+        env,
+        input,
+        fullText,
+        signal,
+        20_000,
+        chapter.coverage === "sampled" ? chapter.tail : fullText,
+      );
     } else {
       const partials: Array<z.infer<typeof plot>> = [];
       for (let i = 0; i < chunks.length; i++) {

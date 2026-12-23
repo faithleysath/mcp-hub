@@ -64,9 +64,51 @@ it("distinguishes MCP rejections while keeping the web response in Chinese", asy
   expect((await reject("details example.com", "web")).message).toBe(
     "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
   );
-  expect(template(s).body.split("\n\n")[1]).toBe(
-    "说明：" + valid.detail.replaceAll("_", "＿"),
-  );
+  expect(template(s).body).toContain("<!-- mcp-hub-feedback:v1:one -->");
+});
+it("matches only server fingerprints across channels, independent of title and prose", async () => {
+  const issues: { title: string; body: string; number: number }[] = [
+    { ...template(s), body: "旧反馈", number: 1 },
+  ];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("turnstile"))
+      return Response.json({ success: true, hostname: "localhost" });
+    if (init.method === "GET") return Response.json(issues);
+    if (url.endsWith("/comments")) return Response.json({});
+    const data = JSON.parse(String(init.body));
+    expect(data.body).toMatch(/<!-- mcp-hub-feedback:v1:[a-f0-9]{64} -->/);
+    issues.push({ ...data, number: issues.length + 1 });
+    return Response.json(issues.at(-1));
+  });
+  const env = {
+    TURNSTILE_SECRET: "test",
+    FEEDBACK_GITHUB_TOKEN: "fixture",
+    IP_SALT: "test",
+    FEEDBACK_MINUTE: { limit: async () => ({ success: true }) },
+    LEDGER: {
+      idFromName: vi.fn(),
+      get: () => ({ fetch: async () => Response.json(true) }),
+    },
+  } as unknown as Env;
+  const send = async (args = valid, service = s.service, token?: string) =>
+    (
+      await submit(new Request("https://localhost/"), env, service, args, token)
+    ).json<any>();
+  expect(await send()).toMatchObject({ decision: "create", number: 2 });
+  issues[1].title = "Edited";
+  issues[1].body =
+    "Changed\n" + issues[1].body.slice(issues[1].body.indexOf("<!--"));
+  expect(await send(valid, s.service, "web")).toMatchObject({
+    decision: "duplicate",
+    message: "已有相同反馈 #2",
+  });
+  for (const patch of [
+    { kind: "feature" },
+    { summary: "另一条摘要" },
+    { detail: "另外一个错误，请帮忙检查一下" },
+  ])
+    expect((await send({ ...valid, ...patch })).decision).toBe("create");
+  expect((await send(valid, "hub")).decision).toBe("create");
 });
 it("checks credentials, spam and instructions without rejecting tool errors", () => {
   expect(clean(valid)).toEqual({
@@ -119,11 +161,11 @@ it("uses the deployed edge budgets and static routes", async () => {
   const files = await pages();
   const tomato = files["servers/tomato-novel.html"];
   expect(tomato).toContain("34 个工具");
-  expect(tomato).toContain('data-tool="get_chapter_digest"');
-  expect(tomato).toContain('data-tool="get_chapter_digests"');
+  expect(tomato).toContain('data-tool="tomato-novel.get_chapter_digest"');
+  expect(tomato).toContain('data-tool="tomato-novel.get_chapter_digests"');
   expect(tomato).toContain("max_generate");
   expect(tomato).toContain("正文请求串行");
-  expect(tomato).toContain('data-tool="resolve_link"');
+  expect(tomato).toContain('data-tool="tomato-novel.resolve_link"');
   for (const page of [files["index.html"], tomato])
     expect(page).toContain(
       'href="https://github.com/faithleysath/mcp-hub">GitHub 源码 · AGPL-3.0-or-later',
@@ -144,6 +186,12 @@ it("uses the deployed edge budgets and static routes", async () => {
     expect(page.match(/class="tool"/g)).toHaveLength(e.tools.length);
     expect(page).not.toMatch(/直连工具|手动提交 GitHub Issue|id="quota"/);
     expect(page).toContain('id="counter">0 / 600');
+    for (const tool of e.tools) {
+      const id = e.slug + "." + tool.name;
+      expect(page).toContain('data-tool="' + id + '"');
+      expect(files["account.html"]).toContain('data-id="' + id + '"');
+      expect(files["servers/index.html"]).toContain(id);
+    }
     for (const tag of e.tags) expect(page).toContain(`<span>${tag}</span>`);
     const sample: Record<string, string> = {
       bilibili: "aid",

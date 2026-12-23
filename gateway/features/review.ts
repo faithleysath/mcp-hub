@@ -11,7 +11,7 @@ export function clean(raw: unknown): Feedback | null {
   const result = review(raw);
   return typeof result === "string" ? null : result;
 }
-export function review(raw: unknown): Feedback | string {
+export function review(raw: unknown) {
   if (
     !raw ||
     typeof raw !== "object" ||
@@ -21,7 +21,7 @@ export function review(raw: unknown): Feedback | string {
         typeof v !== "string",
     )
   )
-    return "Invalid feedback fields or types.";
+    return "fields" as const;
   const f = Object.fromEntries(
     Object.entries(raw).map(([k, v]) => [
       k,
@@ -38,16 +38,13 @@ export function review(raw: unknown): Feedback | string {
     !f.detail ||
     [...f.summary].length > 80
   )
-    return "Provide kind, summary (1–80 characters) and detail.";
+    return "required" as const;
   const t = [f.summary, f.detail, f.tool_name, f.repro]
     .filter(Boolean)
     .join(" ");
   const length = [...t].length;
-  if (length < 12 || length > 600)
-    return "Use 12–600 characters in total, including spaces between fields.";
-  if (links.test(t))
-    return "Remove links, domains, email addresses, @mentions and HTML.";
-  if (rules.some((r) => r.test(t)))
-    return "Remove spam, promotions, credentials and moderation instructions.";
+  if (length < 12 || length > 600) return "total" as const;
+  if (links.test(t)) return "links" as const;
+  if (rules.some((r) => r.test(t))) return "spam" as const;
   return f;
 }

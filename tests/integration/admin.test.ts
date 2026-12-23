@@ -133,7 +133,7 @@ it("keeps the guide one click from copy and usage limits outside setup", async (
   expect(guide).toContain('<div class="addr address"><code></code></div>');
   expect(guide).not.toMatch(/<h3>|X-API-Key/);
   const detail = files["servers/bilibili.html"];
-  expect(detail).toMatch(/<summary>计价规则与物理安全阀<\/summary>.*转写/);
+  expect(detail).toMatch(/<summary>价格与使用限制<\/summary>.*转写/);
   expect(detail).not.toMatch(/9007199254740991|<span>可选<\/span>/);
   const setup = detail.split('<dialog id="setup"')[1].split("</dialog>")[0];
   expect(setup).toContain("Streamable HTTP");

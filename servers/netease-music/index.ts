@@ -137,7 +137,7 @@ export async function invoke(
     async aroundRun(tool, input, run) {
       const canonical = JSON.stringify(input, Object.keys(input).sort());
       const key =
-        "https://mcp.isok.dev/_cache/netease/v3/" +
+        "https://mcp.isok.dev/_cache/netease/v4/" +
         name +
         "/" +
         createHash("sha256").update(Buffer.from(canonical)).digest("hex");

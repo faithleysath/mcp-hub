@@ -479,7 +479,7 @@ export async function account(root: HTMLElement, states: States) {
             (id) => !ids.includes(id),
           ))
       ) {
-        const warning = row(el("strong", "含失效或维护工具"));
+        const warning = row(el("strong", "部分工具已失效或正在维护"));
         if (valid.length)
           warning.append(
             button("清理", async () => {
@@ -490,7 +490,7 @@ export async function account(root: HTMLElement, states: States) {
               await showEndpoints();
             }),
           );
-        else warning.append("无可用工具，请重新选择或删除");
+        else warning.append("无可用工具，请编辑重选，或删除后重建");
         warning.classList.add("warn");
         card.append(warning);
       }

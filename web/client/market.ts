@@ -24,12 +24,13 @@ export async function market(states: States) {
     $("aside .rate").replaceWith(notice);
     for (const n of nodes) {
       const slug = detail.dataset.slug!,
-        tool = n.dataset.tool ?? "";
+        id = n.dataset.tool!;
       const special: Record<string, string> = {
-        get_overview: "命中 " + p.overviewHit + " / 新算 " + p.overview,
-        get_frames: "截帧 " + p.frames + " / 预览图 " + p.preview,
-        get_transcript:
-          "官字 " +
+        "bilibili.get_overview":
+          "命中 " + p.overviewHit + " / 新生成 " + p.overview,
+        "bilibili.get_frames": "截帧 " + p.frames + " / 预览图 " + p.preview,
+        "bilibili.get_transcript":
+          "官方字幕 " +
           p.subtitle +
           " / 命中 " +
           p.asrHit +
@@ -38,26 +39,22 @@ export async function market(states: States) {
           " + " +
           p.minute +
           " 每分钟（按秒）",
-        submit_feedback: "0",
       };
       const defaultOrigin =
-        slug === "tomato-novel" &&
-        TOMATO_PUBLIC_TOOLS.includes(slug + "." + tool)
+        slug === "tomato-novel" && TOMATO_PUBLIC_TOOLS.includes(id)
           ? p["netease-music"]
           : p[slug];
       const label =
-        special[tool] ??
-        (tool.startsWith("get_chapter_digest")
+        special[id] ??
+        (id.startsWith("tomato-novel.get_chapter_digest")
           ? "基础 " + p.digest + " + 每新生成一章 " + p.chapter
-          : (slug === "tomato-novel" &&
-                TOMATO_LOCAL_TOOLS.includes(slug + "." + tool)) ||
-              (slug === "netease-music" &&
-                NETEASE_LOCAL_TOOLS.includes(slug + "." + tool))
-            ? String(overrides[slug + "." + tool] ?? p.hit)
+          : (slug === "tomato-novel" && TOMATO_LOCAL_TOOLS.includes(id)) ||
+              (slug === "netease-music" && NETEASE_LOCAL_TOOLS.includes(id))
+            ? String(overrides[id] ?? p.hit)
             : "命中 " +
               p.hit +
-              " / 回源 " +
-              (overrides[slug + "." + tool] ?? defaultOrigin));
+              " / 未命中 " +
+              (overrides[id] ?? defaultOrigin));
       const rate = el("small", label + " Credits", "rate");
       $("summary span", n).append(rate);
     }
