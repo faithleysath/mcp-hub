@@ -380,11 +380,22 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
   return summary as unknown as MediaSummary;
 }
 
-/** Does this search cell carry a media identity? (not an author/user card) */
+/** Does this search cell carry a media identity? (not an author/user or nested container card) */
 function isSearchMediaNode(cell: JsonObject): boolean {
   if (asObject(cell.author_info) || cell.author_info) return false;
+  // Section/community entry cells (e.g. show_type 152 with cell_data/topic_data)
+  // put module IDs in `book_id` and section labels in `cell_name`, not media works.
+  if (asArray(cell.cell_data).length || asArray(cell.topic_data).length) return false;
   const idKeys = ['seriesId', 'episodeId', 'book_id', 'video_id', 'vid', 'series_id', 'series_id_str', 'pseries_id', 'manga_id', 'comic_id', 'audio_book_id', 'audio_id', 'id', 'item_id'];
-  return idKeys.some((key) => text(cell[key]) !== '');
+  if (!idKeys.some((key) => text(cell[key]) !== '')) return false;
+  return firstText(
+    cell.series_title,
+    cell.title,
+    cell.name,
+    cell.raw_book_name,
+    cell.book_name,
+    asRecordOrJson(cell.search_high_light)?.title?.text,
+  ) !== '';
 }
 
 /**

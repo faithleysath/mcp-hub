@@ -176,6 +176,17 @@ async function deleteStorage(name: string): Promise<void> {
   }
 }
 
+/** fqapi_core.wasm forwards rank_sub_info_id but drops category_id and pins rank_sub_info_type=0. */
+export function normalizeRankRequestUrl(rawUrl: string): string {
+  const url = new URL(rawUrl);
+  if (url.pathname !== "/reading/bookapi/bookmall/cell/change/v1/") return rawUrl;
+  const subId = url.searchParams.get("rank_sub_info_id");
+  if (!subId || subId === "0" || !/^\d+$/.test(subId)) return rawUrl;
+  url.searchParams.set("rank_sub_info_type", "1");
+  url.searchParams.set("category_id", subId);
+  return url.toString();
+}
+
 async function invoke(
   operation: number,
   pointer: number,
@@ -198,8 +209,11 @@ async function invoke(
         1_000,
         Math.min(req.timeoutMs ?? 30_000, 30_000),
       );
-      const res = await fetch(req.url, {
-        method: req.method ?? "GET",
+      const method = req.method ?? "GET";
+      const targetUrl =
+        method.toUpperCase() === "GET" ? normalizeRankRequestUrl(req.url) : req.url;
+      const res = await fetch(targetUrl, {
+        method,
         headers,
         body: req.body ? b64decode(req.body) : undefined,
         signal: AbortSignal.any([active, AbortSignal.timeout(timeout)]),

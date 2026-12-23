@@ -1,5 +1,8 @@
 import { UpstreamError } from "../../servers/tomato-novel/client";
 
+vi.mock("../../servers/tomato-novel/wasm/fqapi_core.wasm", () => ({
+  default: {},
+}));
 vi.mock("../../servers/tomato-novel/wasm-core", () => ({
   wasmCall: vi.fn(),
   initWasm: vi.fn(),
@@ -549,4 +552,118 @@ it("rejects invalid inputs and restricted generic paths before the guest", async
 
   await call("get_category_results", { selection: "x", cursor: "bad" }, true);
   expect(mock).not.toHaveBeenCalled();
+});
+
+it("filters search section/community containers without dropping books titled 社区", async ({
+  onTestFinished,
+}) => {
+  const { client, call } = await connect();
+  onTestFinished(() => client.close());
+  reply({
+    search_tabs: [
+      {
+        tab_type: 1,
+        title: "综合",
+        has_more: true,
+        next_offset: 10,
+        data: [
+          {
+            book_id: "104",
+            cell_id: 1000,
+            cell_name: "社区",
+            search_result_id: "104",
+            show_type: 152,
+            cell_data: [{ show_type: 171, topic_data: [{ title: "话题" }] }],
+          },
+          {
+            book_id: "205",
+            cell_name: "话题入口",
+            show_type: 152,
+          },
+          {
+            book_id: "306",
+            topic_data: [{ title: "帖子" }],
+          },
+          {
+            book_id: "7000000000000000001",
+            book_name: "社区",
+          },
+          {
+            book_id: "7284923664615607337",
+            show_type: 110,
+            book_data: [
+              {
+                book_id: "7284923664615607337",
+                book_name: "这个国运有点诡",
+                author: "白衣铁匠",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const res = await call("search_works", {
+    query: "同行白月魁",
+    tab_type: "all",
+  });
+  expect(res.items.map((x: any) => ({ id: x.id, title: x.title, kind: x.kind }))).toEqual([
+    { id: "7000000000000000001", title: "社区", kind: "book" },
+    { id: "7284923664615607337", title: "这个国运有点诡", kind: "book" },
+  ]);
+  expect(res.has_more).toBe(true);
+  expect(res.next_offset).toBe(10);
+
+  reply({
+    search_tabs: [
+      {
+        tab_type: 1,
+        title: "综合",
+        has_more: true,
+        next_offset: 10,
+        data: [
+          {
+            book_id: "104",
+            cell_name: "社区",
+            show_type: 152,
+            cell_data: [{ show_type: 171, topic_data: [{ title: "话题" }] }],
+          },
+        ],
+      },
+    ],
+  });
+  const onlyCommunity = await call("search_works", {
+    query: "同行白月魁",
+    tab_type: "all",
+  });
+  expect(onlyCommunity).toMatchObject({
+    items: [],
+    has_more: false,
+    next_offset: null,
+  });
+});
+
+it("adds rank_sub_info_type=1 and category_id for non-zero rank categories only", async () => {
+  const { normalizeRankRequestUrl } = await vi.importActual<
+    typeof import("../../servers/tomato-novel/wasm-core")
+  >("../../servers/tomato-novel/wasm-core");
+  const base =
+    "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/bookmall/cell/change/v1/?algo_type=104&rank_sub_info_id=8&rank_sub_info_type=0&offset=0";
+  const filtered = new URL(normalizeRankRequestUrl(base));
+  expect(filtered.searchParams.get("rank_sub_info_id")).toBe("8");
+  expect(filtered.searchParams.get("rank_sub_info_type")).toBe("1");
+  expect(filtered.searchParams.get("category_id")).toBe("8");
+  expect(filtered.searchParams.get("algo_type")).toBe("104");
+
+  const allUrl =
+    "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/bookmall/cell/change/v1/?algo_type=104&rank_sub_info_id=0&rank_sub_info_type=0";
+  expect(normalizeRankRequestUrl(allUrl)).toBe(allUrl);
+
+  const otherUrl =
+    "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/search/tab/v?rank_sub_info_id=8&rank_sub_info_type=0";
+  expect(normalizeRankRequestUrl(otherUrl)).toBe(otherUrl);
+
+  const invalidIdUrl =
+    "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/bookmall/cell/change/v1/?algo_type=104&rank_sub_info_id=abc&rank_sub_info_type=0";
+  expect(normalizeRankRequestUrl(invalidIdUrl)).toBe(invalidIdUrl);
 });
