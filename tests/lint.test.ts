@@ -3,6 +3,9 @@ import { API } from "typescript/sync";
 import { lint, artifact, configErrors, serverContract } from "../scripts/lint";
 import { readFileSync } from "node:fs";
 import { buildCatalog, manifests } from "../scripts/catalog";
+import { lintAllPrompts, lintPromptGroup, PROMPT_LIMITS } from "../scripts/prompt-lint";
+import meta from "../catalog/meta.json";
+import tools from "../catalog/tools.json";
 import { services } from "../shared/services";
 import { z } from "zod";
 const api = new API();
@@ -195,4 +198,83 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
     { output: z.string() },
   ])
     expect(check({ tools: [{ ...t, ...patch }] })).toThrow("catalog-schema");
+});
+it("prompt-lint passes live hub and tomato-novel catalog", () => {
+  expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
+});
+it("prompt-lint catches length, title echo, schema duplication, forbidden terms, dead refs and promoted paths", () => {
+  const baseTool = {
+    name: "get_sample",
+    title: "示例工具",
+    description: "获取示例数据。",
+    inputSchema: {
+      type: "object",
+      required: ["book_id"],
+      properties: {
+        book_id: { type: "string" },
+        count: { type: "integer", default: 10, minimum: 1, maximum: 50 },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      properties: { next_offset: { type: ["integer", "null"] } },
+    },
+  };
+  expect(
+    lintPromptGroup({
+      scope: "tomato-novel",
+      instructions: "使用 get_sample，续页传 next_offset。",
+      tools: [baseTool],
+      limits: PROMPT_LIMITS.service,
+      promotedPaths: ["/api/v1/series/{id}/related"],
+    }),
+  ).toEqual([]);
+
+  const errs = lintPromptGroup({
+    scope: "tomato-novel",
+    instructions: "使用 get_nonexistent，并避免 WASM。",
+    tools: [
+      {
+        ...baseTool,
+        name: "bad_echo",
+        description: "示例工具",
+      },
+      {
+        ...baseTool,
+        name: "bad_long",
+        description:
+          "免签直连读取 /api/v1/series/123/related，".repeat(5),
+        inputSchema: {
+          type: "object",
+          required: ["book_id"],
+          properties: {
+            book_id: { type: "string", description: "必填参数" },
+            count: {
+              type: "integer",
+              default: 10,
+              minimum: 1,
+              maximum: 50,
+              description:
+                "范围 1–50，默认 10，本机实测用于归一化结果并写入 DO SQLite 缓存，这段额外说明用于触发参数长度上限。",
+            },
+          },
+        },
+      },
+    ],
+    limits: PROMPT_LIMITS.service,
+    promotedPaths: ["/api/v1/series/{id}/related"],
+  });
+  expect(errs.some((e) => e.includes("dead-tool-ref (get_nonexistent)"))).toBe(true);
+  expect(errs.some((e) => e.includes("forbidden-term (WASM)"))).toBe(true);
+  expect(errs.some((e) => e.includes("tool-equals-title"))).toBe(true);
+  expect(errs.some((e) => e.includes("tool-too-long"))).toBe(true);
+  expect(errs.some((e) => e.includes("forbidden-term (免签)"))).toBe(true);
+  expect(errs.some((e) => e.includes("promoted-path (/api/v1/series/123/related"))).toBe(true);
+  expect(errs.some((e) => e.includes("schema-dup-required"))).toBe(true);
+  expect(errs.some((e) => e.includes("param-too-long"))).toBe(true);
+  expect(errs.some((e) => e.includes("schema-dup-default"))).toBe(true);
+  expect(errs.some((e) => e.includes("schema-dup-range"))).toBe(true);
+  expect(errs.some((e) => e.includes("forbidden-term (本机实测)"))).toBe(true);
+  expect(errs.some((e) => e.includes("forbidden-term (归一化)"))).toBe(true);
+  expect(errs.some((e) => e.includes("forbidden-term (DO SQLite)"))).toBe(true);
 });

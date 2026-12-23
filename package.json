@@ -4,6 +4,7 @@
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "scripts": {
+    "prepare": "if [ -e .git ] && command -v git >/dev/null 2>&1; then git config core.hooksPath .githooks; fi",
     "lint": "tsx scripts/lint.ts",
     "typecheck": "tsc --noEmit && tsc -p web",
     "catalog": "tsx scripts/catalog.ts",

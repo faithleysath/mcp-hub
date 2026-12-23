@@ -10,6 +10,8 @@ import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
 import { panel } from "../web/pages/admin";
 import { assets, pages } from "./build";
+import { lintAllPrompts } from "./prompt-lint";
+import meta from "../catalog/meta.json";
 export function artifact(path: string, src: string) {
   const errors: string[] = [];
   if (path === "dist/admin.html") errors.push("admin-public");
@@ -256,6 +258,12 @@ if (import.meta.main) {
   check(
     "gateway/wrangler.jsonc",
     configErrors(JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"))),
+  );
+  failures.push(
+    ...lintAllPrompts({
+      meta,
+      catalogTools: tools as any,
+    }),
   );
   const build = await assets();
   for (const [p, src] of Object.entries(await pages(build)))

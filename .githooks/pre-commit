@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+
+STAGED=$(git diff --cached --name-only -- catalog/tools.json catalog/meta.json)
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+# Step 1 (non-skippable): run deterministic prompt lint on staged catalog snapshots.
+if [ -x "./node_modules/.bin/tsx" ]; then
+  TSX="./node_modules/.bin/tsx"
+elif command -v tsx >/dev/null 2>&1; then
+  TSX="tsx"
+else
+  echo "[pre-commit] ERROR: 未找到 tsx（请先运行 npm ci --ignore-scripts）。" >&2
+  exit 1
+fi
+"$TSX" scripts/prompt-lint.ts --staged
+
+# Step 2: compute 8-char SHA-256 hash of staged catalog files and require semantic review sign-off.
+sha256_8() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -c1-8
+  else
+    shasum -a 256 | cut -c1-8
+  fi
+}
+
+HASH=$( (git show :catalog/tools.json 2>/dev/null; printf '\0'; git show :catalog/meta.json 2>/dev/null) | sha256_8 )
+ACTUAL="${CATALOG_REVIEWED:-}"
+
+if [ "$ACTUAL" != "$HASH" ]; then
+  cat >&2 <<EOF
+[pre-commit] 检测到 catalog/tools.json 或 catalog/meta.json 有暂存变更（hash: ${HASH}），请先完成提示词语义自检。
+
+请先执行 git diff --cached catalog/，逐条对照 4 条铁律自检：
+  1. 各归其位不重复：跨工具通用规则（ID 来源、分页、freshness、调用顺序）只放 instructions，不在各工具 description 复读。
+  2. 工具 description 精炼（1–2 句）：只写何时选它、独特产出及 Schema 表达不了的跨参数约束/特殊返回形态。
+  3. 参数 description 只补 Schema 缺失信息：不要重复 type/required/default/min/max/字面 enum。
+  4. 无内部实现术语与过时引用：剔除内部实现笔记、过时路由示例和废弃工具名。
+
+正反范例：
+  - 坏：参数 count「每页条数，1–50，默认 10」 → 好：删掉 description（Schema 已表达）。
+  - 坏：工具「免签直连获取…用 next_offset 翻页」 → 好：「获取作品书评、评分统计、热评与标签。」
+  - 坏：工具「book_id 必填：本机实测不传会 500」 → 好：删掉实现备注（Schema 已标 required）。
+
+重要提醒：
+  - 严禁使用 --no-verify 绕过本钩子！
+  - 若需修改：改源码 → 重跑 npm run catalog → 重新 git add 后再提交（哈希会自动变化）。
+  - 确认无啰嗦/重复/内部术语后，用以下命令放行提交：
+      CATALOG_REVIEWED=${HASH} git commit ...
+EOF
+  exit 1
+fi
+
+exit 0

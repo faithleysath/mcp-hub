@@ -365,6 +365,10 @@ const routes: Api[] = [
   },
 ];
 
+export const promotedReadApiPaths: readonly string[] = routes
+  .filter((api) => api.promoted)
+  .map((api) => api.path);
+
 export function listReadApis(args: z.infer<z.ZodObject<typeof listInput>>) {
   const keyword = args.keyword?.toLowerCase();
   let matches = routes.filter(
