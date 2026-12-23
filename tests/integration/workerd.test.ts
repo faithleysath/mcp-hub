@@ -1116,9 +1116,17 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
       expect(bad.isError).toBe(true);
       expect(bad).not.toHaveProperty("structuredContent");
       expect(bad.content[0].text).toContain(reason);
-      const { receipt } = JSON.parse(bad.content[0].text);
-      expect(receipt.started).toBe(0);
+      const failure = JSON.parse(bad.content[0].text);
+      if (reason === "forbidden" || reason === "not allowed")
+        expect(failure.code).toBe("TOOL_NOT_ALLOWED");
+      expect(failure.receipt.started).toBe(0);
     }
+    const uncaught = await call(
+      "run_code",
+      { code: "await hub.tomato_novel.get_chapter_digest({})" },
+      "/mcp",
+    );
+    expect(JSON.parse(uncaught.content[0].text).code).toBe("INVALID_ARGUMENTS");
     const partial = await call(
       "run_code",
       {

@@ -95,19 +95,11 @@ function collectFieldNames(schema: SchemaNode | undefined, out: Set<string>) {
   if (schema.items) collectFieldNames(schema.items, out);
 }
 
-function promotedMatchers(paths: readonly string[]) {
-  return paths.map((tpl) => {
-    const escaped = tpl
-      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      .replace(/\\\{[^}]+\\\}/g, "[^/]+");
-    return { tpl, re: new RegExp(`^${escaped}$`) };
-  });
-}
-
 const placeholder =
   /^(?:要查询的内容|查询内容|查询类型|操作类型|要执行的操作|操作|参数描述|待补充|todo|tbd|placeholder|action|action type|query type|what to retrieve|what to fetch|query content|what to query|content to query|the action to perform|action to perform|parameter description)[.。]?$/i;
 
 function checkForbidden(label: string, text: string, errors: string[]) {
+  if (/\/api\//i.test(text)) errors.push(label + ": internal-api-path");
   if (placeholder.test(text.trim())) errors.push(label + ": placeholder");
   const lower = text.toLowerCase();
   for (const term of FORBIDDEN_TERMS) {
@@ -117,28 +109,10 @@ function checkForbidden(label: string, text: string, errors: string[]) {
   }
 }
 
-function checkPromotedPaths(
-  label: string,
-  text: string,
-  matchers: ReturnType<typeof promotedMatchers>,
-  errors: string[],
-) {
-  const found = text.match(/\/api\/v1\/[^\s，。；、）】)"'<>]+/g) ?? [];
-  for (const raw of found) {
-    const cleaned = raw.replace(/[.,;:!?]+$/, "");
-    for (const { tpl, re } of matchers) {
-      if (re.test(cleaned)) {
-        errors.push(`${label}: promoted-path (${cleaned} -> ${tpl})`);
-      }
-    }
-  }
-}
-
 function checkSchemaParams(
   label: string,
   schema: SchemaNode | undefined,
   maxParamDesc: number,
-  matchers: ReturnType<typeof promotedMatchers> | null,
   errors: string[],
 ) {
   if (!schema || typeof schema !== "object") return;
@@ -176,20 +150,13 @@ function checkSchemaParams(
             }
           }
           checkForbidden(pLabel, desc, errors);
-          if (matchers) checkPromotedPaths(pLabel, desc, matchers, errors);
         }
       }
-      checkSchemaParams(pLabel, prop, maxParamDesc, matchers, errors);
+      checkSchemaParams(pLabel, prop, maxParamDesc, errors);
     }
   }
   if (schema.items) {
-    checkSchemaParams(
-      `${label}[]`,
-      schema.items,
-      maxParamDesc,
-      matchers,
-      errors,
-    );
+    checkSchemaParams(`${label}[]`, schema.items, maxParamDesc, errors);
   }
 }
 
@@ -257,11 +224,9 @@ export function lintPromptGroup(options: {
   tools: PromptTool[];
   limits: (typeof PROMPT_LIMITS)["hub"] | (typeof PROMPT_LIMITS)["service"];
   mounted?: Record<string, string[]>;
-  promotedPaths?: readonly string[];
 }): string[] {
-  const { scope, instructions, tools, limits, promotedPaths } = options;
+  const { scope, instructions, tools, limits } = options;
   const errors: string[] = [];
-  const matchers = promotedPaths ? promotedMatchers(promotedPaths) : null;
 
   const known = referenceNames(tools);
   for (const [slug, names] of Object.entries(options.mounted ?? {})) {
@@ -285,14 +250,6 @@ export function lintPromptGroup(options: {
     }
     checkForbidden(`${scope}.instructions`, instructions, errors);
     checkRefs(`${scope}.instructions`, instructions);
-    if (matchers) {
-      checkPromotedPaths(
-        `${scope}.instructions`,
-        instructions,
-        matchers,
-        errors,
-      );
-    }
   }
 
   for (const tool of tools) {
@@ -313,13 +270,11 @@ export function lintPromptGroup(options: {
       }
       checkForbidden(tLabel, desc, errors);
       checkRefs(tLabel, desc);
-      if (matchers) checkPromotedPaths(tLabel, desc, matchers, errors);
     }
     checkSchemaParams(
       tLabel,
       tool.inputSchema,
       limits.paramDescription,
-      matchers,
       errors,
     );
   }
@@ -352,11 +307,9 @@ export function lintAllPrompts(options: {
   catalogTools: PromptTool[];
   hub?: { instructions: string; tools: PromptTool[] };
   services?: readonly string[];
-  promotedPaths?: readonly string[];
 }): string[] {
   const hub = options.hub ?? getHubPromptSnapshot();
   const targetServices = options.services ?? PROMPT_HYGIENE_SERVICES;
-  const promotedPaths = options.promotedPaths ?? [];
   const errors: string[] = [];
 
   errors.push(
@@ -422,7 +375,6 @@ export function lintAllPrompts(options: {
         instructions,
         tools: [...svcTools, feedbackTool],
         limits: PROMPT_LIMITS.service,
-        promotedPaths: slug === "tomato-novel" ? promotedPaths : undefined,
       }),
     );
   }

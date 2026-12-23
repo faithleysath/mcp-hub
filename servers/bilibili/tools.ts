@@ -25,12 +25,12 @@ const ids = z.object({
   aid: str.optional(),
   uid: str.optional(),
   cid: str.optional(),
-  epart: num.optional(),
+  ep: str.optional(),
   ss: str.optional(),
   md: str.optional(),
   room: str.optional(),
   fid: str.optional(),
-  p: str.optional(),
+  part: num.optional(),
 });
 const mediaBase = {
   video: str
@@ -342,7 +342,7 @@ export const tools = [
       const { get, web, take } = helpers(a, fetcher);
       const d = await get(web + "wbi/search/type", {
         search_type: (
-          { video: "video", user: "get_user", live: "live_room" } as Record<
+          { video: "video", user: "bili_user", live: "live_room" } as Record<
             string,
             string
           >

@@ -8113,8 +8113,8 @@
         "cid": {
           "type": "string"
         },
-        "epart": {
-          "type": "number"
+        "ep": {
+          "type": "string"
         },
         "ss": {
           "type": "string"
@@ -8128,8 +8128,8 @@
         "fid": {
           "type": "string"
         },
-        "p": {
-          "type": "string"
+        "part": {
+          "type": "number"
         },
         "freshness": {
           "type": "object",

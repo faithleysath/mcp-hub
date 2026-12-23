@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { boundedBody } from "../../shared/crypto";
-import tools from "../../catalog/tools.json";
-import { expensiveTools } from "../../shared/policy";
 import { expire } from "../policy/credits";
-import { settings, refreshRuntime } from "../policy/runtime";
+import { settings, refreshRuntime, filterOverrides } from "../policy/runtime";
 
 import { configSchema } from "../../shared/policy";
 
@@ -21,22 +19,14 @@ export async function governance(r: Request, db: D1Database, actor: string) {
         const rows = await db
           .prepare("SELECT key,value_json FROM runtime_config")
           .all<{ key: string; value_json: string }>();
-        return settings.parse(
-          Object.fromEntries(
-            rows.results
-              .filter((x) => Object.hasOwn(settings.shape, x.key))
-              .map((x) => [
-                x.key,
-                x.key === "overrides"
-                  ? Object.fromEntries(
-                      Object.entries(JSON.parse(x.value_json) ?? {}).filter(
-                        ([id]) => tools.some((t) => t.id === id),
-                      ),
-                    )
-                  : JSON.parse(x.value_json),
-              ]),
-          ),
+        const values = Object.fromEntries(
+          rows.results
+            .filter((x) => Object.hasOwn(settings.shape, x.key))
+            .map((x) => [x.key, JSON.parse(x.value_json)]),
         );
+        const { overrides, ignored } = filterOverrides(values.overrides);
+        const config = settings.parse({ ...values, overrides });
+        return ignored ? { ...config, ignoredOverrides: ignored } : config;
       }
       case "users":
         await db.batch(expire(db, null, now));
@@ -93,12 +83,7 @@ FROM users u ORDER BY created_at DESC`);
                     c.prices["netease-music"],
                     c.prices["tomato-novel"],
                     ...Object.values(c.overrides),
-                  ) &&
-                Object.keys(c.overrides).every(
-                  (k) =>
-                    !expensiveTools.includes(k) &&
-                    tools.some((t) => t.id === k),
-                ),
+                  ) && filterOverrides(c.overrides).ignored === 0,
             )
             .parse(body)
         : settings.parse(z.strictObject({}).parse(body));

@@ -85,6 +85,38 @@ for (const [key, args] of Object.entries(cases))
     expect(bad).toHaveProperty("isError", true);
     expect(bad).not.toHaveProperty("structuredContent");
   });
+it.each([
+  ["ep123", { ep: "123" }],
+  [
+    "https://www.bilibili.com/video/BV1xx411c7mD?p=2",
+    { bvid: "BV1xx411c7mD", part: 2 },
+  ],
+] as const)(
+  "projects resolve_link outputs through invoke: %s",
+  async (input, expected) => {
+    const result = await invoke("resolve_link", { input }, async () => {
+      throw Error("offline");
+    });
+    expect(result).toHaveProperty(
+      "structuredContent",
+      expect.objectContaining(expected),
+    );
+    expect(JSON.parse(result.content[0].text)).toMatchObject(expected);
+  },
+);
+it("uses the upstream user search enum", async () => {
+  let type;
+  const result = await invoke(
+    "search",
+    { query: "作者", type: "user" },
+    async (_, params) => {
+      type = params.search_type;
+      return { result: [{ mid: 1, uname: "作者" }] };
+    },
+  );
+  expect(type).toBe("bili_user");
+  expect(result).toHaveProperty("structuredContent.items.0.id", "1");
+});
 it("offline IDs, pagination and no external XML entities", () => {
   expect(resolve("https://www.bilibili.com/video/BV1xx411c7mD?p=3")).toEqual({
     bvid: "BV1xx411c7mD",

@@ -556,6 +556,46 @@ it("discovers only scoped tools synchronously without spending business calls", 
     /Invalid search/,
   );
 });
+it("preserves structured errors across QuickJS without trusting guest messages", async () => {
+  const script = (code: string) =>
+    execute(
+      sandboxEnv,
+      "ip",
+      code,
+      async () =>
+        Response.json({
+          result: {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  code: "INVALID_ARGUMENTS",
+                  retryable: false,
+                }),
+              },
+            ],
+          },
+        }),
+      scope({ tools: ["bilibili.search"] }),
+    );
+  await expect(script("await hub.bilibili.search({})")).rejects.toMatchObject({
+    code: "INVALID_ARGUMENTS",
+  });
+  await expect(
+    script("try{await hub.call('netease-music','search',{})}catch{}"),
+  ).rejects.toMatchObject({ code: "TOOL_NOT_ALLOWED" });
+  await expect(
+    script("try{await hub.bilibili.search({})}catch(e){return e.code}"),
+  ).resolves.toMatchObject({
+    structuredContent: { value: "INVALID_ARGUMENTS" },
+  });
+  await expect(
+    script(
+      "try{await hub.bilibili.search({})}catch(e){throw {name:e.name,message:e.message,code:e.code}}",
+    ),
+  ).rejects.toThrow("Script threw");
+});
 it("keeps chosen image indices in guest order and rejects bad selections", async () => {
   const content = Array.from({ length: 9 }, (_, i) => ({
     type: "image",

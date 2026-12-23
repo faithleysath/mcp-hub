@@ -1,9 +1,28 @@
 import { expect, it, vi } from "vitest";
 import { confirmButton, on, showDialog, submitOnEnter, vault } from "./ui";
-import { account, session } from "./account";
+import { account, session, cleanSelection } from "./account";
 import { connect } from "./connect";
 import { changes } from "./admin/audit";
 
+it("removes only unknown endpoint entries, preserving service filters and tools under maintenance", () => {
+  const ids = ["bilibili.search", "bilibili.get_video", "netease-music.search"];
+  const services = ["bilibili", "netease-music"];
+  const config = {
+    services: ["bilibili"],
+    tools: ["old", "netease-music.search"],
+    exclude: ["bilibili.get_video", "old2"],
+  };
+  expect(cleanSelection(config, ids, services)).toEqual({
+    removed: 2,
+    current: ["bilibili.search", "netease-music.search"],
+    clean: {
+      services: ["bilibili"],
+      tools: ["netease-music.search"],
+      exclude: ["bilibili.get_video"],
+    },
+  });
+  expect(cleanSelection({ tools: ["old"] }, ids, services).clean).toBeNull();
+});
 it("records the trigger before opening and only dismisses a complete backdrop gesture", () => {
   const focus = vi.fn(),
     close = vi.fn();

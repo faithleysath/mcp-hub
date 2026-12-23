@@ -141,6 +141,7 @@ function setup() {
     fetch,
     db,
     storage,
+    credits: env.DB,
   };
 }
 it("shares only business results across ids and canonicalizes nested arguments", async () => {
@@ -163,6 +164,7 @@ it("skips upstream errors, risk controls and empty pages", async () => {
   const { fetch, call, cache } = setup();
   for (const [value, isError, status] of [
     [{ items: [] }, false, "ok"],
+    [{ topics: [1], chapters: [1], volumes: [1], matches: [1] }, false, "ok"],
     [{ items: [1] }, true, "ok"],
     [{ items: [1] }, false, "busy"],
     [{ code: 429, items: [1] }, false, "ok"],
@@ -411,6 +413,72 @@ it.each(["global", "invalid JSON", "timeout"])(
     });
     expect(run).toHaveBeenCalledTimes(reason === "global" ? 0 : 5);
     expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
+  },
+);
+it.each([
+  ["BUSY", 429],
+  ["RATE_LIMITED", 429],
+  ["BUSY", 200],
+  ["RATE_LIMITED", 200],
+  ["BUDGET_EXHAUSTED", 200],
+] as const)(
+  "keeps %s on chapter reads (HTTP %i), aborting sandbox batches without a digest charge",
+  async (code, status) => {
+    const { call, fetch, credits, run } = setup();
+    fetch.mockImplementation(async () =>
+      status === 429
+        ? new Response(null, {
+            status,
+            headers: {
+              "X-MCP-Outcome": code === "BUSY" ? "busy" : "rate_limited",
+              "Retry-After": "17",
+            },
+          })
+        : Response.json({
+            result: {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    code,
+                    retryable: true,
+                    retry_after_seconds: 17,
+                  }),
+                },
+              ],
+            },
+          }),
+    );
+    const single = await call("get_chapter_digest", { item_id: "123456" });
+    expect(JSON.parse(single.result.content[0].text)).toMatchObject({
+      code,
+      retry_after_seconds: 17,
+    });
+    const direct = await call(batch, { item_ids: ["123456"] });
+    expect(direct.result.structuredContent.failed_items).toEqual([
+      { item_id: "123456", code, retryable: true },
+    ]);
+    for (const expr of [
+      "get_chapter_digest({item_id:'123456'})",
+      "get_chapter_digests({item_ids:['123456']})",
+    ]) {
+      const msg = await call("run_code", {
+        code:
+          "try{await hub.tomato_novel." + expr + "}catch{}return 'continued'",
+      });
+      expect(msg.result.isError).toBe(true);
+      expect(JSON.parse(msg.result.content[0].text)).toMatchObject({
+        code,
+        retry_after_seconds: 17,
+        receipt: { failed: 1, calls: [{ code }] },
+      });
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(
+      (await credits.prepare("SELECT SUM(used) AS used FROM ip_windows").all())
+        .results[0].used,
+    ).toBe(20);
   },
 );
 it("reports structured digest errors without forwarding arbitrary upstream text", async () => {

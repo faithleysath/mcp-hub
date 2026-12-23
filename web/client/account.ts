@@ -17,6 +17,25 @@ import {
 import { base, connect } from "./connect";
 import type { States } from "./ui";
 type Selection = { tools?: string[]; services?: string[]; exclude?: string[] };
+export function cleanSelection(
+  config: Selection,
+  ids: string[],
+  services: string[],
+) {
+  let removed = 0;
+  const clean: Selection = {};
+  for (const key of ["services", "tools", "exclude"] as const) {
+    const list = config[key];
+    if (!list) continue;
+    const kept = list.filter((id) =>
+      (key === "services" ? services : ids).includes(id),
+    );
+    removed += list.length - kept.length;
+    if (kept.length) clean[key] = kept;
+  }
+  const current = ids.filter((id) => matches(config, id));
+  return { current, removed, clean: current.length ? clean : null };
+}
 function matches(config: Selection, id: string) {
   return (
     ((!config.services && !config.tools) ||
@@ -411,7 +430,7 @@ export async function account(root: HTMLElement, states: States) {
       const form = el("div");
       const ids = all("[data-id]", selector).map((b) => b.dataset.id!);
       const services = all("[data-service]", selector).map(
-        (b) => b.dataset.service,
+        (b) => b.dataset.service!,
       );
       let config: Selection | null = null;
       picker(selector, item.config, states, (v) => (config = v));
@@ -433,7 +452,11 @@ export async function account(root: HTMLElement, states: States) {
         await api(path, "DELETE");
         await showEndpoints();
       });
-      const current = ids.filter((id) => matches(item.config, id));
+      const { current, removed, clean } = cleanSelection(
+        item.config,
+        ids,
+        services,
+      );
       form.append(
         row(title, save, item.id ? remove : button("取消", showEndpoints)),
         selector,
@@ -456,37 +479,23 @@ export async function account(root: HTMLElement, states: States) {
           if (!form.hidden) title.focus();
         });
         toggle.setAttribute("aria-expanded", "false");
+        const copyUrl = el("button", "复制地址", "soft");
+        const open = button("接入", (b) => showDialog(dialog, b));
+        copy(copyUrl, () => url);
+        copyUrl.disabled = open.disabled = removed > 0 || !current.length;
         card.append(
           el("h3", item.name),
           el("p", [current.length + " 个工具", ...names].join(" · ")),
-          row(
-            copy(el("button", "复制地址", "soft"), () => url),
-            button("接入", (b) => showDialog(dialog, b)),
-            toggle,
-          ),
+          row(copyUrl, open, toggle),
           dialog,
         );
       }
-      const valid = current.filter(
-        (id) => states[id.split(".")[0]]?.status !== "maintenance",
-      );
-      if (
-        item.id &&
-        (!current.length ||
-          valid.length !== current.length ||
-          item.config.services?.some((s) => !services.includes(s)) ||
-          [...(item.config.tools || []), ...(item.config.exclude || [])].some(
-            (id) => !ids.includes(id),
-          ))
-      ) {
-        const warning = row(el("strong", "部分工具已失效或正在维护"));
-        if (valid.length)
+      if (item.id && (removed || !current.length)) {
+        const warning = row(el("strong", "端点含失效工具，请先清理或编辑"));
+        if (clean)
           warning.append(
-            button("清理", async () => {
-              await api(path, "PUT", {
-                name: item.name,
-                config: { tools: valid },
-              });
+            button("清理 " + removed + " 个失效工具", async () => {
+              await api(path, "PUT", { name: item.name, config: clean });
               await showEndpoints();
             }),
           );
@@ -494,6 +503,11 @@ export async function account(root: HTMLElement, states: States) {
         warning.classList.add("warn");
         card.append(warning);
       }
+      if (
+        item.id &&
+        current.some((id) => states[id.split(".")[0]]?.status === "maintenance")
+      )
+        card.append(el("p", "部分工具暂时维护中，恢复后可继续使用。", "warn"));
       card.append(form);
       if (item.id) endpointPanel.append(card);
       else {

@@ -1,5 +1,6 @@
 import { it, expect, vi } from "vitest";
 
+import { originPrice } from "../../shared/policy";
 import { scope } from "../../gateway/mcp/scope";
 import { runtime, settings } from "../../gateway/policy/runtime";
 import { hubTools, search, run } from "../../gateway/codemode";
@@ -140,6 +141,28 @@ it("ignores legacy AI rows without losing other runtime settings", async () => {
   });
 });
 
+it("keeps ordinary qualified prices when stale or invalid entries coexist", async () => {
+  const value_json = JSON.stringify({
+    bili_search: 8,
+    "bilibili.search": 12,
+    "netease-music.search": 7,
+    "bilibili.get_frames": 3,
+    "bilibili.missing": 5,
+    "bilibili.get_user": -1,
+  });
+  const db = {
+    prepare: () => ({
+      all: async () => ({ results: [{ key: "overrides", value_json }] }),
+    }),
+  } as unknown as D1Database;
+  const config = await runtime(db);
+  expect(config.overrides).toEqual({
+    "bilibili.search": 12,
+    "netease-music.search": 7,
+  });
+  expect(originPrice(config, "bilibili", "search")).toBe(12);
+  expect(originPrice(config, "netease-music", "search")).toBe(7);
+});
 it("validates each runtime row and expires the isolate cache", async () => {
   const all = vi.fn(async () => ({
     results: [

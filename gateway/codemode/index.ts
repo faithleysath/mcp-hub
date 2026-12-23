@@ -149,6 +149,8 @@ export function search(input: unknown, access: Scope = all) {
       parsed.error.issues.some((i) => i.path[0] === "cursor")
         ? "Invalid cursor: use next_cursor from the previous page"
         : "Invalid search_tools arguments: check types, limit (1–50) and unknown fields",
+      undefined,
+      "INVALID_ARGUMENTS",
     );
   const a = parsed.data;
   const fold = (s: string) => normalize(s.toLowerCase());
@@ -203,7 +205,11 @@ export function search(input: unknown, access: Scope = all) {
   const total = found.length,
     offset = Number(a.cursor ?? 0);
   if (offset > total || (total > 0 && offset === total))
-    throw new MetaError("Invalid cursor: offset out of range");
+    throw new MetaError(
+      "Invalid cursor: offset out of range",
+      undefined,
+      "INVALID_ARGUMENTS",
+    );
   const notice = [
     access.notice,
     !found.length && access.allowed.size
@@ -268,7 +274,11 @@ function discover(input: unknown, access: Scope) {
   if (typeof input !== "string") return search(input, access);
   const [service, tool, ...rest] = input.split(".");
   if (!service || tool === "" || rest.length)
-    throw new MetaError("Use service or service.tool");
+    throw new MetaError(
+      "Use service or service.tool",
+      undefined,
+      "INVALID_ARGUMENTS",
+    );
   const page = search({ service, tool, detail: !!tool, limit: 50 }, access);
   if (tool) return page.items[0] ?? null;
   return page;
@@ -422,7 +432,11 @@ export async function run(
       code,
       async (s, t, args, raw) => {
         if (normalize(t) === feedbackTool.name)
-          throw new MetaError("submit_feedback forbidden");
+          throw new MetaError(
+            "submit_feedback forbidden",
+            undefined,
+            "TOOL_NOT_ALLOWED",
+          );
         const e = resolve(catalog, s, (x) => x.slug);
         const target = resolve(
           index.filter((x) => x.service === e.slug),
@@ -508,6 +522,8 @@ export async function run(
         )
           throw new MetaError(
             "hub.images.keep expects an array of non-negative integer indices within the collected images",
+            undefined,
+            "INVALID_ARGUMENTS",
           );
         selected = [...new Set<number>(input)];
         return null;
@@ -515,11 +531,11 @@ export async function run(
     );
     return success(output, selected?.map((i) => images[i]) ?? images);
   } catch (err) {
+    const known =
+      err instanceof MetaError || err instanceof ToolError ? err : undefined;
     const error = signal.aborted
       ? "Timeout"
-      : err instanceof MetaError
-        ? err.message
-        : "Execution failed";
+      : (known?.message ?? "Execution failed");
     const receipt = {
       started: calls.length,
       succeeded: 0,
@@ -535,11 +551,8 @@ export async function run(
     throw new MetaError(
       error,
       receipt,
-      signal.aborted
-        ? "TIMEOUT"
-        : err instanceof MetaError
-          ? err.code
-          : "TOOL_UNAVAILABLE",
+      signal.aborted ? "TIMEOUT" : (known?.code ?? "TOOL_UNAVAILABLE"),
+      signal.aborted ? undefined : known?.retry_after_seconds,
     );
   } finally {
     stop.abort();

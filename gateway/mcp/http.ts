@@ -263,6 +263,8 @@ export async function rpc(
           if (!parsed.success)
             throw new MetaError(
               "Invalid run_code arguments: provide only code as a non-empty string",
+              undefined,
+              "INVALID_ARGUMENTS",
             );
           const base = await bill.take("run_code", config.prices.run_code);
           await bill.finish(base, config.prices.run_code);
@@ -308,6 +310,10 @@ export async function rpc(
                   ["TIMEOUT", "BUSY", "RATE_LIMITED", "MAINTENANCE"].includes(
                     err.code,
                   ),
+                retry_after_seconds:
+                  err instanceof MetaError
+                    ? err.retry_after_seconds
+                    : undefined,
                 receipt: err instanceof MetaError ? err.receipt : undefined,
               }),
             },

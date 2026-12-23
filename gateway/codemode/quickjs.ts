@@ -5,6 +5,7 @@ import {
   newVariant,
   newQuickJSWASMModuleFromVariant,
   type QuickJSDeferredPromise,
+  type QuickJSHandle,
 } from "quickjs-emscripten-core";
 import wasmModule from "./wasm";
 import { codeMode } from "../../shared/policy";
@@ -65,12 +66,24 @@ const setup = (allowedMap: Record<string, string[]>) => `
 function denied(service: string, tool: string) {
   const norm = (s: string) => s.replaceAll("-", "_");
   if (norm(tool) === "submit_feedback")
-    return "TOOL_NOT_ALLOWED: submit_feedback forbidden";
+    return new MetaError(
+      "TOOL_NOT_ALLOWED: submit_feedback forbidden",
+      undefined,
+      "TOOL_NOT_ALLOWED",
+    );
   const entry = catalog.find((e) => norm(e.slug) === norm(service || tool));
   return entry &&
     (!service || entry.tools.some((t) => norm(t.name) === norm(tool)))
-    ? "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint"
-    : "UNKNOWN_TOOL: check the service and tool name with search_tools";
+    ? new MetaError(
+        "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint",
+        undefined,
+        "TOOL_NOT_ALLOWED",
+      )
+    : new MetaError(
+        "UNKNOWN_TOOL: check the service and tool name with search_tools",
+        undefined,
+        "INVALID_ARGUMENTS",
+      );
 }
 const reasons: Record<string, string> = {
   SyntaxError: "SyntaxError: check JavaScript syntax",
@@ -101,10 +114,10 @@ export const quickjs: CodeSandbox = {
     );
     const pending = new Map<
       QuickJSDeferredPromise,
-      Promise<{ d: QuickJSDeferredPromise; value: string; reject?: boolean }>
+      Promise<{ d: QuickJSDeferredPromise; value: string; reject?: ToolError }>
     >();
     const queue: Array<{ d: QuickJSDeferredPromise; start: () => void }> = [];
-    const diagnostics = new Set<string>();
+    const diagnostics = new Map<QuickJSHandle, ToolError>();
     function check() {
       if (signal.aborted) throw new MetaError("Timeout");
       if (fatal) throw fatal;
@@ -127,19 +140,19 @@ export const quickjs: CodeSandbox = {
       rt.setMaxStackSize(256 * 1024);
       rt.setInterruptHandler(() => {
         if (++ticks >= 10000 || signal.aborted) failed = "interrupted";
-        return !!failed;
+        return !!failed || !!fatal;
       });
       c.newFunction("log", (h) => {
         if (failed || !h || c.typeof(h) !== "string") return;
         append(c.getString(h));
       }).consume((h) => c.setProp(c.global, "log", h));
       c.newFunction("deny", (s, k) => {
-        failed = denied(c.getString(s), c.getString(k));
+        fatal ??= denied(c.getString(s), c.getString(k));
       }).consume((h) => c.setProp(c.global, "deny", h));
       c.newFunction("local", (input, mode) => {
         const keep = c.eq(mode, c.true);
         if (!keep && ++queries > 20) failed = "hub.api limit: 20 queries";
-        if (failed || !local) return c.undefined;
+        if (fatal || failed || !local) return c.undefined;
         try {
           const raw =
             c.typeof(input) === "string" ? c.getString(input) : undefined;
@@ -152,28 +165,42 @@ export const quickjs: CodeSandbox = {
             throw new MetaError("hub.api result exceeds 32 KiB");
           return c.newString(result);
         } catch (err) {
-          failed =
-            err instanceof MetaError ? err.message : "Invalid local arguments";
+          fatal =
+            err instanceof MetaError
+              ? err
+              : new MetaError(
+                  "Invalid local arguments",
+                  undefined,
+                  "INVALID_ARGUMENTS",
+                );
           return c.undefined;
         }
       }).consume((h) => c.setProp(c.global, "local", h));
       c.newFunction("bridge", (service, tool, input, mode) => {
         if (++calls > codeMode.calls)
           failed = `Tool call limit: ${codeMode.calls}`;
-        if (failed) return c.undefined;
+        if (fatal || failed) return c.undefined;
         if (c.typeof(service) !== "string" || c.typeof(tool) !== "string") {
-          failed = "Invalid tool arguments";
+          fatal = new MetaError(
+            "Invalid tool arguments",
+            undefined,
+            "INVALID_ARGUMENTS",
+          );
           return c.undefined;
         }
         const s = c.getString(service),
           t = c.getString(tool);
         if (!allowed.has((s + "." + t).replaceAll("-", "_"))) {
-          failed = denied(s, t);
+          fatal ??= denied(s, t);
           return c.undefined;
         }
         const raw = c.typeof(input) === "string" ? c.getString(input) : "null";
         if (bytes(raw) > 60000 || bytes(s) + bytes(t) > 4096) {
-          failed = "Invalid tool arguments";
+          fatal = new MetaError(
+            "Invalid tool arguments",
+            undefined,
+            "INVALID_ARGUMENTS",
+          );
           return c.undefined;
         }
         const a = JSON.parse(raw);
@@ -190,12 +217,12 @@ export const quickjs: CodeSandbox = {
                     0,
                     200,
                   );
-                  diagnostics.add(value);
-                  return { d, value, reject: true };
+                  return { d, value, reject: err };
                 }
-                if (err instanceof MetaError) fatal = err;
-                failed =
-                  err instanceof MetaError ? err.message : "Execution failed";
+                fatal ??=
+                  err instanceof MetaError
+                    ? err
+                    : new MetaError("Execution failed");
                 return { d, value: "null" };
               },
             ),
@@ -212,12 +239,19 @@ export const quickjs: CodeSandbox = {
 ` +
           code +
           `
-})())??"null"} catch(e){throw e?.name==="ToolError"?e.message:e?.name}
+})())??"null"} catch(e){throw e?.name==="ToolError"?e:e?.name}
 })()`,
       );
       if (result.error) {
         result.error.dispose();
-        throw new MetaError(failed || reasons.SyntaxError);
+        throw (
+          fatal ??
+          new MetaError(
+            failed || reasons.SyntaxError,
+            undefined,
+            "INVALID_ARGUMENTS",
+          )
+        );
       }
       const p = result.value;
       try {
@@ -227,22 +261,21 @@ export const quickjs: CodeSandbox = {
             const job = rt.executePendingJobs(1);
             if (job.error) {
               job.error.dispose();
-              throw new MetaError(failed || "Job failed");
+              throw fatal ?? new MetaError(failed || "Job failed");
             }
             continue;
           }
           const state = c.getPromiseState(p);
           if (state.type === "rejected") {
-            const name = state.error.consume((h) =>
-              c.typeof(h) === "string" ? c.getString(h) : "",
-            );
+            const reason = state.error.consume((h) => {
+              // Trust the original host-created object, not guest-controlled error fields.
+              for (const [handle, error] of diagnostics)
+                if (c.eq(h, handle)) return error;
+              return c.typeof(h) === "string" ? c.getString(h) : "";
+            });
+            if (reason instanceof ToolError) throw reason;
             throw new MetaError(
-              failed ||
-                (diagnostics.has(name)
-                  ? name
-                  : Object.hasOwn(reasons, name)
-                    ? reasons[name]
-                    : reasons.Error),
+              Object.hasOwn(reasons, reason) ? reasons[reason] : reasons.Error,
             );
           }
           // Let guest continuations reject the script before refilling a slot.
@@ -255,11 +288,17 @@ export const quickjs: CodeSandbox = {
               ...pending.values(),
             ]);
             check();
-            if (reject)
-              c.newError({ name: "ToolError", message: value }).consume((h) =>
-                d.reject(h),
+            if (reject) {
+              const error = c.newError({ name: "ToolError", message: value });
+              diagnostics.set(
+                error,
+                new ToolError(value, reject.code, reject.retry_after_seconds),
               );
-            else c.newString(value).consume((h) => d.resolve(h));
+              c.newString(reject.code).consume((h) =>
+                c.setProp(error, "code", h),
+              );
+              d.reject(error);
+            } else c.newString(value).consume((h) => d.resolve(h));
             pending.delete(d);
             d.dispose();
             continue;
@@ -280,6 +319,7 @@ export const quickjs: CodeSandbox = {
         p.dispose();
       }
     } finally {
+      for (const h of diagnostics.keys()) h.dispose();
       for (const d of pending.keys()) d.dispose();
       for (const { d } of queue) d.dispose();
       c.dispose();

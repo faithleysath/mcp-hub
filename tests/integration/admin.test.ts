@@ -195,14 +195,20 @@ it("drops stale overrides on read and accepts replacement qualified prices", asy
   const c = settings.parse({
     overrides: { "bilibili.search": 7, "netease-music.search": 9 },
   });
-  expect((await request("config", "PUT", c)).status).toBe(200);
+  expect((await request("config", "PUT", settings.parse({}))).status).toBe(200);
   await env.DB.prepare(
     "UPDATE runtime_config SET value_json=? WHERE key='overrides'",
   )
     .bind(JSON.stringify({ bili_search: 10, ...c.overrides }))
     .run();
-  expect(await (await request("config")).json()).toEqual(c);
+  expect(await (await request("config")).json()).toEqual({
+    ...c,
+    ignoredOverrides: 1,
+  });
+  const fresh = { prepare: env.DB.prepare.bind(env.DB) } as D1Database;
+  expect(await runtime(fresh)).toEqual(c);
   expect((await request("config", "PUT", c)).status).toBe(200);
+  expect(await (await request("config")).json()).toEqual(c);
 });
 it("invalidates cached config, audits and restores", async () => {
   await runtime(env.DB);

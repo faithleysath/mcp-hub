@@ -15,12 +15,19 @@ export const manifests: Record<ServiceSlug, ServiceManifest> = {
 function checkBusinessSchema(node: unknown, label: string, output: boolean) {
   if (!node || typeof node !== "object") return;
   const schema = node as Record<string, unknown>;
-  if (output && schema.type === "object")
-    assert.equal(
-      schema.additionalProperties,
-      false,
-      "catalog-schema: open " + label,
-    );
+  if (
+    schema.type === "object" ||
+    (Array.isArray(schema.type) && schema.type.includes("object"))
+  ) {
+    const extra = schema.additionalProperties;
+    const dictionary =
+      !output &&
+      extra &&
+      typeof extra === "object" &&
+      "type" in extra &&
+      !schema.properties;
+    assert.ok(extra === false || dictionary, "catalog-schema: open " + label);
+  }
   for (const key of Object.keys(schema.properties ?? {})) {
     assert.ok(
       /^[a-z][a-z0-9_]*$/.test(key) &&

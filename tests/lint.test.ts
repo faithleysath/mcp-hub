@@ -200,6 +200,12 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
     { annotations: {} },
     { annotations: { ...t.annotations, title: "bad" } },
     { inputSchemaObj: z.looseObject({}) },
+    { inputSchemaObj: z.strictObject({ nested: z.array(z.looseObject({})) }) },
+    {
+      inputSchemaObj: z.strictObject({
+        nested: z.record(z.string(), z.unknown()),
+      }),
+    },
     { inputSchemaObj: z.strictObject({ count: z.number() }) },
     { output: z.object({ badKey: z.string() }) },
     { output: z.object({ items: z.array(z.looseObject({})) }) },
@@ -369,7 +375,6 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
       instructions: "使用 get_sample，续页传 next_offset。",
       tools: [baseTool],
       limits: PROMPT_LIMITS.service,
-      promotedPaths: ["/api/v1/series/{id}/related"],
     }),
   ).toEqual([]);
 
@@ -404,7 +409,6 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
       },
     ],
     limits: PROMPT_LIMITS.service,
-    promotedPaths: ["/api/v1/series/{id}/related"],
   });
   expect(errs.some((e) => e.includes("dead-tool-ref (get_nonexistent)"))).toBe(
     true,
@@ -413,9 +417,7 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
   expect(errs.some((e) => e.includes("tool-equals-title"))).toBe(true);
   expect(errs.some((e) => e.includes("tool-too-long"))).toBe(true);
   expect(errs.some((e) => e.includes("forbidden-term (免签)"))).toBe(true);
-  expect(
-    errs.some((e) => e.includes("promoted-path (/api/v1/series/123/related")),
-  ).toBe(true);
+  expect(errs.some((e) => e.includes("internal-api-path"))).toBe(true);
   expect(errs.some((e) => e.includes("schema-dup-required"))).toBe(true);
   expect(errs.some((e) => e.includes("param-too-long"))).toBe(true);
   expect(errs.some((e) => e.includes("schema-dup-default"))).toBe(true);

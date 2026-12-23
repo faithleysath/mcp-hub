@@ -68,39 +68,6 @@ function save(
   );
 }
 
-const VALID_LIST_KEYS = [
-  "items",
-  "topics",
-  "ranks",
-  "categories",
-  "chapters",
-  "volumes",
-  "tts_tones",
-  "audio_tones",
-  "offline_tts_tones",
-  "cues",
-  "timepoints",
-  "episodes",
-  "images",
-  "comments",
-  "paragraphs",
-  "works",
-  "summaries",
-  "highlights",
-  "excerpts",
-  "discussions",
-  "groups",
-  "bullets",
-  "danmaku",
-  "replies",
-  "matches",
-  "characters",
-  "words",
-  "tags",
-  "related_series",
-  "related_books",
-];
-
 function valid(tool: string, result: any) {
   if (!result || result.isError || result.content?.[0]?.type !== "text")
     return false;
@@ -138,9 +105,7 @@ function valid(tool: string, result: any) {
     case "resolve_link":
       return /^\d+$/.test(v.book_id);
     default:
-      return VALID_LIST_KEYS.some(
-        (k) => Array.isArray(v[k]) && v[k].length > 0,
-      );
+      return Array.isArray(v.items) && v.items.length > 0;
   }
 }
 
@@ -174,6 +139,7 @@ function stampEdgeHit(result: any, ttlSec: number): object {
 
 type ReadError = {
   error: true;
+  retry_after_seconds?: number;
   code: string;
   retryable: boolean;
   message: string;
@@ -258,6 +224,7 @@ export async function tomato(
       message: string,
       code = "invalid_arguments",
       retryable = false,
+      retry?: number,
     ) => {
       const next_action =
         code === "invalid_arguments"
@@ -266,7 +233,7 @@ export async function tomato(
             ? "Retry later"
             : "Check the chapter ID or try another chapter";
       const text = JSON.stringify(
-        toolFailure(code, message + " " + next_action, retryable),
+        toolFailure(code, message + " " + next_action, retryable, retry),
       );
       return Response.json(
         {
@@ -296,7 +263,12 @@ export async function tomato(
       await prepare(cached ? 0 : 1);
       const loaded = cached ? null : await readChapter(item);
       if (loaded && "error" in loaded)
-        return fail(loaded.message, loaded.code, loaded.retryable);
+        return fail(
+          loaded.message,
+          loaded.code,
+          loaded.retryable,
+          loaded.retry_after_seconds,
+        );
       const value = cached
         ? hydrateCached(cached.value, cached.expires)
         : await one(loaded!);
@@ -325,7 +297,14 @@ export async function tomato(
     await prepare(queue.length);
     async function parallel<T>(list: T[], process: (item: T) => Promise<void>) {
       async function worker() {
-        while (list.length) await process(list.shift()!);
+        while (list.length) {
+          try {
+            await process(list.shift()!);
+          } catch (err) {
+            list.length = 0;
+            throw err;
+          }
+        }
       }
       const tasks = await Promise.allSettled([worker(), worker()]);
       for (const task of tasks)
@@ -395,7 +374,9 @@ export async function tomato(
       },
       allCached,
     );
-    actual = p.digest + counts.generated * p.chapter;
+    actual =
+      (items.length || !failed_items.length ? p.digest : 0) +
+      counts.generated * p.chapter;
     return response;
 
     async function readChapter(
@@ -434,65 +415,66 @@ export async function tomato(
             },
           };
         }
-        if (sandbox && res.status === 429)
-          throw new Limited(
-            60,
-            res.headers.get("X-MCP-Outcome") === "busy"
-              ? "BUSY"
-              : "RATE_LIMITED",
-          );
-        if (res.status === 429)
-          return {
-            err: {
-              error: true as const,
-              code: "rate_limited",
-              retryable: true,
-              message: "Chapter read rate limited; retry later.",
-            },
-          };
-        if (!res.ok)
-          return {
-            err: {
-              error: true as const,
-              code: "upstream_error",
-              retryable: res.status >= 500,
-              message: "Chapter read failed; retry later.",
-            },
-          };
-        let result: any;
+        let result: any, detail: any;
         try {
-          ({ result } = await res.json<any>());
+          const body = await res.json<any>();
+          result = body.result;
+          detail =
+            body.error?.data ??
+            (result?.isError
+              ? (result.structuredContent ??
+                JSON.parse(result.content?.[0]?.text ?? "{}"))
+              : undefined);
         } catch {
+          if (res.ok && !result?.isError)
+            return {
+              err: {
+                error: true,
+                code: "INVALID_RESPONSE",
+                retryable: true,
+                message: "Invalid chapter response; retry later.",
+              },
+            };
+        }
+        let code = failureCode(detail?.code);
+        if (res.status === 429) {
+          if (res.headers.get("X-MCP-Outcome") === "busy") code = "BUSY";
+          else if (code !== "BUSY" && code !== "BUDGET_EXHAUSTED")
+            code = "RATE_LIMITED";
+        }
+        if (
+          code === "BUSY" ||
+          code === "RATE_LIMITED" ||
+          code === "BUDGET_EXHAUSTED"
+        ) {
+          const retry = Number(
+            res.headers.get("Retry-After") ?? detail?.retry_after_seconds,
+          );
+          const seconds =
+            Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined;
+          if (sandbox) throw new Limited(seconds ?? 60, code);
           return {
             err: {
-              error: true as const,
-              code: "invalid_response",
+              error: true,
+              code,
               retryable: true,
-              message: "Invalid chapter response; retry later.",
+              retry_after_seconds: seconds,
+              message: "Chapter read unavailable.",
             },
           };
         }
-        if (result?.isError) {
-          let code = "chapter_unavailable";
-          let retryable = true;
-          try {
-            const detail = JSON.parse(result.content?.[0]?.text ?? "{}");
-            if (typeof detail.code === "string")
-              code = failureCode(detail.code);
-            if (typeof detail.retryable === "boolean")
-              retryable = detail.retryable;
-          } catch {
-            /* ignore non-JSON tool error */
-          }
+        if (!res.ok || result?.isError || detail)
           return {
             err: {
-              error: true as const,
+              error: true,
               code,
-              retryable,
+              retryable:
+                typeof detail?.retryable === "boolean"
+                  ? detail.retryable
+                  : res.ok || res.status >= 500,
               message: "Chapter read failed; check item_id or retry later.",
             },
           };
-        }
         if (
           valid(name, result) &&
           result.structuredContent?.item_id === item_id

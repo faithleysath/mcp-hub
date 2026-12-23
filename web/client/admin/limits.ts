@@ -68,7 +68,9 @@ addEventListener("beforeunload", (e) => {
   }
 });
 export async function settings(root: HTMLElement, access: boolean) {
-  let saved = dto.parse(await api("config")),
+  const { ignoredOverrides = 0, ...values } = await api("config");
+  let ignored = ignoredOverrides,
+    saved = dto.parse(values),
     config = structuredClone(saved);
 
   if (!root.isConnected) return;
@@ -87,20 +89,19 @@ export async function settings(root: HTMLElement, access: boolean) {
 
     render();
   }
+  async function save() {
+    editor.inert = bar.inert = true;
+    try {
+      const next = await api("config", "PUT", configSchema.parse(config));
+      ignored = 0;
+      restore(next);
+    } finally {
+      editor.inert = bar.inert = false;
+    }
+  }
   bar.append(
     el("b", "未保存"),
-    button(
-      "保存",
-      async () => {
-        editor.inert = bar.inert = true;
-        try {
-          restore(await api("config", "PUT", configSchema.parse(config)));
-        } finally {
-          editor.inert = bar.inert = false;
-        }
-      },
-      "primary",
-    ),
+    button("保存", save, "primary"),
     button("撤销", () => restore(saved)),
   );
   function render() {
@@ -281,6 +282,18 @@ export async function settings(root: HTMLElement, access: boolean) {
           }),
         ),
         list,
+        ...(ignored
+          ? [
+              row(
+                el(
+                  "strong",
+                  "已忽略 " + ignored + " 条失效价格，保存后清除",
+                  "warn",
+                ),
+                button("保存并清除", save),
+              ),
+            ]
+          : []),
       ),
       section(
         "AI 每日限额 · Neurons",
@@ -295,7 +308,11 @@ export async function settings(root: HTMLElement, access: boolean) {
     editor.append(
       confirmButton(
         "恢复默认",
-        async () => restore(await api("config/reset", "POST")),
+        async () => {
+          const next = await api("config/reset", "POST");
+          ignored = 0;
+          restore(next);
+        },
         "恢复默认也会解除维护，确认恢复？",
       ),
     );
