@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, it, vi, afterEach } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 import { Budget } from "../../gateway/policy/budget";
-import { template } from "../../gateway/features/feedback";
+import { submit, template } from "../../gateway/features/feedback";
 import { HubLedger, type Submission } from "../../gateway/policy/ledger";
 import { clean } from "../../gateway/features/review";
 import { pages } from "../../scripts/build";
@@ -35,6 +35,39 @@ function storage() {
     transactionSync: (fn: () => unknown) => fn(),
   } as unknown as DurableObjectStorage;
 }
+it("distinguishes MCP rejections while keeping the web response in Chinese", async () => {
+  const env = {
+    IP_SALT: "test",
+    FEEDBACK_MINUTE: { limit: async () => ({ success: true }) },
+  } as unknown as Env;
+  const reject = async (detail: string, token?: string) =>
+    (
+      await submit(
+        new Request("https://localhost/"),
+        env,
+        "hub",
+        { ...valid, detail },
+        token,
+      )
+    ).json<any>();
+  for (const [detail, reason] of [
+    ["反馈".repeat(300), "12–600"],
+    ["contact me@example.org", "邮箱"],
+    ["details example.com", "域名"],
+    ["加群领取每日限时优惠奖励", "垃圾内容"],
+  ]) {
+    expect(await reject(detail)).toMatchObject({
+      decision: "reject",
+      message: expect.stringContaining(reason),
+    });
+  }
+  expect((await reject("details example.com", "web")).message).toBe(
+    "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
+  );
+  expect(template(s).body.split("\n\n")[1]).toBe(
+    "说明：" + valid.detail.replaceAll("_", "＿"),
+  );
+});
 it("checks credentials, spam and instructions without rejecting tool errors", () => {
   expect(clean(valid)).toEqual({
     ...valid,

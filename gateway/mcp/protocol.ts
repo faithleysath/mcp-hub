@@ -130,7 +130,7 @@ export function protocol(e: Endpoint, version: string, privateView: boolean) {
       ? {
           serverInfo: { name: "mcp-hub", version: "3" },
           instructions:
-            "Discover tools with search_tools; batch read-only calls via run_code; call submit_feedback only with explicit consent.",
+            "Use short English terms in search_tools (detail=true for schemas). Never translate user queries. In run_code, discover via hub.api(); try/catch cannot catch MetaError. Use submit_feedback only with explicit consent.",
         }
       : meta[e.slug];
   const capabilities = { tools: {} };

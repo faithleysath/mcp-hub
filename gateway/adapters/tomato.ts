@@ -248,8 +248,19 @@ export async function tomato(
     }
   }
   try {
-    const fail = (text: string) =>
-      Response.json(
+    const fail = (
+      message: string,
+      code = "invalid_arguments",
+      retryable = false,
+    ) => {
+      const next_action =
+        code === "invalid_arguments"
+          ? "按 tools/list 核对参数和章节 ID"
+          : retryable
+            ? "稍后重试"
+            : "核对章节 ID 或改查其他章节";
+      const text = JSON.stringify({ code, message, retryable, next_action });
+      return Response.json(
         {
           jsonrpc: "2.0",
           id,
@@ -257,6 +268,7 @@ export async function tomato(
         },
         { headers: { "X-MCP-Outcome": "tool_error" } },
       );
+    };
     const success = (value: object, cached: boolean) =>
       reply(
         {
@@ -275,7 +287,8 @@ export async function tomato(
       ]);
       await prepare(cached ? 0 : 1);
       const loaded = cached ? null : await readChapter(item);
-      if (loaded && "error" in loaded) return fail(loaded.message);
+      if (loaded && "error" in loaded)
+        return fail(loaded.message, loaded.code, loaded.retryable);
       const value = cached
         ? hydrateCached(cached.value, cached.expires)
         : await one(loaded!);
@@ -448,7 +461,13 @@ export async function tomato(
           let retryable = true;
           try {
             const detail = JSON.parse(result.content?.[0]?.text ?? "{}");
-            if (typeof detail.code === "string") code = detail.code;
+            if (
+              typeof detail.code === "string" &&
+              /^(?:invalid_arguments|invalid_request|invalid_response|upstream_error|too_large|chapter_unavailable|not_found|rate_limited|business_-?\d{1,10})$/.test(
+                detail.code,
+              )
+            )
+              code = detail.code;
             if (typeof detail.retryable === "boolean")
               retryable = detail.retryable;
           } catch {

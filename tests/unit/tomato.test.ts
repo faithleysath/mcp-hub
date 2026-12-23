@@ -413,6 +413,39 @@ it.each(["global", "invalid JSON", "timeout"])(
     expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
   },
 );
+it("reports structured digest errors without forwarding arbitrary upstream text", async () => {
+  const { call, fetch } = setup();
+  for (const name of ["get_chapter_digest", batch]) {
+    const { result } = await call(name, {});
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      code: "invalid_arguments",
+      message: expect.any(String),
+      retryable: false,
+      next_action: expect.any(String),
+    });
+  }
+  fetch.mockResolvedValueOnce(
+    Response.json({
+      result: {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ code: "PRIVATE", message: "PRIVATE" }),
+          },
+        ],
+      },
+    }),
+  );
+  const { result } = await call("get_chapter_digest", { item_id: "123456" });
+  expect(result.content[0].text).not.toContain("PRIVATE");
+  expect(JSON.parse(result.content[0].text)).toEqual({
+    code: "chapter_unavailable",
+    message: expect.any(String),
+    retryable: true,
+    next_action: expect.any(String),
+  });
+});
 it("rejects invalid batches before deduplication or upstream work", async () => {
   const { call, fetch, storage } = setup();
   const sql = vi.spyOn(storage.sql, "exec");

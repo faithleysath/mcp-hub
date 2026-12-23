@@ -58,7 +58,7 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
     run("print('x'.repeat(17000));return 'y'.repeat(17000)"),
   ).rejects.toThrow("32 KiB");
   await expect(run("for(let i=0;i<17;i++)await hub.x.y()")).rejects.toThrow(
-    "limit",
+    "limit: 16",
   );
 
   await expect(
@@ -87,6 +87,19 @@ it("queues six concurrent requests behind four host slots", async () => {
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
 it.each([
+  ["段评", "get_chapter_reviews"],
+  ["motion comics", "get_series_detail"],
+  ["motion comic comments", "get_series_comments"],
+  ["audiobooks voices", "get_book_tones"],
+  ["book club", "get_book_circle"],
+  ["peak rankings", "get_rank_board"],
+  ["bullet comments", "bili_danmaku"],
+  ["anime", "bili_season"],
+  ["subtitles", "bili_transcript"],
+  ["cloudmusic playlists", "netease_playlist"],
+  ["wyy 热评", "netease_comments"],
+  ["网易云 hot comments", "netease_comments"],
+  ["highlights", "get_book_quotes"],
   ["番茄 目录", "get_book_directory"],
   ["番茄小说 目录", "get_book_directory"],
   ["哔哩哔哩 字幕", "bili_transcript"],
@@ -145,6 +158,28 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
     expect(() => search({ cursor })).toThrow(/cursor/);
   for (const limit of [0, 51, 1.1, "1"])
     expect(() => search({ limit })).toThrow(/limit/);
+});
+it("keeps direct matches narrow and combines recovery with access notices", () => {
+  expect(search({ query: "motion comics" })).toEqual(
+    search({ query: "motion comic" }),
+  );
+  expect(search({ query: "wyy 热评" }).total).toBe(1);
+  expect(() => search({ tool: "get_book_detail", cursor: "1" })).toThrow(
+    /cursor/,
+  );
+  const access = scope(
+    {},
+    { bilibili: { enabled: false, maintenanceMessage: "offline" } },
+  );
+  expect(search({ query: "zzzz_missing" }, access).notice).toContain(
+    access.notice + " No matches",
+  );
+  expect(search({ tool: "get_category_results" }).tools[0].signature).toContain(
+    "filters?:Record<string, string>",
+  );
+  expect(search({ tool: "call_read_api" }).tools[0].signature).toContain(
+    "query?:Record<string, string|number|boolean>",
+  );
 });
 it("renders nullable JSON Schema type arrays as unions", () => {
   const rank = search({ tool: "get_rank_board" }).tools[0].signature;
@@ -254,7 +289,10 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     }),
   );
   const listed = (await client.listTools()).tools;
+  expect(JSON.stringify(listed)).not.toMatch(/\p{Script=Han}/u);
   for (const t of listed) {
+    for (const param of Object.values(t.inputSchema.properties ?? {}))
+      expect(param).toHaveProperty("description", expect.any(String));
     expect(t.title).toBeTruthy();
     expect(t.inputSchema.additionalProperties).toBe(false);
     expect(t.outputSchema?.type).toBe("object");
@@ -364,6 +402,78 @@ const sandboxEnv = {
     get: () => ({ fetch: async () => Response.json(true) }),
   },
 } as unknown as Env;
+it("returns a resumable page for oversized service discovery without stopping the script", async () => {
+  const invoke = vi.fn();
+  const result = await execute(
+    sandboxEnv,
+    "ip",
+    'const page=hub.api("tomato-novel");return [page,hub.api({service:"tomato-novel", cursor:page.nextCursor}).tools[0]]',
+    invoke,
+  );
+  const page = search({ service: "tomato-novel", limit: 50 });
+  expect(page.nextCursor).toBeTruthy();
+  expect(result.structuredContent.value).toEqual([
+    page,
+    search({ service: "tomato-novel", cursor: page.nextCursor }).tools[0],
+  ]);
+  expect(invoke).not.toHaveBeenCalled();
+});
+it.each([
+  ["too_large", "LIMIT_EXCEEDED"],
+  ["网易云响应超过 4 MiB", "LIMIT_EXCEEDED"],
+  ["数量超过 10 条", "LIMIT_EXCEEDED"],
+  ["过大", "LIMIT_EXCEEDED"],
+  ["COOLDOWN", "BUSY"],
+  [
+    'mode="comments" 需同时提供 book_id 与 item_id',
+    "INVALID_ARGUMENTS: check required fields",
+  ],
+  ["missing book_id", "INVALID_ARGUMENTS: check book_id"],
+])(
+  "categorizes %s without guessing an ambiguous field",
+  async (message, expected) => {
+    await expect(
+      execute(
+        sandboxEnv,
+        "ip",
+        "await hub.tomato_novel.get_chapter_comments({})",
+        async () =>
+          Response.json({
+            result: {
+              isError: true,
+              content: [{ type: "text", text: message }],
+            },
+          }),
+      ),
+    ).rejects.toThrow(expected);
+  },
+);
+it.each([
+  ["INVALID_ARGUMENT", "missing id", "INVALID_ARGUMENTS: check id"],
+  ["TIMEOUT", "工具调用超过 10 秒", "TIMEOUT"],
+  ["invalid_response", "章节正文响应格式异常", "INVALID_RESPONSE"],
+  ["INVALID_RESPONSE", "网易云响应格式无效", "INVALID_RESPONSE"],
+])(
+  "classifies %s without treating MCP wrapper keys as arguments",
+  async (code, message, expected) => {
+    const invoke = async () =>
+      Response.json({
+        result: {
+          isError: true,
+          structuredContent: { code },
+          content: [{ type: "text", text: message }],
+        },
+      });
+    await expect(
+      execute(
+        sandboxEnv,
+        "ip",
+        'await hub.netease_music.netease_covers({type:"song"})',
+        invoke,
+      ),
+    ).rejects.toThrow(expected);
+  },
+);
 it("discovers only scoped tools synchronously without spending business calls", async () => {
   const access = scope(
     { services: ["bilibili"], tools: ["tomato-novel.get_hot_search"] },

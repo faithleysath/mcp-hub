@@ -1,6 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { tools as hubTools } from "../shared/tools";
+import { feedbackTool, tools as hubTools } from "../shared/tools";
+import { hubTools as scopedTools, signature } from "../gateway/codemode";
+import { services } from "../shared/services";
+import { scope } from "../gateway/mcp/scope";
+const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 import { protocol } from "../gateway/mcp/protocol";
 import { promotedReadApiPaths } from "../servers/tomato-novel/read-apis";
 
@@ -12,14 +16,14 @@ export const PROMPT_HYGIENE_SERVICES: readonly string[] = ["tomato-novel","netea
 
 export const PROMPT_LIMITS = {
   hub: {
-    instructions: 150,
-    toolDescription: 230,
-    paramDescription: 75,
+    instructions: 240,
+    toolDescription: 336,
+    paramDescription: 80,
   },
   service: {
-    instructions: 500,
-    toolDescription: 120,
-    paramDescription: 55,
+    instructions: 720,
+    toolDescription: 240,
+    paramDescription: 96,
   },
 } as const;
 
@@ -29,6 +33,23 @@ export const FORBIDDEN_TERMS: readonly string[] = [
   "WASM",
   "归一化",
   "DO SQLite",
+  "signature-free",
+  "signatureless",
+  "unsigned request",
+  "no signing required",
+  "without signing",
+  "no signature required",
+  "locally tested",
+  "locally verified",
+  "verified locally",
+  "tested locally",
+  "WebAssembly",
+  "normalize",
+  "normalization",
+  "normalise",
+  "normalisation",
+  "Durable Object SQLite",
+  "Durable Objects SQLite",
 ];
 
 type SchemaNode = {
@@ -40,6 +61,7 @@ type SchemaNode = {
   required?: string[];
   properties?: Record<string, SchemaNode>;
   items?: SchemaNode;
+  additionalProperties?: boolean | SchemaNode;
 };
 
 export type PromptTool = {
@@ -122,8 +144,8 @@ function checkSchemaParams(
         if (!desc.trim()) {
           errors.push(`${pLabel}: param-empty`);
         } else {
-          if (desc.length > maxParamDesc) {
-            errors.push(`${pLabel}: param-too-long (${desc.length}>${maxParamDesc})`);
+          if (bytes(desc) > maxParamDesc) {
+            errors.push(`${pLabel}: param-too-long (${bytes(desc)}>${maxParamDesc})`);
           }
           if ("default" in prop && prop.default !== undefined) {
             if (/默认|\bdefault\b/i.test(desc)) {
@@ -131,7 +153,7 @@ function checkSchemaParams(
             }
           }
           if ("minimum" in prop || "maximum" in prop) {
-            if (/范围|最大|最小|上限|\d+\s*[–\-~]\s*\d+/.test(desc)) {
+            if (/范围|最大|最小|上限|\b(?:range|min(?:imum)?|max(?:imum)?|at least|at most|up to|between)\b|\d+\s*(?:[–—~\-]|to)\s*\d+/i.test(desc)) {
               errors.push(`${pLabel}: schema-dup-range`);
             }
           }
@@ -189,9 +211,9 @@ export function lintPromptGroup(options: {
   if (!instructions || !instructions.trim()) {
     errors.push(`${scope}.instructions: empty`);
   } else {
-    if (instructions.length > limits.instructions) {
+    if (bytes(instructions) > limits.instructions) {
       errors.push(
-        `${scope}.instructions: too-long (${instructions.length}>${limits.instructions})`,
+        `${scope}.instructions: too-long (${bytes(instructions)}>${limits.instructions})`,
       );
     }
     checkForbidden(`${scope}.instructions`, instructions, errors);
@@ -210,9 +232,9 @@ export function lintPromptGroup(options: {
       if (tool.title && desc.trim() === tool.title.trim()) {
         errors.push(`${tLabel}: tool-equals-title`);
       }
-      if (desc.length > limits.toolDescription) {
+      if (bytes(desc) > limits.toolDescription) {
         errors.push(
-          `${tLabel}: tool-too-long (${desc.length}>${limits.toolDescription})`,
+          `${tLabel}: tool-too-long (${bytes(desc)}>${limits.toolDescription})`,
         );
       }
       checkForbidden(tLabel, desc, errors);
@@ -265,6 +287,33 @@ export function lintAllPrompts(options: {
     }),
   );
 
+  const all = scope();
+  for (const slug of [undefined, ...services.map((s) => s.slug)]) {
+    const access = slug ? scope({ services: [slug] }) : all;
+    errors.push(
+      ...lintPromptGroup({
+        scope: "hub:" + (slug ?? "all"),
+        instructions: hub.instructions,
+        tools: scopedTools(access).tools as PromptTool[],
+        limits: PROMPT_LIMITS.hub,
+      }),
+    );
+  }
+
+  for (const tool of options.catalogTools) {
+    const label = tool.service + "." + tool.name;
+    const input = signature(tool.inputSchema ?? {});
+    let output = signature(tool.outputSchema ?? {}, label);
+    if (label === "tomato-novel.call_read_api")
+      output = output.replace(/\b(?:data|code|preview)\?:unknown(?=[,}])/g, "");
+    if (/\bunknown\b/.test(input + output))
+      errors.push(label + ": signature-unknown");
+    const emptyArgs =
+      input === "{}" && tool.inputSchema?.additionalProperties === false;
+    if ((!emptyArgs && input.includes("{}")) || output.includes("{}"))
+      errors.push(label + ": signature-empty-object");
+  }
+
   for (const slug of targetServices) {
     const svcTools = options.catalogTools.filter((t) => t.service === slug);
     const instructions = options.meta[slug]?.instructions ?? "";
@@ -272,7 +321,7 @@ export function lintAllPrompts(options: {
       ...lintPromptGroup({
         scope: slug,
         instructions,
-        tools: svcTools,
+        tools: [...svcTools, feedbackTool],
         limits: PROMPT_LIMITS.service,
         promotedPaths: slug === "tomato-novel" ? promotedPaths : undefined,
       }),

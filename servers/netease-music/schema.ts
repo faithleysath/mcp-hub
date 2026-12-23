@@ -36,7 +36,7 @@ const outputFields: Record<string, z.ZodRawShape> = {
   playlist: {
     id,
     name: z.string(),
-    track_count: z.number(),
+    track_count: z.number().nullable(),
     songs: rows.optional(),
     missing_ids: z.array(z.string()).optional(),
   },

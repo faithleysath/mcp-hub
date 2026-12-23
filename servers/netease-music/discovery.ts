@@ -283,7 +283,8 @@ export const moreTools = [
       switch (type) {
         case "song":
           x = (await get("v3/song/detail", { c: '[{"id":' + id + "}]" }))
-            .songs[0].al;
+            .songs?.[0]?.al;
+          if (!x) throw new Failure("无有效官方封面");
           break;
         case "album":
           x = (await get("v1/album/" + id)).album;

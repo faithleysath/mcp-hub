@@ -1,7 +1,7 @@
 import { feedbackTargets, feedbackTool, kinds } from "../../shared/tools";
 import { boundedBody } from "../../shared/crypto";
 import type { Env } from "../env";
-import { clean } from "./review";
+import { review } from "./review";
 import type { Submission } from "../policy/ledger";
 import { ask } from "../policy/inference";
 import { network } from "../policy/credits";
@@ -119,8 +119,15 @@ export async function submit(
         typeof input.kind !== "string" ||
         !kinds.includes(input.kind) ||
         typeof input.summary !== "string" ||
+        typeof input.detail !== "string"
+      )
+        return Response.json({
+          decision: "reject",
+          message:
+            "Invalid submit_feedback arguments: check required fields and remove unknown fields",
+        });
+      if (
         [...input.summary].length > 80 ||
-        typeof input.detail !== "string" ||
         [...input.detail].length <
           feedbackTool.inputSchema.properties.detail.minLength ||
         [...input.detail].length > 600
@@ -128,14 +135,17 @@ export async function submit(
         return Response.json({
           decision: "reject",
           message:
-            "Invalid submit_feedback arguments: check required fields and remove unknown fields",
+            "标题须为 1–80 字，详情须为 10–600 字，合并总长须为 12–600 字。",
         });
     }
-    const feedback = clean(args);
-    if (!feedback)
+    const feedback = review(args);
+    if (typeof feedback === "string")
       return Response.json({
         decision: "reject",
-        message: "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
+        message:
+          token === undefined
+            ? feedback
+            : "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
       });
     if (token !== undefined) {
       if (!token || token.length > 2048 || !env.TURNSTILE_SECRET)

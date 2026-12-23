@@ -156,7 +156,8 @@ export const quickjs: CodeSandbox = {
         }
       }).consume((h) => c.setProp(c.global, "local", h));
       c.newFunction("bridge", (service, tool, input, mode) => {
-        if (++calls > codeMode.calls) failed = "Tool call limit";
+        if (++calls > codeMode.calls)
+          failed = `Tool call limit: ${codeMode.calls}`;
         if (failed) return c.undefined;
         if (c.typeof(service) !== "string" || c.typeof(tool) !== "string") {
           failed = "Invalid tool arguments";

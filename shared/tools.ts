@@ -33,7 +33,7 @@ export const digestTool = defineGatewayTool({
   name: "get_chapter_digest",
   title: "章节梗概",
   description:
-    "AI 提炼单章剧情、事件、人物、专有设定与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
+    "AI 提炼单章剧情、事件、人物、设定与悬念（剧透），长章仍按一章计费。异常或直调额度不足降级原文摘录；run_code 额度不足直接抛 BUDGET_EXHAUSTED，不降级。",
   input: digestArgs,
   output: response,
 });
@@ -76,7 +76,7 @@ export const digestsTool = defineGatewayTool({
   name: "get_chapter_digests",
   title: "批量章节梗概",
   description:
-    "按序去重批量返回章节 AI 梗概（含专有设定，含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
+    "按序去重批量返回 AI 梗概（剧透）；failed_items 不扣生成费，余量见 pending_item_ids。异常或直调额度不足降级原文摘录；run_code 额度不足直接抛 BUDGET_EXHAUSTED，不降级。",
   input: digestsArgs,
   output: batchResponse,
 });
@@ -84,9 +84,9 @@ export const digestsTool = defineGatewayTool({
 export const kinds = ["bug", "feature", "question"];
 export const feedbackTool = {
   name: "submit_feedback",
-  title: "提交公开反馈",
+  title: "Submit public feedback",
   description:
-    "仅反馈工具 Bug、契约异常（如空页仍标有后续、字段矛盾）或明显设计障碍、功能缺口。用户明确要求，或你确认问题并征得用户同意后，才可创建或附议公开 GitHub Issue。附工具名、复现参数、预期与实际差异；勿含隐私、凭据或链接，偶发网络波动勿报。",
+    "Create or upvote a public GitHub issue only with explicit user consent. Use 12–600 characters total for summary, detail, tool_name and repro, including spaces between fields. No secrets, links, domains or email addresses.",
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -109,25 +109,27 @@ export const feedbackTool = {
     additionalProperties: false,
     required: ["kind", "summary", "detail"],
     properties: {
-      kind: { type: "string", enum: kinds },
+      kind: { type: "string", enum: kinds, description: "Issue category." },
       summary: {
         type: "string",
         minLength: 1,
         maxLength: 80,
+        description: "Brief issue title.",
       },
       detail: {
         type: "string",
         minLength: 10,
         maxLength: 600,
-        description:
-          "Actual vs expected; 12–600 chars total across all fields.",
+        description: "Expected and actual behavior, or the requested change.",
       },
       tool_name: {
         type: "string",
+        description: "Affected tool name.",
         maxLength: 587,
       },
       repro: {
         type: "string",
+        description: "Steps and sanitized arguments to reproduce the issue.",
         maxLength: 587,
       },
     },
@@ -147,8 +149,11 @@ export const searchArgs = z.strictObject({
     .string()
     .optional()
     .describe("Matches names, aliases, tags, summaries, or definitions."),
-  service: z.string().optional(),
-  tool: z.string().optional(),
+  service: z
+    .string()
+    .optional()
+    .describe("Service slug; omit query to browse."),
+  tool: z.string().optional().describe("Exact tool name."),
   limit: z.int().min(1).max(50).optional().describe("Default 20."),
   cursor: z
     .string()
@@ -158,7 +163,7 @@ export const searchArgs = z.strictObject({
   detail: z
     .boolean()
     .optional()
-    .describe("Include full schemas instead of signatures."),
+    .describe("Include descriptions and full schemas alongside signatures."),
 });
 export const runArgs = z.strictObject({
   code: z.string().min(1).describe("Async JS body; return explicitly."),
@@ -184,7 +189,7 @@ const readOnly = {
 export const tools = [
   {
     name: "search_tools",
-    title: "发现可用工具",
+    title: "Find tools",
     annotations: readOnly,
     description:
       "Space-separated AND search (case-insensitive, - equals _); pass nextCursor to page.",
@@ -219,17 +224,17 @@ export const tools = [
   },
   {
     name: "run_code",
-    title: "运行只读工具脚本",
+    title: "Run read-only JavaScript",
     annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
     description:
-      "Use hub.api(), await hub.<service>.<tool>(args) (unwrapped), catch ToolError with try/catch, hub.images.keep(indices); max 16 read-only calls, 60s, 32 KiB {value, logs}; receipts on failure.",
+      "Use hub.api() or search_tools (short English terms, detail=true). Never translate user queries. Max 16 read-only calls, 60s, 32 KiB output; catch ToolError with try/catch. MetaError is uncatchable. hub.images.keep(indices) selects images.",
     inputSchema: inputSchema(runArgs),
     outputSchema: {
       type: "object",
       additionalProperties: false,
       required: ["value", "logs"],
       properties: {
-        value: { description: "return 的 JSON 值，未返回时为 null" },
+        value: { description: "Returned JSON value, or null if omitted." },
         logs: { type: "array", items: { type: "string" } },
       },
     },

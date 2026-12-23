@@ -24,7 +24,7 @@ function overview(access: Scope) {
 export function hubTools(access: Scope) {
   const services = Object.keys(access.map);
   const summary = overview(access)
-    .map((e) => `${e.service} (${e.name}, ${e.count})`)
+    .map((e) => `${e.service} (${e.count})`)
     .join(", ");
   const service = services.length ? { enum: services } : { not: {} };
   return {
@@ -33,20 +33,17 @@ export function hubTools(access: Scope) {
         const available = index.filter((t) =>
           access.allowed.has(t.service + "." + t.name),
         );
-        const simple = available.filter(
+        const simple = available.find(
           (t) =>
             !("required" in t.inputSchema && t.inputSchema.required?.length),
         );
-        const concise = simple.find((t) => t.name === "bili_hot_search");
-        const example = concise ?? simple[0] ?? available[0];
+        const example = simple ?? available[0];
         if (!example) return tool;
-        const args = simple.length ? "{}" : "args";
+        const args = simple ? "{}" : "args";
         const call = `await hub.${normalize(example.service)}.${normalize(example.name)}(${args})`;
         return {
           ...tool,
-          description:
-            tool.description +
-            ` Example: return ${concise ? `(${call}).items.slice(0, 3)` : call}`,
+          description: tool.description + ` Example: return ${call}`,
         };
       }
       const search = tool.name === "search_tools";
@@ -81,24 +78,34 @@ function resolve<T>(items: T[], name: string, key: (item: T) => string) {
     );
   return matches[0];
 }
-function signature(p: any, depth = 4): string {
+export function signature(p: any, path = "", depth = 8): string {
   if (depth < 0) return "unknown";
   if (p.const !== undefined) return JSON.stringify(p.const);
   if (p.enum) return p.enum.map((v: unknown) => JSON.stringify(v)).join("|");
   if (p.anyOf) {
     const branches = (x: any): string[] =>
-      x.anyOf ? x.anyOf.flatMap(branches) : [signature(x, depth)];
+      x.anyOf ? x.anyOf.flatMap(branches) : [signature(x, path, depth)];
     return [...new Set(branches(p))].join("|");
   }
   if (Array.isArray(p.type)) {
     const types = p.type.map((type: string) =>
-      signature({ ...p, type }, depth),
+      signature({ ...p, type }, path, depth),
     );
     return [...new Set(types)].join("|");
   }
-  if (p.type === "array")
-    return "Array<" + signature(p.items ?? {}, depth - 1) + ">";
-  if (p.type === "object")
+  if (p.type === "array") {
+    // Category filters are opaque JSON from the upstream, not typed selections.
+    if (
+      path === "tomato-novel.get_category_results.filters" &&
+      p.items &&
+      !Object.keys(p.items).length
+    )
+      return "Array<string|number|boolean|null|object>";
+    return "Array<" + signature(p.items ?? {}, path + "[]", depth - 1) + ">";
+  }
+  if (p.type === "object") {
+    if (p.additionalProperties && !Object.keys(p.properties ?? {}).length)
+      return `Record<string, ${signature(p.additionalProperties, path + ".*", depth - 1)}>`;
     return (
       "{" +
       Object.entries(p.properties ?? {})
@@ -107,16 +114,41 @@ function signature(p: any, depth = 4): string {
             k +
             (p.required?.includes(k) ? "" : "?") +
             ":" +
-            signature(v, depth - 1),
+            signature(v, path + "." + k, depth - 1),
         )
         .join(", ") +
       "}"
     );
+  }
   return p.type === "integer" ? "number" : (p.type ?? "unknown");
 }
 const aliases: Record<string, string> = {
   "tomato-novel": "番茄小说",
   bilibili: "b站",
+  "netease-music": "网易云 cloudmusic wyy",
+};
+const keywords: Record<string, string> = {
+  search_works: "小说 漫剧 听书 短剧 novel motion comic audiobook short drama",
+  get_series_detail: "漫剧 短剧 motion comic short drama episode",
+  get_series_comments: "漫剧 热评 弹幕 motion comic hot comment danmaku",
+  get_chapter_comments: "段评 章评 弹幕 paragraph comment bullet danmaku",
+  get_chapter_reviews: "段评 章评 paragraph comment review",
+  get_book_comments: "书评 热评 hot comment review",
+  get_book_circle: "书圈 book club community discussion",
+  get_book_quotes: "划线 书摘 highlight underline quote excerpt",
+  get_book_tones: "听书 音色 audiobook voice tone tts",
+  get_audio_source: "听书 audiobook audio",
+  get_chapter_timeline: "听书 字幕 audiobook subtitle timestamp",
+  get_media_comments: "弹幕 听书 danmaku audiobook comment",
+  get_rank_catalog: "巅峰榜 peak ranking chart",
+  get_rank_board: "巅峰榜 peak ranking chart",
+  bili_danmaku: "弹幕 danmu bullet comment",
+  bili_season: "番剧 anime bangumi episode",
+  bili_transcript: "字幕 转写 subtitle caption transcription",
+  netease_playlist: "歌单 playlist",
+  netease_discover_playlists: "歌单 playlist",
+  netease_comments: "热评 hot top comment",
+  netease_lyrics: "歌词 lyric",
 };
 const services = new Map<string, { names: string; metadata: string }>(
   catalog.map((e) => [
@@ -152,7 +184,12 @@ export function search(input: unknown, access: Scope = all) {
   const fold = (s: string) => normalize(s.toLowerCase());
   const terms = fold(a.query ?? "")
     .split(/\s+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((term) =>
+      /^[a-z]{3,}s$/.test(term) && !term.endsWith("ss")
+        ? term.slice(0, -1)
+        : term,
+    );
   // Only fall back to broad metadata when no tool matches directly.
   type Match = { t: (typeof index)[number]; rank: number };
   const direct: Match[] = [],
@@ -166,7 +203,14 @@ export function search(input: unknown, access: Scope = all) {
       continue;
     const service = services.get(t.service)!;
     const haystack = fold(
-      [t.service, service.names, t.name, t.description, t.title].join(" "),
+      [
+        t.service,
+        service.names,
+        t.name,
+        t.description,
+        t.title,
+        keywords[t.name],
+      ].join(" "),
     );
     const extra = terms.filter((term) => !haystack.includes(term));
     if (!extra.every((term) => service.metadata.includes(term))) continue;
@@ -187,13 +231,18 @@ export function search(input: unknown, access: Scope = all) {
   );
   const total = found.length,
     offset = Number(a.cursor ?? 0);
-  if (offset > total)
-    throw new MetaError("Invalid cursor: offset exceeds total");
-  const notice =
-    access.notice ||
-    (!found.length
+  if (offset > total || (total > 0 && offset === total))
+    throw new MetaError("Invalid cursor: offset out of range");
+  const notice = [
+    access.notice,
+    !found.length && access.allowed.size
       ? "No matches. Choose a service from the service enum and omit query to browse its tools."
-      : "");
+      : !access.allowed.size && (a.query || a.tool || a.service)
+        ? "No matches. Check endpoint access or try again later."
+        : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const page = [];
   const header = { total, ...(notice ? { notice } : {}) };
   // Reserve the largest possible cursor before adding whole entries.
@@ -214,7 +263,7 @@ export function search(input: unknown, access: Scope = all) {
         "(args: " +
         signature(t.inputSchema) +
         "): Promise<" +
-        signature(t.outputSchema ?? {}, 3) +
+        signature(t.outputSchema ?? {}, t.service + "." + t.name) +
         ">",
       title: t.title,
       ...(a.detail ? detailSchema(t) : {}),
@@ -239,9 +288,7 @@ function discover(input: unknown, access: Scope) {
     throw new MetaError("Use service or service.tool");
   const page = search({ service, tool, detail: !!tool, limit: 50 }, access);
   if (tool) return page.tools[0] ?? null;
-  if (page.nextCursor)
-    throw new MetaError("Use hub.api({service, cursor}) to page through tools");
-  return page.tools;
+  return page.nextCursor ? page : page.tools;
 }
 type Image = { type: "image"; mimeType: string; data: string };
 const encoder = new TextEncoder();
@@ -303,7 +350,7 @@ function failure(
 ): never {
   if (/budget|quota|额度|流量已用完|预算/i.test(text))
     throw new MetaError("BUDGET_EXHAUSTED: check quota before retrying");
-  if (/busy|繁忙|占用|正在使用中/i.test(text))
+  if (/busy|cooldown|繁忙|占用|正在使用中/i.test(text))
     throw new MetaError("BUSY: retry later");
   if (status === 429 || /\b429\b|rate.?limit|限流|频繁/i.test(text))
     throw new MetaError("RATE_LIMITED (429): retry later");
@@ -312,17 +359,28 @@ function failure(
   if ([401, 403].includes(status))
     throw new MetaError("TOOL_NOT_ALLOWED: Tool not allowed in this endpoint");
   if (status >= 500) throw new MetaError("Tool unavailable");
+  if (/\btimeout\b|超时|超过\s*\d+\s*秒/i.test(text))
+    throw new ToolError("TIMEOUT: tool timed out; retry later.");
+  if (/\binvalid_response\b/i.test(text))
+    throw new ToolError("INVALID_RESPONSE: tool returned an invalid response.");
   if (status === 404 || /not found|不存在|未找到|找不到/i.test(text))
     throw new ToolError("NOT_FOUND: item not found; check the identifier.");
-  if (status === 413 || /too (many|large|long)|超限|上限|exceed/i.test(text))
+  if (
+    status === 413 ||
+    /too[ _](many|large|long)|超过\s*\d+(?:\.\d+)?\s*(?:[kmgt]?i?b\b|字节|字符|条|项|个|页|章)|过大|超限|上限|exceed/i.test(
+      text,
+    )
+  )
     throw new ToolError("LIMIT_EXCEEDED: request fewer items or paginate.");
   if (
     [400, 422, -32602].includes(status) ||
-    /invalid|missing|required|参数|必填|格式|请输入/i.test(text)
+    /invalid|missing|required|需同时提供|参数|必填|格式|请输入/i.test(text)
   ) {
-    const field = Object.keys(schema?.properties ?? {}).find((key) =>
-      text.split(/[^a-zA-Z0-9_]+/).includes(key),
+    const fields = new Set(text.split(/[^a-zA-Z0-9_]+/));
+    const matches = Object.keys(schema?.properties ?? {}).filter((key) =>
+      fields.has(key),
     );
+    const field = matches.length === 1 ? matches[0] : undefined;
     throw new ToolError(
       `INVALID_ARGUMENTS: check ${field ?? "required fields and types"} with search_tools detail=true.`,
     );
@@ -399,7 +457,16 @@ export async function run(
           if (msg.result?.isError || msg.error)
             failure(
               msg.error?.code,
-              JSON.stringify(msg.error ?? msg.result),
+              msg.error?.message ??
+                [
+                  msg.result?.structuredContent?.code,
+                  msg.result?.structuredContent?.message,
+                  ...(Array.isArray(msg.result?.content)
+                    ? msg.result.content.map((block: any) =>
+                        block?.type === "text" ? block.text : "",
+                      )
+                    : []),
+                ].join(" "),
               target.inputSchema,
             );
           if (!Array.isArray(msg.result?.content))
@@ -412,7 +479,7 @@ export async function run(
             call.status = "failed";
             call.code =
               err instanceof MetaError || err instanceof ToolError
-                ? (/^(BUDGET_EXHAUSTED|BUSY|RATE_LIMITED|MAINTENANCE|TOOL_NOT_ALLOWED|NOT_FOUND|LIMIT_EXCEEDED|INVALID_ARGUMENTS|REQUEST_FAILED|RESULT_TOO_LARGE)(?=[: ])/.exec(
+                ? (/^(BUDGET_EXHAUSTED|BUSY|RATE_LIMITED|MAINTENANCE|TOOL_NOT_ALLOWED|NOT_FOUND|LIMIT_EXCEEDED|INVALID_ARGUMENTS|TIMEOUT|INVALID_RESPONSE|REQUEST_FAILED|RESULT_TOO_LARGE)(?=[: ])/.exec(
                     err.message,
                   )?.[0] ?? "TOOL_UNAVAILABLE")
                 : "TOOL_UNAVAILABLE";

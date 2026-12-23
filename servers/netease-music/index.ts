@@ -18,7 +18,7 @@ export function fit(data: Row, offset: number) {
   // 游标只对整页生效；先缩短正文，不丢页内记录。
   while (size(data) > 48 * 1024 - 256) {
     data.truncated = true;
-    const k = ["lines", "results", "charts", "songs", "hot_songs"].find((key) =>
+    const k = ["lines", "results", "comments", "charts", "songs", "hot_songs"].find((key) =>
       Array.isArray(data[key]),
     );
     const keys =

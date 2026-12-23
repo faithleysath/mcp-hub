@@ -4,6 +4,7 @@ import { lint, artifact, configErrors, serverContract } from "../scripts/lint";
 import { readFileSync } from "node:fs";
 import { buildCatalog, manifests } from "../scripts/catalog";
 import { lintAllPrompts, lintPromptGroup, PROMPT_LIMITS } from "../scripts/prompt-lint";
+import { feedbackTool, tools as hubMetadata } from "../shared/tools";
 import meta from "../catalog/meta.json";
 import tools from "../catalog/tools.json";
 import { services } from "../shared/services";
@@ -202,6 +203,78 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
 it("prompt-lint passes live hub and tomato-novel catalog", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
 });
+it("counts UTF-8 bytes and catches English leakage and duplicated ranges", () => {
+  const errors = lintPromptGroup({
+    scope: "service",
+    limits: PROMPT_LIMITS.service,
+    instructions: "中".repeat(241),
+    tools: [
+      {
+        name: "example",
+        description: "中".repeat(81) + " tested locally; normalization",
+        inputSchema: {
+          properties: {
+            limit: { maximum: 20, description: "中".repeat(33) + " up to 20" },
+          },
+        },
+      },
+    ],
+  });
+  for (const key of [
+    "too-long (723>720)",
+    "tool-too-long",
+    "param-too-long",
+    "schema-dup-range",
+    "forbidden-term (tested locally)",
+    "forbidden-term (normalization)",
+  ])
+    expect(errors.some((e) => e.includes(key))).toBe(true);
+});
+it("guards scoped examples, mounted feedback and non-payload signatures", () => {
+  const run = hubMetadata.find((t) => t.name === "run_code")!;
+  const original = run.description,
+    feedback = feedbackTool.description;
+  try {
+    run.description = "x".repeat(PROMPT_LIMITS.hub.toolDescription - 1);
+    feedbackTool.description = "x".repeat(
+      PROMPT_LIMITS.service.toolDescription + 1,
+    );
+    const errors = lintAllPrompts({
+      meta,
+      catalogTools: [
+        {
+          service: "tomato-novel",
+          name: "call_read_api",
+          inputSchema: {
+            type: "object",
+            properties: {
+              query: {
+                type: "object",
+                additionalProperties: { type: "string" },
+              },
+            },
+          },
+          outputSchema: { type: "object", properties: { unexpected: {} } },
+        },
+      ],
+    });
+    for (const slug of ["all", ...services.map((s) => s.slug)])
+      expect(
+        errors.some((e) =>
+          e.startsWith("hub:" + slug + ".run_code: tool-too-long"),
+        ),
+      ).toBe(true);
+    expect(
+      errors.some((e) =>
+        e.includes("tomato-novel.submit_feedback: tool-too-long"),
+      ),
+    ).toBe(true);
+    expect(errors).toContain("tomato-novel.call_read_api: signature-unknown");
+  } finally {
+    run.description = original;
+    feedbackTool.description = feedback;
+  }
+});
 it("prompt-lint catches length, title echo, schema duplication, forbidden terms, dead refs and promoted paths", () => {
   const baseTool = {
     name: "get_sample",
@@ -243,7 +316,7 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
         ...baseTool,
         name: "bad_long",
         description:
-          "免签直连读取 /api/v1/series/123/related，".repeat(5),
+          "免签直连读取 /api/v1/series/123/related，".repeat(7),
         inputSchema: {
           type: "object",
           required: ["book_id"],

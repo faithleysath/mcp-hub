@@ -12,7 +12,7 @@ import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
-import { invoke } from "../../servers/netease-music";
+import { fit, invoke } from "../../servers/netease-music";
 import { tools } from "../../servers/netease-music/tools";
 const schemas = tools.map(toToolSchema);
 import { catalog, endpoint } from "../../catalog";
@@ -67,6 +67,43 @@ async function call(key: string, args: object = {}) {
   return data;
 }
 
+it("clips individual comments without skipping records on cursor pages", () => {
+  const next_cursor = "1234567890".repeat(4);
+  const comments = Array.from({ length: 20 }, (_, i) => ({
+    id: String(i),
+    content: "评".repeat(1000),
+  }));
+  const data = fit({ comments, next_cursor, next_page: 3 }, 0);
+  expect(data).toMatchObject({ truncated: true, next_cursor, next_page: 3 });
+  expect(data.comments).toHaveLength(20);
+  for (const [i, comment] of data.comments.entries()) {
+    expect(comment.id).toBe(String(i));
+    expect(comment.content).toMatch(/^评{1,999}…$/);
+  }
+});
+it("bounds comment pages and handles missing covers and playlist counts", async () => {
+  const data = fit(
+    {
+      comments: Array.from({ length: 100 }, () => ({
+        content: "评".repeat(200),
+      })),
+      next_offset: 110,
+    },
+    10,
+  );
+  expect(data.truncated).toBe(true);
+  expect(data.next_offset).toBe(10 + data.comments.length);
+  expect(data.comments.length).toBeLessThan(100);
+  mock({ songs: [] }, { songs: [null] });
+  for (const id of ["1", "2"]) {
+    const error = await invoke("netease_covers", { type: "song", id });
+    expect(error.content[0].text).toContain("无有效官方封面");
+  }
+  const schema = schemas.find(
+    (t) => t.name === "netease_playlist",
+  )!.outputSchema;
+  expect(ajv.validate(schema.properties!.track_count, null)).toBe(true);
+});
 it("searches each type and follows only fixed public GET routes", async () => {
   const fetch = mock(
     { result: { songs: [song(1)], hasMore: true } },

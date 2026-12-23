@@ -6329,7 +6329,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digest",
     "title": "章节梗概",
-    "description": "AI 提炼单章剧情、事件、人物、专有设定与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
+    "description": "AI 提炼单章剧情、事件、人物、设定与悬念（剧透），长章仍按一章计费。异常或直调额度不足降级原文摘录；run_code 额度不足直接抛 BUDGET_EXHAUSTED，不降级。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6509,7 +6509,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digests",
     "title": "批量章节梗概",
-    "description": "按序去重批量返回章节 AI 梗概（含专有设定，含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
+    "description": "按序去重批量返回 AI 梗概（剧透）；failed_items 不扣生成费，余量见 pending_item_ids。异常或直调额度不足降级原文摘录；run_code 额度不足直接抛 BUDGET_EXHAUSTED，不降级。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8820,7 +8820,10 @@
           "type": "string"
         },
         "track_count": {
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "songs": {
           "type": "array",
