@@ -167,8 +167,10 @@ it("filters metrics only by enumerated dimensions", async () => {
 });
 it.each([
   { ipLimit: -1 },
-  { extendedDaily: 100001 },
-  { publicDaily: 3001 },
+  { paidDaily: 50001 },
+  { freeDaily: 9001 },
+  { paidDaily: -1 },
+  { freeDaily: -1 },
   { overrides: { bili_frames: 1 } },
   { overrides: { resolve_link: -1 } },
   {
@@ -181,19 +183,27 @@ it.each([
     (await request("config", "PUT", { ...settings.parse({}), ...data })).status,
   ).toBe(400);
 });
+it.each([
+  { freeDaily: 0, paidDaily: 0 },
+  { freeDaily: 9000, paidDaily: 50000 },
+])("accepts pool limits %j", async (limits) => {
+  const c = settings.parse(limits);
+  expect((await request("config", "PUT", c)).status).toBe(200);
+  expect(await runtime(env.DB)).toEqual(c);
+});
 it("invalidates cached config, audits and restores", async () => {
   await runtime(env.DB);
-  const c = settings.parse({ extendedDaily: 5000 });
+  const c = settings.parse({ paidDaily: 5000 });
   expect((await request("config", "PUT", c)).status).toBe(200);
   expect(await runtime(env.DB)).toEqual(c);
   expect(await (await request("config")).json()).toEqual(c);
   expect((await request("config/reset", "POST", {})).status).toBe(200);
-  expect((await runtime(env.DB)).extendedDaily).toBe(50000);
+  expect((await runtime(env.DB)).paidDaily).toBe(50000);
   const logs = (await (await request("audit")).json()) as any[];
   expect(logs).toContainEqual(
     expect.objectContaining({
       actor: email,
-      target: "extendedDaily",
+      target: "paidDaily",
       before_json: "5000",
       after_json: "50000",
     }),

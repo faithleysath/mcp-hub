@@ -112,11 +112,35 @@ it("freezes only selected bindings, checks the host after normalization", async 
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("ignores legacy AI rows without losing other runtime settings", async () => {
+  const legacy = {
+    ipLimit: 77,
+    publicDaily: 3000,
+    publicHourly: 400,
+    guaranteedDaily: 6000,
+    extendedDaily: 100000,
+    anonFreeAiEnabled: false,
+  };
+  const results = Object.entries(legacy).map(([key, value]) => ({
+    key,
+    value_json: JSON.stringify(value),
+  }));
+  const db = {
+    prepare: () => ({ all: async () => ({ results }) }),
+  } as unknown as D1Database;
+  expect(await runtime(db)).toEqual({
+    ...settings.parse({}),
+    ipLimit: 77,
+    freeDaily: 9000,
+    paidDaily: 50000,
+  });
+});
+
 it("validates each runtime row and expires the isolate cache", async () => {
   const all = vi.fn(async () => ({
     results: [
       { key: "ipLimit", value_json: "-1" },
-      { key: "extendedDaily", value_json: "0" },
+      { key: "paidDaily", value_json: "0" },
       { key: "services", value_json: "{" },
     ],
   }));
@@ -125,7 +149,7 @@ it("validates each runtime row and expires the isolate cache", async () => {
   try {
     expect(await runtime(db)).toMatchObject({
       ipLimit: 150,
-      extendedDaily: 0,
+      paidDaily: 0,
       services: {},
     });
     await runtime(db);

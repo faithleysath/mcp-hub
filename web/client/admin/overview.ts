@@ -122,9 +122,8 @@ export async function overview(root: HTMLElement) {
     result.replaceChildren(...chart(rows));
     dash.replaceChildren(
       panel,
-      gauge("免费公共池", used.publicDaily, cap.publicDaily),
-      gauge("余额保障池", used.guaranteedDaily, cap.guaranteedDaily),
-      gauge("付费扩展池", used.extendedDaily, cap.extendedDaily),
+      gauge("免费 AI 池", used.freeDaily, cap.freeDaily),
+      gauge("付费 AI 池", used.paidDaily, cap.paidDaily),
     );
   }
   segment(windows, ["24h", "7d", "30d"], period, (v) => {

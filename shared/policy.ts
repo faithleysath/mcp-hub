@@ -2,7 +2,7 @@ import { z } from "zod";
 import { services, type ServiceSlug } from "./services.ts";
 export const perimeter = { login: 60 };
 export const codeMode = { calls: 6, parallel: 2 };
-export const aiBudget = { public: 3000, guaranteed: 6000, extended: 50000 };
+export const aiBudget = { free: 9000, paid: 50000 };
 export const feedback = {
   minute: 2,
   web: 5,
@@ -59,24 +59,16 @@ export const configSchema = z.strictObject({
     price,
   ),
   overrides: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,79}$/), price),
-  publicDaily: z.int().min(0).max(9000),
-  publicHourly: z.int().min(0).max(9000),
-  guaranteedDaily: z.int().min(0).max(9000),
-  extendedDaily: z.int().min(0).max(100000),
-  anonFreeAiEnabled: z.boolean(),
+  freeDaily: z.int().min(0).max(aiBudget.free),
+  paidDaily: z.int().min(0).max(aiBudget.paid),
   services: z.partialRecord(z.enum(slugs), service),
 });
 export const settings = z.strictObject({
   ipLimit: configSchema.shape.ipLimit.default(150),
   prices: configSchema.shape.prices.default(defaults),
   overrides: configSchema.shape.overrides.default({}),
-  publicDaily: configSchema.shape.publicDaily.default(aiBudget.public),
-  publicHourly: configSchema.shape.publicHourly.default(400),
-  guaranteedDaily: configSchema.shape.guaranteedDaily.default(
-    aiBudget.guaranteed,
-  ),
-  extendedDaily: configSchema.shape.extendedDaily.default(aiBudget.extended),
-  anonFreeAiEnabled: z.boolean().default(true),
+  freeDaily: configSchema.shape.freeDaily.default(aiBudget.free),
+  paidDaily: configSchema.shape.paidDaily.default(aiBudget.paid),
   services: configSchema.shape.services.default({}),
 });
 export type Config = z.infer<typeof settings>;

@@ -2,7 +2,7 @@ import type { Config } from "../../shared/policy";
 import type { Env } from "../env";
 import { skipFreePool, type Bill, type Hold } from "./credits";
 
-type Pool = "publicDaily" | "guaranteedDaily" | "extendedDaily";
+type Pool = "freeDaily" | "paidDaily";
 type RequestSlot = {
   key: string;
   asr: boolean;
@@ -13,8 +13,8 @@ type RequestSlot = {
   config: Config;
 };
 type Slot = { token: string; pool: Pool };
-const day = 86400000,
-  hour = 3600000;
+const day = 86400000;
+const midnight = (time: number) => (Math.floor(time / day) + 1) * day;
 export class Inference {
   constructor(private store: DurableObjectStorage) {
     const sql = store.sql;
@@ -51,11 +51,10 @@ export class Inference {
     );
   }
   usage(now = Date.now()) {
-    return Object.fromEntries(
-      ["publicDaily", "publicHourly", "guaranteedDaily", "extendedDaily"].map(
-        (p) => [p, this.used(p, now)],
-      ),
-    );
+    return {
+      freeDaily: this.used("freeDaily", now),
+      paidDaily: this.used("paidDaily", now),
+    };
   }
   lookup(keys: string[], asr: boolean) {
     const table = asr ? "transcript_cache" : "digest_cache";
@@ -91,43 +90,18 @@ export class Inference {
           .toArray().length
       )
         return { busy: true };
-      const u = this.usage(now);
-      const pool: Pool = paid
-        ? u.guaranteedDaily + n <= c.guaranteedDaily
-          ? "guaranteedDaily"
-          : "extendedDaily"
-        : "publicDaily";
-      if (
-        n < 1 ||
-        u[pool] + n > c[pool] ||
-        (!paid &&
-          (u.publicHourly + n > c.publicHourly ||
-            !c.anonFreeAiEnabled ||
-            u.publicDaily >= c.publicDaily * 0.6 ||
-            u.publicHourly >= c.publicHourly * 0.6))
-      )
+      const pool: Pool = paid ? "paidDaily" : "freeDaily";
+      const used = this.used(pool, now);
+      // Check the batch before dispatch, but reserve only the current job.
+      if (n < 1 || used + Math.max(n, batchEstimate ?? 0) > c[pool])
         return { denied: true };
-      // Choose one funding source before dispatch; charge Neurons only for individual jobs.
-      if (
-        !paid &&
-        batchEstimate &&
-        batchEstimate > n &&
-        (u.publicDaily + batchEstimate > c.publicDaily * 0.6 ||
-          u.publicHourly + batchEstimate > c.publicHourly * 0.6)
-      )
-        return { switchPool: true };
       const token = crypto.randomUUID();
-      for (const p of pool === "publicDaily"
-        ? [pool, "publicHourly"]
-        : [pool]) {
-        const period = p === "publicHourly" ? hour : day;
-        sql.exec(
-          "INSERT OR REPLACE INTO neurons VALUES(?,?,?)",
-          p,
-          u[p] + n,
-          (Math.floor(now / period) + 1) * period,
-        );
-      }
+      sql.exec(
+        "INSERT OR REPLACE INTO neurons VALUES(?,?,?)",
+        pool,
+        used + n,
+        midnight(now),
+      );
       sql.exec(
         "INSERT INTO jobs VALUES(?,?,?,?,?,?,?)",
         key,
@@ -164,17 +138,12 @@ export class Inference {
         .toArray()[0];
       if (!row) return false;
       if (!sent) {
-        for (const p of row.pool === "publicDaily"
-          ? [row.pool, "publicHourly"]
-          : [row.pool]) {
-          const period = p === "publicHourly" ? hour : day;
-          sql.exec(
-            "UPDATE neurons SET n=n-? WHERE pool=? AND expires=?",
-            row.n,
-            p,
-            (Math.floor(row.started / period) + 1) * period,
-          );
-        }
+        sql.exec(
+          "UPDATE neurons SET n=n-? WHERE pool=? AND expires=?",
+          row.n,
+          row.pool,
+          midnight(row.started),
+        );
       } else if (value) {
         const table = row.asr ? "transcript_cache" : "digest_cache";
         sql.exec(
@@ -232,12 +201,11 @@ export class Meter {
     // Serialize slot admission, not inference: never switch funding after dispatch.
     const task = this.queue.then(async () => {
       if (!this.hold) return;
-      const request = (estimate = this.attempted ? 0 : this.batchEstimate) =>
+      const request = () =>
         ask<
           Partial<Slot> & {
             hit?: { value: any };
             denied?: boolean;
-            switchPool?: boolean;
             busy?: boolean;
           }
         >(this.env, "start", {
@@ -245,20 +213,18 @@ export class Meter {
           n,
           asr,
           config: this.bill.config,
-          batchEstimate: estimate,
+          batchEstimate: this.attempted ? 0 : this.batchEstimate,
           batch: !!this.batchEstimate,
-          paid: !this.hold!.free_held,
+          paid: this.hold!.free_held === 0,
         });
       let slot = await request();
       if (
-        (slot.denied || slot.switchPool) &&
+        slot.denied &&
         !this.attempted &&
-        this.hold.free_held &&
-        this.bill.actor.userId
-      ) {
-        if (await skipFreePool(this.bill.db, this.hold)) slot = await request();
-      }
-      if (slot.switchPool) slot = await request(0);
+        this.hold.free_held > 0 &&
+        (await skipFreePool(this.bill.db, this.hold))
+      )
+        slot = await request();
       if (slot.token) this.attempted = true;
       return slot;
     });

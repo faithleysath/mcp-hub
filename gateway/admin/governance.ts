@@ -78,7 +78,6 @@ FROM users u ORDER BY created_at DESC`);
         ? configSchema
             .refine(
               (c) =>
-                c.publicDaily + c.guaranteedDaily <= 9000 &&
                 c.prices.hit <=
                   Math.min(
                     c.prices.bilibili,

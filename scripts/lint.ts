@@ -24,11 +24,11 @@ export function artifact(path: string, src: string) {
 export function configErrors(
   w: any,
   names = tools.map((t) => t.name),
-  cost = aiBudget.public + aiBudget.guaranteed,
+  cost = aiBudget.free,
 ) {
   const errors: string[] = [];
   if (expensiveTools.some((n) => !names.includes(n))) errors.push("expensive");
-  if (cost > 9000 || aiBudget.extended > 100000) errors.push("budget");
+  if (cost > 9000 || aiBudget.paid > 50000) errors.push("budget");
   if (
     w.workers_dev !== false ||
     w.preview_urls !== false ||

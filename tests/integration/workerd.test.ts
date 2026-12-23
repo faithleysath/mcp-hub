@@ -1120,7 +1120,7 @@ it("workerd: failed second digest retains sent Neurons but refunds the batch and
     const usage = (await (
       await mf.dispatchFetch(origin + "/fixture/neurons")
     ).json()) as any;
-    expect(usage.guaranteedDaily).toBeGreaterThan(0);
+    expect(usage.paidDaily).toBeGreaterThan(0);
     const read = async (max_generate: number) =>
       (
         (await (
@@ -1137,12 +1137,21 @@ it("workerd: failed second digest retains sent Neurons but refunds the batch and
     await mf.dispose();
   }
 });
-it.each(["asr", "digest"])(
-  "workerd: 200/400 hourly usage switches the entire %s batch before inference",
-  async (kind) => {
+it.each([
+  ["asr", 250],
+  ["digest", 240],
+  ["asr", 200],
+  ["digest", 200],
+] as const)(
+  "workerd: switches the entire %s batch before dispatch with free cap %i",
+  async (kind, cap) => {
     const { db, rpc, mf } = await fixture();
     try {
       const auth = await member(db, 150, 300);
+      await db
+        .prepare("INSERT INTO runtime_config VALUES('freeDaily',?,1,'test')")
+        .bind(String(cap))
+        .run();
       const usage = async () =>
         (await (
           await mf.dispatchFetch(origin + "/fixture/neurons")
@@ -1158,7 +1167,7 @@ it.each(["asr", "digest"])(
           ((await res.json()) as any).result.structuredContent.chargedMinutes,
         ).toBe(1);
       }
-      expect((await usage()).publicHourly).toBe(200);
+      expect((await usage()).freeDaily).toBe(200);
       const res =
         kind === "asr"
           ? await rpc("/mcp/bilibili", auth, "bili_transcript", {
@@ -1172,9 +1181,9 @@ it.each(["asr", "digest"])(
         kind === "asr" ? value.chargedMinutes : value.counts.generated,
       ).toBe(2);
       const after = await usage();
-      expect(after.publicHourly).toBe(200);
-      if (kind === "asr") expect(after.guaranteedDaily).toBe(100);
-      else expect(after.guaranteedDaily).toBeGreaterThan(40);
+      expect(after.freeDaily).toBe(200);
+      if (kind === "asr") expect(after.paidDaily).toBe(100);
+      else expect(after.paidDaily).toBeGreaterThan(40);
       expect(
         await db.prepare("SELECT balance FROM users").first("balance"),
       ).toBe(kind === "asr" ? 90 : 95);
@@ -1241,48 +1250,61 @@ it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
     }
   },
 );
-it.each(["guaranteedDaily", "extendedDaily"])(
-  "workerd: full public pool switches to paid-only %s",
-  async (pool) => {
-    const { db, rpc, mf } = await fixture();
-    try {
-      const auth = await member(db, 150, 250);
-      await db.exec(
-        pool === "guaranteedDaily"
-          ? "INSERT INTO runtime_config VALUES('publicHourly','0',1,'test')"
-          : "INSERT INTO runtime_config VALUES('anonFreeAiEnabled','false',1,'test')",
-      );
-      if (pool === "extendedDaily")
-        await db.exec(
-          "INSERT INTO runtime_config VALUES('guaranteedDaily','0',1,'test')",
-        );
-      const call = async (h: Record<string, string>) =>
-        (
-          (await (
-            await rpc("/mcp/tomato-novel", h, "get_chapter_digest", {
-              item_id: "100001",
-            })
-          ).json()) as any
-        ).result.structuredContent;
-      expect((await call({})).source).toBe("fallback");
-      expect((await call(auth)).source).toBe("ai");
-      expect(
-        await db.prepare("SELECT balance FROM users").first("balance"),
-      ).toBe(145);
-      expect((await call(auth)).cached).toBe(true);
-      expect(
-        await db.prepare("SELECT used FROM ip_windows").first("used"),
-      ).toBe(10);
-      const usage = (await (
-        await mf.dispatchFetch(origin + "/fixture/neurons")
-      ).json()) as Record<string, number>;
-      expect(usage[pool]).toBeGreaterThan(0);
-      expect(usage.publicDaily).toBe(0);
-    } finally {
-      await mf.dispose();
-    }
-  },
-);
+it("workerd: one free Credit keeps the entire inference in the free pool", async () => {
+  const { db, rpc, mf } = await fixture();
+  try {
+    const auth = await member(db, 1, 250);
+    const res = await rpc("/mcp/bilibili", auth, "bili_transcript", {
+      video: "av1",
+    });
+    expect(
+      ((await res.json()) as any).result.structuredContent.chargedMinutes,
+    ).toBe(1);
+    expect(
+      await (await mf.dispatchFetch(origin + "/fixture/neurons")).json(),
+    ).toEqual({ freeDaily: 50, paidDaily: 0 });
+    expect(await db.prepare("SELECT balance FROM users").first("balance")).toBe(
+      141,
+    );
+  } finally {
+    await mf.dispose();
+  }
+});
+it("workerd: exhausted free pool requires full payment for new inference", async () => {
+  const { db, rpc, mf } = await fixture();
+  try {
+    const auth = await member(db, 150, 0);
+    await db.exec(
+      "INSERT INTO runtime_config VALUES('freeDaily','0',1,'test')",
+    );
+    const call = async (h: Record<string, string>) =>
+      (
+        (await (
+          await rpc("/mcp/tomato-novel", h, "get_chapter_digest", {
+            item_id: "100001",
+          })
+        ).json()) as any
+      ).result.structuredContent;
+    expect((await call({})).source).toBe("fallback");
+    expect((await call(auth)).source).toBe("fallback");
+    await db.exec("UPDATE users SET balance=250");
+    expect((await call(auth)).source).toBe("ai");
+    expect(await db.prepare("SELECT balance FROM users").first("balance")).toBe(
+      145,
+    );
+    expect((await call(auth)).cached).toBe(true);
+    expect(await db.prepare("SELECT used FROM ip_windows").first("used")).toBe(
+      15,
+    );
+    const usage = (await (
+      await mf.dispatchFetch(origin + "/fixture/neurons")
+    ).json()) as Record<string, number>;
+    expect(usage.paidDaily).toBeGreaterThan(0);
+    expect(usage.freeDaily).toBe(0);
+  } finally {
+    await mf.dispose();
+  }
+});
 
 it("workerd: anonymous fixed and variable share /64, zero ledger, retry and exhausted wallet", async () => {
   const { db, rpc, mf } = await fixture();

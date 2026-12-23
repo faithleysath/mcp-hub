@@ -721,8 +721,11 @@ details[open] summary svg {
 }
 .dash {
   display: grid;
-  grid-template-columns: 1.85fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 22px;
+}
+.dash > :first-child {
+  grid-column: 1 / -1;
 }
 .panel {
   border-radius: 22px;
@@ -1117,9 +1120,6 @@ input:is([type="checkbox"], [type="radio"]) {
     font-size: 15px;
     min-height: 50px;
     padding: 0 18px;
-  }
-  .dash {
-    grid-template-columns: 1.6fr 1fr;
   }
   .people {
     grid-template-columns: 1fr 1fr;

@@ -210,7 +210,7 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   });
   const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
   expect(
-    db.prepare("SELECT n FROM neurons WHERE pool='publicDaily'").get()?.n,
+    db.prepare("SELECT n FROM neurons WHERE pool='freeDaily'").get()?.n,
   ).toBe(Math.ceil((bytes * 5500 + 320 * 36400) / 1e6));
   expect(await digest("123")).toEqual({ ...first, cached: true });
   cache.clear();
@@ -366,14 +366,14 @@ it("runs two generations at once and restores first occurrence order", async () 
     counts: { requested: 5, generated: 3 },
   });
 });
-it.each(["ip", "global", "invalid JSON", "timeout"])(
+it.each(["global", "invalid JSON", "timeout"])(
   "never caches batch fallback: %s",
   async (reason) => {
     const { call, run, db } = setup();
-    if (reason === "ip" || reason === "global")
+    if (reason === "global")
       db.prepare("INSERT INTO neurons VALUES(?,?,?)").run(
-        reason === "ip" ? "publicHourly" : "publicDaily",
-        3000,
+        "freeDaily",
+        9000,
         Date.now() + 60000,
       );
     else if (reason === "timeout") run.mockRejectedValue(new Error("timeout"));
@@ -388,9 +388,7 @@ it.each(["ip", "global", "invalid JSON", "timeout"])(
       pending_item_ids: [],
       counts: { fallback: 5, generated: 0, cached: 0 },
     });
-    expect(run).toHaveBeenCalledTimes(
-      ["ip", "global"].includes(reason) ? 0 : 5,
-    );
+    expect(run).toHaveBeenCalledTimes(reason === "global" ? 0 : 5);
     expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
   },
 );

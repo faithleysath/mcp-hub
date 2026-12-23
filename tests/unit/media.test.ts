@@ -200,10 +200,7 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
     ).json<any>();
   expect((await call()).result.isError).toBe(true);
   fail = false;
-  expect(
-    db.sql.exec("SELECT n FROM neurons WHERE pool='publicDaily'").toArray()[0]
-      .n,
-  ).toBe(0);
+  expect(new Inference(db).usage().freeDaily).toBe(0);
   run.mockRejectedValueOnce(Error("timeout"));
   expect((await call()).result.isError).toBe(true);
   expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
@@ -221,18 +218,15 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   expect(a.result.structuredContent.segments[0].start).toBe(66);
   expect(JSON.parse((await call()).result.content[0].text).cached).toBe(true);
   expect(run).toHaveBeenCalledTimes(1);
-  expect(
-    db.sql.exec("SELECT n FROM neurons WHERE pool='publicDaily'").toArray()[0]
-      .n,
-  ).toBe(100);
+  expect(new Inference(db).usage().freeDaily).toBe(100);
   expect(finish).toHaveBeenCalledWith(expect.anything(), 31);
   expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
 });
 
 import { Inference } from "../../gateway/policy/inference";
-it("stops new public inference at 60%, keeps one ASR lease and never refunds sent calls", () => {
+it("enforces independent UTC day caps, keeps one ASR lease and never refunds sent calls", () => {
   const ai = new Inference(storage()),
-    config = settings.parse({ publicHourly: 100 });
+    config = settings.parse({ freeDaily: 60, paidDaily: 1 });
   const start = (key: string, n: number, paid = false) =>
     ai.start({ key, n, asr: true, paid, config });
   const first = start("a", 60);
@@ -242,6 +236,13 @@ it("stops new public inference at 60%, keeps one ASR lease and never refunds sen
   expect(ai.finish({ token: first.token!, sent: true })).toBe(true);
   expect(ai.finish({ token: first.token!, sent: false })).toBe(false);
   expect(start("b", 1)).toEqual({ denied: true });
-  expect(ai.usage()).toMatchObject({ publicHourly: 60, publicDaily: 60 });
-  expect(start("c", 1, true).pool).toBe("guaranteedDaily");
+  const paid = start("c", 1, true);
+  expect(paid.pool).toBe("paidDaily");
+  ai.finish({ token: paid.token!, sent: true });
+  expect(start("d", 1, true)).toEqual({ denied: true });
+  expect(ai.usage()).toEqual({ freeDaily: 60, paidDaily: 1 });
+  expect(ai.usage(Date.now() + 86400000)).toEqual({
+    freeDaily: 0,
+    paidDaily: 0,
+  });
 });

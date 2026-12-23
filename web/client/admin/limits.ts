@@ -166,12 +166,7 @@ export async function settings(root: HTMLElement, access: boolean) {
       return card;
     };
     const fields = (
-      key:
-        | "ipLimit"
-        | "publicDaily"
-        | "publicHourly"
-        | "guaranteedDaily"
-        | "extendedDaily",
+      key: "ipLimit" | "freeDaily" | "paidDaily",
       name: string,
       max: number,
     ) =>
@@ -185,13 +180,7 @@ export async function settings(root: HTMLElement, access: boolean) {
         },
         0,
       );
-    const enabled = button("匿名新推理", () => {
-      config.anonFreeAiEnabled = !config.anonFreeAiEnabled;
-      enabled.setAttribute("aria-checked", String(config.anonFreeAiEnabled));
-      changed();
-    });
-    enabled.setAttribute("role", "switch");
-    enabled.setAttribute("aria-checked", String(config.anonFreeAiEnabled));
+
     const labels: Record<keyof Config["prices"], string> = {
       hit: "缓存 / 本地",
       bilibili: "B 站回源",
@@ -272,15 +261,12 @@ export async function settings(root: HTMLElement, access: boolean) {
       ),
       section(
         "AI 安全阀 · Neurons",
-        enabled,
         el(
           "p",
-          "公共日池或小时池使用达到 60% 暂停匿名推理。公共与保障日池合计不超过 9,000。",
+          "按 UTC 日重置。使用 IP 免费额度计入免费 AI 池，全额自付计入付费 AI 池。",
         ),
-        fields("publicDaily", "公共 / 日", 9000),
-        fields("publicHourly", "公共 / 时", 9000),
-        fields("guaranteedDaily", "余额保障 / 日", 9000),
-        fields("extendedDaily", "付费扩展 / 日", 100000),
+        fields("freeDaily", "免费 AI 池（日上限 0–9,000）", 9000),
+        fields("paidDaily", "付费 AI 池（日上限 0–50,000）", 50000),
       ),
     );
     editor.append(
