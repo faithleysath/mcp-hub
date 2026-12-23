@@ -737,8 +737,26 @@ it("P1-2: reserves super-long chapter neurons including title & Chinese merge up
   });
 
   const longTitle = "第四百二十章 终焉回响与十二生肖的秘密博弈";
-  const part1 = "齐夏在空屋里观察四周的线索。".repeat(1150);
-  const part2 = "山羊头揭露了第一场游戏的规则。".repeat(650);
+  const heavyPlot = {
+    summary: ('齐夏"冷静"推演空屋规则，'.repeat(24) + "终局。").slice(0, 260),
+    key_events: Array.from({ length: 5 }, (_, i) =>
+      `第${i + 1}幕：齐夏与"山羊头"在空屋展开激烈心理博弈并揭示隐藏线索规则漏洞与反制计划细节说明`.slice(
+        0,
+        48,
+      ),
+    ),
+    characters: Array.from({ length: 8 }, (_, i) =>
+      `角色${i + 1}号参与者齐夏山羊头测试全名长度二十四字`.slice(0, 24),
+    ),
+    cliffhanger:
+      '倒计时归零前，隐藏在众人之中的"伪装者"究竟是谁？下一轮死亡游戏又将如何开启？众人能否在绝境中找出破局之法并活到最后？'.slice(
+        0,
+        64,
+      ),
+  };
+  const charSeed = heavyPlot.characters.join("、");
+  const part1 = charSeed + "。" + "齐夏在空屋里观察四周的线索。".repeat(1150);
+  const part2 = charSeed + "。" + "山羊头揭露了第一场游戏的规则。".repeat(650);
   const fullEst = estimateDigest({
     item_id: "930001",
     title: longTitle,
@@ -748,17 +766,6 @@ it("P1-2: reserves super-long chapter neurons including title & Chinese merge up
 
   const sentCosts: number[] = [];
   let failChunk1 = true;
-  const heavyPlot = {
-    summary: "齐夏在空屋观察线索并与山羊头博弈。".repeat(12),
-    key_events: [
-      "齐夏发现空屋墙面异常并推理人数不对",
-      "山羊头现身宣布死亡游戏规则并施压",
-      "众人分化并产生信任危机与阵营对立",
-      "齐夏提出反制方案暂时稳住局势",
-    ],
-    characters: ["齐夏", "山羊头"],
-    cliffhanger: "倒计时归零前谁会先打破僵局？",
-  };
   const run = vi.fn(async (_model: string, input: any) => {
     sentCosts.push(cost(models.digest, input));
     if (failChunk1) {
@@ -766,15 +773,11 @@ it("P1-2: reserves super-long chapter neurons including title & Chinese merge up
         choices: [{ finish_reason: "stop", message: { content: "{}" } }],
       };
     }
-    const userMsg = String(input?.messages?.[1]?.content ?? "");
-    const chars = ["齐夏", "山羊头"].filter((c) => userMsg.includes(c));
     return {
       choices: [
         {
           finish_reason: "stop",
-          message: {
-            content: JSON.stringify({ ...heavyPlot, characters: chars }),
-          },
+          message: { content: JSON.stringify(heavyPlot) },
         },
       ],
     };

@@ -169,7 +169,7 @@ export function estimateDigest(chapter: string | ChapterInput): number {
       ),
     );
   }
-  // Reserve merge step neurons conservatively using 3-byte Chinese upper bounds.
+  // Reserve merge step neurons conservatively using full schema upper bounds + JSON escape headroom.
   total += cost(
     models.digest,
     buildPrompt(
@@ -178,10 +178,10 @@ export function estimateDigest(chapter: string | ChapterInput): number {
         ...(input.title ? { 标题: input.title } : {}),
         分段摘要: chunks.map((_, i) => ({
           part: i + 1,
-          summary: "中".repeat(260),
-          key_events: Array.from({ length: 4 }, () => "中".repeat(42)),
-          characters: Array.from({ length: 8 }, () => "中".repeat(8)),
-          cliffhanger: "中".repeat(56),
+          summary: "中".repeat(280),
+          key_events: Array.from({ length: 5 }, () => "中".repeat(52)),
+          characters: Array.from({ length: 8 }, () => "中".repeat(26)),
+          cliffhanger: "中".repeat(72),
         })),
       },
       450,
