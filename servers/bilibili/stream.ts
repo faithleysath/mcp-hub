@@ -134,7 +134,7 @@ export type Page = {
   bvid: string;
   cid: string;
   duration: number;
-  page: number;
+  part: number;
 };
 export function sidx(buf: Buffer, index: number) {
   const p = index + 8,

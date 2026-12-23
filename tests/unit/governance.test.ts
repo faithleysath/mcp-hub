@@ -16,16 +16,16 @@ it("unions services and qualified names, subtracts exclusions before maintenance
   const f: Parameters<typeof scope>[0] = {
     services: ["bilibili"],
     tools: ["tomato-novel.get_hot_search"],
-    exclude: ["bilibili.bili_frames"],
+    exclude: ["bilibili.get_frames"],
   };
   expect(scope(f).allowed.size).toBe(15);
-  expect(scope({ exclude: ["bilibili.bili_frames"] }).allowed.size).toBe(73);
+  expect(scope({ exclude: ["bilibili.get_frames"] }).allowed.size).toBe(73);
   const a = scope(f, {
     bilibili: { enabled: false, maintenanceMessage: "offline" },
   });
   expect(JSON.stringify(hubTools(a))).not.toMatch(/bilibili|netease|offline/);
   expect(JSON.stringify(search({}, a))).not.toMatch(/bilibili|netease|offline/);
-  expect(search({}, a).tools).toHaveLength(1);
+  expect(search({}, a).items).toHaveLength(1);
   expect(hubTools(a)).toMatchObject({
     tools: [
       {
@@ -56,7 +56,11 @@ it("omits empty enums when all tools are under maintenance", () => {
     enum: ["hub"],
   });
   expect(search({}, empty)).toEqual({
-    tools: [],
+    items: [],
+    limit: 20,
+    returned: 0,
+    cursor: null,
+    next_cursor: null,
     total: 0,
     notice: empty.notice,
   });
@@ -88,14 +92,14 @@ it("freezes only selected bindings, checks the host after normalization", async 
     ["get_hot_search"],
   ]);
   await expect(
-    call("return hub.call('tomato_novel','get_categories')"),
+    call("return hub.call('tomato_novel','list_categories')"),
   ).rejects.toThrow("TOOL_NOT_ALLOWED");
   await expect(
-    call("return hub.call('bilibili','bili_frames')"),
+    call("return hub.call('bilibili','get_frames')"),
   ).rejects.toThrow("Tool not allowed");
   for (const expr of [
-    "hub.raw.bilibili.bili_frames()",
-    "hub.tomato_novel.get_categories()",
+    "hub.raw.bilibili.get_frames()",
+    "hub.tomato_novel.list_categories()",
     "hub.raw.call('tomato-novel','submit_feedback')",
     "hub.tomato_novel.submit_feedback({})",
   ]) {

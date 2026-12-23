@@ -26,7 +26,7 @@ export function artifact(path: string, src: string) {
 }
 export function configErrors(
   w: any,
-  names = tools.map((t) => t.name),
+  names = tools.map((t) => t.id),
   cost = aiBudget.free,
 ) {
   const errors: string[] = [];
@@ -85,6 +85,13 @@ export function lint(api: API, path: string, src: string) {
   using lease = api.createSourceFile(path, src);
   const file = lease.sourceFile,
     errors = new Set<string>();
+  if (
+    /^(gateway|servers|shared)\//.test(path) &&
+    /(?:\.test|\.exec)\(\s*(?:\w+\??\.)?(?:message|hint|error)\b|\.message\.(?:includes|match|startsWith)\(/.test(
+      src,
+    )
+  )
+    errors.add("classify failures by code, not message");
   const [layer, sub] = path.split("/"),
     client = path.startsWith("web/client/"),
     worker =

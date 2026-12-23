@@ -99,7 +99,11 @@ it("resolves only trusted book links without disclosing share data", async ({
     const result = await resolve(short);
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain(
-      status === 400 ? "invalid_link" : "upstream_error",
+      status === 400
+        ? "INVALID_ARGUMENTS"
+        : status === 429
+          ? "RATE_LIMITED"
+          : "REQUEST_FAILED",
     );
     clean(result);
   }
@@ -112,128 +116,44 @@ it("resolves only trusted book links without disclosing share data", async ({
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
-it("filters and pages the static API directory without guest calls", async ({
+it("executes only the six projected read templates", async ({
   onTestFinished,
 }) => {
-  const { client, tools, call } = await connect();
+  const { client, call } = await connect();
   onTestFinished(() => client.close());
   mock.mockClear();
-  expect(client.getInstructions()).toContain("list_read_apis");
-  expect(tools.find((t) => t.name === "call_read_api")?.description).toContain(
-    "list_read_apis",
-  );
-  const list = (args: Record<string, unknown> = {}) =>
-    call("list_read_apis", args);
-  const first = await list();
-  expect(first).toMatchObject({
-    total: 14,
-    returned: 14,
-    next_offset: null,
-    has_more: false,
-  });
-  expect(first.categories).toContain("series");
-  const tail = await list({ offset: 12, limit: 2 });
-  expect(tail).toMatchObject({
-    returned: 2,
-    next_offset: null,
-    has_more: false,
-  });
-  expect([...first.apis, ...tail.apis].some((api) => api.alias_of || api.promoted)).toBe(false);
-  expect((await list({ offset: 50 })).apis).toEqual([]);
-  const exact = "/api/v1/series/{id}/comments";
-  const detail = await list({ path: exact, include_aliases: true });
-  expect(detail.total).toBe(1);
-  expect(detail.apis[0].preferred_tool).toBe("get_series_comments");
-  expect(detail.apis[0].query_params).toContainEqual(
-    expect.objectContaining({
-      name: "count",
-      type: "integer",
-      required: false,
-      default: 10,
-    }),
-  );
-  expect((await list({ path: exact + "/", include_aliases: true })).apis[0].path).toBe(
-    exact + "/{comment_id}/replies",
-  );
-  expect((await list({ keyword: "PLAYLET_ITEM_DURATION", include_aliases: true })).apis[0].path).toBe(
-    "/api/v1/videos/{vid}/danmaku",
-  );
-  expect((await list({ keyword: "drama review", category: "comment", include_aliases: true })).total).toBe(3);
-  expect((await list({ category: "audio", keyword: "/series/" })).total).toBe(
-    0,
-  );
-  const alias = "/api/v1/books/{id}";
-  expect(
-    (await list({ path: alias, include_aliases: true })).apis[0],
-  ).toMatchObject({
-    alias_of: alias + "/detail",
-    preferred_tool: "get_book_detail",
-  });
-  await call("list_read_apis", { limit: 51 }, true);
+  const routes: Record<string, string> = {
+    recommend_channels: "recommend/channels",
+    ugc_stories: "recommend/ugc-stories",
+    book_share: "books/123/share",
+    ugc_story_detail: "novels/123",
+    series_share: "series/123/share",
+    video_playback: "videos/episode",
+  };
+  const { items } = await call("list_read_apis", {});
+  expect(items.map((x: any) => x.api_id)).toEqual(Object.keys(routes));
+  await call("list_read_apis", { include_aliases: true }, true);
+  for (const args of [
+    { path: "/api/v1/books/123/share" },
+    { api_id: "book_share" },
+    { api_id: "series_share", series_id: "123", mode: "excerpt" },
+    { api_id: "video_playback", vid: "../x" },
+  ])
+    await call("call_read_api", args, true);
   expect(mock).not.toHaveBeenCalled();
-});
-
-it("dispatches every listed template through the real read-only path guard", async ({
-  onTestFinished,
-}) => {
-  const { client, call, tools } = await connect();
-  onTestFinished(() => client.close());
-  const { apis, returned, total } = await call("list_read_apis", {
-    include_aliases: true,
-    limit: 50,
-  });
-  expect(total).toBe(27);
-  expect(returned).toBe(total);
-  expect(
-    apis.filter((api: { alias_of?: string }) => api.alias_of),
-  ).toHaveLength(5);
-  const paths = new Set<string>();
-  const primary = new Set([
-    "search",
-    "search/hot",
-    "recommend/homepage",
-    "recommend/series-feed",
-    "category",
-    "rank/123",
-    "books/123/detail",
-    "books/123/directory",
-    "books/123/tones",
-    "books/123/comments",
-    "books/123/related",
-    "books/123/chapters/summary",
-    "items/123",
-    "chapters/123",
-    "chapters/123/novel",
-    "chapters/123/reviews",
-    "chapters/123/timeline",
-    "audio/books/123/chapters/123",
-    "series/123",
-    "manga/123",
-    "authors/123",
-  ]);
-  for (const api of apis) {
-    const path = api.path.replace(/\{(\w+)\}/g, (_: string, name: string) => {
-      expect(api.path_params).toContainEqual(
-        expect.objectContaining({ name, type: "string" }),
-      );
-      return "123";
+  for (const { api_id, required } of items) {
+    reply({ code: 0, data: { title: "sample", private: true } });
+    const data = await call("call_read_api", {
+      api_id,
+      ...(required
+        ? { [required]: required === "vid" ? "episode" : "123" }
+        : {}),
     });
-    expect(path).toMatch(/^\/api\/v1\/[a-zA-Z0-9_./-]+$/);
-    const route = path.slice(8);
-    expect(primary.has(route)).toBe(false);
-    expect(route).not.toMatch(
-      /^(search\/suggest|account\/|auth\/|comments\/123\/replies|chapters\/(batch|full))|\/(add|digg|reply)$/,
-    );
-    if (api.preferred_tool)
-      expect(tools.some((t) => t.name === api.preferred_tool)).toBe(true);
-    paths.add(path);
-    reply({ code: 0 });
-    await call("call_read_api", { path });
-    expect(mock).toHaveBeenLastCalledWith(path, undefined);
+    expect(mock.mock.calls.at(-1)?.[0]).toBe("/api/v1/" + routes[api_id]);
+    expect(data.items[0].title).toBe("sample");
+    expect(JSON.stringify(data)).not.toContain("private");
   }
-  expect(paths.size).toBe(total);
 });
-
 it("uses real Streamable HTTP including GET downgrade and validates output schemas", async ({
   onTestFinished,
 }) => {
@@ -268,7 +188,7 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
     });
     const search = await call("search_works", {
       query: "书",
-      tab_type: big ? 3 : "book",
+      tab_type: "book",
     });
     expect(search.items.length).toBe(empty || big ? 0 : 1);
     reply({ data: { book_id: 1, book_name: value } });
@@ -284,7 +204,7 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
     const chapter = await call("get_chapter_content", { item_id: 1 });
     expect(chapter.returned_chars).toBe(big ? 6000 : empty ? 0 : 2);
     reply({ data: { tts_tones: empty ? [] : [{ id: 97, title: value }] } });
-    const tones = await call("get_book_tones", book);
+    const tones = await call("get_audiobook_voices", book);
     if (mode === "normal") expect(tones.tts_tones[0].id).toBe("97");
     if (big)
       for (const data of [search, detail, dir, chapter, tones])
@@ -307,7 +227,7 @@ it("readiness and static API lookup bypass the saturated queue", async ({
     const r = await backend(new Request("https://internal/health"));
     expect(r.status).toBe(200);
     expect(initWasm).toHaveBeenCalled();
-    expect((await call("list_read_apis", {})).total).toBe(14);
+    expect((await call("list_read_apis", {})).total).toBe(6);
     expect(
       await call("resolve_link", {
         url: "https://fanqienovel.com/page/7663395604340411416",

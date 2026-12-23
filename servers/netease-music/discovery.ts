@@ -25,7 +25,7 @@ function official(value: unknown, lyric = false) {
 }
 export const moreTools = [
   tool(
-    "new_releases",
+    "get_new_releases",
     "New releases",
     "Browse new songs and albums by region or featured albums across all regions.",
     {
@@ -60,7 +60,7 @@ export const moreTools = [
     },
   ),
   tool(
-    "style_catalog",
+    "get_style_catalog",
     "Genre catalog",
     "Choose a genre tag, read its description or browse songs, albums, artists and playlists.",
     {
@@ -114,7 +114,7 @@ export const moreTools = [
     },
   ),
   tool(
-    "podcast",
+    "get_podcast",
     "Podcasts and episodes",
     "Read podcast or episode metadata or get the official voice lyric file. Use a program ID for episodes and lyrics.",
     {
@@ -194,7 +194,7 @@ export const moreTools = [
     },
   ),
   tool(
-    "mv",
+    "get_mv",
     "Music video details",
     "Read MV metadata, engagement counts or similar videos. No playback URL.",
     {
@@ -248,7 +248,7 @@ export const moreTools = [
     },
   ),
   tool(
-    "artist_catalog",
+    "list_artists",
     "Artist directory",
     "Filter artists by region, performer type and initial.",
     {
@@ -281,7 +281,7 @@ export const moreTools = [
     },
   ),
   tool(
-    "recommended_public",
+    "get_recommended_public",
     "Public recommendations",
     "Browse signed-out picks for playlists, songs, music videos or radio programs.",
     {
@@ -306,7 +306,7 @@ export const moreTools = [
     },
   ),
   tool(
-    "covers",
+    "get_covers",
     "Official cover art",
     "Get the official image URL for a resource. Songs use album artwork.",
     {
@@ -349,7 +349,7 @@ export const moreTools = [
   tool(
     "list_read_apis",
     "List music read templates",
-    "List supplemental read templates and their parameters locally. Call one with netease_call_read_api.",
+    "List supplemental read templates and their parameters locally. Call one with call_read_api.",
     {},
     listTemplates,
     3600,
@@ -357,7 +357,7 @@ export const moreTools = [
   tool(
     "call_read_api",
     "Run a music read template",
-    "Use an exact template ID from netease_list_read_apis. URLs, paths, headers and custom parameters are not accepted.",
+    "Use an exact template ID from list_read_apis. URLs, paths, headers and custom parameters are not accepted.",
     {
       api_id: z.enum(apiIds).describe("Exact template ID from the catalog"),
       id: id

@@ -10,23 +10,23 @@ import { invoke, tools, resolve, danmaku } from "../../servers/bilibili/tools";
 const schemas = tools.map(toToolSchema);
 import { Queue, Fault } from "../../servers/bilibili/upstream";
 const cases: Record<string, object> = {
-  resolve: { input: "BV1xx411c7mD?p=2" },
-  search: { keyword: "测试" },
-  hot_search: {},
-  popular: {},
-  video: { video: 170001, tags: true },
-  related: { video: "av170001" },
-  comments: { aid: 170001 },
-  danmaku: { cid: 1 },
-  user: { uid: 2, stats: true, profile: true },
-  season: { ss: 282 },
-  live_areas: {},
-  live_room: { room: 6, master: true },
+  resolve_link: { input: "BV1xx411c7mD?p=2" },
+  search: { query: "测试" },
+  get_hot_search: {},
+  get_popular: {},
+  get_video: { video: 170001, include_tags: true },
+  get_related: { video: "av170001" },
+  get_comments: { aid: 170001 },
+  get_danmaku: { cid: 1 },
+  get_user: { uid: 2, include_stats: true, include_profile: true },
+  get_season: { ss: 282 },
+  list_live_areas: {},
+  get_live_room: { room: 6, include_master: true },
 };
 const ajv = new Ajv({ strict: false });
 for (const [key, args] of Object.entries(cases))
-  it("bili_" + key + " normal / nullable / long / error", async () => {
-    const name = "bili_" + key;
+  it(key + " normal / nullable / long / error", async () => {
+    const name = key;
     const schema = schemas.find((x) => x.name === name)!;
     const validate = ajv.compile(schema.outputSchema);
     for (const s of ["正常", null, "字".repeat(10000)]) {
@@ -57,7 +57,7 @@ for (const [key, args] of Object.entries(cases))
       };
       const result = await invoke(
         name,
-        key === "resolve" && s !== "正常" ? { input: s } : args,
+        key === "resolve_link" && s !== "正常" ? { input: s } : args,
         async (p) =>
           p.endsWith(".xml")
             ? '<i><d p="1,1,1">弹幕</d></i>'
@@ -66,7 +66,7 @@ for (const [key, args] of Object.entries(cases))
               : data,
       );
       const json = JSON.parse(result.content[0].text);
-      if (key === "resolve" && s !== "正常") {
+      if (key === "resolve_link" && s !== "正常") {
         expect(result).toHaveProperty("isError", true);
         continue;
       }
@@ -77,7 +77,7 @@ for (const [key, args] of Object.entries(cases))
     }
     const bad = await invoke(
       name,
-      key === "resolve" ? { input: "https://b23.tv/abc" } : args,
+      key === "resolve_link" ? { input: "https://b23.tv/abc" } : args,
       async () => {
         throw new Fault("Rate limited", -352);
       },
@@ -88,7 +88,7 @@ for (const [key, args] of Object.entries(cases))
 it("offline IDs, pagination and no external XML entities", () => {
   expect(resolve("https://www.bilibili.com/video/BV1xx411c7mD?p=3")).toEqual({
     bvid: "BV1xx411c7mD",
-    p: "3",
+    part: 3,
   });
   for (const k of ["uid", "cid", "ep", "ss", "md", "room", "fid"])
     expect(resolve(k + "1")).toEqual({ [k]: "1" });
@@ -145,11 +145,11 @@ it("official SDK handshake and resolver through fixed gateway", async () => {
   expect(
     (
       await client.callTool({
-        name: "bili_resolve",
+        name: "resolve_link",
         arguments: { input: "av170001" },
       })
     ).structuredContent,
-  ).toEqual({ aid: "170001" });
+  ).toMatchObject({ aid: "170001" });
   await client.close();
 });
 it("cache stores only result, restores current id and records events", async () => {
@@ -168,7 +168,7 @@ it("cache stores only result, restores current id and records events", async () 
   for (const id of [41, 42]) {
     const res = await send({
       method: "tools/call",
-      params: { name: "bili_popular" },
+      params: { name: "get_popular" },
       id,
       jsonrpc: "2.0",
     });
@@ -204,9 +204,11 @@ it("does not try a fallback after a hot search risk block", async () => {
     const fetcher = vi
       .fn()
       .mockRejectedValue(new Fault("Rate limited; retry later", code));
-    const result = await invoke("bili_hot_search", {}, fetcher);
+    const result = await invoke("get_hot_search", {}, fetcher);
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(result.content[0].text)).toMatchObject({ code });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      code: "RATE_LIMITED",
+    });
   }
 });
 it("rolling minute and cooldown", async () => {
@@ -224,7 +226,7 @@ it("rolling minute and cooldown", async () => {
     const p = expect(
       q.run(async () => {
         throw code === 412
-          ? new Fault("412 blocked")
+          ? new Fault("blocked", code)
           : new Fault("blocked", code);
       }, signal),
     ).rejects.toThrow("blocked");

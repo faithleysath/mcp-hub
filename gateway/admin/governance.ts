@@ -25,7 +25,16 @@ export async function governance(r: Request, db: D1Database, actor: string) {
           Object.fromEntries(
             rows.results
               .filter((x) => Object.hasOwn(settings.shape, x.key))
-              .map((x) => [x.key, JSON.parse(x.value_json)]),
+              .map((x) => [
+                x.key,
+                x.key === "overrides"
+                  ? Object.fromEntries(
+                      Object.entries(JSON.parse(x.value_json) ?? {}).filter(
+                        ([id]) => tools.some((t) => t.id === id),
+                      ),
+                    )
+                  : JSON.parse(x.value_json),
+              ]),
           ),
         );
       }
@@ -88,7 +97,7 @@ FROM users u ORDER BY created_at DESC`);
                 Object.keys(c.overrides).every(
                   (k) =>
                     !expensiveTools.includes(k) &&
-                    tools.some((t) => t.name === k),
+                    tools.some((t) => t.id === k),
                 ),
             )
             .parse(body)

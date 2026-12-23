@@ -4,20 +4,20 @@
       "name": "tomato-novel",
       "version": "1.0.0"
     },
-    "instructions": "Read-only Fanqie fiction, manga, short dramas, motion comics and audiobooks for lawful personal use. Use string IDs from search_works or resolve_link, then get_book_directory and get_chapter_content.\nReuse next_offset or next_cursor with session_id and cell_id where present. At 48 KiB results may be trimmed: if has_more=true but next_cursor=null, retry with fewer items; do not invent a cursor. max_chars fits about 15k Chinese characters. Sandbox digest quota exhaustion raises BUDGET_EXHAUSTED without fallback.\nPrefer named tools. Use list_read_apis for supplemental GET templates before call_read_api. No accounts, writes or bulk chapter text."
+    "instructions": "Read-only Fanqie fiction, manga, short dramas, motion comics and audiobooks for lawful personal use. Use string IDs from search_works or resolve_link, then get_book_directory and get_chapter_content.\nReuse next_offset or next_cursor. At 48 KiB results may be trimmed: if has_more=true but next_cursor=null, retry with fewer items; do not invent a cursor. max_chars fits about 15k Chinese characters. Sandbox digest quota exhaustion raises BUDGET_EXHAUSTED without fallback.\nPrefer named tools. Use list_read_apis for supplemental GET templates before call_read_api. No accounts, writes or bulk chapter text."
   },
   "bilibili": {
     "serverInfo": {
       "name": "bilibili",
       "version": "1.0.0"
     },
-    "instructions": "Read public Bilibili data. Use bili_resolve for IDs or full links, not short links. Use bili_video to find aid for comments and part-specific cid for danmaku. Parts and pages start at 1. For media use a video and page; times are seconds. Use bili_overview to locate scenes, bili_frames for stills and bili_transcript for captions or speech recognition in short windows. For bangumi supply either ss or ep to bili_season."
+    "instructions": "Read public Bilibili data. Use resolve_link for IDs or full links, not short links. Use get_video to find aid for comments and part-specific cid for danmaku. Parts start at 1. For media use a video and part; times are seconds. Use get_overview to locate scenes, get_frames for stills and get_transcript for captions or speech recognition in short windows. For bangumi supply either ss or ep to get_season."
   },
   "netease-music": {
     "serverInfo": {
       "name": "netease-music",
       "version": "2.0.0"
     },
-    "instructions": "Read-only NetEase Cloud Music metadata. Find string IDs with netease_search or netease_resolve_link. Read charts via netease_playlist; fetch artwork with netease_covers. Pass next_offset as offset or next_cursor as cursor. For netease_comments send BOTH next_cursor and next_page as cursor and page. Reduce limit if truncated. Prefer named tools; netease_list_read_apis lists fixed templates for gaps, not arbitrary URLs. After a simiArtist rate limit wait 60 seconds. st=-100 may reflect regional rights at the query location. No playback, downloads, accounts or writes."
+    "instructions": "Read-only NetEase Cloud Music metadata. Find string IDs with search or resolve_link. Read charts via get_playlist; fetch artwork with get_covers. Pass next_offset as offset or next_cursor as cursor. Reduce limit if truncated. Prefer named tools; list_read_apis lists fixed templates for gaps, not arbitrary URLs. After a simiArtist rate limit wait 60 seconds. st=-100 may reflect regional rights at the query location. No playback, downloads, accounts or writes."
   }
 }

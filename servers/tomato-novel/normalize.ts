@@ -258,8 +258,8 @@ export interface MediaSummary {
   [key: string]: unknown;
 }
 
-const BOOK_STATUS: Record<number, string> = { 0: '完结', 1: '连载中', 4: '停更' };
-const SERIES_STATUS: Record<number, string> = { 0: '更新中', 1: '已完结', 3: '今日更新', 4: '断更' };
+const BOOK_STATUS: Record<number, string> = { 0: 'completed', 1: 'ongoing', 4: 'hiatus' };
+const SERIES_STATUS: Record<number, string> = { 0: 'ongoing', 1: 'completed', 3: 'updated_today', 4: 'hiatus' };
 
 /**
  * Normalize one media card. Mirrors the priority rules of
@@ -343,7 +343,7 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
   );
   const wordCount = firstInt(bd.word_number, raw.word_number);
   const statusCode = kind === 'video' || kind === 'manju' ? firstInt(bd.series_status, raw.series_status) : firstInt(bd.creation_status, raw.creation_status);
-  const status = statusCode === null ? '' : (kind === 'video' || kind === 'manju' ? SERIES_STATUS[statusCode] : BOOK_STATUS[statusCode]) ?? '';
+  const status = statusCode === null ? 'unknown' : (kind === 'video' || kind === 'manju' ? SERIES_STATUS[statusCode] : BOOK_STATUS[statusCode]) ?? 'unknown';
 
   const readCount = firstText(bd.read_count, raw.read_count);
   const readLabel = firstText(
@@ -627,7 +627,7 @@ export function normalizeBookDetail(payload: JsonObject): JsonObject {
     categories: cats,
     tags,
     score: score !== null && score > 0 && score <= 10 ? score : undefined,
-    status: statusCode === null ? '' : BOOK_STATUS[statusCode] ?? '',
+    status: statusCode === null ? 'unknown' : BOOK_STATUS[statusCode] ?? 'unknown',
     creation_status: statusCode ?? undefined,
     word_count: int(data.word_number) ?? undefined,
     chapter_count: firstInt(data.serial_count, data.content_chapter_number) ?? undefined,
@@ -1131,7 +1131,7 @@ export function normalizeSeriesDetail(payload: JsonObject, seriesId: string): Js
     cover: text(video.series_cover),
     episode_count: firstInt(video.episode_cnt, episodes.length) ?? undefined,
     episode_label: text(video.episode_right_text),
-    status: statusCode === null ? '' : SERIES_STATUS[statusCode] ?? '',
+    status: statusCode === null ? 'unknown' : SERIES_STATUS[statusCode] ?? 'unknown',
     play_count: int(video.series_play_cnt) ?? undefined,
     follower_count: int(video.followed_cnt) ?? undefined,
     comment_count: int(video.comment_cnt) ?? undefined,
@@ -1173,7 +1173,7 @@ export function normalizeBookComments(payload: JsonObject, count: number, offset
     );
   }
   return compact({
-    total_count: int(data.comment_cnt) ?? undefined,
+    total: int(data.comment_cnt) ?? undefined,
     score_count: int(data.score_cnt) ?? undefined,
     score_context: text(data.context),
     offset,
@@ -1509,7 +1509,7 @@ export function normalizeAudioBookDetail(payload: JsonObject, bookId: string): J
     categories: categoryNames(data.category_schema),
     tags: splitTags(data.tags),
     score: score !== null && score > 0 && score <= 10 ? score : undefined,
-    status: statusCode === null ? '' : BOOK_STATUS[statusCode] ?? '',
+    status: statusCode === null ? 'unknown' : BOOK_STATUS[statusCode] ?? 'unknown',
     word_count: firstInt(data.word_number, data.extra_word_number) ?? undefined,
     chapter_count: firstInt(data.serial_count, data.content_chapter_number) ?? undefined,
     read_count: text(data.read_count),
@@ -1578,7 +1578,7 @@ export function normalizeSeriesCommentsPayload(
   if (code !== null && code !== 0 && code !== 200) {
     return {
       available: false,
-      total_count: 0,
+      total: 0,
       returned: 0,
       has_more: false,
       next_cursor: null,
@@ -1608,7 +1608,7 @@ export function normalizeSeriesCommentsPayload(
       .filter((x): x is JsonObject => x !== null);
     return {
       available: true,
-      total_count: firstInt(data.total, data.count) ?? danmaku.length,
+      total: firstInt(data.total, data.count) ?? undefined,
       returned: danmaku.length,
       has_more: hasMore && nextCursor !== null,
       next_cursor: hasMore ? nextCursor : null,
@@ -1623,7 +1623,7 @@ export function normalizeSeriesCommentsPayload(
       .filter((x): x is JsonObject => x !== null);
     return {
       available: true,
-      total_count: firstInt(data.total, data.reply_count, data.count) ?? replies.length,
+      total: firstInt(data.total, data.reply_count, data.count) ?? undefined,
       returned: replies.length,
       has_more: hasMore && nextCursor !== null,
       next_cursor: hasMore ? nextCursor : null,
@@ -1637,7 +1637,7 @@ export function normalizeSeriesCommentsPayload(
     .filter((x): x is JsonObject => x !== null);
   return {
     available: true,
-    total_count: firstInt(data.total, data.comment_count, data.comment_cnt, data.count) ?? comments.length,
+    total: firstInt(data.total, data.comment_count, data.comment_cnt, data.count) ?? undefined,
     returned: comments.length,
     has_more: hasMore && nextCursor !== null,
     next_cursor: hasMore ? nextCursor : null,

@@ -1,3 +1,4 @@
+import { toolFailure } from "./failure";
 import { z } from "zod";
 
 export const READ_ONLY = {
@@ -54,6 +55,7 @@ export class TransportFault extends Error {
   constructor(
     readonly status: number,
     message = String(status),
+    readonly reason: "BUSY" | "RATE_LIMITED" = "BUSY",
   ) {
     super(message);
   }
@@ -103,7 +105,16 @@ export function createExecutor<C>(
         e instanceof ToolFault
           ? e.message
           : "Tool execution failed; retry later";
-      return { isError: true, content: content({ error }) };
+      return {
+        isError: true,
+        content: content(
+          toolFailure(
+            e instanceof ToolFault ? "INVALID_ARGUMENTS" : "REQUEST_FAILED",
+            error,
+            !(e instanceof ToolFault),
+          ),
+        ),
+      };
     }
   };
 }
@@ -141,7 +152,20 @@ export function createRpcHandler<C>(
       headers.set("X-MCP-Outcome", outcome);
       if (status === 429) headers.set("Retry-After", "10");
       return Response.json(
-        { jsonrpc: "2.0", id, error: { code, message } },
+        {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code,
+            message,
+            data: toolFailure(
+              status === 429 ? outcome : status,
+              message,
+              status === 429 || status >= 500,
+              status === 429 ? 10 : undefined,
+            ),
+          },
+        },
         { status, headers },
       );
     };
@@ -181,7 +205,13 @@ export function createRpcHandler<C>(
         } catch (e) {
           const status = e instanceof TransportFault ? e.status : 502;
           const outcome =
-            status === 429 ? "busy" : status === 504 ? "timeout" : "error";
+            status === 429
+              ? e instanceof TransportFault && e.reason === "RATE_LIMITED"
+                ? "rate_limited"
+                : "busy"
+              : status === 504
+                ? "timeout"
+                : "error";
           return error(-32000, outcome, status, outcome);
         }
         break;

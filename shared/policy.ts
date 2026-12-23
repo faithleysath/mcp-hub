@@ -24,11 +24,11 @@ export const protection: Record<ServiceSlug, string> = {
 
 const slugs = services.map((s) => s.slug);
 export const expensiveTools = [
-  "bili_transcript",
-  "bili_frames",
-  "bili_overview",
-  "get_chapter_digest",
-  "get_chapter_digests",
+  "bilibili.get_transcript",
+  "bilibili.get_frames",
+  "bilibili.get_overview",
+  "tomato-novel.get_chapter_digest",
+  "tomato-novel.get_chapter_digests",
 ];
 const service = z.strictObject({
   enabled: z.boolean(),
@@ -58,7 +58,10 @@ export const configSchema = z.strictObject({
     z.enum(Object.keys(defaults) as (keyof typeof defaults)[]),
     price,
   ),
-  overrides: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,79}$/), price),
+  overrides: z.record(
+    z.string().regex(/^[a-z-]+\.[a-z][a-z0-9_]{0,79}$/),
+    price,
+  ),
   freeDaily: z.int().min(0).max(aiBudget.free),
   paidDaily: z.int().min(0).max(aiBudget.paid),
   services: z.partialRecord(z.enum(slugs), service),
@@ -73,16 +76,21 @@ export const settings = z.strictObject({
 });
 export type Config = z.infer<typeof settings>;
 export const NETEASE_LOCAL_TOOLS: readonly string[] = [
-  "netease_list_read_apis",
-  "netease_resolve_link",
+  "netease-music.list_read_apis",
+  "netease-music.resolve_link",
 ];
 export function originPrice(c: Config, slug: ServiceSlug, tool: string) {
-  if (c.overrides[tool] !== undefined) return c.overrides[tool];
+  if (c.overrides[slug + "." + tool] !== undefined)
+    return c.overrides[slug + "." + tool];
   if (slug === "tomato-novel") {
-    if (TOMATO_LOCAL_TOOLS.includes(tool)) return c.prices.hit;
-    if (TOMATO_PUBLIC_TOOLS.includes(tool)) return c.prices["netease-music"];
+    if (TOMATO_LOCAL_TOOLS.includes(slug + "." + tool)) return c.prices.hit;
+    if (TOMATO_PUBLIC_TOOLS.includes(slug + "." + tool))
+      return c.prices["netease-music"];
   }
-  if (slug === "netease-music" && NETEASE_LOCAL_TOOLS.includes(tool)) {
+  if (
+    slug === "netease-music" &&
+    NETEASE_LOCAL_TOOLS.includes(slug + "." + tool)
+  ) {
     return c.prices.hit;
   }
   return c.prices[slug];

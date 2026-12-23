@@ -26,9 +26,9 @@ export async function market(states: States) {
       const slug = detail.dataset.slug!,
         tool = n.dataset.tool ?? "";
       const special: Record<string, string> = {
-        bili_overview: "命中 " + p.overviewHit + " / 新算 " + p.overview,
-        bili_frames: "截帧 " + p.frames + " / 预览图 " + p.preview,
-        bili_transcript:
+        get_overview: "命中 " + p.overviewHit + " / 新算 " + p.overview,
+        get_frames: "截帧 " + p.frames + " / 预览图 " + p.preview,
+        get_transcript:
           "官字 " +
           p.subtitle +
           " / 命中 " +
@@ -41,20 +41,23 @@ export async function market(states: States) {
         submit_feedback: "0",
       };
       const defaultOrigin =
-        slug === "tomato-novel" && TOMATO_PUBLIC_TOOLS.includes(tool)
+        slug === "tomato-novel" &&
+        TOMATO_PUBLIC_TOOLS.includes(slug + "." + tool)
           ? p["netease-music"]
           : p[slug];
       const label =
         special[tool] ??
         (tool.startsWith("get_chapter_digest")
           ? "基础 " + p.digest + " + 每新生成一章 " + p.chapter
-          : (slug === "tomato-novel" && TOMATO_LOCAL_TOOLS.includes(tool)) ||
-              (slug === "netease-music" && NETEASE_LOCAL_TOOLS.includes(tool))
-            ? String(overrides[tool] ?? p.hit)
+          : (slug === "tomato-novel" &&
+                TOMATO_LOCAL_TOOLS.includes(slug + "." + tool)) ||
+              (slug === "netease-music" &&
+                NETEASE_LOCAL_TOOLS.includes(slug + "." + tool))
+            ? String(overrides[slug + "." + tool] ?? p.hit)
             : "命中 " +
               p.hit +
               " / 回源 " +
-              (overrides[tool] ?? defaultOrigin));
+              (overrides[slug + "." + tool] ?? defaultOrigin));
       const rate = el("small", label + " Credits", "rate");
       $("summary span", n).append(rate);
     }

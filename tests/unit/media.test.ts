@@ -155,7 +155,7 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
     video: "BV1xx411c7mD",
     cid: "9",
     language: "zh",
-    page: 1,
+    part: 1,
   };
   expect(blocks({ ...meta, start: 64 })).toEqual([60]);
   expect(blocks({ ...meta, end: 121 })).toEqual([60, 120]);
@@ -185,7 +185,7 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
           status: fail ? 502 : 200,
           headers: { "Content-Type": "audio/mpeg" },
         })
-      : Response.json(meta),
+      : Response.json({ ...meta, source: "asr" }),
   );
   const call = async () =>
     (
@@ -209,9 +209,7 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   expect(a.result.structuredContent).toEqual(
     JSON.parse(a.result.content[0].text),
   );
-  const schema = schemas.find(
-    (s) => s.name === "bili_transcript",
-  )!.outputSchema;
+  const schema = schemas.find((s) => s.name === "get_transcript")!.outputSchema;
   expect(
     new Ajv2020({ strict: false }).validate(schema, a.result.structuredContent),
   ).toBe(true);

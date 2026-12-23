@@ -1,0 +1,75 @@
+export const failureCodes = [
+  "BUDGET_EXHAUSTED",
+  "BUSY",
+  "RATE_LIMITED",
+  "MAINTENANCE",
+  "TOOL_NOT_ALLOWED",
+  "TOOL_UNAVAILABLE",
+  "NOT_FOUND",
+  "LIMIT_EXCEEDED",
+  "INVALID_ARGUMENTS",
+  "TIMEOUT",
+  "INVALID_RESPONSE",
+  "REQUEST_FAILED",
+  "RESULT_TOO_LARGE",
+  "INTERRUPTED",
+] as const;
+export type FailureCode = (typeof failureCodes)[number];
+export type ToolFailure = {
+  code: FailureCode;
+  message: string;
+  retryable: boolean;
+  retry_after_seconds?: number;
+};
+const aliases: Record<string, FailureCode> = {
+  "400": "INVALID_ARGUMENTS",
+  "422": "INVALID_ARGUMENTS",
+  "-403": "INVALID_ARGUMENTS",
+  "-32602": "INVALID_ARGUMENTS",
+  INVALID_REQUEST: "INVALID_ARGUMENTS",
+  INVALID_LINK: "INVALID_ARGUMENTS",
+  INVALID_ARGUMENT: "INVALID_ARGUMENTS",
+  TAB_UNAVAILABLE: "INVALID_ARGUMENTS",
+  "404": "NOT_FOUND",
+  "-404": "NOT_FOUND",
+  BOOK_UNAVAILABLE: "NOT_FOUND",
+  AUTHOR_UNAVAILABLE: "NOT_FOUND",
+  RANK_UNAVAILABLE: "NOT_FOUND",
+  ITEM_UNAVAILABLE: "NOT_FOUND",
+  CHAPTER_UNAVAILABLE: "NOT_FOUND",
+  "413": "LIMIT_EXCEEDED",
+  TOO_LARGE: "LIMIT_EXCEEDED",
+  TRUNCATED: "LIMIT_EXCEEDED",
+  "429": "RATE_LIMITED",
+  "412": "RATE_LIMITED",
+  "-352": "RATE_LIMITED",
+  COOLDOWN: "BUSY",
+  "503": "MAINTENANCE",
+  "504": "TIMEOUT",
+  "401": "TOOL_NOT_ALLOWED",
+  "403": "TOOL_NOT_ALLOWED",
+};
+export function failureCode(raw: unknown): FailureCode {
+  if (typeof raw !== "string" && typeof raw !== "number")
+    return "REQUEST_FAILED";
+  const key = String(raw).toUpperCase();
+  return (
+    failureCodes.find((c) => c === key) ??
+    (Object.hasOwn(aliases, key) ? aliases[key] : "REQUEST_FAILED")
+  );
+}
+export function toolFailure(
+  raw: unknown,
+  message: string,
+  retryable: boolean,
+  retry?: number,
+): ToolFailure {
+  return {
+    code: failureCode(raw),
+    message,
+    retryable,
+    ...(retry !== undefined && Number.isSafeInteger(retry) && retry >= 0
+      ? { retry_after_seconds: retry }
+      : {}),
+  };
+}

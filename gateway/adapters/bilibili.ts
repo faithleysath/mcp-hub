@@ -1,15 +1,17 @@
+import { makeFreshness } from "../../shared/contracts";
+import { toolFailure } from "../../shared/failure";
 import { boundedBody } from "../../shared/crypto";
 import { Limited } from "../policy/credits";
 const origin = "https://bili-origin.isok.dev";
 const ttl = new Map(
   Object.entries({
-    bili_popular: 60,
-    bili_hot_search: 60,
-    bili_live_areas: 60,
-    bili_video: 30,
-    bili_related: 30,
-    bili_season: 30,
-    bili_live_room: 30,
+    get_popular: 60,
+    get_hot_search: 60,
+    list_live_areas: 60,
+    get_video: 30,
+    get_related: 30,
+    get_season: 30,
+    get_live_room: 30,
   }),
 );
 type Call = {
@@ -24,7 +26,19 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
   const id = call?.id ?? null;
   const fail = (status: number, message: string, outcome = "error") =>
     Response.json(
-      { jsonrpc: "2.0", id, error: { code: -32000, message } },
+      {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32000,
+          message,
+          data: toolFailure(
+            status === 429 ? outcome : status,
+            message,
+            status >= 500 || status === 429,
+          ),
+        },
+      },
       { status, headers: { "X-MCP-Outcome": outcome } },
     );
   if (!key) return fail(503, "Service unavailable");
@@ -34,6 +48,17 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
       call && id !== null && call.data.method === "tools/call"
         ? ttl.get(call.tool)
         : 0;
+    function stamp(result: any, cached: boolean) {
+      const data = result?.structuredContent;
+      if (!data) return;
+      data.freshness = makeFreshness(
+        seconds ?? 0,
+        cached,
+        data.freshness?.fetched_at,
+      );
+      if (result.content?.[0]?.type === "text")
+        result.content[0].text = JSON.stringify(data);
+    }
     let cacheKey: string | undefined;
     const ok = (result: unknown) =>
       Response.json(
@@ -52,7 +77,9 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
         ).join("");
       const hit = await caches.default.match(cacheKey).catch(() => undefined);
       if (hit) {
-        const res = ok(await hit.json());
+        const result = await hit.json<any>();
+        stamp(result, true);
+        const res = ok(result);
         res.headers.set("X-MCP-Cache", "hit");
         return res;
       }
@@ -72,7 +99,11 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
       void res.body?.cancel();
       if (res.status === 400) return fail(400, "Invalid arguments");
       if (res.status !== 429) return fail(502, "Origin unavailable");
-      const busy = fail(429, "busy", "busy");
+      const kind =
+        res.headers.get("X-MCP-Outcome") === "rate_limited"
+          ? "rate_limited"
+          : "busy";
+      const busy = fail(429, kind, kind);
       const retry = res.headers.get("Retry-After");
       if (retry !== null) busy.headers.set("Retry-After", retry);
       return busy;
@@ -81,6 +112,7 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
     const msg = JSON.parse(
       new TextDecoder().decode(await boundedBody(res, 512 * 1024)),
     );
+    stamp(msg.result, false);
     if (!call) return Response.json({ ok: msg.ok === true });
     if (msg.jsonrpc !== "2.0" || msg.id !== id || (!msg.result && !msg.error))
       return fail(502, "Invalid origin response");

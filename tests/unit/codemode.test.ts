@@ -87,75 +87,70 @@ it("queues six concurrent requests behind four host slots", async () => {
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
 it.each([
-  ["听书音色", "get_book_tones"],
+  ["听书音色", "get_audiobook_voices"],
   ["漫剧", "get_series_detail"],
   ["书圈", "get_book_circle"],
   ["巅峰榜", "get_rank_board"],
   ["划线", "get_book_quotes"],
-  ["弹幕", "bili_danmaku"],
-  ["番剧", "bili_season"],
+  ["弹幕", "get_danmaku"],
+  ["番剧", "get_season"],
   ["duanping", "get_chapter_reviews"],
   ["manju", "get_series_detail"],
-  ["bangumi", "bili_season"],
+  ["bangumi", "get_season"],
   ["段评", "get_chapter_reviews"],
   ["motion comics", "get_series_detail"],
   ["motion comic comments", "get_series_comments"],
-  ["audiobooks voices", "get_book_tones"],
+  ["audiobooks voices", "get_audiobook_voices"],
   ["book club", "get_book_circle"],
   ["peak rankings", "get_rank_board"],
-  ["bullet comments", "bili_danmaku"],
-  ["anime", "bili_season"],
-  ["subtitles", "bili_transcript"],
-  ["cloudmusic playlists", "netease_playlist"],
-  ["wyy 热评", "netease_comments"],
-  ["网易云 hot comments", "netease_comments"],
+  ["bullet comments", "get_danmaku"],
+  ["anime", "get_season"],
+  ["subtitles", "get_transcript"],
+  ["cloudmusic playlists", "get_playlist"],
+  ["wyy 热评", "get_comments"],
+  ["网易云 hot comments", "get_comments"],
   ["highlights", "get_book_quotes"],
   ["番茄 目录", "get_book_directory"],
   ["番茄小说 目录", "get_book_directory"],
-  ["哔哩哔哩 字幕", "bili_transcript"],
-  ["B站 字幕", "bili_transcript"],
-  ["网易云 歌词", "netease_lyrics"],
+  ["哔哩哔哩 字幕", "get_transcript"],
+  ["B站 字幕", "get_transcript"],
+  ["网易云 歌词", "get_lyrics"],
   ["听书 get_book_directory", "get_book_directory"],
-  ["定点截帧 bili_resolve", "bili_resolve"],
+  ["定点截帧 resolve_link", "resolve_link"],
 ])("discovers %s", (query, name) => {
   expect(
-    search({ query }).tools.some((t) => t.signature.includes("." + name + "(")),
+    search({ query }).items.some((t) => t.signature.includes("." + name + "(")),
   ).toBe(true);
 });
 it("ranks exact names and titles first, paging stable ties by count and UTF-8 bytes", () => {
   expect(
-    search({ query: "GET-CHAPTER-DIGEST", detail: true, limit: 1 }).tools[0]
+    search({ query: "GET-CHAPTER-DIGEST", detail: true, limit: 1 }).items[0]
       .name,
   ).toBe("get_chapter_digest");
   const page = search({ query: "搜索", detail: true, limit: 3 });
-  expect(page.tools.map((t) => t.name)).toEqual([
+  expect(page.items.map((t) => t.name)).toEqual([
     "search_works",
     "get_hot_search",
     "search_characters",
   ]);
   expect(
-    search({ query: "搜索", detail: true, cursor: page.nextCursor }).tools.map(
+    search({ query: "搜索", detail: true, cursor: page.next_cursor }).items.map(
       (t) => t.name,
     ),
-  ).toEqual([
-    "bili_search",
-    "bili_hot_search",
-    "netease_search",
-    "netease_search_discovery",
-  ]);
+  ).toEqual(["search", "get_hot_search", "search", "get_search_discovery"]);
   expect(search({ query: "bilibili" })).toEqual(
     search({ service: "bilibili" }),
   );
-  const paged: ReturnType<typeof search>["tools"] = [];
+  const paged: ReturnType<typeof search>["items"] = [];
   let cursor: string | undefined;
   let pages = 0;
   do {
     const page = search({ limit: 50, cursor });
-    expect(page.tools.length).toBeGreaterThan(0);
-    expect(page.tools.length).toBeLessThan(50);
+    expect(page.items.length).toBeGreaterThan(0);
+    expect(page.items.length).toBeLessThan(50);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(12288);
-    paged.push(...page.tools);
-    cursor = page.nextCursor;
+    paged.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
     pages++;
   } while (cursor);
   expect(pages).toBeGreaterThanOrEqual(2);
@@ -184,18 +179,18 @@ it("keeps direct matches narrow and combines recovery with access notices", () =
   expect(search({ query: "zzzz_missing" }, access).notice).toContain(
     access.notice + " No matches",
   );
-  expect(search({ tool: "get_category_results" }).tools[0].signature).toContain(
+  expect(search({ tool: "get_category_results" }).items[0].signature).toContain(
     "filters?:Record<string, string>",
   );
-  expect(search({ tool: "call_read_api" }).tools[0].signature).toContain(
-    "query?:Record<string, string|number|boolean>",
+  expect(search({ tool: "call_read_api" }).items[0].signature).toContain(
+    "api_id:",
   );
 });
 it("renders nullable JSON Schema type arrays as unions", () => {
-  const rank = search({ tool: "get_rank_board" }).tools[0].signature;
+  const rank = search({ tool: "get_rank_board" }).items[0].signature;
   expect(rank).toContain("rank_name:string|null");
   expect(rank).toContain("next_offset?:number|null");
-  expect(search({ tool: "get_category_results" }).tools[0].signature).toContain(
+  expect(search({ tool: "get_category_results" }).items[0].signature).toContain(
     "next_cursor:string|null",
   );
 });
@@ -206,12 +201,16 @@ it("discovers compact definitions and limits attachments", () => {
     const page = search({ detail: true, limit: 50, cursor });
     expect(page.total).toBe(74);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
-    expect(page.tools.length).toBeGreaterThan(0);
-    found.push(...page.tools);
-    cursor = page.nextCursor;
+    expect(page.items.length).toBeGreaterThan(0);
+    found.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
     if (cursor) expect(cursor).toBe(String(found.length));
   } while (cursor);
   expect(found).toHaveLength(74);
+  expect(new Set(found.map((t) => t.id)).size).toBe(74);
+  expect(search({ tool: "bilibili.search" }).items.map((t) => t.id)).toEqual([
+    "bilibili.search",
+  ]);
   for (const t of found) {
     expect(t.description?.trim()).toBeTruthy();
     expect(t.outputSchema?.type).toBe("object");
@@ -220,12 +219,12 @@ it("discovers compact definitions and limits attachments", () => {
   expect(JSON.stringify(found)).not.toMatch(
     /\$schema|9007199254740991|string\|string/,
   );
-  expect(search({ tool: "bili_resolve" }).tools[0].signature).toContain(
-    "input:string|number",
-  );
+  expect(
+    search({ tool: "bilibili.resolve_link" }).items[0].signature,
+  ).toContain("input:string|number");
   expect(search({ query: "zzzz_missing" }).notice).toContain("service enum");
   expect(
-    search({ query: "get_chapter_digests", detail: true }).tools,
+    search({ query: "get_chapter_digests", detail: true }).items,
   ).toContainEqual(expect.objectContaining({ name: "get_chapter_digests" }));
   expect(found.map((t: any) => t.name).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
@@ -271,7 +270,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   } as unknown as Env;
   const overview = {
     video: "av123",
-    page: 1,
+    part: 1,
     duration: 30,
     source: "videoshot",
     cached: false,
@@ -323,7 +322,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   for (const detail of [false, true]) {
     const result = search({ detail });
     expect(result.total).toBe(74);
-    expect(result.nextCursor).toBe(String(result.tools.length));
+    expect(result.next_cursor).toBe(String(result.items.length));
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
     expect(validate({ ...result, limits: {} })).toBe(false);
@@ -337,14 +336,14 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     },
   });
   expect(found.structuredContent).toMatchObject({
-    tools: [
+    items: [
       {
         signature: expect.stringMatching(/Promise<.*pending_item_ids/),
         outputSchema: { type: "object" },
       },
     ],
   });
-  expect(search({ query: "tomato-novel bili_video" }).tools).toEqual([]);
+  expect(search({ query: "tomato-novel get_video" }).items).toEqual([]);
   expect(listed.map((t) => t.name)).toEqual([
     "search_tools",
     "run_code",
@@ -371,13 +370,15 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   }
   limit.mockClear();
   const result = await invoke(
-    "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','bili_overview',{})",
+    "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','get_overview',{})",
   );
   expect(result.content).toEqual([
     {
       type: "text",
       text: JSON.stringify({
         value: {
+          freshness: JSON.parse((result.content as any)[0].text).value
+            .freshness,
           ...overview,
           images: [{ kind: "image", mimeType: "image/jpeg", index: 0 }],
         },
@@ -417,19 +418,19 @@ it("returns a resumable page for oversized service discovery without stopping th
   const result = await execute(
     sandboxEnv,
     "ip",
-    'const page=hub.api("tomato-novel");return [page,hub.api({service:"tomato-novel", cursor:page.nextCursor}).tools[0]]',
+    'const page=hub.api("tomato-novel");return [page,hub.api({service:"tomato-novel", cursor:page.next_cursor}).items[0]]',
     invoke,
   );
   const page = search({ service: "tomato-novel", limit: 50 });
-  expect(page.nextCursor).toBeTruthy();
+  expect(page.next_cursor).toBeTruthy();
   expect(result.structuredContent.value).toEqual([
     page,
-    search({ service: "tomato-novel", cursor: page.nextCursor }).tools[0],
+    search({ service: "tomato-novel", cursor: page.next_cursor }).items[0],
   ]);
   expect(invoke).not.toHaveBeenCalled();
 });
 it.each([
-  ["too_large", "LIMIT_EXCEEDED"],
+  ["too_large", "REQUEST_FAILED"],
   [JSON.stringify({ code: -404, error: "busy" }), "NOT_FOUND"],
   [
     JSON.stringify({
@@ -453,24 +454,20 @@ it.each([
       message: "Missing book_id",
       next_action: "check item_id",
     }),
-    "INVALID_ARGUMENTS: check book_id",
-  ],
-  ["NetEase response exceeds 4 MiB", "LIMIT_EXCEEDED"],
-  ["Transcription busy; retry later", "BUSY"],
-  ["AI quota exhausted; retry later", "BUDGET_EXHAUSTED"],
-  ["Media service under maintenance", "MAINTENANCE"],
-  ["Speech not found; try another segment", "NOT_FOUND"],
-  ["Invalid arguments; check video", "INVALID_ARGUMENTS"],
-  ["Chapter read rate limited; retry later", "RATE_LIMITED"],
-  ["网易云响应超过 4 MiB", "LIMIT_EXCEEDED"],
-  ["数量超过 10 条", "LIMIT_EXCEEDED"],
-  ["过大", "LIMIT_EXCEEDED"],
-  ["COOLDOWN", "BUSY"],
-  [
-    'mode="comments" 需同时提供 book_id 与 item_id',
     "INVALID_ARGUMENTS: check required fields",
   ],
-  ["missing book_id", "INVALID_ARGUMENTS: check book_id"],
+  ...[
+    "NetEase response exceeds 4 MiB",
+    "Transcription busy",
+    "AI quota exhausted",
+    "Media service under maintenance",
+    "Speech not found",
+    "Invalid arguments",
+    "Chapter read rate limited",
+    "网易云响应超过 4 MiB",
+    "COOLDOWN",
+    "missing book_id",
+  ].map((message) => [message, "REQUEST_FAILED"]),
 ])(
   "categorizes %s without guessing an ambiguous field",
   async (message, expected) => {
@@ -491,7 +488,11 @@ it.each([
   },
 );
 it.each([
-  ["INVALID_ARGUMENT", "missing id", "INVALID_ARGUMENTS: check id"],
+  [
+    "INVALID_ARGUMENT",
+    "missing id",
+    "INVALID_ARGUMENTS: check required fields",
+  ],
   ["invalid_link", "busy", "INVALID_ARGUMENTS"],
   ["book_unavailable", "invalid", "NOT_FOUND"],
   ["too_large", "quota", "LIMIT_EXCEEDED"],
@@ -517,7 +518,7 @@ it.each([
       execute(
         sandboxEnv,
         "ip",
-        'await hub.netease_music.netease_covers({type:"song"})',
+        'await hub.netease_music.get_covers({type:"song"})',
         invoke,
       ),
     ).rejects.toThrow(expected);
@@ -536,12 +537,12 @@ it("discovers only scoped tools synchronously without spending business calls", 
   );
   expect(result.structuredContent.value).toEqual([
     [{ service: "tomato-novel", name: expect.any(String), count: 1 }],
-    search({}, access).tools,
-    search({ detail: true }, access).tools[0],
-    search({}, access),
-    [],
+    search({ service: "tomato_novel", limit: 50 }, access),
+    search({ detail: true }, access).items[0],
+    search({ limit: 1 }, access),
+    search({ service: "bilibili", limit: 50 }, access),
     null,
-    [],
+    search({ service: "netease-music", limit: 50 }, access),
   ]);
   expect(invoke).not.toHaveBeenCalled();
   await script(
@@ -621,7 +622,12 @@ it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
         unconfirmed: 0,
         calls: [
           { tool, status: "succeeded" },
-          { tool, status: "failed", code: "RATE_LIMITED", retryAfter: 17 },
+          {
+            tool,
+            status: "failed",
+            code: "RATE_LIMITED",
+            retry_after_seconds: 17,
+          },
         ],
       },
     });
@@ -695,7 +701,10 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
   const invoke = vi.fn(async (_e: unknown, _name: string, args: any) => {
     const text = (text: string) => ({ type: "text", text });
     const result = args.fail
-      ? { isError: true, content: [text("item not found")] }
+      ? {
+          isError: true,
+          content: [text(JSON.stringify({ code: "NOT_FOUND" }))],
+        }
       : args.plain
         ? { content: [text("plain")] }
         : {
@@ -766,14 +775,14 @@ it("hard-stops on a busy transcription slot even when the guest catches errors",
   const reply = Response.json({
     result: {
       isError: true,
-      content: [{ type: "text", text: "转写正在使用中，请稍后再试" }],
+      content: [{ type: "text", text: JSON.stringify({ code: "BUSY" }) }],
     },
   });
   await expect(
     execute(
       sandboxEnv,
       "ip",
-      "try{await hub.bilibili.bili_transcript({})}catch{}return 1",
+      "try{await hub.bilibili.get_transcript({})}catch{}return 1",
       async () => reply,
     ),
   ).rejects.toThrow("BUSY");
@@ -787,7 +796,12 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
       Response.json({
         result: {
           isError: true,
-          content: [{ type: "text", text: "业务 AI 额度已用完" }],
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ code: "BUDGET_EXHAUSTED" }),
+            },
+          ],
         },
       }),
     ],
@@ -870,7 +884,7 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
   vi.useFakeTimers();
   const row = {
     slug: "bilibili",
-    tool: "bili_video",
+    tool: "get_video",
     calls: "5",
     region: "private",
   };
@@ -881,7 +895,7 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
         row,
         { ...row, tool: "submit_feedback" },
         { ...row, tool: "old" },
-        { ...row, tool: "bili_search", calls: 4 },
+        { ...row, tool: "search", calls: 4 },
       ],
     })
     .mockRejectedValue(Error());
@@ -912,10 +926,10 @@ it("redacts usage, coalesces refresh, serves stale, rejects query before cache",
     "s-maxage=600",
   );
   expect(put).toHaveBeenCalledTimes(1);
-  expect(await (await get("")).json()).toEqual({ bilibili: { bili_video: 5 } });
+  expect(await (await get("")).json()).toEqual({ bilibili: { get_video: 5 } });
   expect(query).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(900001);
-  expect(await (await get("")).json()).toEqual({ bilibili: { bili_video: 5 } });
+  expect(await (await get("")).json()).toEqual({ bilibili: { get_video: 5 } });
   expect(query).toHaveBeenCalledTimes(2);
   match.mockResolvedValueOnce(
     Response.json(

@@ -248,7 +248,10 @@ export async function settings(root: HTMLElement, access: boolean) {
           amount,
           button("添加", () => {
             const k = name.value.trim();
-            if (!/^[a-z][a-z0-9_]{0,79}$/.test(k) || expensiveTools.includes(k))
+            if (
+              !/^[a-z-]+\.[a-z][a-z0-9_]{0,79}$/.test(k) ||
+              expensiveTools.includes(k)
+            )
               throw Error("请填写普通工具名");
             config.overrides[k] = configSchema.shape.overrides.valueType.parse(
               amount.valueAsNumber,

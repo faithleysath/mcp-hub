@@ -301,7 +301,13 @@ export async function rpc(
             {
               type: "text",
               text: JSON.stringify({
-                error: message,
+                code: err instanceof MetaError ? err.code : "TOOL_UNAVAILABLE",
+                message,
+                retryable:
+                  err instanceof MetaError &&
+                  ["TIMEOUT", "BUSY", "RATE_LIMITED", "MAINTENANCE"].includes(
+                    err.code,
+                  ),
                 receipt: err instanceof MetaError ? err.receipt : undefined,
               }),
             },
@@ -326,7 +332,10 @@ export async function rpc(
     );
   } catch (err) {
     if (err instanceof Limited)
-      return finish(error(429, err.message, id, err.retry), true);
+      return finish(
+        error(429, err.message, id, err.retry, undefined, err.code),
+        true,
+      );
     return finish(
       err instanceof TooLarge
         ? error(413, "128 KiB maximum", id)

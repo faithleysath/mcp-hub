@@ -39,11 +39,6 @@ export const templates = {
     path: "artist/top",
     rows: (d) => d.artists,
   },
-  artist_directory: {
-    title: "Unfiltered directory; prefer netease_artist_catalog for filters",
-    path: "artist/list",
-    rows: (d) => d.artists,
-  },
   reward_songs: {
     title: "Tipping chart songs",
     path: "toplist/detail",
@@ -96,29 +91,10 @@ export const templates = {
     path: "dj/toplist/popular",
     rows: (d) => d.data.list,
   },
-  mv_picks: {
-    title: "MV sample; prefer netease_recommended_public for MV picks",
-    path: "personalized/mv",
-    rows: (d) => d.result,
-  },
-  program_picks: {
-    title: "Episode sample; prefer netease_recommended_public for programs",
-    path: "personalized/djprogram",
-    rows: (d) => d.result,
-  },
   exclusive_titles: {
     title: "Exclusive releases",
     path: "personalized/privatecontent",
     rows: (d) => d.result,
-  },
-  chart_previews: {
-    title: "Track previews; prefer netease_charts summary for paging",
-    path: "toplist/detail",
-    rows: (d) => d.list,
-    project: (x) => ({
-      ...brief(x),
-      tracks: x.tracks?.map((t: Row) => pick(t, "first second")),
-    }),
   },
 } satisfies Record<string, Template>;
 export const apiIds = Object.keys(templates) as [
@@ -138,7 +114,7 @@ export function listTemplates() {
   };
 }
 export async function callTemplate(get: Get, a: Row) {
-  if (!Object.hasOwn(templates, a.api_id)) throw new ToolFault("Invalid api_id; use netease_list_read_apis");
+  if (!Object.hasOwn(templates, a.api_id)) throw new ToolFault("Invalid api_id; use list_read_apis");
   const t: Template = templates[a.api_id as keyof typeof templates];
   const field = t.param === "s" ? "query" : "id";
   const params: Record<string, string | number> = { limit: a.limit, offset: 0 };

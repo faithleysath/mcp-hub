@@ -1,3 +1,4 @@
+import { toolFailure, type FailureCode } from "../../shared/failure";
 import { type Entry } from "../../catalog";
 
 import { adapters } from "../adapters";
@@ -10,12 +11,22 @@ export function error(
   id: string | number | null | undefined,
   retry?: number,
   code = status === 400 ? -32600 : -32000,
+  kind?: FailureCode,
 ) {
   return Response.json(
     {
       jsonrpc: "2.0",
       id,
-      error: { code, message },
+      error: {
+        code,
+        message,
+        data: toolFailure(
+          kind ?? status,
+          message,
+          status === 429 || status >= 500,
+          retry,
+        ),
+      },
     },
     { status, headers: retry ? { "Retry-After": String(retry) } : {} },
   );
@@ -62,12 +73,13 @@ export async function invoke(
   };
   try {
     signal.throwIfAborted();
-    const ordinary = !expensiveTools.includes(tool);
+    const key = e.slug + "." + tool;
+    const ordinary = !expensiveTools.includes(key);
     const price = originPrice(bill.config, e.slug, tool);
     let pendingHold: Promise<Hold> | undefined;
     const miss = async () => {
       signal.throwIfAborted();
-      if (ordinary) await (pendingHold ??= bill.take(tool, price));
+      if (ordinary) await (pendingHold ??= bill.take(key, price));
       signal.throwIfAborted();
     };
     const data = {
@@ -107,7 +119,7 @@ export async function invoke(
           e.slug === "netease-music" && (!response.ok || outcome !== "ok");
         if (!pendingHold && !musicFailure)
           await (pendingHold = bill.take(
-            tool,
+            key,
             hit ? bill.config.prices.hit : price,
           ));
         let refund =
@@ -124,10 +136,7 @@ export async function invoke(
             refund =
               failure.retryable === true ||
               (typeof status === "number" &&
-                (status === 429 || (status >= 500 && status < 600))) ||
-              (failure.retryable == null &&
-                status == null &&
-                /^(5\d\d |429 )/.test(failure.error));
+                (status === 429 || (status >= 500 && status < 600)));
           } catch {
             /* Non-JSON validation error. */
           }
@@ -143,7 +152,10 @@ export async function invoke(
     return done(metered);
   } catch (err) {
     if (err instanceof Limited)
-      return done(error(429, err.message, id, err.retry), true);
+      return done(
+        error(429, err.message, id, err.retry, undefined, err.code),
+        true,
+      );
     return done(error(502, "Service unavailable", id));
   }
 }

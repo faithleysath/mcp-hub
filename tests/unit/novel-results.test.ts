@@ -23,7 +23,19 @@ it("stops on empty search tabs and filters just one upstream page", async ({
     });
     const page = await call("search_works", {
       ...args,
-      tab_type: tab_type === 4 ? "community" : tab_type,
+      tab_type: (
+        {
+          1: "all",
+          2: "audio",
+          3: "book",
+          4: "community",
+          5: "fulltext",
+          6: "user",
+          8: "manga",
+          11: "video",
+          13: "shop",
+        } as Record<number, string>
+      )[tab_type],
     });
     expect(page).toMatchObject({
       items: [],
@@ -69,7 +81,7 @@ it("stops on empty search tabs and filters just one upstream page", async ({
     }),
   ).toMatchObject({
     items: [{ id: "1", cover: "url" }],
-    tabs: [{ tab_type: 3, title: "书籍" }],
+    tabs: [{ tab_type: "book", title: "书籍" }],
     has_more: true,
     next_offset: 30,
   });
@@ -100,22 +112,22 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
   for (const [name, args] of [
     ["get_book_detail", { book_id: 1 }],
     ["get_author_profile", { author_id: 2 }],
-    ["call_read_api", { path: "/api/v1/test" }],
+    ["call_read_api", { api_id: "recommend_channels" }],
   ] as const) {
     reply({ code: "42", message: "private detail" });
-    expect((await call(name, args, true)).code).toBe("business_42");
+    expect((await call(name, args, true)).code).toBe("REQUEST_FAILED");
   }
-  reply([1, 2]);
-  expect(await call("call_read_api", { path: "/api/v1/test" })).toMatchObject({
-    data: [1, 2],
+  reply([{ title: "sample", secret: "no" }]);
+  expect(
+    await call("call_read_api", { api_id: "recommend_channels" }),
+  ).toMatchObject({
+    items: [{ title: "sample" }],
     freshness: { cached: false, age_sec: 0, ttl_sec: 0 },
   });
   reply({ data: { tab_item: [{ tab_type: 2 }] } });
   expect((await call("get_homepage", {})).items).toEqual([]);
   reply({ data: [{ search_tag_data: [{ title: "推荐" }] }] });
-  expect((await call("get_hot_search", {})).topics).toEqual([
-    { title: "推荐" },
-  ]);
+  expect((await call("get_hot_search", {})).items).toEqual([{ title: "推荐" }]);
   reply({});
   expect((await call("get_rank_catalog", {})).available).toBe(false);
   reply({});
@@ -128,22 +140,17 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
         vi.fn(async () => Response.json({ code: 0, data: { comment } })),
       );
       expect(
-        (await call("get_book_comments", { book_id: 1 })).comments?.length ?? 0,
+        (await call("get_book_comments", { book_id: 1 })).items?.length ?? 0,
       ).toBe(comment.length);
     }
   } finally {
     vi.stubGlobal("fetch", prevFetch);
   }
-  reply({ code: 42 });
-  expect(
-    (await call("call_read_api", { path: "/api/v1/test", allow_codes: [42] }))
-      .code,
-  ).toBe(42);
-  reply({ long: '"'.repeat(70000) });
-  expect(await call("call_read_api", { path: "/api/v1/test" })).toMatchObject({
-    truncated: true,
-    preview: expect.any(String),
-  });
+  await call(
+    "call_read_api",
+    { api_id: "recommend_channels", allow_codes: [42] },
+    true,
+  );
   reply({ code: 1301008 });
   expect(
     await call("get_chapter_timeline", { item_id: 3, tone_id: 97 }),
@@ -160,13 +167,25 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
   reply({ search_tabs: [{ tab_type: 2 }] });
   expect(
     (await call("search_works", { query: "a", tab_type: "book" }, true)).code,
-  ).toBe("tab_unavailable");
-  for (const tab_type of ["drama", 8]) {
+  ).toBe("INVALID_ARGUMENTS");
+  for (const tab_type of ["drama", "video"]) {
     reply({ code: 99 });
     expect(
-      (await call("get_homepage", { tab_type, cell_id: 123, offset: 1 }, true))
-        .code,
-    ).toBe("feed_failed");
+      (
+        await call(
+          "get_homepage",
+          {
+            tab_type,
+            cursor: btoa(
+              encodeURIComponent(
+                JSON.stringify({ cell: "123", session: "", offset: 1 }),
+              ),
+            ),
+          },
+          true,
+        )
+      ).code,
+    ).toBe("REQUEST_FAILED");
   }
   mock.mockRejectedValueOnce(
     new UpstreamError("opaque", {
@@ -175,15 +194,14 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
     }),
   );
   expect(await call("get_book_directory", { book_id: 1 }, true)).toMatchObject({
-    code: "too_large",
+    code: "LIMIT_EXCEEDED",
     message: expect.stringContaining("4 MiB"),
-    next_action: expect.stringContaining("Changing pagination will not help"),
   });
   mock.mockRejectedValueOnce(
     new UpstreamError("上游完整目录", { status: 413 }),
   );
   expect((await call("get_book_directory", { book_id: 1 }, true)).message).toBe(
-    "Upstream response too large",
+    "Upstream response too large. Try a smaller resource",
   );
   for (const args of [
     { book_id: "abc" },
@@ -205,7 +223,7 @@ it("pages local collections and both chapter sources", async ({
   }));
   for (const [name, args, data, count] of [
     ["get_book_directory", { book_id: 1 }, { item_data_list: rows }, 25],
-    ["get_categories", {}, { down_category: rows }, 30],
+    ["list_categories", {}, { down_category: rows }, 30],
     [
       "get_series_detail",
       { series_id: 1 },
@@ -246,7 +264,7 @@ it("pages local collections and both chapter sources", async ({
   });
   const clipped = await call("get_book_directory", { book_id: 1, offset: 2 });
   expect(clipped.truncated).toBe(true);
-  expect(clipped.next_offset).toBe(2 + clipped.chapters.length);
+  expect(clipped.next_offset).toBe(2 + clipped.items.length);
   reply({ data: { content_decrypted: true, content: '"'.repeat(50000) } });
   const escaped = await call("get_chapter_content", {
     item_id: 1,
@@ -290,7 +308,7 @@ it("links chapter previews, item lookup and paged adaptations to existing tools"
   expect(previews).toMatchObject({
     book_id,
     returned: 1,
-    summaries: [{ item_id: "3", summary: "上游预览" }],
+    items: [{ item_id: "3", summary: "上游预览" }],
     missing_item_ids: ["4"],
   });
   expect(mock).toHaveBeenLastCalledWith(
@@ -338,7 +356,7 @@ it("links chapter previews, item lookup and paged adaptations to existing tools"
     matched: true,
     series_id: "99",
     next_offset: 1,
-    chapters: [{ item_id: "3", series_id: "99", video_id: "13" }],
+    items: [{ item_id: "3", series_id: "99", video_id: "13" }],
   });
   reply({ data: { video_data: { series_id: 99 } } });
   expect(
@@ -353,7 +371,7 @@ it("keeps chapter review indexes and rejects uppercase business errors", async (
   onTestFinished(() => client.close());
   reply({ data: { data: { "0": { count: 2 } } } });
   const index = await call("get_chapter_reviews", { item_id: 2 });
-  expect(index.paragraphs).toMatchObject([{ paragraph_index: 0, count: 2 }]);
+  expect(index.items).toMatchObject([{ paragraph_index: 0, count: 2 }]);
   for (const payload of [
     { Code: 110001 },
     { BaseResp: { StatusCode: "110001" } },
@@ -361,10 +379,10 @@ it("keeps chapter review indexes and rejects uppercase business errors", async (
     reply(payload);
     const err = await call(
       "call_read_api",
-      { path: "/api/v1/books/1/reviews" },
+      { api_id: "book_share", book_id: "1" },
       true,
     );
-    expect(err.code).toBe("business_110001");
+    expect(err.code).toBe("REQUEST_FAILED");
   }
 });
 it("carries selection and filter tokens from category tiles to cursor pages", async ({
@@ -406,13 +424,13 @@ it("carries selection and filter tokens from category tiles to cursor pages", as
     },
   };
   reply({ data });
-  const original = await call("get_categories", {});
-  expect(original.categories).toEqual([
+  const original = await call("list_categories", {});
+  expect(original.items).toEqual([
     { id: "1", name: "无令牌", group: "主题" },
     { id: "2", name: "分类", group: "主题" },
   ]);
   reply({ data });
-  const page = await call("get_categories", {
+  const page = await call("list_categories", {
     category_tab: 1,
     mode: "selection",
   });
@@ -420,7 +438,7 @@ it("carries selection and filter tokens from category tiles to cursor pages", as
     category_tab: 1,
   });
   expect(page.available).toBe(true);
-  expect(page.categories).toEqual([
+  expect(page.items).toEqual([
     { id: "2", name: "分类", dim: "1", hot: true, selection },
   ]);
   reply({
@@ -429,7 +447,7 @@ it("carries selection and filter tokens from category tiles to cursor pages", as
     nextCursor: 40,
   });
   const result = await call("get_category_results", {
-    selection: page.categories[0].selection,
+    selection: page.items[0].selection,
   });
   expect(result.next_cursor).toBe("40");
   expect(result.items[0]).toMatchObject({ book_id: "7", author_id: "8" });
@@ -471,21 +489,21 @@ it("distinguishes legitimate empty lists, missing items, and guest failures", as
   reply({ code: 0, data: { summary_item_data: [] } });
   expect(
     await call("get_chapter_summaries", { book_id: 1, item_ids: [2] }),
-  ).toMatchObject({ summaries: [], missing_item_ids: ["2"] });
+  ).toMatchObject({ items: [], missing_item_ids: ["2"] });
   reply({ data: [] });
   expect((await call("get_item_info", { item_id: 2 }, true)).code).toBe(
-    "item_unavailable",
+    "NOT_FOUND",
   );
   reply({ seriesId: "", chapters: [] });
   expect(await call("get_book_adaptation", { book_id: 1 })).toMatchObject({
     matched: false,
     series_id: null,
-    chapters: [],
+    items: [],
   });
   reply({ data: { down_category: [{ id: 1, name: "旧版分类" }] } });
-  expect(await call("get_categories", { mode: "selection" })).toMatchObject({
+  expect(await call("list_categories", { mode: "selection" })).toMatchObject({
     available: false,
-    categories: [],
+    items: [],
     message: expect.any(String),
   });
   for (const [name, args] of [
@@ -493,7 +511,7 @@ it("distinguishes legitimate empty lists, missing items, and guest failures", as
     ["get_book_adaptation", { book_id: 1 }],
     ["get_item_info", { item_id: 2 }],
     ["get_category_results", { selection: "abc" }],
-    ["get_categories", { mode: "selection" }],
+    ["list_categories", { mode: "selection" }],
   ] as const) {
     for (const [status, data] of [
       [400, { success: false, error: "private" }],

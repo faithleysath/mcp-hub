@@ -1,3 +1,4 @@
+import { toolFailure, failureCode } from "../../shared/failure";
 import {
   digestArgs,
   digestTool,
@@ -118,7 +119,7 @@ function valid(tool: string, result: any) {
       return !!v.content?.trim() && v.content_decrypted === true;
     case "get_book_detail":
       return !!v.id && !!v.title?.trim();
-    case "get_book_tones":
+    case "get_audiobook_voices":
       if (v.view === "detail") {
         const d = v.audio_detail;
         return (
@@ -237,13 +238,18 @@ export async function tomato(
     actual = 0,
     fallbackOnly = false;
   async function prepare(n: number) {
-    meter = new Meter(env, bill, tool, p.digest + p.chapter * n);
+    meter = new Meter(
+      env,
+      bill,
+      "tomato-novel." + tool,
+      p.digest + p.chapter * n,
+    );
     try {
       await meter.reserve();
     } catch (e) {
       if (!(e instanceof Limited) || !n || sandbox) throw e;
       fallbackOnly = true;
-      meter = new Meter(env, bill, tool, p.digest);
+      meter = new Meter(env, bill, "tomato-novel." + tool, p.digest);
       await meter.reserve();
     }
   }
@@ -259,7 +265,9 @@ export async function tomato(
           : retryable
             ? "Retry later"
             : "Check the chapter ID or try another chapter";
-      const text = JSON.stringify({ code, message, retryable, next_action });
+      const text = JSON.stringify(
+        toolFailure(code, message + " " + next_action, retryable),
+      );
       return Response.json(
         {
           jsonrpc: "2.0",
@@ -338,7 +346,9 @@ export async function tomato(
       if (!chapter || "error" in chapter) {
         failed_items.push({
           item_id: itemId,
-          code: chapter && "error" in chapter ? chapter.code : "read_failed",
+          code: failureCode(
+            chapter && "error" in chapter ? chapter.code : "read_failed",
+          ),
           retryable: chapter && "error" in chapter ? chapter.retryable : true,
         });
         continue;
@@ -424,7 +434,13 @@ export async function tomato(
             },
           };
         }
-        if (sandbox && res.status === 429) throw new Limited(60);
+        if (sandbox && res.status === 429)
+          throw new Limited(
+            60,
+            res.headers.get("X-MCP-Outcome") === "busy"
+              ? "BUSY"
+              : "RATE_LIMITED",
+          );
         if (res.status === 429)
           return {
             err: {
@@ -461,13 +477,8 @@ export async function tomato(
           let retryable = true;
           try {
             const detail = JSON.parse(result.content?.[0]?.text ?? "{}");
-            if (
-              typeof detail.code === "string" &&
-              /^(?:invalid_arguments|invalid_request|invalid_response|upstream_error|too_large|chapter_unavailable|not_found|rate_limited|business_-?\d{1,10})$/.test(
-                detail.code,
-              )
-            )
-              code = detail.code;
+            if (typeof detail.code === "string")
+              code = failureCode(detail.code);
             if (typeof detail.retryable === "boolean")
               retryable = detail.retryable;
           } catch {
@@ -587,7 +598,9 @@ export async function tomato(
 
     async function one(chapter: ChapterInput): Promise<Digest> {
       const ai =
-        !fallbackOnly && meter && (await generate(env, meter, chapter, signal));
+        !fallbackOnly &&
+        meter &&
+        (await generate(env, meter, chapter, signal, sandbox));
       return ai || fallback(chapter);
     }
   } finally {

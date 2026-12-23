@@ -186,7 +186,7 @@ it("skips upstream errors, risk controls and empty pages", async () => {
   expect(cache.size).toBe(0);
 });
 it("discovers and generates once, then serves edge and SQLite hits without reservations", async () => {
-  expect(search({ query: "get_chapter_digest" }).tools[0].signature).toContain(
+  expect(search({ query: "get_chapter_digest" }).items[0].signature).toContain(
     "get_chapter_digest",
   );
   const { run, cache, digest, db, fetch } = setup();
@@ -418,10 +418,9 @@ it("reports structured digest errors without forwarding arbitrary upstream text"
   for (const name of ["get_chapter_digest", batch]) {
     const { result } = await call(name, {});
     expect(JSON.parse(result.content[0].text)).toEqual({
-      code: "invalid_arguments",
+      code: "INVALID_ARGUMENTS",
       message: expect.any(String),
       retryable: false,
-      next_action: expect.any(String),
     });
   }
   fetch.mockResolvedValueOnce(
@@ -440,10 +439,9 @@ it("reports structured digest errors without forwarding arbitrary upstream text"
   const { result } = await call("get_chapter_digest", { item_id: "123456" });
   expect(result.content[0].text).not.toContain("PRIVATE");
   expect(JSON.parse(result.content[0].text)).toEqual({
-    code: "chapter_unavailable",
+    code: "REQUEST_FAILED",
     message: expect.any(String),
     retryable: true,
-    next_action: expect.any(String),
   });
 });
 it("rejects invalid batches before deduplication or upstream work", async () => {
@@ -536,8 +534,5 @@ it("filters hallucinated terms, deduplicates valid terms, and isolates :v4: cach
     .prepare("SELECT k FROM digest_cache ORDER BY k")
     .all()
     .map((r: any) => r.k);
-  expect(keys).toEqual([
-    models.digest + ":v4:88",
-    models.digest + ":v5:88",
-  ]);
+  expect(keys).toEqual([models.digest + ":v4:88", models.digest + ":v5:88"]);
 });

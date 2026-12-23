@@ -12,6 +12,25 @@ export const manifests: Record<ServiceSlug, ServiceManifest> = {
   "netease-music": music,
 };
 
+function checkBusinessSchema(node: unknown, label: string, output: boolean) {
+  if (!node || typeof node !== "object") return;
+  const schema = node as Record<string, unknown>;
+  if (output && schema.type === "object")
+    assert.equal(
+      schema.additionalProperties,
+      false,
+      "catalog-schema: open " + label,
+    );
+  for (const key of Object.keys(schema.properties ?? {})) {
+    assert.ok(
+      /^[a-z][a-z0-9_]*$/.test(key) &&
+        !["alias_of", "promoted", "include_aliases"].includes(key),
+      "catalog-schema: " + label + "." + key,
+    );
+  }
+  for (const value of Object.values(schema))
+    checkBusinessSchema(value, label, output);
+}
 export function buildCatalog(registry = manifests) {
   const names = new Set<string>();
   const meta = Object.fromEntries(
@@ -32,8 +51,10 @@ export function buildCatalog(registry = manifests) {
       const t = toToolSchema(tool);
       const a = t.annotations;
       assert.ok(
-        t.name.trim() &&
-          !names.has(t.name) &&
+        /^(get|list|resolve|search|find|discover|call)(_[a-z0-9]+)*$/.test(
+          t.name,
+        ) &&
+          !names.has(slug + "." + t.name) &&
           t.title?.trim() &&
           t.description?.trim() &&
           Object.keys(a).length === 4 &&
@@ -46,8 +67,15 @@ export function buildCatalog(registry = manifests) {
           t.outputSchema.type === "object",
         "catalog-schema: " + slug + "/" + t.name,
       );
-      names.add(t.name);
-      return { service: slug, ...t };
+      assert.ok(
+        !Object.hasOwn(t.inputSchema.properties ?? {}, "count"),
+        "catalog-schema: use limit",
+      );
+      checkBusinessSchema(t.inputSchema, t.name, false);
+      checkBusinessSchema(t.outputSchema, t.name, true);
+      const id = slug + "." + t.name;
+      names.add(id);
+      return { id, service: slug, ...t };
     }),
   );
   return { meta, tools };

@@ -181,7 +181,7 @@ export function protocol(e: Endpoint, version: string, privateView: boolean) {
             : [
                 ...index
                   .filter((t) => t.service === e.slug)
-                  .map(({ service: _, ...tool }) => tool),
+                  .map(({ service: _, id: _id, ...tool }) => tool),
                 feedbackTool,
               ];
         return result(

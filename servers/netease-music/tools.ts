@@ -32,17 +32,9 @@ const thread = {
     .describe("Thread type; podcasts use the episode ID"),
   resource_id: z
     .string()
-    .regex(/^(?:\d{1,20}|[\da-fA-F]{32})$/)
-    .optional()
+    .regex(/^(?:\d{1,24}|[\da-fA-F]{32})$/)
     .describe("Resource ID; videos also accept hexadecimal IDs"),
-  song_id: song_id
-    .optional()
-    .describe("Song ID instead of resource_id for song threads"),
-  cursor: z
-    .string()
-    .regex(/^[\w#:-]{1,160}$/)
-    .default("-1")
-    .describe("Cursor from the previous comment or reply page"),
+  cursor: z.string().max(1600).optional().describe("Previous next_cursor"),
   limit: z.int().min(1).max(10).default(5).describe("Comments per page"),
 };
 async function similar(
@@ -58,7 +50,7 @@ export const tools = [
   tool(
     "search",
     "Search NetEase Music",
-    "Find songs, albums, artists, playlists, lyrics, MVs, podcasts, voice clips or users. Use netease_covers for images.",
+    "Find songs, albums, artists, playlists, lyrics, MVs, podcasts, voice clips or users. Use get_covers for images.",
     {
       query,
       type: z
@@ -81,7 +73,7 @@ export const tools = [
       search(get, type, query, offset, limit),
   ),
   tool(
-    "search_discovery",
+    "get_search_discovery",
     "Search trends and suggestions",
     "Get trending terms, the suggested search prompt, completions or matches across resource types.",
     {
@@ -141,9 +133,9 @@ export const tools = [
     3600,
   ),
   tool(
-    "charts",
+    "get_charts",
     "Music charts",
-    "Browse charts, track previews or artist rankings. Use netease_playlist for chart tracks.",
+    "Browse charts, track previews or artist rankings. Use get_playlist for chart tracks.",
     {
       action: action(
         "Chart list, track previews or artist rankings",
@@ -152,11 +144,9 @@ export const tools = [
         "artists",
       ),
       region: z
-        .int()
-        .min(1)
-        .max(4)
-        .default(1)
-        .describe("Artist chart: 1 Chinese, 2 Western, 3 Korean, 4 Japanese"),
+        .enum(["chinese", "western", "korean", "japanese"])
+        .default("chinese")
+        .describe("Artist chart region"),
       ...paging,
     },
     async ({ action, region, offset, limit }, get) => {
@@ -166,7 +156,9 @@ export const tools = [
           : action === "summary"
             ? "toplist/detail"
             : "toplist",
-        action === "artists" ? { type: region } : {},
+        action === "artists"
+          ? { type: { chinese: 1, western: 2, korean: 3, japanese: 4 }[region] }
+          : {},
       );
       const { results, ...rest } = page(
         action === "artists" ? d.list.artists : d.list,
@@ -203,7 +195,7 @@ export const tools = [
         .trim()
         .min(1)
         .max(40)
-        .default("全部")
+        .optional()
         .describe("Playlist tag as returned by the catalog"),
       order: z
         .enum(["hot", "new"])
@@ -214,7 +206,10 @@ export const tools = [
         .describe("Time cursor for premium playlists only"),
       ...paging,
     },
-    async ({ action, category: cat, order, cursor, offset, limit }, get) => {
+    async (
+      { action, category: cat = "全部", order, cursor, offset, limit },
+      get,
+    ) => {
       if (action === "categories" || action === "hot_tags") {
         const d = await get(
           action === "categories" ? "playlist/catalogue" : "playlist/hottags",
@@ -240,7 +235,7 @@ export const tools = [
     },
   ),
   tool(
-    "playlist",
+    "get_playlist",
     "Playlist details and tracks",
     "Read metadata or page through tracks in original order. Missing IDs are listed separately; offsets follow original positions.",
     {
@@ -251,7 +246,7 @@ export const tools = [
     (a, get) => playlist(get, a.playlist_id, a.action, a.offset, a.limit),
   ),
   tool(
-    "songs",
+    "get_songs",
     "Batch song details",
     "Return songs in input order with fees and privileges. Regional restrictions may appear as st=-100. Quality data describes formats only.",
     {
@@ -268,7 +263,7 @@ export const tools = [
     (a, get) => details(get, a.song_ids, a.include_quality),
   ),
   tool(
-    "lyrics",
+    "get_lyrics",
     "Timed lyrics",
     "Get standard or word-level lyrics with standard fallback. Align original, translation and romanization by timestamp, not line index.",
     {
@@ -308,7 +303,7 @@ export const tools = [
     3600,
   ),
   tool(
-    "artist",
+    "get_artist",
     "Artist profile and catalog",
     "Read artist details, biography, top 50 tracks, songs, MVs or similar artists. Sort songs by popularity or date.",
     {
@@ -373,7 +368,7 @@ export const tools = [
     },
   ),
   tool(
-    "album",
+    "get_album",
     "Album details and tracks",
     "Read album notes, tracks in original order or engagement counts.",
     {
@@ -413,7 +408,7 @@ export const tools = [
     },
   ),
   tool(
-    "similar",
+    "find_similar",
     "Similar music",
     "Find similar songs or playlists from a song, or similar artists from an artist.",
     {
@@ -443,27 +438,21 @@ export const tools = [
     },
   ),
   tool(
-    "comments",
+    "get_comments",
     "Public music comments",
-    "Read recommended, popular or recent comments. Pass both next_cursor and next_page back as cursor and page.",
+    "Read recommended, popular or recent comments. Pass next_cursor as cursor.",
     {
       ...thread,
       sort: z
         .enum(["recommend", "hot", "latest"])
         .default("hot")
         .describe("Comment order"),
-      page: z
-        .int()
-        .min(1)
-        .max(1000000)
-        .default(1)
-        .describe("One-based page number"),
     },
     (a, get) => comments(get, a),
     60,
   ),
   tool(
-    "comment_replies",
+    "get_comment_replies",
     "Comment replies",
     "Read replies by resource and parent comment ID. Continue with the time cursor.",
     { ...thread, comment_id: id.describe("Parent comment ID") },
@@ -471,7 +460,7 @@ export const tools = [
     60,
   ),
   tool(
-    "song_insights",
+    "get_song_insights",
     "Song insights",
     "Read song trivia, chorus boundaries in milliseconds, heart counts or creator credits.",
     {
@@ -492,11 +481,11 @@ export const tools = [
               .data,
           ).map((x) => pick(x, "id startTime endTime")),
         };
-      if (action === "red_count")
-        return pick(
-          (await get("song/red/count", { songId })).data,
-          "count countDesc",
-        );
+      if (action === "red_count") {
+        const { count, countDesc } = (await get("song/red/count", { songId }))
+          .data;
+        return { red_count: count, count_desc: countDesc };
+      }
       if (action === "creators")
         return {
           results: ensureArray(

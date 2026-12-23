@@ -16,7 +16,7 @@ it.each([
   [{ error: "Try later", status: 503 }, true],
   [{ error: "Try later", code: 429 }, true],
   [{ error: "Try later", retryable: true }, true],
-  [{ error: "502 legacy" }, true],
+  [{ error: "502 legacy" }, false],
   [new Fault("502 misleading prefix", -404), false],
 ] as const)(
   "settles Bilibili errors by metadata: %j",
@@ -59,7 +59,7 @@ it.each([
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name: "bili_search", arguments: { keyword: "test" } },
+            params: { name: "search", arguments: { query: "test" } },
           }),
         }),
         env,
@@ -92,8 +92,8 @@ function call(name: string, args: object = {}) {
 }
 it("never dispatches gateway extensions or extra arguments to the origin", async () => {
   for (const r of [
-    await call("bili_frames", { video: "av1", timestamps: [0] }),
-    await call("bili_popular", { unexpected: true }),
+    await call("get_frames", { video: "av1", timestamps: [0] }),
+    await call("get_popular", { unexpected: true }),
   ]) {
     expect(r.headers.get("X-MCP-Outcome")).toBe("tool_error");
     expect(await r.json()).toMatchObject({ id: 0, result: { isError: true } });
@@ -102,24 +102,24 @@ it("never dispatches gateway extensions or extra arguments to the origin", async
 });
 it("maps typed backpressure, not error message prefixes, to HTTP 429", async () => {
   fetcher.mockRejectedValueOnce(new TransportFault(429, "busy"));
-  const busy = await call("bili_hot_search");
+  const busy = await call("get_hot_search");
   expect(busy.status).toBe(429);
   expect(busy.headers.get("X-MCP-Outcome")).toBe("busy");
   fetcher.mockRejectedValueOnce(new Error("429 not a transport error"));
-  expect((await call("bili_popular")).status).toBe(200);
+  expect((await call("get_popular")).status).toBe(200);
   fetcher.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
-  const timeout = await call("bili_popular");
+  const timeout = await call("get_popular");
   expect(timeout.headers.get("X-MCP-Outcome")).toBe("timeout");
   expect((await timeout.json<any>()).result).not.toHaveProperty("outcome");
 });
 
 it("forwards Retry-After and busy from the Bilibili RPC handler", async () => {
-  const tool = "bili_search";
+  const tool = "search";
   const data = {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: tool, arguments: { keyword: "test" } },
+    params: { name: tool, arguments: { query: "test" } },
   };
   fetcher.mockRejectedValueOnce(new TransportFault(429));
   const origin = vi

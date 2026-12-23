@@ -1,3 +1,4 @@
+import {toolFailure} from "../../shared/failure";
 import { client, Failure } from "./client";
 import { manifest } from "./manifest";
 import { createExecutor, ToolFault } from "../../shared/mcp";
@@ -18,12 +19,10 @@ export function fit(data: Row, offset: number) {
   // 游标只对整页生效；先缩短正文，不丢页内记录。
   while (size(data) > 48 * 1024 - 256) {
     data.truncated = true;
-    const k = ["lines", "results", "comments", "charts", "songs", "hot_songs"].find((key) =>
-      Array.isArray(data[key]),
-    );
-    const keys =
-      k === "lines"
-        ? ["lines", "translation_lines", "romanization_lines"]
+    const k=Array.isArray(data.items)?"items":undefined;
+const keys =
+      "translation_lines" in data
+        ? ["items", "translation_lines", "romanization_lines"]
         : k
           ? [k]
           : [];
@@ -31,12 +30,12 @@ export function fit(data: Row, offset: number) {
     if (n > 1 && !data.next_cursor && "next_offset" in data) {
       const count = Math.floor(n / 2);
       for (const key of keys) data[key]?.splice(count);
-      data.next_offset = offset + count;
+      data.returned=count;data.next_offset = offset + count;
       continue;
     }
-    if (k === "songs" && n > 1) {
-      const removed = data.songs.splice(Math.floor(n / 2));
-      data.omitted_ids = [
+    if (k && "missing_ids" in data && n > 1) {
+      const removed = data.items.splice(Math.floor(n / 2));
+      data.returned=data.items.length; data.omitted_ids = [
         ...removed.map((s: Row) => s.id),
         ...(data.omitted_ids ?? []),
       ];
@@ -47,7 +46,7 @@ export function fit(data: Row, offset: number) {
       for (const [key, v] of Object.entries(row)) {
         if (
           key === "freshness" ||
-          key === "next_cursor" ||
+          key === "cursor" ||key === "next_cursor" ||
           key === "url" ||
           key.endsWith("id")
         )
@@ -59,12 +58,12 @@ export function fit(data: Row, offset: number) {
     collect(data);
     if (!strings.length) {
       if (k && data[k].length) {
-        if (k === "songs")
+        if (k && "missing_ids" in data)
           data.omitted_ids = [
-            ...data.songs.map((s: Row) => s.id),
+            ...data.items.map((s: Row) => s.id),
             ...(data.omitted_ids ?? []),
           ];
-        data[k] = [];
+        data[k] = [];data.returned=0;
         data.notice = "Result too large; reduce the page size or split the request";
         continue;
       }
@@ -87,7 +86,7 @@ export function valid(data: Row) {
   )
     return false;
   const rows =
-    data.results ?? data.songs ?? data.lines ?? data.comments ?? data.charts;
+    data.items;
   if (rows != null)
     return (
       Array.isArray(rows) &&
@@ -109,18 +108,7 @@ function fail(e: unknown) {
   if (e instanceof Error && "retry" in e) throw e;
   return {
     isError: true as const,
-    content: content({
-      error: e instanceof ToolFault ? e.message : "Invalid NetEase response; retry later",
-      code:
-        e instanceof Failure
-          ? e.code
-          : e instanceof ToolFault
-            ? "INVALID_ARGUMENT"
-            : "INVALID_RESPONSE",
-      retryable:
-        e instanceof Failure &&
-        ["TIMEOUT", "UPSTREAM", 429, 500, 502, 503, 504].includes(e.code),
-    }),
+    content:content(toolFailure(e instanceof Failure?e.code:e instanceof ToolFault?"INVALID_ARGUMENTS":"INVALID_RESPONSE",e instanceof ToolFault?e.message:"Invalid NetEase response; retry later",e instanceof Failure&&["TIMEOUT","UPSTREAM",429,500,502,503,504].includes(e.code))),
   };
 }
 export async function invoke(

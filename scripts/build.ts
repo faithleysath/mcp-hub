@@ -90,18 +90,19 @@ export async function assets() {
 export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   const { render } = build ?? (await assets());
   const discovery: {
+    id: string;
     service: string;
     name: string;
     title: string;
     description?: string;
     inputSchema: unknown;
   }[] = JSON.parse(await readFile("catalog/tools.json", "utf8"));
-  const names = new Set(discovery.map((t) => t.name));
+  const names = new Set(discovery.map((t) => t.id));
   if (
     names.size !== discovery.length ||
     names.size !== Object.keys(toolTitles).length ||
     discovery.some(
-      (t) => !Object.hasOwn(toolTitles, t.name) || !toolTitles[t.name].trim(),
+      (t) => !Object.hasOwn(toolTitles, t.id) || !toolTitles[t.id].trim(),
     )
   )
     throw new Error("Chinese tool titles must match the catalog exactly");
@@ -127,7 +128,7 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     const docs = tools
       .map(
         (t) =>
-          `<details class="tool" data-tool="${escape(t.name)}"><summary><b>${escape(t.name)}</b><span>${escape(toolTitles[t.name])}</span>${I("plus")}</summary><div class="params"><p>${escape(t.description || "")}</p>${parameters(t.inputSchema)}${address(e.slug + "." + t.name)}</div></details>`,
+          `<details class="tool" data-tool="${escape(t.name)}"><summary><b>${escape(t.name)}</b><span>${escape(toolTitles[t.id])}</span>${I("plus")}</summary><div class="params"><p>${escape(t.description || "")}</p>${parameters(t.inputSchema)}${address(e.slug + "." + t.name)}</div></details>`,
       )
       .join("");
     page(
@@ -136,7 +137,7 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
       detail(e, i, poster, badge, tools, docs),
       "servers",
     );
-    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map((t) => [toolTitles[t.name], t.name, t.title].join(" ")).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 <small class="heat"></small></strong></div></a>`;
+    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map((t) => [toolTitles[t.id], t.name, t.title].join(" ")).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 <small class="heat"></small></strong></div></a>`;
   });
   page("servers/index", "服务市场", servers(cards), "servers");
   page("account", "我的空间", account());

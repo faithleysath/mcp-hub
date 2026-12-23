@@ -170,7 +170,8 @@ it.each([
   { freeDaily: 9001 },
   { paidDaily: -1 },
   { freeDaily: -1 },
-  { overrides: { bili_frames: 1 } },
+  { overrides: { get_frames: 1 } },
+  { overrides: { "bilibili.get_frames": 1 } },
   { overrides: { resolve_link: -1 } },
   {
     services: {
@@ -189,6 +190,19 @@ it.each([
   const c = settings.parse(limits);
   expect((await request("config", "PUT", c)).status).toBe(200);
   expect(await runtime(env.DB)).toEqual(c);
+});
+it("drops stale overrides on read and accepts replacement qualified prices", async () => {
+  const c = settings.parse({
+    overrides: { "bilibili.search": 7, "netease-music.search": 9 },
+  });
+  expect((await request("config", "PUT", c)).status).toBe(200);
+  await env.DB.prepare(
+    "UPDATE runtime_config SET value_json=? WHERE key='overrides'",
+  )
+    .bind(JSON.stringify({ bili_search: 10, ...c.overrides }))
+    .run();
+  expect(await (await request("config")).json()).toEqual(c);
+  expect((await request("config", "PUT", c)).status).toBe(200);
 });
 it("invalidates cached config, audits and restores", async () => {
   await runtime(env.DB);

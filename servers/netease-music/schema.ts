@@ -1,3 +1,18 @@
+import { listContract } from "../../shared/lists";
+import {
+  freshnessSchema as freshness,
+  makeFreshness,
+} from "../../shared/contracts";
+function project(value: any): any {
+  if (Array.isArray(value)) return value.map(project);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, v]) => [
+      key.replace(/[A-Z]/g, (l) => "_" + l.toLowerCase()),
+      project(v),
+    ]),
+  );
+}
 import { defineTool, READ_ONLY } from "../../shared/mcp";
 import { z } from "zod";
 import { id, song, playlist } from "./normalize";
@@ -31,33 +46,28 @@ export const action = <const T extends string[]>(
     .enum(values)
     .default(values[0])
     .describe(`${description}; starts with ${values[0]}`);
-export const freshness = z.object({
-  cached: z.boolean(),
-  age_sec: z.number(),
-  ttl_sec: z.number(),
-  fetched_at: z.string(),
-});
+
 const str = z.string(),
   num = z.number(),
   bool = z.boolean();
 const text = str.optional(),
   count = num.optional(),
   scalar = z.union([str, num, bool]).optional();
-const brief = z.looseObject({
+const brief = z.object({
   id: text,
   name: text,
-  artistName: text,
-  playCount: count,
-  trackCount: count,
-  programCount: count,
-  publishTime: scalar,
+  artist_name: text,
+  play_count: count,
+  track_count: count,
+  program_count: count,
+  publish_time: scalar,
   duration: count,
   score: scalar,
   rank: count,
   category: scalar,
-  musicSize: count,
-  albumSize: count,
-  songCount: count,
+  music_size: count,
+  album_size: count,
+  song_count: count,
   alias: text,
   artist: text,
   podcast_id: text,
@@ -74,21 +84,29 @@ const privilege = z.object({
   dl: count,
   fl: count,
   maxbr: count,
-  freeTrialPrivilege: scalar,
-  playMaxBrLevel: text,
-  downloadMaxBrLevel: text,
+  free_trial_privilege: scalar,
+  play_max_br_level: text,
+  download_max_br_level: text,
 });
 const spec = z.object({
   br: count,
   size: count,
   sr: count,
   vd: count,
-  bitDepth: count,
+  bit_depth: count,
 });
 const enriched = song.extend({
   fee: num.nullable(),
   privilege: privilege.nullable(),
-  quality: z.record(str, spec).optional(),
+  quality: z
+    .object(
+      Object.fromEntries(
+        "h m l sq hr db jm je sk sks vi vis v"
+          .split(" ")
+          .map((k) => [k, spec.optional()]),
+      ),
+    )
+    .optional(),
 });
 const optionalIds = z.array(str).optional();
 const next_offset = num.nullable(),
@@ -109,10 +127,10 @@ const comments = {
   next_cursor,
 };
 const stats = {
-  commentCount: count,
-  shareCount: count,
-  subCount: count,
-  likedCount: count,
+  comment_count: count,
+  share_count: count,
+  sub_count: count,
+  liked_count: count,
 };
 const outputFields = {
   search: {
@@ -120,15 +138,15 @@ const outputFields = {
     results: z.array(mixed.extend({ matches: z.array(str).optional() })),
     ...paged,
   },
-  search_discovery: {
-    showKeyword: text,
+  get_search_discovery: {
+    show_keyword: text,
     realkeyword: text,
     results: z
-      .array(brief.extend({ searchWord: text, content: text, type: text }))
+      .array(brief.extend({ search_word: text, content: text, type: text }))
       .optional(),
   },
   resolve_link: { type: str, id: str, url: str },
-  charts: {
+  get_charts: {
     charts: z.array(
       brief.extend({ track_count: num.nullable().optional(), tracks: preview }),
     ),
@@ -141,17 +159,17 @@ const outputFields = {
     next_offset: next_offset.optional(),
     next_cursor: next_cursor.optional(),
   },
-  songs: {
+  get_songs: {
     songs: z.array(enriched),
     missing_ids: z.array(str),
     omitted_ids: optionalIds,
   },
-  playlist: {
+  get_playlist: {
     ...playlist.shape,
     description: text,
-    playCount: count,
-    subscribedCount: count,
-    updateTime: count,
+    play_count: count,
+    subscribed_count: count,
+    update_time: count,
     tags: z.array(str).optional(),
     songs: z.array(enriched).optional(),
     missing_ids: optionalIds,
@@ -159,7 +177,7 @@ const outputFields = {
     partial: bool.optional(),
     next_offset: next_offset.optional(),
   },
-  lyrics: {
+  get_lyrics: {
     status: z.enum(["ok", "pure_music", "no_lyric", "uncollected"]),
     format: z.enum(["lrc", "yrc"]),
     has_lyrics: bool,
@@ -171,16 +189,16 @@ const outputFields = {
     url: str,
     next_offset,
   },
-  artist: {
+  get_artist: {
     ...brief.shape,
-    briefDesc: text,
-    mvSize: count,
+    brief_desc: text,
+    mv_size: count,
     hot_songs: z.array(song).optional(),
     results: z.array(mixed.extend({ ti: text, txt: text })).optional(),
     total: count,
     next_offset: next_offset.optional(),
   },
-  album: {
+  get_album: {
     ...brief.shape,
     description: text,
     company: text,
@@ -191,18 +209,18 @@ const outputFields = {
     omitted_ids: optionalIds,
     next_offset: next_offset.optional(),
   },
-  similar: { results: z.array(mixed), ...paged },
-  comments: { ...comments, next_page: num.nullable() },
-  comment_replies: comments,
-  song_insights: {
-    count,
-    countDesc: text,
+  find_similar: { results: z.array(mixed), ...paged },
+  get_comments: comments,
+  get_comment_replies: comments,
+  get_song_insights: {
+    red_count: count,
+    count_desc: text,
     results: z
       .array(
         z.object({
           id: scalar,
-          startTime: count,
-          endTime: count,
+          start_time: count,
+          end_time: count,
           role: text,
           artists: z.array(brief).optional(),
           title: text,
@@ -212,40 +230,40 @@ const outputFields = {
       )
       .optional(),
   },
-  new_releases: { results: z.array(mixed), ...paged },
-  style_catalog: {
+  get_new_releases: { results: z.array(mixed), ...paged },
+  get_style_catalog: {
     ...brief.shape,
     desc: text,
-    enName: text,
-    songNum: count,
-    artistNum: count,
+    en_name: text,
+    song_num: count,
+    artist_num: count,
     results: z
       .array(mixed.extend({ children: z.array(brief).optional() }))
       .optional(),
     total: count,
     next_offset: next_offset.optional(),
   },
-  podcast: {
+  get_podcast: {
     ...brief.shape,
     description: text,
     desc: text,
-    createTime: count,
-    listenerCount: count,
-    mainTrackId: scalar,
+    create_time: count,
+    listener_count: count,
+    main_track_id: scalar,
     lyric_url: str.nullable().optional(),
   },
   discover_podcasts: feed,
-  mv: {
+  get_mv: {
     ...brief.shape,
     desc: text,
-    briefDesc: text,
+    brief_desc: text,
     ...stats,
     results: z.array(brief).optional(),
   },
   discover_mvs: feed,
-  artist_catalog: feed,
-  recommended_public: { results: z.array(brief) },
-  covers: { type: str, id, name: text, url: str },
+  list_artists: feed,
+  get_recommended_public: { results: z.array(brief) },
+  get_covers: { type: str, id, name: text, url: str },
   list_read_apis: {
     results: z.array(
       z.object({
@@ -263,12 +281,12 @@ const outputFields = {
         second: scalar,
         keyword: text,
         type: scalar,
-        commentCount: count,
-        shareCount: count,
-        bookedCount: count,
-        typeTitle: text,
-        targetId: scalar,
-        targetType: scalar,
+        comment_count: count,
+        share_count: count,
+        booked_count: count,
+        type_title: text,
+        target_id: scalar,
+        target_type: scalar,
         tracks: preview,
       }),
     ),
@@ -282,31 +300,36 @@ export function tool<S extends z.ZodRawShape>(
   handler: (a: z.output<z.ZodObject<S>>, get: Get) => unknown,
   ttl = 300,
 ) {
+  const output = z.object({
+    ...outputFields[key],
+    freshness,
+    ...("offset" in shape || "cursor" in shape || key === "get_songs"
+      ? { truncated: bool.optional(), notice: text }
+      : {}),
+  });
+  const fields = [
+    "results",
+    "charts",
+    "songs",
+    "comments",
+    "lines",
+    "hot_songs",
+  ].filter((k) => k in output.shape);
+  const page = fields.length ? listContract(output, fields) : null;
   return defineTool({
-    name: "netease_" + key,
+    name: key,
     title,
     description,
     input: z.strictObject(shape),
     meta: { ttl },
     annotations: { ...READ_ONLY, openWorldHint: key !== "list_read_apis" },
-    output: z.looseObject({
-      ...outputFields[key],
-      freshness,
-      ...("offset" in shape || "cursor" in shape || key === "songs"
-        ? { truncated: bool.optional(), notice: text }
-        : {}),
-    }),
+    output: page?.schema ?? output,
     async handler(a, get: Get) {
-      const data = await handler(a, get);
-      return {
-        ...(data as object),
-        freshness: {
-          cached: false,
-          age_sec: 0,
-          ttl_sec: ttl,
-          fetched_at: new Date().toISOString(),
-        },
+      const data = {
+        ...project(await handler(a, get)),
+        freshness: makeFreshness(ttl),
       };
+      return page ? page.project(data, a) : data;
     },
   });
 }

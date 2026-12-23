@@ -66,7 +66,6 @@ async function connect() {
         code: expect.any(String),
         message: expect.any(String),
         retryable: expect.any(Boolean),
-        next_action: expect.any(String),
       });
     } else expect(r.structuredContent).toEqual(data);
     return data;

@@ -1,7 +1,7 @@
 import { defineGatewayTool } from "./mcp";
 import { freshnessSchema } from "./tomato";
 import { z } from "zod";
-const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]);
+import { resourceId as id } from "./contracts";
 export const digestArgs = z.strictObject({
   item_id: id.describe("Chapter ID from the book directory"),
   book_id: id
@@ -159,13 +159,13 @@ export const searchArgs = z.strictObject({
     .string()
     .optional()
     .describe("Service slug; omit query to browse."),
-  tool: z.string().optional().describe("Exact tool name."),
+  tool: z.string().optional().describe("Exact service.tool ID or short name."),
   limit: z.int().min(1).max(50).optional().describe("Default 20."),
   cursor: z
     .string()
     .regex(/^(0|[1-9][0-9]{0,8})$/)
     .optional()
-    .describe("Previous nextCursor; keep filters."),
+    .describe("Previous next_cursor; keep filters."),
   detail: z
     .boolean()
     .optional()
@@ -198,25 +198,36 @@ export const tools = [
     title: "Find tools",
     annotations: readOnly,
     description:
-      "Space-separated AND search (case-insensitive, - equals _); pass nextCursor to page.",
+      "Space-separated AND search (case-insensitive, - equals _); pass next_cursor to page.",
     inputSchema: inputSchema(searchArgs),
     outputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["tools", "total"],
+      required: [
+        "items",
+        "total",
+        "limit",
+        "returned",
+        "cursor",
+        "next_cursor",
+      ],
       properties: {
         total: { type: "integer", minimum: 0 },
-        nextCursor: { type: "string" },
+        limit: { type: "integer" },
+        returned: { type: "integer" },
+        cursor: { type: ["string", "null"] },
+        next_cursor: { type: ["string", "null"] },
         notice: { type: "string" },
-        tools: {
+        items: {
           type: "array",
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["signature", "title"],
+            required: ["id", "signature", "title"],
             properties: {
               signature: { type: "string" },
               title: { type: "string" },
+              id: { type: "string" },
               service: { type: "string" },
               name: { type: "string" },
               description: { type: "string" },

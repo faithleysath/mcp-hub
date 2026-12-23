@@ -19,8 +19,18 @@ export function hashIP(ip: string, salt: string) {
   return sha256Hex(salt + ":" + network(ip));
 }
 export class Limited extends Error {
-  constructor(public retry: number) {
-    super("BUDGET_EXHAUSTED: Insufficient credits");
+  constructor(
+    public retry: number,
+    readonly code:
+      "RATE_LIMITED" | "BUSY" | "BUDGET_EXHAUSTED" = "BUDGET_EXHAUSTED",
+  ) {
+    super(
+      code === "BUSY"
+        ? "Service busy"
+        : code === "RATE_LIMITED"
+          ? "Rate limited"
+          : "BUDGET_EXHAUSTED: Insufficient credits",
+    );
   }
 }
 const windowMs = 300000;

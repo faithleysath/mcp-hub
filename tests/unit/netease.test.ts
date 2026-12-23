@@ -50,7 +50,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 async function call(key: string, args: object = {}) {
-  const name = "netease_" + key;
+  const name = key;
   const result = await invoke(name, args);
   expect(result).not.toHaveProperty("isError");
   if (!("structuredContent" in result)) throw Error(result.content[0].text);
@@ -73,10 +73,10 @@ it("clips individual comments without skipping records on cursor pages", () => {
     id: String(i),
     content: "评".repeat(1000),
   }));
-  const data = fit({ comments, next_cursor, next_page: 3 }, 0);
-  expect(data).toMatchObject({ truncated: true, next_cursor, next_page: 3 });
-  expect(data.comments).toHaveLength(20);
-  for (const [i, comment] of data.comments.entries()) {
+  const data = fit({ items: comments, next_cursor }, 0);
+  expect(data).toMatchObject({ truncated: true, next_cursor });
+  expect(data.items).toHaveLength(20);
+  for (const [i, comment] of data.items.entries()) {
     expect(comment.id).toBe(String(i));
     expect(comment.content).toMatch(/^评{1,999}…$/);
   }
@@ -84,7 +84,7 @@ it("clips individual comments without skipping records on cursor pages", () => {
 it("bounds comment pages and handles missing covers and playlist counts", async () => {
   const data = fit(
     {
-      comments: Array.from({ length: 100 }, () => ({
+      items: Array.from({ length: 100 }, () => ({
         content: "评".repeat(200),
       })),
       next_offset: 110,
@@ -92,16 +92,14 @@ it("bounds comment pages and handles missing covers and playlist counts", async 
     10,
   );
   expect(data.truncated).toBe(true);
-  expect(data.next_offset).toBe(10 + data.comments.length);
-  expect(data.comments.length).toBeLessThan(100);
+  expect(data.next_offset).toBe(10 + data.items.length);
+  expect(data.items.length).toBeLessThan(100);
   mock({ songs: [] }, { songs: [null] });
   for (const id of ["1", "2"]) {
-    const error = await invoke("netease_covers", { type: "song", id });
+    const error = await invoke("get_covers", { type: "song", id });
     expect(error.content[0].text).toContain("No official cover found");
   }
-  const schema = schemas.find(
-    (t) => t.name === "netease_playlist",
-  )!.outputSchema;
+  const schema = schemas.find((t) => t.name === "get_playlist")!.outputSchema;
   expect(ajv.validate(schema.properties!.track_count, null)).toBe(true);
 });
 it("searches each type and follows only fixed public GET routes", async () => {
@@ -113,18 +111,18 @@ it("searches each type and follows only fixed public GET routes", async () => {
   );
   const query = "a&cookie=bad";
   expect(await call("search", { query })).toMatchObject({
-    results: [{ id: "1", duration_ms: 123 }],
+    items: [{ id: "1", duration_ms: 123 }],
     next_offset: 1,
   });
-  expect((await call("search", { query, type: "artist" })).results).toEqual([
+  expect((await call("search", { query, type: "artist" })).items).toEqual([
     { ...artist, id: "8" },
   ]);
   expect(
-    (await call("search", { query, type: "playlist" })).results[0],
+    (await call("search", { query, type: "playlist" })).items[0],
   ).toMatchObject({ track_count: 5 });
-  expect(await call("charts", { offset: 1 })).toMatchObject({
+  expect(await call("get_charts", { offset: 1 })).toMatchObject({
     next_offset: null,
-    charts: [{ id: "10" }],
+    items: [{ id: "10" }],
   });
   for (const [url, init] of fetch.mock.calls) {
     expect(new URL(url).origin).toBe("https://music.163.com");
@@ -147,14 +145,14 @@ it("reuses embedded tracks, batches only missing IDs and advances past missing s
     { songs: [song(5)] },
   );
   const base = { playlist_id: "10" };
-  expect(await call("playlist", { ...base, limit: 1 })).toMatchObject({
-    songs: [{ id: "1", duration_ms: 123 }],
+  expect(await call("get_playlist", { ...base, limit: 1 })).toMatchObject({
+    items: [{ id: "1", duration_ms: 123 }],
     partial: false,
     next_offset: 1,
   });
   expect(f).toHaveBeenCalledTimes(1);
-  expect(await call("playlist", { ...base, limit: 3 })).toMatchObject({
-    songs: [{ id: "1" }, { id: "2" }, { id: "3" }],
+  expect(await call("get_playlist", { ...base, limit: 3 })).toMatchObject({
+    items: [{ id: "1" }, { id: "2" }, { id: "3" }],
     track_count: 5,
     missing_ids: [],
     partial: false,
@@ -163,8 +161,8 @@ it("reuses embedded tracks, batches only missing IDs and advances past missing s
   expect(new URL(f.mock.calls[2][0]).searchParams.get("c")).toBe(
     '[{"id":2},{"id":3}]',
   );
-  expect(await call("playlist", { ...base, offset: 3 })).toMatchObject({
-    songs: [{ id: "5" }],
+  expect(await call("get_playlist", { ...base, offset: 3 })).toMatchObject({
+    items: [{ id: "5" }],
     track_count: 5,
     missing_ids: ["4"],
     partial: true,
@@ -184,24 +182,29 @@ it("preserves duplicate and large song IDs, artist, album and both similar kinds
     { playlists: [playlist] },
   );
   const big = "9".repeat(20);
-  expect(await call("songs", { song_ids: ["2", big, "2", "4"] })).toMatchObject(
-    { songs: [{ id: "2" }, { id: big }, { id: "2" }], missing_ids: ["4"] },
-  );
-  expect(await call("artist", { artist_id: "8", limit: 1 })).toMatchObject({
-    id: "8",
-    hot_songs: [{ id: "1" }],
+  expect(
+    await call("get_songs", { song_ids: ["2", big, "2", "4"] }),
+  ).toMatchObject({
+    items: [{ id: "2" }, { id: big }, { id: "2" }],
+    missing_ids: ["4"],
   });
-  expect(await call("album", { album_id: "9", offset: 1 })).toMatchObject({
+  expect(await call("get_artist", { artist_id: "8", limit: 1 })).toMatchObject({
+    id: "8",
+    items: [{ id: "1" }],
+  });
+  expect(await call("get_album", { album_id: "9", offset: 1 })).toMatchObject({
     id: "9",
-    songs: [{ id: "2" }],
+    items: [{ id: "2" }],
     next_offset: null,
   });
-  expect(await call("similar", { song_id: "1", kind: "songs" })).toMatchObject({
-    results: [{ id: "3" }],
+  expect(
+    await call("find_similar", { song_id: "1", kind: "songs" }),
+  ).toMatchObject({
+    items: [{ id: "3" }],
   });
   expect(
-    await call("similar", { song_id: "1", kind: "playlists" }),
-  ).toMatchObject({ results: [{ id: "10" }] });
+    await call("find_similar", { song_id: "1", kind: "playlists" }),
+  ).toMatchObject({ items: [{ id: "10" }] });
 });
 
 it("uses v1 album tracks even when album.songs is empty", async () => {
@@ -209,10 +212,10 @@ it("uses v1 album tracks even when album.songs is empty", async () => {
     album: { ...album, id: 18905, songs: [] },
     songs: [{ id: 186016, name: "歌曲", ar: [artist], al: album, dt: 123 }],
   });
-  expect(await call("album", { album_id: "18905" })).toMatchObject({
+  expect(await call("get_album", { album_id: "18905" })).toMatchObject({
     id: "18905",
     track_count: 1,
-    songs: [{ id: "186016", duration_ms: 123 }],
+    items: [{ id: "186016", duration_ms: 123 }],
     next_offset: null,
   });
   expect(f.mock.calls[0][0]).toBe("https://music.163.com/api/v1/album/18905");
@@ -237,7 +240,7 @@ it.each([
       },
       tlyric: { lyric: "[00:03]Instrumental" },
     });
-    expect(await call("lyrics", { song_id, limit: 1 })).toMatchObject({
+    expect(await call("get_lyrics", { song_id, limit: 1 })).toMatchObject({
       status:
         song_id === "2"
           ? "uncollected"
@@ -247,7 +250,7 @@ it.each([
       has_lyrics: false,
       has_translation: false,
       total_lines: 0,
-      lines: [],
+      items: [],
       translation_lines: [],
       next_offset: null,
     });
@@ -259,32 +262,36 @@ it("pages original and translation independently without guessing why lyrics are
     tlyric = { lyric: "甲\n乙" };
   mock({ lrc, tlyric }, { lrc, tlyric }, { lrc }, { lrc: { lyric: "" } });
   const args = { song_id: "1" };
-  expect(await call("lyrics", { ...args, limit: 1 })).toMatchObject({
+  expect(await call("get_lyrics", { ...args, limit: 1 })).toMatchObject({
     status: "ok",
     has_lyrics: true,
     has_translation: true,
     total_lines: 2,
-    lines: ["[00:01]A"],
+    items: ["[00:01]A"],
     translation_lines: ["甲"],
     next_offset: 1,
     url: "https://music.163.com/song?id=1",
   });
   expect(
-    await call("lyrics", { ...args, offset: 1, include_translation: false }),
+    await call("get_lyrics", {
+      ...args,
+      offset: 1,
+      include_translation: false,
+    }),
   ).toMatchObject({
-    lines: ["[00:02]B"],
+    items: ["[00:02]B"],
     translation_lines: [],
     next_offset: null,
   });
-  expect(await call("lyrics", args)).toMatchObject({
+  expect(await call("get_lyrics", args)).toMatchObject({
     has_translation: false,
     status: "ok",
   });
-  expect(await call("lyrics", args)).toMatchObject({
+  expect(await call("get_lyrics", args)).toMatchObject({
     status: "no_lyric",
     has_lyrics: false,
     total_lines: 0,
-    lines: [],
+    items: [],
     next_offset: null,
   });
 });
@@ -295,9 +302,9 @@ it("shortens oversized pages without losing the next LRC line", async () => {
     (_, i) => i + "中".repeat(500),
   ).join("\n");
   mock({ lrc: { lyric } });
-  const page = await call("lyrics", { song_id: "1", limit: 100 });
-  expect(page.lines.length).toBeGreaterThan(0);
-  expect(page.next_offset).toBe(page.lines.length);
+  const page = await call("get_lyrics", { song_id: "1", limit: 100 });
+  expect(page.items.length).toBeGreaterThan(0);
+  expect(page.next_offset).toBe(page.items.length);
   expect(page.next_offset).toBeLessThan(100);
 });
 
@@ -314,8 +321,8 @@ it("projects public comment fields and follows opaque cursors for threads and re
     { data: { comments: [row], cursor: "normalHot#1", hasMore: true } },
     { data: { comments: [row], time: 42, hasMore: true } },
   );
-  const first = await call("comments", { song_id: "1" });
-  expect(first.comments).toEqual([
+  const first = await call("get_comments", { resource_id: "1" });
+  expect(first.items).toEqual([
     {
       comment_id: "1",
       content: "评".repeat(300),
@@ -324,15 +331,18 @@ it("projects public comment fields and follows opaque cursors for threads and re
       nickname: "公开",
     },
   ]);
-  expect(first.next_cursor).toBe("normalHot#1");
-  expect(first.next_page).toBe(2);
+  expect(JSON.parse(decodeURIComponent(atob(first.next_cursor)))).toEqual({
+    cursor: "normalHot#1",
+    page: 2,
+  });
+  expect(first).not.toHaveProperty("next_page");
   expect(
-    await call("comment_replies", {
+    await call("get_comment_replies", {
       type: "podcast",
       resource_id: "9",
       comment_id: "1",
     }),
-  ).toMatchObject({ next_cursor: "42" });
+  ).toMatchObject({ next_cursor: expect.any(String) });
   expect(f.mock.calls[1][0]).toBe(
     "https://interface.music.163.com/eapi/resource/comment/floor/get",
   );
@@ -340,6 +350,10 @@ it("projects public comment fields and follows opaque cursors for threads and re
 it("rejects invalid IDs, extra fields and invalid limits before fetch", async () => {
   const f = mock();
   for (const args of [
+    { resource_id: "1", page: 2 },
+    { resource_id: "1", song_id: "1" },
+    { resource_id: "1", cursor: "bad" },
+    { resource_id: "1", limit: 11 },
     { song_id: "1", limit: 11 },
     { song_id: 1 },
     { song_id: "../2" },
@@ -348,12 +362,12 @@ it("rejects invalid IDs, extra fields and invalid limits before fetch", async ()
     { song_id: "1", cookie: "bad" },
     { song_id: "1", offset: -1 },
   ]) {
-    const result = await invoke("netease_comments", args);
+    const result = await invoke("get_comments", args);
     expect(result).toMatchObject({ isError: true });
     expect(result).not.toHaveProperty("structuredContent");
   }
   expect(
-    await invoke("netease_songs", { song_ids: Array(51).fill("1") }),
+    await invoke("get_songs", { song_ids: Array(51).fill("1") }),
   ).toMatchObject({ isError: true });
   expect(f).not.toHaveBeenCalled();
 });
@@ -369,7 +383,7 @@ it.each([403, 429, 503, -460, -462, 4000001])(
           : new Response(null, { status: code }),
     );
     const cache = { match: vi.fn(async () => undefined), put: vi.fn() };
-    const r = await invoke("netease_charts", {}, cache);
+    const r = await invoke("get_charts", {}, cache);
     expect(r).toMatchObject({ isError: true });
     expect(r.content[0].text).toContain(
       code === 4000001 ? "4 MiB" : String(code),
@@ -387,7 +401,7 @@ it("aborts after 6 seconds and bounds a two-request playlist to 10 seconds", asy
     );
   const f = vi.fn(hang);
   vi.stubGlobal("fetch", f);
-  const first = invoke("netease_charts", {});
+  const first = invoke("get_charts", {});
   await vi.advanceTimersByTimeAsync(6000);
   expect(await first).toMatchObject({ isError: true });
   expect(f).toHaveBeenCalledTimes(1);
@@ -397,7 +411,7 @@ it("aborts after 6 seconds and bounds a two-request playlist to 10 seconds", asy
         setTimeout(() => resolve(Response.json({ playlist, code: 200 })), 5000),
       ),
   );
-  const second = invoke("netease_playlist", { playlist_id: "10" });
+  const second = invoke("get_playlist", { playlist_id: "10" });
   await vi.advanceTimersByTimeAsync(10000);
   expect((await second).content[0].text).toContain("10 seconds");
   expect(f).toHaveBeenCalledTimes(3);
@@ -411,9 +425,8 @@ it("does not advertise a next page without a cursor", async () => {
   expect(
     await call("discover_playlists", { action: "highquality" }),
   ).toMatchObject({ next_cursor: null });
-  expect(await call("comments", { song_id: "1" })).toMatchObject({
+  expect(await call("get_comments", { resource_id: "1" })).toMatchObject({
     next_cursor: null,
-    next_page: null,
   });
 });
 it("projects vis quality metadata without media URLs", async () => {
@@ -421,24 +434,27 @@ it("projects vis quality metadata without media URLs", async () => {
     { songs: [song(1)] },
     { data: { vis: { br: 128000, sr: 44100, url: "private" } } },
   );
-  const result = await call("songs", {
+  const result = await call("get_songs", {
     song_ids: ["1"],
     include_quality: true,
   });
-  expect(result.songs[0].quality.vis).toEqual({ br: 128000, sr: 44100 });
+  expect(result.items[0].quality.vis).toEqual({ br: 128000, sr: 44100 });
 });
 it.each([
-  ["search_discovery", { action: "suggest" }, "query"],
-  ["similar", { kind: "artists" }, "artist_id"],
-  ["comments", { type: "album" }, "resource_id"],
+  ["get_search_discovery", { action: "suggest" }, "query"],
+  ["find_similar", { kind: "artists" }, "artist_id"],
+  ["get_comments", { type: "album" }, "resource_id"],
   ["call_read_api", { api_id: "keyword_matches" }, "query"],
   ["call_read_api", { api_id: "playlist_stats" }, "id"],
   ["call_read_api", { api_id: "playlist_stats", query: "test" }, "id"],
 ] as const)("names missing fields for %s %j", async (name, args, field) => {
-  const result = await invoke("netease_" + name, args);
+  const result = await invoke(name, args);
   expect(JSON.parse(result.content[0].text)).toMatchObject({
-    code: "INVALID_ARGUMENT",
-    error: "Missing required parameter: " + field,
+    code: "INVALID_ARGUMENTS",
+    message:
+      name === "get_comments"
+        ? expect.stringContaining("Invalid arguments")
+        : "Missing required parameter: " + field,
   });
 });
 const limit = { limit: async () => ({ success: true }) };
@@ -498,7 +514,7 @@ it.each(["cache", "take"])(
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name: "netease_charts", arguments: {} },
+            params: { name: "get_charts", arguments: {} },
           }),
         }),
         { ...env, DB: db },
@@ -544,7 +560,7 @@ it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
           jsonrpc: "2.0",
           id,
           method: "tools/call",
-          params: { name: "netease_charts", arguments: args },
+          params: { name: "get_charts", arguments: args },
         }),
       }),
       env,
@@ -556,7 +572,7 @@ it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
     expect(await res.json()).toMatchObject({
       id,
       result: {
-        structuredContent: { charts: id === "rpc-C" ? [] : [{ id: "10" }] },
+        structuredContent: { items: id === "rpc-C" ? [] : [{ id: "10" }] },
       },
     });
   }
@@ -581,7 +597,7 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
   );
   try {
     const { tools } = await client.listTools();
-    const music = tools.filter((t) => t.name.startsWith("netease_"));
+    const music = tools.filter((t) => t.name !== "submit_feedback");
     expect(music).toHaveLength(25);
     for (const t of music) {
       expect(t.title).toMatch(/^[ -~]+$/);
@@ -589,14 +605,14 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,
-        openWorldHint: t.name !== "netease_list_read_apis",
+        openWorldHint: t.name !== "list_read_apis",
       });
       expect(t.inputSchema.properties).toBeDefined();
       expect(t.outputSchema?.properties).toBeDefined();
     }
     expect(
-      await client.callTool({ name: "netease_charts", arguments: {} }),
-    ).toMatchObject({ structuredContent: { charts: [{ id: "10" }] } });
+      await client.callTool({ name: "get_charts", arguments: {} }),
+    ).toMatchObject({ structuredContent: { items: [{ id: "10" }] } });
   } finally {
     await client.close();
   }
@@ -605,21 +621,21 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
 it("prices local netease tools at hit rate and charges 1 credit through the gateway", async () => {
   const cfg = settings.parse({});
   for (const name of NETEASE_LOCAL_TOOLS) {
-    expect(originPrice(cfg, "netease-music", name)).toBe(1);
+    expect(originPrice(cfg, "netease-music", name.split(".")[1])).toBe(1);
   }
-  expect(originPrice(cfg, "netease-music", "netease_charts")).toBe(5);
+  expect(originPrice(cfg, "netease-music", "get_charts")).toBe(5);
   expect(
     originPrice(
       settings.parse({ prices: { ...defaults, hit: 2 } }),
       "netease-music",
-      "netease_resolve_link",
+      "resolve_link",
     ),
   ).toBe(2);
   expect(
     originPrice(
-      settings.parse({ overrides: { netease_resolve_link: 3 } }),
+      settings.parse({ overrides: { "netease-music.resolve_link": 3 } }),
       "netease-music",
-      "netease_resolve_link",
+      "resolve_link",
     ),
   ).toBe(3);
 
@@ -632,7 +648,7 @@ it("prices local netease tools at hit rate and charges 1 credit through the gate
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "netease_list_read_apis", arguments: {} },
+        params: { name: "list_read_apis", arguments: {} },
       }),
     }),
     { ...env, DB: db },
@@ -640,7 +656,7 @@ it("prices local netease tools at hit rate and charges 1 credit through the gate
   );
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject({
-    result: { structuredContent: { results: expect.any(Array) } },
+    result: { structuredContent: { items: expect.any(Array) } },
   });
   const used = (
     await db
@@ -652,16 +668,16 @@ it("prices local netease tools at hit rate and charges 1 credit through the gate
 
 it("rejects removed artist albums and podcast episodes actions and floors newsong limit", async () => {
   expect(
-    await invoke("netease_artist", { artist_id: "6452", action: "albums" }),
+    await invoke("get_artist", { artist_id: "6452", action: "albums" }),
   ).toMatchObject({ isError: true });
   expect(
-    await invoke("netease_podcast", { podcast_id: "1", action: "episodes" }),
+    await invoke("get_podcast", { podcast_id: "1", action: "episodes" }),
   ).toMatchObject({ isError: true });
 
   const f = mock({
     result: [song(1), song(2), song(3), song(4), song(5)],
   });
-  const res = await call("recommended_public", { kind: "songs", limit: 2 });
+  const res = await call("get_recommended_public", { kind: "songs", limit: 2 });
   expect(new URL(f.mock.calls[0][0]).searchParams.get("limit")).toBe("10");
-  expect(res.results).toHaveLength(2);
+  expect(res.items).toHaveLength(2);
 });

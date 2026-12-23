@@ -44,7 +44,7 @@ export async function resolveLink(input: string) {
   if (
     !match ||
     !id ||
-    !(match[1] === "video" ? /^[\da-f]{32}$/i : /^\d{1,20}$/).test(id)
+    !(match[1] === "video" ? /^[\da-f]{32}$/i : /^\d{1,24}$/).test(id)
   )
     throw invalid();
   const type = match[1];

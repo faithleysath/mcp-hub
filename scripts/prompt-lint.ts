@@ -6,10 +6,7 @@ import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 import { protocol } from "../gateway/mcp/protocol";
-import {
-  listReadApis,
-  promotedReadApiPaths,
-} from "../servers/tomato-novel/read-apis";
+import { listReadApis } from "../servers/tomato-novel/read-apis";
 import { listTemplates } from "../servers/netease-music/read-apis";
 
 export const PROMPT_HYGIENE_SERVICES = [
@@ -58,6 +55,7 @@ export const FORBIDDEN_TERMS: readonly string[] = [
 ];
 
 type SchemaNode = {
+  enum?: unknown[];
   type?: string | string[];
   description?: string;
   default?: unknown;
@@ -222,18 +220,32 @@ function checkContract(label: string, tool: PromptTool, errors: string[]) {
     if (!prop.description?.trim())
       errors.push(label + "." + key + ": missing-param-desc");
   }
+  if ("count" in input) errors.push(label + ": use limit instead of count");
   const output = tool.outputSchema?.properties ?? {};
+  // Only business properties are governed here. MCP envelopes and OAuth are protocol-owned.
+  if (
+    PROMPT_HYGIENE_SERVICES.some((s) => label.startsWith(s + ".")) &&
+    tool.name !== "submit_feedback"
+  ) {
+    const check = (node: any) => {
+      if (!node || typeof node !== "object") return;
+      for (const k of Object.keys(node.properties ?? {}))
+        if (
+          !/^[a-z][a-z0-9_]*$/.test(k) ||
+          ["alias_of", "promoted", "include_aliases"].includes(k)
+        )
+          errors.push(label + ": invalid business field " + k);
+      Object.values(node).forEach(check);
+    };
+    check(tool.inputSchema);
+    check(tool.outputSchema);
+  }
   if (!Object.keys(output).some((k) => !metadata.has(k)))
     errors.push(label + ": empty-output-schema");
   for (const key of ["offset", "cursor"]) {
     const next = "next_" + key;
     // Paragraph summaries report a terminal null when capped, never a resumable offset.
-    if (
-      label === "tomato-novel.get_chapter_reviews" &&
-      next === "next_offset" &&
-      output[next]?.type === "null"
-    )
-      continue;
+    if (next === "next_offset" && output[next]?.type === "null") continue;
     if (next in output && !(key in input))
       errors.push(label + ": asymmetric-pagination (" + next + ")");
   }
@@ -344,7 +356,7 @@ export function lintAllPrompts(options: {
 }): string[] {
   const hub = options.hub ?? getHubPromptSnapshot();
   const targetServices = options.services ?? PROMPT_HYGIENE_SERVICES;
-  const promotedPaths = options.promotedPaths ?? promotedReadApiPaths;
+  const promotedPaths = options.promotedPaths ?? [];
   const errors: string[] = [];
 
   errors.push(
@@ -356,22 +368,25 @@ export function lintAllPrompts(options: {
     }),
   );
 
-  const routes = listReadApis({
-    include_aliases: true,
-    offset: 0,
-    limit: Infinity,
-  });
-  checkForbidden("tomato-novel.read-apis.usage_tip", routes.usage_tip, errors);
-  for (const api of routes.apis) {
-    const label = "tomato-novel.read-apis." + api.path;
-    checkForbidden(label, api.summary, errors);
-    if (api.caution) checkForbidden(label, api.caution, errors);
-    for (const p of [...api.path_params, ...api.query_params])
-      checkForbidden(label + "." + p.name, p.description, errors);
-  }
+  for (const t of listReadApis().items)
+    checkForbidden("tomato-novel.read-apis." + t.api_id, t.title, errors);
   for (const t of listTemplates().results)
     checkForbidden("netease-music.read-apis." + t.api_id, t.title, errors);
 
+  for (const [service, items] of [
+    ["tomato-novel", listReadApis().items],
+    ["netease-music", listTemplates().results],
+  ] as const) {
+    const call = options.catalogTools.find(
+      (t) => t.service === service && t.name === "call_read_api",
+    );
+    if (
+      call &&
+      JSON.stringify(call.inputSchema?.properties?.api_id?.enum) !==
+        JSON.stringify(items.map((t) => t.api_id))
+    )
+      errors.push(service + ": template enum drift");
+  }
   const all = scope();
   for (const slug of [undefined, ...services.map((s) => s.slug)]) {
     const access = slug ? scope({ services: [slug] }) : all;
@@ -389,10 +404,8 @@ export function lintAllPrompts(options: {
   for (const tool of options.catalogTools) {
     const label = tool.service + "." + tool.name;
     const input = signature(tool.inputSchema ?? {});
-    let output = signature(tool.outputSchema ?? {}, label);
-    if (label === "tomato-novel.call_read_api")
-      output = output.replace(/\b(?:data|code)\?:unknown(?=[,}])/g, "");
-    if (/\bunknown\b/.test(input + output))
+    const output = signature(tool.outputSchema ?? {}, label);
+    if (/(?<!")\bunknown\b(?!")/.test(input + output))
       errors.push(label + ": signature-unknown");
     const emptyArgs =
       input === "{}" && tool.inputSchema?.additionalProperties === false;

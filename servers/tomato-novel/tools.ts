@@ -1,3 +1,6 @@
+import {toolFailure} from "../../shared/failure";
+import {listContract} from '../../shared/lists';
+import {resourceId,resourceIdPattern,encodeCursor,decodeCursor} from '../../shared/contracts';
 /**
  * MCP server definition for tomato-novel-mcp: read-only novel-sound interface tools.
  */
@@ -11,7 +14,7 @@ import * as PN from './public-normalize';
 import { withPublicBudget } from './public-client';
 import { chapterCache, CHAPTER_TTL_MS, directoryCache, DIRECTORY_TTL_MS } from './cache';
 import { bookIdPattern, resolveLink } from './resolve-link';
-import { listInput, listReadApis } from './read-apis';
+import { homeTabs,callInput,callReadApi,apiIds,projection,listReadApis } from './read-apis';
 
 /** Keep serialized UTF-8 tool results strictly within 48 KiB (well under Code Mode's 128 KiB limit). */
 const MAX_RESULT_BYTES = 48 * 1024;
@@ -24,26 +27,26 @@ function safeSlice(s: string, end: number): string {
   return code >= 0xd800 && code <= 0xdbff ? s.slice(0, end - 1) : s.slice(0, end);
 }
 
-const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]).transform(String);
+const id=resourceId.transform(String);
 const offset = z.int().min(0).max(10_000_000).default(0).describe('Zero-based start position');
 const page = (size: number) => ({ offset, limit: z.int().min(1).max(200).default(size).describe('Items per page') });
 const tabCodes = {
   search: { all: 1, audio: 2, book: 3, community: 4, fulltext: 5, user: 6, manga: 8, video: 11, shop: 13 },
-  home: { book: 2, audio: 5, drama: 8, manga: 9, video: 16, manju: 24 },
+  home:homeTabs,
 };
 function tab(map: Record<string, number>, fallback: string, desc?: string) {
-  const schema = z.union([z.enum(Object.keys(map)), z.literal(Object.values(map))])
-    .default(fallback).transform(v => typeof v === 'number' ? v : map[v]);
+  const schema = z.enum(Object.keys(map))
+    .default(fallback).transform(v => map[v]);
   return desc ? schema.describe(desc) : schema;
 }
 
 const cursor = { has_more: z.boolean(), next_offset: z.int().nullable() };
-const named = z.looseObject({ id: z.string(), title: z.string().optional() });
+const named = z.object({ id: z.string(), title: z.string().optional() });
 const str = z.string(), num = z.number(), bool = z.boolean();
 const pageResult = { total: num, offset: num, returned: num, ...cursor };
 const bookFields = {
   author: str.optional(), cover: str.optional(), abstract: str.optional(), category: str.optional(),
-  categories: z.array(str).optional(), tags: z.array(str).optional(), score: num.optional(), status: str.optional(),
+  categories: z.array(str).optional(), tags: z.array(str).optional(), score: num.optional(), status:z.enum(["completed","ongoing","hiatus","updated_today","unknown"]).optional(),
   chapter_count: num.optional(), word_count: num.optional(), read_count: str.optional(),
 };
 const work = named.extend({
@@ -52,14 +55,11 @@ const work = named.extend({
 });
 const tone = named.extend({
   description: str.optional(), badge: str.optional(), is_multi_tone: bool.optional(),
-  parent_tone_id: str.optional(), tone_gender: num.optional(),
+  parent_tone_id: str.optional(),
 });
-const category = z.looseObject({ id: str.optional(), name: str.optional() });
-const param = z.looseObject({
-  name: str, type: str, description: str, required: bool.optional(),
-  default: z.union([str, num, bool]).nullable().optional(),
-});
-const replyItem = z.looseObject({
+const category = z.object({ id: str.optional(), name: str.optional() });
+
+const replyItem = z.object({
   reply_id: str.optional(),
   text: str,
   user_name: str.optional(),
@@ -68,7 +68,7 @@ const replyItem = z.looseObject({
   digg_count: num.optional(),
   created_at: num.optional(),
 });
-const commentItem = z.looseObject({
+const commentItem = z.object({
   id: str.optional(),
   item_id: str.optional(),
   text: str.optional(),
@@ -84,7 +84,7 @@ const commentItem = z.looseObject({
   replied: bool.optional(),
   replies: z.array(replyItem).optional(),
 });
-const circleTopicItem = z.looseObject({
+const circleTopicItem = z.object({
   topic_id: str.optional(),
   title: str.optional(),
   content: str.optional(),
@@ -98,11 +98,11 @@ const circleTopicItem = z.looseObject({
 });
 const fresh = { freshness: freshnessSchema, truncated: bool.optional(), message: str.optional() };
 const outputs = {
-  get_homepage: z.looseObject({
-    returned: num.optional(), tab_type: num, tab_title: str, items: z.array(work), channels: z.array(z.object({ tab_type: num, title: str })),
-    session_id: str, cell_id: str, used_series_feed: bool, next_page_hint: str.optional(), ...cursor, ...fresh,
+  get_homepage: z.object({
+    returned: num.optional(), tab_type: str, tab_title: str, items: z.array(work), channels: z.array(z.object({ tab_type: str, title: str })),
+    used_series_feed: bool,next_cursor:str.nullable(), ...fresh,
   }),
-  get_categories: z.looseObject({
+  list_categories: z.object({
     mode: z.enum(['default', 'selection', 'video']).optional(),
     category_tab: num, available: bool.optional(), hot_categories: z.array(category).optional(),
     tabs: z.array(z.object({ name: str.optional(), value: str.optional(), category_tab: num.optional() })).optional(),
@@ -113,47 +113,47 @@ const outputs = {
     })),
     ...pageResult, ...fresh,
   }),
-  get_hot_search: z.looseObject({
+  get_hot_search: z.object({
     mode: z.enum(['rank', 'words', 'tags', 'cues']).optional(),
-    topics: z.array(z.looseObject({ title: str, hot: str.optional(), reason: str.optional(), tag: str.optional(), source_id: str.optional(), url: str.optional() })).optional(),
-    words: z.array(z.looseObject({ title: str, is_hot: bool.optional(), book_id: str.optional(), tag_type: num.optional() })).optional(),
-    tags: z.array(z.looseObject({ title: str, is_hot: bool.optional(), book_id: str.optional(), tag_type: num.optional() })).optional(),
-    cues: z.array(z.looseObject({
+    topics: z.array(z.object({ title: str, hot: str.optional(), reason: str.optional(), tag: str.optional(), source_id: str.optional(), url: str.optional() })).optional(),
+    words: z.array(z.object({ title: str, is_hot: bool.optional(), book_id: str.optional(), tag_type: num.optional() })).optional(),
+    tags: z.array(z.object({ title: str, is_hot: bool.optional(), book_id: str.optional(), tag_type: num.optional() })).optional(),
+    cues: z.array(z.object({
       text: str, display_text: str.optional(), book_id: str.optional(),
       word_type: num.optional(), is_default: bool.optional(), query_types: z.array(str).optional(),
     })).optional(),
     ...fresh,
   }),
-  get_rank_catalog: z.looseObject({
+  get_rank_catalog: z.object({
     available: bool, rank_id: str, ranks: z.array(z.object({ name: str, algo_type: num })),
     categories: z.array(z.object({ id: str, name: str })), ...fresh,
   }),
-  get_rank_board: z.looseObject({
+  get_rank_board: z.object({
     returned: num.optional(), session_id: str.optional(), rank_id: str, rank_name: str.nullable(), algo_type: num, category_id: str, offset: num, count: num,
     items: z.array(work.extend({ rank: num })).optional(), has_more: bool, next_offset: num.nullable().optional(), ...fresh,
   }),
-  get_audio_source: z.looseObject({
+  get_audio_source: z.object({
     book_id: str, item_id: str, tone_id: str, available: bool, quality: num.optional(), vid: str.optional(), note: str.optional(),
     url: str.optional(), backup_url: str.optional(), is_encrypt: bool.optional(), encryption_key: str.optional(),
     duration_seconds: num.optional(), url_valid_seconds: num.optional(), ...fresh,
   }),
-  get_chapter_timeline: z.looseObject({
+  get_chapter_timeline: z.object({
     item_id: str, tone_id: str, genre: num, view: z.enum(['cues', 'timepoints']).optional(),
     available: bool, cue_count: num,
     cues: z.array(z.object({ start_ms: num, text: str })),
-    timepoints: z.array(z.looseObject({
+    timepoints: z.array(z.object({
       start_ms: num, para_index: num.optional(), element_index: num.optional(), element_order: num.optional(),
     })).optional(),
     ...pageResult, ...fresh,
   }),
-  get_series_detail: z.looseObject({
+  get_series_detail: z.object({
     series_id: str, view: z.enum(['detail', 'related', 'related_books']).optional(),
     title: str.optional(), intro: str.optional(), episode_count: num.optional(),
-    cover: str.optional(), episode_label: str.optional(), status: str.optional(), categories: z.array(str).optional(),
+    cover: str.optional(), episode_label: str.optional(), status:z.enum(["completed","ongoing","hiatus","updated_today","unknown"]).optional(), categories: z.array(str).optional(),
     play_count: num.optional(), follower_count: num.optional(), comment_count: num.optional(),
     cast: z.array(z.object({ name: str, role: str.optional(), avatar: str.optional() })).optional(),
     original_book: named.partial().extend({ cover: str.optional(), author: str.optional() }).optional(),
-    episodes: z.array(z.looseObject({
+    episodes: z.array(z.object({
       cover: str.optional(),
       vid: str.optional(), index: num.optional(), title: str.optional(), duration_seconds: num.optional(),
     })),
@@ -161,22 +161,22 @@ const outputs = {
     related_books: z.array(work).optional(),
     ...pageResult, ...fresh,
   }),
-  get_manga_images: z.looseObject({ item_id: str, book_id: str, count: num, images: z.array(str), ...pageResult, ...fresh }),
-  get_book_comments: z.looseObject({
-    book_id: str, total_count: num.optional(), score_count: num.optional(), score_context: str.optional(),
+  get_manga_images: z.object({ item_id: str, book_id: str, count: num, images: z.array(str), ...pageResult, ...fresh }),
+  get_book_comments: z.object({
+    book_id: str, total: num.optional(), score_count: num.optional(), score_context: str.optional(),
     session_id: str.optional(), highlight_tags: z.array(str).optional(),
     offset: num, count: num, returned: num.optional(), has_more: bool, next_offset: num.nullable().optional(),
     comments: z.array(commentItem).optional(),
     hot_comments: z.array(commentItem).optional(),
     ...fresh,
   }),
-  get_chapter_reviews: z.looseObject({
+  get_chapter_reviews: z.object({
     item_id: str, comment_source: num, available: bool, total: num,
     item_version: str.optional(), returned: num.optional(), has_more: bool.optional(), next_offset: z.null().optional(),
     paragraphs_truncated: bool.optional(),
-    paragraphs: z.array(z.looseObject({ paragraph_index: num, count: num, is_author: bool.optional(), comment_ids: z.array(str).optional() })).optional(), ...fresh,
+    paragraphs: z.array(z.object({ paragraph_index: num, count: num, is_author: bool.optional(), comment_ids: z.array(str).optional() })).optional(), ...fresh,
   }),
-  get_related_works: z.looseObject({
+  get_related_works: z.object({
     book_id: str,
     mode: z.enum(['related', 'reader', 'rank']).optional(),
     count: num,
@@ -187,53 +187,47 @@ const outputs = {
     items: z.array(work.extend({ rank: num.optional(), first_item_id: str.optional() })),
     ...fresh,
   }),
-  get_author_profile: z.looseObject({
+  get_author_profile: z.object({
     user_id: str.optional(), name: str.optional(), description: str.optional(), follower_count: num.optional(),
     work_count: num.optional(), level: str.optional(), avatar: str.optional(),
-    works: z.array(named.partial().extend({ ...bookFields, creation_status: num.optional(), read_label: str.optional() })), ...pageResult, ...fresh,
+    works: z.array(named.partial().extend({ ...bookFields,  read_label: str.optional() })), ...pageResult, ...fresh,
   }),
-  get_chapter_summaries: z.looseObject({
+  get_chapter_summaries: z.object({
     book_id: str, summaries: z.array(z.object({ item_id: str, summary: str, truncated: bool })),
     returned: num, missing_item_ids: z.array(str), ...fresh,
   }),
-  get_item_info: z.looseObject({
+  get_item_info: z.object({
     item_id: str, book_id: str, book_title: str, author: str, title: str,
     chapter_number: num.nullable(), word_count: num.nullable(), version: str,
     publish_time: num.nullable().optional().describe('Publication time in Unix seconds'), ...fresh,
   }),
-  get_book_adaptation: z.looseObject({
+  get_book_adaptation: z.object({
     book_id: str, matched: bool, series_id: str.nullable(), last_matched_item_id: str.nullable(),
     chapters: z.array(z.object({ item_id: str, series_id: str, video_id: str })), ...pageResult, ...fresh,
   }),
-  get_category_results: z.looseObject({
-    items: z.array(z.looseObject({ book_id: str, title: str, author: str, author_id: str, abstract: str,
+  get_category_results: z.object({
+    items: z.array(z.object({ book_id: str, title: str, author: str, author_id: str, abstract: str,
       score: z.union([str, num]).nullish(), tags: z.array(str).nullish(), word_count: num.nullish() })),
-    returned: num, next_cursor: str.nullable(), has_more: bool, filters: z.array(z.unknown()), ...fresh,
+    returned: num, next_cursor: str.nullable(), has_more: bool, filters:z.array(z.object({id:str,name:str.optional(),title:str.optional(),options:z.array(z.object({id:str,name:str.optional(),title:str.optional()}))})), ...fresh,
   }),
-  list_read_apis: z.looseObject({
-    total: num, returned: num, ...cursor, categories: z.array(str), usage_tip: str,
-    apis: z.array(z.looseObject({
-      alias_of: str.optional(), promoted: bool.optional(), preferred_tool: str.optional(), caution: str.optional(),
-      path: str, category: str, summary: str, path_params: z.array(param), query_params: z.array(param),
-    })), ...fresh,
-  }),
-  call_read_api: z.looseObject({ data: z.unknown().optional(), code: z.unknown().optional(), preview: str.optional(), ...fresh }),
-  resolve_link: z.strictObject({ kind: z.literal('book'), book_id: z.string().regex(bookIdPattern), ...fresh }),
-  search_works: z.looseObject({
-    query: z.string(), tab_type: z.int(), tab_title: str.optional(),
+  list_read_apis:z.object({items:z.array(z.object({api_id:z.enum(apiIds),title:str,required:str.nullable(),optional:z.array(str)})),total:num,limit:num,returned:num,...fresh}),
+call_read_api:z.object({api_id:z.enum(apiIds),items:z.array(projection),limit:num,returned:num,offset:num.optional(),session_id:str.optional(),next_offset:num.nullable().optional(),...fresh}),
+resolve_link: z.strictObject({ kind: z.literal('book'), book_id: z.string().regex(bookIdPattern), ...fresh }),
+  search_works: z.object({
+    query: z.string(), tab_type: str, tab_title: str.optional(),
     items: z.array(work.extend({
-      matches: z.array(z.looseObject({
+      matches: z.array(z.object({
         item_id: str.optional(), chapter_order: num.optional(), paragraph_id: num.optional(), snippet: str.optional(),
       })).optional(),
     })),
-    tabs: z.array(z.object({ tab_type: z.int(), title: str })).optional(),
+    tabs: z.array(z.object({ tab_type: str, title: str })).optional(),
     returned: num.optional(), unfiltered_next_offset: z.int().optional(),
     ...cursor, ...fresh,
   }),
-  get_book_detail: z.looseObject({
+  get_book_detail: z.object({
     id: z.string(),
     title: z.string().optional(),
-    author: z.looseObject({
+    author: z.object({
       name: z.string(),
       id: z.string(),
       avatar: str.optional(),
@@ -246,8 +240,8 @@ const outputs = {
     categories: z.array(str).optional(),
     tags: z.array(str).optional(),
     score: num.optional(),
-    status: str.optional(),
-    creation_status: num.optional(),
+    status:z.enum(["completed","ongoing","hiatus","updated_today","unknown"]).optional(),
+
     word_count: num.optional(),
     chapter_count: num.optional(),
     read_count: str.optional(),
@@ -260,13 +254,13 @@ const outputs = {
     last_update_time: num.optional(),
     source: str.optional(),
     author_id: str.optional(),
-    stats: z.looseObject({
+    stats: z.object({
       urge_update_count: num,
       urge_update_text: str.optional(),
     }).optional(),
     ...fresh,
   }),
-  get_book_directory: z.looseObject({
+  get_book_directory: z.object({
     book_id: z.string(),
     book_title: str.optional(),
     author: str.optional(),
@@ -281,38 +275,38 @@ const outputs = {
     matched_item_id: str.optional(),
     prev_item_id: str.nullable().optional(),
     next_item_id: str.nullable().optional(),
-    volumes: z.array(z.looseObject({
+    volumes: z.array(z.object({
       volume: str, start_index: z.int(), end_index: z.int(), chapter_count: z.int(),
       first_item_id: str, first_title: str, last_item_id: str, last_title: str,
     })).optional(),
-    chapters: z.array(z.looseObject({
+    chapters: z.array(z.object({
       index: z.int(), item_id: z.string().optional(), title: z.string().optional(),
       volume: str.optional(), word_count: num.optional(), version: str.optional(),
     })),
     ...cursor, ...fresh,
   }),
-  get_chapter_content: z.looseObject({
+  get_chapter_content: z.object({
     item_id: z.string(), title: str.optional(), content_decrypted: bool.optional(),
     source: z.enum(['novel', 'legacy_text']), note: str.optional(),
     format: z.enum(['text', 'html']), content: z.string(), offset: z.int(),
     returned_chars: z.int(), total_chars: z.int(),
     anchor_matched: bool.optional(), anchor_offset: z.int().optional(),
     occurrence: z.int().optional(), total_occurrences: z.int().optional(),
-    nav: z.looseObject({
+    nav: z.object({
       index: z.int(), total_chapters: z.int(), volume: str.optional(),
       prev_item_id: str.optional(), prev_title: str.optional(),
       next_item_id: str.optional(), next_title: str.optional(),
     }).optional(),
     ...cursor, ...fresh, truncated: bool,
   }),
-  get_book_tones: z.looseObject({
+  get_audiobook_voices: z.object({
     book_id: z.string(),
     view: z.enum(['tones', 'detail']).optional(),
     tts_tones: z.array(tone),
     audio_tones: z.array(tone),
     offline_tts_tones: z.array(tone),
-    recommend_tone: str.optional(), novel_book_status: num.optional(),
-    audio_detail: z.looseObject({
+    recommend_tone: str.optional(),
+    audio_detail: z.object({
       book_id: str.optional(), title: str.optional(), ...bookFields,
       first_chapter_title: str.optional(), last_chapter_title: str.optional(), last_update_time: num.optional(),
       duration_seconds: num.optional(), listen_count: num.optional(), tone_ids: z.array(str).optional(),
@@ -320,45 +314,45 @@ const outputs = {
     ...fresh,
   }),
   // Phase 1 new tools
-  search_in_book: z.looseObject({
+  search_in_book: z.object({
     book_id: str, query: str, view: z.enum(['chapters', 'snippets']),
     total_hits: z.int(), offset: z.int(), returned: z.int(), returned_hits: z.int().optional(),
-    chapters: z.array(z.looseObject({
+    chapters: z.array(z.object({
       item_id: str, title: str.optional(), order: z.int().optional(), hit_count: z.int(),
       exact_match: bool, snippets: z.array(str),
     })).optional(),
-    matches: z.array(z.looseObject({
+    matches: z.array(z.object({
       item_id: str, chapter_title: str.optional(), order: z.int().optional(), paragraph_index: z.int().optional(),
       text: str, exact_match: bool,
     })).optional(),
     ...cursor, ...fresh,
   }),
-  get_book_quotes: z.looseObject({
+  get_book_quotes: z.object({
     book_id: str, mode: z.enum(['highlights', 'excerpts']),
-    total: z.int(), offset: z.int(), returned: z.int(),
-    highlights: z.array(z.looseObject({
+    total: z.int().optional(), offset: z.int(), returned: z.int(),
+    highlights: z.array(z.object({
       item_id: str, content: str, comment_count: num.optional(), tag: str.optional(), paragraph_index: z.int().optional(),
     })).optional(),
-    excerpts: z.array(z.looseObject({
+    excerpts: z.array(z.object({
       id: str.optional(), item_id: str.optional(), chapter_title: str.optional(),
       content: str, digg_count: num.optional(), comment_count: num.optional(),
     })).optional(),
     ...cursor, ...fresh,
   }),
-  get_chapter_comments: z.looseObject({
+  get_chapter_comments: z.object({
     book_id: str.optional(), item_id: str, mode: z.enum(['comments', 'bullets']),
-    total_count: z.int(), offset: z.int(), returned: z.int(),
+    total: z.int().optional(), offset: z.int(), returned: z.int(),
     comments: z.array(commentItem).optional(),
-    bullets: z.array(z.looseObject({
+    bullets: z.array(z.object({
       id: str.optional(), rank: z.int().optional(), is_clock_in: bool.optional(),
       clock_in_at: num.optional(), text: str, user_name: str.optional(),
       commenter_id: str.optional(), digg_count: num.optional(), created_at: num.optional(),
     })).optional(),
     ...cursor, ...fresh,
   }),
-  get_book_circle: z.looseObject({
+  get_book_circle: z.object({
     book_id: str, mode: z.enum(['topics', 'comments']),
-    topic_count: num.optional(), total_count: num.optional(),
+    topic_count: num.optional(), total: num.optional(),
     offset: z.int(), returned: z.int(),
     topics: z.array(circleTopicItem).optional(),
     discussions: z.array(commentItem).optional(),
@@ -366,16 +360,16 @@ const outputs = {
     ...cursor, ...fresh,
   }),
   // Phase 2 new tool
-  search_characters: z.looseObject({
+  search_characters: z.object({
     query: str,
-    total: z.int(),
+    total: z.int().optional(),
     returned: z.int(),
     has_more: bool,
     next_cursor: str.nullable(),
-    groups: z.array(z.looseObject({
+    groups: z.array(z.object({
       book_id: str.optional(),
       book_name: str.optional(),
-      characters: z.array(z.looseObject({
+      characters: z.array(z.object({
         character_id: str.optional(),
         name: str.optional(),
         matched: bool.optional(),
@@ -388,37 +382,37 @@ const outputs = {
     ...fresh,
   }),
   // Phase 3 new tools
-  get_media_comments: z.looseObject({
+  get_media_comments: z.object({
     book_id: str,
     item_id: str,
     kind: z.enum(['audio', 'comic', 'audio_danmaku']),
-    total_count: z.int(),
+    total: z.int().optional(),
     offset: z.int().optional(),
     start_time: z.int().optional(),
     cur_end_time: z.int().nullable().optional(),
     next_start_time: z.int().nullable().optional(),
     returned: z.int(),
     comments: z.array(commentItem).optional(),
-    danmaku: z.array(z.looseObject({
+    danmaku: z.array(z.object({
       id: str.optional(), text: str, user_name: str.optional(), commenter_id: str.optional(),
       digg_count: num.optional(), offset_ms: num.optional(), created_at: num.optional(),
     })).optional(),
     ...cursor, ...fresh,
   }),
-  get_series_comments: z.looseObject({
+  get_series_comments: z.object({
     series_id: str,
     vid: str.optional(),
     comment_id: str.optional(),
     mode: z.enum(['comments', 'hot', 'replies', 'danmaku']),
     available: bool,
-    total_count: z.int(),
+    total: z.int().optional(),
     returned: z.int(),
     has_more: bool,
     next_cursor: str.nullable(),
 
     comments: z.array(commentItem).optional(),
     replies: z.array(commentItem).optional(),
-    danmaku: z.array(z.looseObject({
+    danmaku: z.array(z.object({
       id: str.optional(), text: str, offset_ms: num.optional(), digg_count: num.optional(),
     })).optional(),
     ...fresh,
@@ -492,7 +486,7 @@ function fit(value: N.JsonObject, start: number, bytes: number) {
         value.returned = list.length;
         value.next_cursor = null;
         value.has_more = true;
-        value.message = 'Truncated at 48 KiB. Retry this page with a smaller count or limit to avoid skipping items.';
+        value.message = 'Truncated at 48 KiB. Retry this page with a smaller limit to avoid skipping items.';
       }
       continue;
     }
@@ -548,11 +542,11 @@ function attachFreshness(toolName: string, value: unknown): unknown {
   return obj;
 }
 
-function result(toolName: string, value: unknown, start = 0, raw = false) {
+function result(toolName: string, value: unknown, start = 0) {
   attachFreshness(toolName, value);
   let body = JSON.stringify(value ?? null);
   let size = utf8Bytes(body);
-  if (size > MAX_RESULT_BYTES && !raw) {
+  if (size > MAX_RESULT_BYTES) {
     const obj = value as N.JsonObject;
     const effectiveStart = typeof obj?.offset === 'number' ? obj.offset : start;
     fit(obj, effectiveStart, size);
@@ -560,20 +554,13 @@ function result(toolName: string, value: unknown, start = 0, raw = false) {
     if (toolName === 'search_works' && obj.truncated && obj.has_more) {
       obj.has_more = false;
       obj.next_offset = null;
-      obj.message = 'Results truncated. Retry this page with a smaller count.';
+      obj.message = 'Results truncated. Retry this page with a smaller limit.';
     }
     body = JSON.stringify(value);
     size = utf8Bytes(body);
   }
   if (size > MAX_RESULT_BYTES) {
-    if (!raw) throw new N.ToolError('too_large', 'Result too large', 'Narrow the query');
-    const preview = safeSlice(body, 6000);
-    value = {
-      truncated: true,
-      message: 'Preview only: result too large. Narrow the query.',
-      preview,
-      freshness: makeFreshness(TOMATO_TTL[toolName] ?? 0, false),
-    };
+    throw new N.ToolError('too_large', 'Result too large', 'Narrow the query');
   }
   return value;
 }
@@ -652,11 +639,11 @@ export function fail(error: unknown) {
       problem = new N.ToolError('invalid_request','Unsupported upstream request','Check IDs, category tokens and arguments. If pagination fails, retry without the cursor.');
   }
   const {code,message,retryable,next_action} = problem;
-  return {isError:true as const, content:[{type:'text' as const, text:JSON.stringify({code,message,retryable,next_action})}]};
+  return {isError:true as const, content:[{type:'text' as const, text:JSON.stringify(toolFailure(code,message+". "+next_action,retryable))}]};
 }
 
-async function run(toolName: string, fn: () => Promise<unknown>, start = 0, raw = false) {
-  return result(toolName, await fn(), start, raw);
+async function run(toolName: string, fn: () => Promise<unknown>, start = 0) {
+  return result(toolName, await fn(), start);
 }
 
 export const API_GUIDE = 'Prefer named tools. Use list_read_apis for supplemental GET templates before call_read_api. No accounts, writes or bulk chapter text.';
@@ -702,6 +689,32 @@ function seriesFeedQuery(tabType: number, cellId: string, offset: number, sessio
 }
 
 
+const collections: Record<string,string> = {
+  get_hot_search: 'topics words tags cues',
+  get_rank_catalog: 'ranks',
+  search_works: 'items',
+  get_homepage: 'items',
+  list_categories: 'categories',
+  get_rank_board: 'items',
+  get_book_directory: 'chapters volumes',
+  search_in_book: 'matches chapters',
+  get_book_quotes: 'highlights excerpts',
+  get_chapter_comments: 'comments bullets',
+  get_book_circle: 'topics discussions',
+  get_chapter_timeline: 'cues timepoints',
+  get_series_detail: 'episodes related_series related_books',
+  get_manga_images: 'images',
+  get_book_comments: 'comments',
+  get_chapter_reviews: 'paragraphs',
+  get_related_works: 'items',
+  search_characters: 'groups',
+  get_author_profile: 'works',
+  get_chapter_summaries: 'summaries',
+  get_media_comments: 'comments danmaku',
+  get_series_comments: 'comments replies danmaku',
+  get_book_adaptation: 'chapters',
+  get_category_results: 'items',
+};
 export const tools = [
   // -------------------------------------------------------------------------
   // Search & discovery
@@ -715,7 +728,7 @@ export const tools = [
       query: z.string().trim().min(1).max(100).describe('Search text'),
       tab_type: tab(tabCodes.search, 'all', 'Search tab; fulltext returns matching passages'),
       offset,
-      count: z.number().int().min(1).max(20).optional().default(10).describe('Items per page'),
+      limit: z.number().int().min(1).max(20).optional().default(10).describe('Items per page'),
       include_cover: z.boolean().default(false).describe('Include cover image URLs'),
       include_tabs: z.boolean().default(false).describe('Include available search tab IDs and names'),
       min_word_count: z.int().positive().optional().describe('Keep works meeting this word count on the current page'),
@@ -728,7 +741,7 @@ export const tools = [
           query: args.query,
           tab_type: args.tab_type,
           offset: args.offset,
-          count: args.count,
+          count: args.limit,
         });
         return N.normalizeSearchResponse(payload, args);
       }, args.offset),
@@ -738,19 +751,27 @@ export const tools = [
     name: 'get_homepage',
     title: 'Homepage feeds',
     output: outputs.get_homepage,
-    description: 'List channels and recommendations. Continue with the returned session_id and cell_id alongside the offset.',
+    description: 'List channels and recommendations. Pass next_cursor as cursor to continue.',
     input: z.strictObject({
       tab_type: tab(tabCodes.home, 'book', 'Channel: video for short dramas, manju for motion comics, drama for theater'),
-      offset,
-      session_id: z.string().max(1024).optional().describe('Reuse the session ID from the previous page'),
-      cell_id: id.optional().describe('Continuation token for two-stage feeds'),
+      cursor: str.max(12000).optional().describe("Previous next_cursor"),
       tab_index: z.int().min(0).max(2147483647).optional().describe('Current channel index'),
       last_tab_index: z.int().min(0).max(2147483647).optional().describe('Previous channel index'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_homepage', async () => {
         const tabType = args.tab_type;
-        const offset = args.offset;
+        let state = { offset: 0, session: '', cell: '' };
+        if (args.cursor !== undefined) {
+          try {
+            state = decodeCursor(args.cursor, z.strictObject({
+              offset: z.int().nonnegative(), session: str.max(1024), cell: str.regex(/^\d{0,24}$/),
+            }));
+          } catch {
+            throw new ToolFault('Invalid cursor');
+          }
+        }
+        const { offset } = state;
         const hint = N.HOMEPAGE_TAB_KIND[tabType];
         const seriesTab = SERIES_TABS.has(tabType);
 
@@ -758,8 +779,8 @@ export const tools = [
         let tabs: Array<{ tab_type: number; title: string }> = [];
         let tabTitle = '';
         let nextOffset: number | null = null;
-        let sessionId = args.session_id ?? '';
-        let cellId = args.cell_id ?? '';
+        let sessionId = state.session;
+        let cellId = state.cell;
         let hasMore = false;
         let usedSeriesFeed = false;
 
@@ -824,21 +845,18 @@ export const tools = [
           items,
           channels: tabs,
           has_more: hasMore,
-          next_offset: nextOffset,
-          session_id: sessionId,
-          cell_id: cellId,
+          next_cursor: hasMore && nextOffset !== null
+            ? encodeCursor({ offset: nextOffset, session: sessionId, cell: cellId })
+            : null,
           used_series_feed: usedSeriesFeed,
-          next_page_hint: hasMore
-            ? 'Call get_homepage with next_offset as offset and reuse session_id and cell_id unchanged.'
-            : undefined,
         };
-      }, args.offset),
+      }),
   }),
 
   defineTool({
-    name: 'get_categories',
+    name: 'list_categories',
     title: 'Browse categories',
-    output: outputs.get_categories,
+    output: outputs.list_categories,
     description: 'List book or drama categories. Use selection mode for tokens accepted by get_category_results; available=false means no token.',
     input: z.strictObject({
       mode: z.enum(['default', 'selection', 'video']).default('default').describe('Selection returns tokens; video lists short drama categories'),
@@ -848,7 +866,7 @@ export const tools = [
     }),
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
-      run('get_categories', async () => {
+      run('list_categories', async () => {
         if (args.mode === 'video') {
           return withPublicBudget(async (signal) => {
             const payload = await P.getVideoCategories(signal);
@@ -1039,7 +1057,7 @@ export const tools = [
       occurrence: z.int().min(1).max(50).optional().default(1).describe('One-based occurrence of the phrase'),
       context_chars: z.int().min(50).max(4000).optional().default(600).describe('Context characters on each side'),
       book_id: id.optional().describe('Book ID for chapter navigation only'),
-      with_nav: z.boolean().optional().default(false).describe('Include adjacent chapters; needs book_id'),
+      include_nav: z.boolean().optional().default(false).describe('Include adjacent chapters; needs book_id'),
     }),
     output: outputs.get_chapter_content,
     handler: (args, client: NovelSoundReader) =>
@@ -1076,7 +1094,7 @@ export const tools = [
             note: 'Illustrated chapter unavailable. Showing text only.',
           };
         }
-        if (args.with_nav && args.book_id) {
+        if (args.include_nav && args.book_id) {
           try {
             const dirPayload = await fetchDirectoryPayload(client, args.book_id);
             const nav = N.findChapterNav(dirPayload, args.item_id);
@@ -1093,23 +1111,22 @@ export const tools = [
   defineTool({
     name: 'search_in_book',
     title: 'Search within a book',
-    description: 'Find chapters and passages. Exact matches rank first within each page; exact=true scans a bounded number of pages and keeps literal matches only.',
+    description: 'Find chapters and passages. Exact matches rank first within each page; include_exact_only=true scans a bounded number of pages and keeps literal matches only.',
     input: z.strictObject({
       book_id: id.describe('Book ID from search or a resolved link'),
       query: z.string().trim().min(1).max(100).describe('Search text'),
       offset: offset.describe('Start position in matching snippets'),
-      count: z.int().min(1).max(50).optional().default(10).describe('Matching snippets per page'),
-      limit: z.int().min(1).max(50).optional().describe('Alias overriding count'),
+      limit: z.int().min(1).max(50).optional().default(10).describe('Matching snippets per page'),
       view: z.enum(['chapters', 'snippets']).optional().default('chapters').describe('Group by chapter or list snippets'),
-      exact: z.boolean().optional().default(false).describe('Only literal matches; bounded scan'),
+      include_exact_only: z.boolean().optional().default(false).describe('Only literal matches; bounded scan'),
     }),
     output: outputs.search_in_book,
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
       run('search_in_book', () =>
         withPublicBudget(async (signal) => {
-          const count = args.limit ?? args.count;
-          if (!args.exact) {
+          const count = args.limit;
+          if (!args.include_exact_only) {
             const payload = await P.searchReaderContent(
               { book_id: args.book_id, query: args.query, offset: args.offset, count },
               signal,
@@ -1283,7 +1300,7 @@ export const tools = [
       sort: z.enum(['hot', 'latest']).optional().default('hot').describe('Order for comments only'),
       include_replies: z.boolean().optional().default(true).describe('Include replies in comments mode'),
       offset,
-      count: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
+      limit: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
     }),
     output: outputs.get_chapter_comments,
     meta: { wasm: false },
@@ -1292,14 +1309,14 @@ export const tools = [
         withPublicBudget(async (signal) => {
           if (args.mode === 'bullets') {
             const payload = await P.listBulletComments(
-              { item_id: args.item_id, offset: args.offset, count: args.count },
+              { item_id: args.item_id, offset: args.offset, count: args.limit },
               signal,
             );
             return PN.normalizeBulletComments(payload, {
               book_id: args.book_id,
               item_id: args.item_id,
               offset: args.offset,
-              count: args.count,
+              count: args.limit,
             });
           }
           if (!args.book_id) {
@@ -1310,7 +1327,7 @@ export const tools = [
               book_id: args.book_id,
               item_id: args.item_id,
               offset: args.offset,
-              count: args.count,
+              count: args.limit,
               sort: args.sort,
               include_replies: args.include_replies,
             },
@@ -1319,7 +1336,7 @@ export const tools = [
           return PN.normalizePublicChapterComments(payload, {
             book_id: args.book_id,
             item_id: args.item_id,
-            count: args.count,
+            count: args.limit,
             offset: args.offset,
             include_replies: args.include_replies,
           });
@@ -1336,7 +1353,7 @@ export const tools = [
       mode: z.enum(['topics', 'comments']).optional().default('topics').describe('Topics or discussion feed'),
       include_pinned: z.boolean().optional().default(false).describe('Include pinned topics in topics mode'),
       offset,
-      count: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
+      limit: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
     }),
     output: outputs.get_book_circle,
     meta: { wasm: false },
@@ -1345,23 +1362,23 @@ export const tools = [
         withPublicBudget(async (signal) => {
           if (args.mode === 'comments') {
             const payload = await P.listCircleComments(
-              { book_id: args.book_id, offset: args.offset, count: args.count },
+              { book_id: args.book_id, offset: args.offset, count: args.limit },
               signal,
             );
             return PN.normalizeBookCircleComments(payload, {
               book_id: args.book_id,
               offset: args.offset,
-              count: args.count,
+              count: args.limit,
             });
           }
           const payload = await P.listBookTopics(
-            { book_id: args.book_id, offset: args.offset, count: args.count },
+            { book_id: args.book_id, offset: args.offset, count: args.limit },
             signal,
           );
           return PN.normalizeBookCircleTopics(payload, {
             book_id: args.book_id,
             offset: args.offset,
-            count: args.count,
+            count: args.limit,
             include_pinned: args.include_pinned,
           });
         }, client.signal),
@@ -1373,16 +1390,16 @@ export const tools = [
   // -------------------------------------------------------------------------
 
   defineTool({
-    name: 'get_book_tones',
+    name: 'get_audiobook_voices',
     title: 'Audiobook TTS voices',
     description: 'List narration voices or read audiobook duration, popularity and associated voice IDs.',
     input: z.strictObject({
       book_id: id.describe('Book ID from search or a resolved link'),
       view: z.enum(['tones', 'detail']).optional().default('tones').describe('Voice list or audiobook details'),
     }),
-    output: outputs.get_book_tones,
+    output: outputs.get_audiobook_voices,
     handler: (args, client: NovelSoundReader) =>
-      run('get_book_tones', async () => {
+      run('get_audiobook_voices', async () => {
         if (args.view === 'detail') {
           const payload = await client.getObject(`/api/v1/audio/books/${encodeURIComponent(args.book_id)}`);
           const audio_detail = N.normalizeAudioBookDetail(payload, args.book_id);
@@ -1404,11 +1421,11 @@ export const tools = [
     name: 'get_audio_source',
     title: 'Chapter audio source',
     output: outputs.get_audio_source,
-    description: 'Get a temporary signed audio URL for one chapter. Call again to refresh. If NO_THIS_TONE occurs, choose a voice with get_book_tones.',
+    description: 'Get a temporary signed audio URL for one chapter. Call again to refresh. If NO_THIS_TONE occurs, choose a voice with get_audiobook_voices.',
     input: z.strictObject({
       book_id: id.describe('Book ID from search or a resolved link'),
       item_id: id.describe('Chapter ID from the book directory'),
-      tone_id: id.default('0').describe('Voice ID from get_book_tones'),
+      tone_id: id.default('0').describe('Voice ID from get_audiobook_voices'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_audio_source', async () => {
@@ -1430,7 +1447,7 @@ export const tools = [
       item_id: id.describe('Chapter ID from the book directory'),
       view: z.enum(['cues', 'timepoints']).optional().default('cues').describe('Subtitle cues or paragraph alignment'),
       book_id: id.optional().describe('Book ID needed for timepoints'),
-      tone_id: id.default('0').describe('Voice ID from get_book_tones'),
+      tone_id: id.default('0').describe('Voice ID from get_audiobook_voices'),
       genre: z.int().min(0).max(2147483647).optional().default(1).describe('Work type; usually 1 for novels'),
       req_type: z.int().min(1).max(5).optional().default(3).describe('Timepoints: 1 smart, 2 human, 3 paragraph to audio, 4 paragraph to text, 5 local'),
     }),
@@ -1557,7 +1574,7 @@ export const tools = [
       include_hot: z.boolean().optional().default(false).describe('Include popular reviews'),
       include_replies: z.boolean().optional().default(false).describe('Include review replies'),
       session_id: z.string().max(256).optional().describe('Reuse the session ID from the previous page'),
-      count: z.number().int().min(1).max(50).optional().default(10).describe('Items per page'),
+      limit: z.number().int().min(1).max(50).optional().default(10).describe('Items per page'),
       offset,
     }),
     meta: { wasm: false },
@@ -1568,7 +1585,7 @@ export const tools = [
             {
               book_id: args.book_id,
               offset: args.offset,
-              count: args.count,
+              count: args.limit,
               sort: args.sort,
               include_hot: args.include_hot,
               session_id: args.session_id,
@@ -1577,7 +1594,7 @@ export const tools = [
           );
           return PN.normalizePublicBookComments(payload, {
             book_id: args.book_id,
-            count: args.count,
+            count: args.limit,
             offset: args.offset,
             include_replies: args.include_replies,
             include_hot: args.include_hot,
@@ -1742,7 +1759,7 @@ export const tools = [
       kind: z.enum(['audio', 'comic', 'audio_danmaku']).optional().default('audio').describe('Audiobook or comic comments, or timed audio danmaku'),
       sort: z.enum(['hot', 'latest']).optional().default('hot').describe('Sort order for audio or comic comments'),
       offset: offset.describe('For audio danmaku, position within this window'),
-      count: z.int().min(1).max(50).optional().default(15).describe('Items per page'),
+      limit: z.int().min(1).max(50).optional().default(15).describe('Items per page'),
       start_time: z.int().min(0).max(86_400_000).optional().default(0).describe('Audio danmaku window start in milliseconds'),
       total_time: z.int().min(1).max(86_400_000).optional().default(300_000).describe('Audio danmaku window length in milliseconds'),
     }),
@@ -1760,17 +1777,17 @@ export const tools = [
               item_id: args.item_id,
               start_time: args.start_time,
               offset: args.offset,
-              limit: args.count,
+              limit: args.limit,
             });
           }
           const payload =
             args.kind === 'comic'
               ? await P.getComicItemComments(
-                  { book_id: args.book_id, item_id: args.item_id, offset: args.offset, count: args.count, sort: args.sort },
+                  { book_id: args.book_id, item_id: args.item_id, offset: args.offset, count: args.limit, sort: args.sort },
                   signal,
                 )
               : await P.getAudioItemComments(
-                  { book_id: args.book_id, item_id: args.item_id, offset: args.offset, count: args.count, sort: args.sort },
+                  { book_id: args.book_id, item_id: args.item_id, offset: args.offset, count: args.limit, sort: args.sort },
                   signal,
                 );
           return PN.normalizeMediaItemComments(payload, {
@@ -1778,7 +1795,7 @@ export const tools = [
             item_id: args.item_id,
             kind: args.kind,
             offset: args.offset,
-            count: args.count,
+            count: args.limit,
           });
         }, client.signal),
       args.offset),
@@ -1796,7 +1813,7 @@ export const tools = [
       comment_id: id.optional().describe('Parent comment ID needed for replies'),
       sort: z.enum(['hot', 'latest']).optional().default('hot').describe('Order for comments only'),
       cursor: z.string().max(256).optional().describe('Reuse next_cursor unchanged'),
-      count: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
+      limit: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
       start_offset_time: z.int().min(0).max(86_400_000).optional().default(0).describe('Danmaku start in milliseconds'),
       playlet_item_duration: z.int().min(0).max(86_400).optional().default(120).describe('Episode duration in seconds for danmaku'),
     }),
@@ -1826,7 +1843,7 @@ export const tools = [
           }
           const payload = await client.getObject(
             `/api/v1/series/${sid}/comments/${encodeURIComponent(args.comment_id)}/replies`,
-            { cursor: args.cursor || undefined, count: args.count },
+            { cursor: args.cursor || undefined, count: args.limit },
             { allowCodes },
           );
           return { series_id: args.series_id, comment_id: args.comment_id, mode: 'replies', ...N.normalizeSeriesCommentsPayload(payload, 'replies') };
@@ -1843,7 +1860,7 @@ export const tools = [
           `/api/v1/series/${sid}/comments`,
           {
             cursor: args.cursor || undefined,
-            count: args.count,
+            count: args.limit,
             sort: args.sort === 'latest' ? 3 : 1,
             need_count: !args.cursor,
           },
@@ -1864,7 +1881,7 @@ export const tools = [
         const payload = await client.getObject(`/api/v1/items/${item_id}`);
         const item = rows(payload.data).find((row) => N.text(row.item_id_str ?? row.item_id ?? item_id) === item_id);
         const book_id = N.text(item?.book_id_str ?? item?.book_id);
-        if (!item || !/^\d{1,20}$/.test(book_id))
+        if (!item || !resourceIdPattern.test(book_id))
           throw new N.ToolError('item_unavailable', 'Parent book not found', 'Check item_id with get_book_directory');
         return {
           item_id,
@@ -1891,7 +1908,7 @@ export const tools = [
         'get_book_adaptation',
         async () => {
           const data = await client.getObject(`/v1/books/${args.book_id}/adaptation`);
-          if (data.seriesId !== '' && !/^\d{1,20}$/.test(N.text(data.seriesId)))
+          if (data.seriesId !== '' && !resourceIdPattern.test(N.text(data.seriesId)))
             throw new N.ToolError('invalid_response', 'Missing series ID in adaptation data', 'Check the book ID or retry later', true);
           const series_id = N.text(data.seriesId) || null;
           const chapters = rows(data.chapters).map((row) => ({
@@ -1919,9 +1936,9 @@ export const tools = [
     name: 'get_category_results',
     title: 'Filter category results',
     output: outputs.get_category_results,
-    description: 'Use a selection token from get_categories, not a category ID. Map filter group IDs to option IDs and clear cursor when filters change.',
+    description: 'Use a selection token from list_categories, not a category ID. Map filter group IDs to option IDs and clear cursor when filters change.',
     input: z.strictObject({
-      selection: z.string().min(1).max(1024).describe('Token from get_categories in selection mode, not a category ID'),
+      selection: z.string().min(1).max(1024).describe('Token from list_categories in selection mode, not a category ID'),
       filters: z
         .record(z.string().min(1).max(64), z.string().regex(/^[oi]h?_[A-Za-z0-9_-]{1,30}$/))
         .refine((v) => Object.keys(v).length <= 8)
@@ -1962,45 +1979,39 @@ export const tools = [
     handler: ({ url }) => run('resolve_link', () => resolveLink(url)),
   }),
 
-  // Escape hatch
-  // -------------------------------------------------------------------------
-
   defineTool({
     name: 'list_read_apis',
     annotations: { ...READ_ONLY, openWorldHint: false },
-    title: 'List read APIs',
+    title: 'List read templates',
+    description: 'List supplemental read templates and their supported parameters for call_read_api.',
+    input: z.strictObject({}),
     output: outputs.list_read_apis,
-    description: 'Search local GET templates, parameters and restrictions for call_read_api. Aliases and routes with dedicated tools are hidden unless requested.',
-    input: z.strictObject(listInput),
     meta: { wasm: false },
-    handler: (args) => result('list_read_apis', listReadApis(args)),
+    handler: () => result('list_read_apis', listReadApis()),
   }),
-
   defineTool({
     name: 'call_read_api',
-    title: 'Call a read API',
+    title: 'Call a read template',
+    description: 'Read a fixed supplemental template by api_id from list_read_apis. Supply only its listed parameters.',
+    input: callInput,
     output: outputs.call_read_api,
-    description: 'Use list_read_apis to find supplemental GET paths under /api/v1/. No accounts, writes or bulk full text. Non-object JSON appears in data; oversized responses return a preview.',
-    input: z.strictObject({
-      path: z.string().min(1).max(512).describe('Expanded GET path such as /api/v1/books/123/share'),
-      query: z
-        .record(z.string().max(64), z.union([z.string().max(2048), z.number(), z.boolean()]))
-        .optional().describe('GET query parameters as string, number or boolean values'),
-      allow_codes: z.array(z.int()).max(32).optional().describe('Business codes to accept as success, e.g. [1301008]'),
-    }),
-    handler: (args, client: NovelSoundReader) =>
-      run('call_read_api', async () => {
-        const path = args.path.trim();
-        if (!/^\/api\/v1\/[A-Za-z0-9_\-/.]+$/.test(path) || path.includes('..') || path.includes('//')) {
-          throw new N.ToolError('invalid_path','Only read-only /api/v1/ paths are allowed','Remove .., double slashes and special characters');
-        }
-        if (/^\/api\/v1\/(?:account|auth|chapters\/(?:batch|full))(?:\/|$)/.test(path)
-          || /\/(?:add|digg|reply)\/?$/.test(path)) {
-          throw new N.ToolError('invalid_path','Account, write and bulk text APIs are unavailable','Use a named read-only tool');
-        }
-        const payload = await client.get(path, args.query, { allowCodes: args.allow_codes });
-        return N.asObject(payload) ?? { data: payload };
-      }, 0, true),
+    handler: (a, client: NovelSoundReader) => run('call_read_api', () => callReadApi(client, a)),
   }),
-
-];
+].map(tool => {
+  if (!Object.hasOwn(collections, tool.name)) return tool;
+  const page = listContract(tool.output, collections[tool.name].split(' '));
+  return {
+    ...tool,
+    output: page.schema,
+    handler: async (args: any, client: NovelSoundReader) => {
+      const data = await tool.handler(args, client) as N.JsonObject;
+      if (tool.name === 'search_works' || tool.name === 'get_homepage') {
+        const codes = tool.name === 'search_works' ? tabCodes.search : tabCodes.home;
+        const tabName = (id: unknown) => Object.entries(codes).find(([, code]) => code === id)?.[0] ?? 'unknown';
+        data.tab_type = tabName(data.tab_type);
+        for (const row of rows(data.tabs ?? data.channels ?? [])) row.tab_type = tabName(row.tab_type);
+      }
+      return page.project(data, args);
+    },
+  };
+});

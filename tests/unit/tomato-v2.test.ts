@@ -63,8 +63,8 @@ it("catalog exposes 34 tomato tools / 74 total with zero Promise<unknown> and un
   const allSigs: string[] = [];
   do {
     const page = search({ limit: 50, cursor });
-    allSigs.push(...page.tools.map((x) => x.signature));
-    cursor = page.nextCursor;
+    allSigs.push(...page.items.map((x) => x.signature));
+    cursor = page.next_cursor ?? undefined;
   } while (cursor);
   expect(allSigs).toHaveLength(74);
   expect(allSigs.filter((s) => s.includes("Promise<unknown>"))).toEqual([]);
@@ -122,7 +122,7 @@ it("enforces hybrid WASM serialize lock: pure TS bypasses saturated queue, WASM 
       ["search_characters", { query: "齐夏" }],
       ["get_book_quotes", { book_id: "7143038691944959011" }],
       ["get_book_circle", { book_id: "7143038691944959011" }],
-      ["get_categories", { mode: "video" }],
+      ["list_categories", { mode: "video" }],
       ["get_hot_search", { mode: "words" }],
       ["get_related_works", { book_id: "7143038691944959011", mode: "reader" }],
     ] as const) {
@@ -140,7 +140,7 @@ it("enforces hybrid WASM serialize lock: pure TS bypasses saturated queue, WASM 
         { book_id: "7143038691944959011", mode: "related" },
       ],
       ["get_hot_search", { mode: "rank" }],
-      ["get_categories", { mode: "default" }],
+      ["list_categories", { mode: "default" }],
       ["get_book_detail", { book_id: "7143038691944959011" }],
       ["get_series_detail", { series_id: "123", view: "related" }],
     ] as const) {
@@ -197,14 +197,14 @@ it("truncates multi-byte UTF-8 outputs to <= 48 KiB with valid cursors and cache
   expect(r1.result.structuredContent.truncated).toBe(true);
   expect(r1.result.structuredContent.has_more).toBe(true);
   expect(r1.result.structuredContent.next_offset).toBe(
-    r1.result.structuredContent.chapters.length,
+    r1.result.structuredContent.items.length,
   );
 
   // Second call (outline view on same book_id) hits isolate cache — wasmCall still called only once!
   const r2 = await (
     await callWorker("get_book_directory", { book_id: "999", view: "outline" })
   ).json<any>();
-  expect(r2.result.structuredContent.volumes).toHaveLength(1);
+  expect(r2.result.structuredContent.items).toHaveLength(1);
   expect(wasmCall).toHaveBeenCalledTimes(1);
 });
 
@@ -227,7 +227,9 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
     },
   });
 
-  const longPart1 = "回响能力与终焉之地规则。".repeat(2) + "齐夏在空屋里观察四周的线索。".repeat(1200); // ~16,800 chars
+  const longPart1 =
+    "回响能力与终焉之地规则。".repeat(2) +
+    "齐夏在空屋里观察四周的线索。".repeat(1200); // ~16,800 chars
   const longPart2 = "山羊头揭露了第一场游戏的规则。".repeat(600); // ~9,000 chars
   const totalLong = longPart1.length + longPart2.length;
 
@@ -300,7 +302,7 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
         returned: 1,
         has_more: false,
         next_offset: null,
-        chapters: [{ item_id: "100001", hit_count: 1, snippets: ["齐夏"] }],
+        items: [{ item_id: "100001", hit_count: 1, snippets: ["齐夏"] }],
         freshness: {
           cached: false,
           age_sec: 0,
@@ -332,7 +334,7 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
               {
                 type: "text",
                 text: JSON.stringify({
-                  code: "upstream_error",
+                  code: "REQUEST_FAILED",
                   message: "boom",
                   retryable: true,
                   next_action: "retry",
@@ -493,7 +495,7 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
       { item_id: "900003", source: "ai", coverage: "full", cached: false },
     ],
     failed_items: [
-      { item_id: "900002", code: "upstream_error", retryable: true },
+      { item_id: "900002", code: "REQUEST_FAILED", retryable: true },
     ],
     counts: {
       requested: 2,
@@ -511,14 +513,16 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
 it("prices tomato tools accurately across local (1), pure-TS public (5), WASM (10), and admin overrides", () => {
   const cfg = settings.parse({});
   for (const name of TOMATO_LOCAL_TOOLS) {
-    expect(originPrice(cfg, "tomato-novel", name)).toBe(1);
+    expect(originPrice(cfg, "tomato-novel", name.split(".")[1])).toBe(1);
   }
   for (const name of TOMATO_PUBLIC_TOOLS) {
-    expect(originPrice(cfg, "tomato-novel", name)).toBe(5);
+    expect(originPrice(cfg, "tomato-novel", name.split(".")[1])).toBe(5);
   }
   expect(originPrice(cfg, "tomato-novel", "search_works")).toBe(10);
   expect(originPrice(cfg, "tomato-novel", "get_series_comments")).toBe(10);
-  const overridden = settings.parse({ overrides: { search_in_book: 12 } });
+  const overridden = settings.parse({
+    overrides: { "tomato-novel.search_in_book": 12 },
+  });
   expect(originPrice(overridden, "tomato-novel", "search_in_book")).toBe(12);
 });
 
@@ -1069,9 +1073,9 @@ it("P1-3: isolates fetch transport errors, malformed JSON, and mid-chapter 503 i
     },
   });
   expect(body.result.structuredContent.failed_items).toEqual([
-    { item_id: "940001", code: "upstream_error", retryable: true },
-    { item_id: "940002", code: "invalid_response", retryable: true },
-    { item_id: "940003", code: "upstream_error", retryable: true },
+    { item_id: "940001", code: "REQUEST_FAILED", retryable: true },
+    { item_id: "940002", code: "INVALID_RESPONSE", retryable: true },
+    { item_id: "940003", code: "REQUEST_FAILED", retryable: true },
   ]);
   expect(run).toHaveBeenCalledTimes(1);
   expect(await usedCredits()).toBe(105);
@@ -1159,8 +1163,8 @@ it("P1-4: updates returned and drops skipping opaque cursors across all primary 
       mode,
     ).toBeLessThanOrEqual(48 * 1024);
     expect(sc.truncated, mode).toBe(true);
-    expect(sc.returned, mode).toBe(sc[field].length);
-    expect(sc[field].length, mode).toBeLessThan(120);
+    expect(sc.returned, mode).toBe(sc.items.length);
+    expect(sc.items.length, mode).toBeLessThan(120);
     expect(sc.next_cursor, mode).toBeNull();
     expect(sc.has_more, mode).toBe(true);
     expect(sc.message, mode).toBeTruthy();
@@ -1209,8 +1213,8 @@ it("P1-4: updates returned and drops skipping opaque cursors across all primary 
     48 * 1024,
   );
   expect(charSc.truncated).toBe(true);
-  expect(charSc.returned).toBe(charSc.groups.length);
-  expect(charSc.groups.length).toBeLessThan(120);
+  expect(charSc.returned).toBe(charSc.items.length);
+  expect(charSc.items.length).toBeLessThan(120);
   expect(charSc.next_cursor).toBeNull();
   expect(charSc.has_more).toBe(true);
   expect(
@@ -1247,10 +1251,10 @@ it("P1-4: updates returned and drops skipping opaque cursors across all primary 
     48 * 1024,
   );
   expect(relSc.truncated).toBe(true);
-  expect(relSc.returned).toBe(relSc.related_series.length);
-  expect(relSc.related_series.length).toBeLessThan(50);
+  expect(relSc.returned).toBe(relSc.items.length);
+  expect(relSc.items.length).toBeLessThan(50);
   expect(relSc.has_more).toBe(true);
-  expect(relSc.next_offset).toBe(relSc.related_series.length);
+  expect(relSc.next_offset).toBe(relSc.items.length);
 
   vi.stubGlobal(
     "fetch",
@@ -1271,10 +1275,10 @@ it("P1-4: updates returned and drops skipping opaque cursors across all primary 
     te.encode(relBooksRes.result.content[0].text).length,
   ).toBeLessThanOrEqual(48 * 1024);
   expect(relBooksSc.truncated).toBe(true);
-  expect(relBooksSc.returned).toBe(relBooksSc.related_books.length);
-  expect(relBooksSc.related_books.length).toBeLessThan(50);
+  expect(relBooksSc.returned).toBe(relBooksSc.items.length);
+  expect(relBooksSc.items.length).toBeLessThan(50);
   expect(relBooksSc.has_more).toBe(true);
-  expect(relBooksSc.next_offset).toBe(relBooksSc.related_books.length);
+  expect(relBooksSc.next_offset).toBe(relBooksSc.items.length);
 });
 
 it("P1-5: paginates audio_danmaku within current time window using offset and only emits next_start_time at window end", async () => {
@@ -1314,7 +1318,7 @@ it("P1-5: paginates audio_danmaku within current time window using offset and on
                 item_id: "7173216089122439711",
                 kind: "audio_danmaku",
                 offset,
-                count: 2,
+                limit: 2,
                 start_time: 0,
               },
             },
@@ -1330,14 +1334,14 @@ it("P1-5: paginates audio_danmaku within current time window using offset and on
 
   const p1 = (await callAudio(0)).result.structuredContent;
   expect(p1).toMatchObject({
-    total_count: 5,
+    total: 5,
     offset: 0,
     returned: 2,
     has_more: true,
     next_offset: 2,
     next_start_time: null,
   });
-  expect(p1.danmaku.map((d: any) => d.id)).toEqual(["d1", "d2"]);
+  expect(p1.items.map((d: any) => d.id)).toEqual(["d1", "d2"]);
   expect(ajv.validate(schema, p1)).toBe(true);
 
   const p2 = (await callAudio(2)).result.structuredContent;
@@ -1348,7 +1352,7 @@ it("P1-5: paginates audio_danmaku within current time window using offset and on
     next_offset: 4,
     next_start_time: null,
   });
-  expect(p2.danmaku.map((d: any) => d.id)).toEqual(["d3", "d4"]);
+  expect(p2.items.map((d: any) => d.id)).toEqual(["d3", "d4"]);
 
   const p3 = (await callAudio(4)).result.structuredContent;
   expect(p3).toMatchObject({
@@ -1358,7 +1362,7 @@ it("P1-5: paginates audio_danmaku within current time window using offset and on
     next_offset: null,
     next_start_time: 20000,
   });
-  expect(p3.danmaku.map((d: any) => d.id)).toEqual(["d5"]);
+  expect(p3.items.map((d: any) => d.id)).toEqual(["d5"]);
   expect(ajv.validate(schema, p3)).toBe(true);
 });
 
@@ -1399,7 +1403,7 @@ it("P1-6: computes desc-order offset and next_offset accurately for located dire
   // Locate index 8 with around=1 in desc order -> chapters [9, 8, 7], desc offset=1, next_offset=4
   const located = (await callDir({ order: "desc", index: 8, around: 1 })).result
     .structuredContent;
-  expect(located.chapters.map((c: any) => c.index)).toEqual([9, 8, 7]);
+  expect(located.items.map((c: any) => c.index)).toEqual([9, 8, 7]);
   expect(located).toMatchObject({
     order: "desc",
     offset: 1,
@@ -1413,7 +1417,7 @@ it("P1-6: computes desc-order offset and next_offset accurately for located dire
   const nextPage = (
     await callDir({ order: "desc", offset: located.next_offset, limit: 3 })
   ).result.structuredContent;
-  expect(nextPage.chapters.map((c: any) => c.index)).toEqual([6, 5, 4]);
+  expect(nextPage.items.map((c: any) => c.index)).toEqual([6, 5, 4]);
   expect(nextPage).toMatchObject({
     offset: 4,
     returned: 3,
@@ -1424,7 +1428,7 @@ it("P1-6: computes desc-order offset and next_offset accurately for located dire
   // Locating near chapter 1 in desc order ends cleanly (has_more=false, next_offset=null).
   const bottom = (await callDir({ order: "desc", index: 1, around: 1 })).result
     .structuredContent;
-  expect(bottom.chapters.map((c: any) => c.index)).toEqual([2, 1]);
+  expect(bottom.items.map((c: any) => c.index)).toEqual([2, 1]);
   expect(bottom).toMatchObject({
     offset: 8,
     returned: 2,
@@ -1433,7 +1437,7 @@ it("P1-6: computes desc-order offset and next_offset accurately for located dire
   });
 });
 
-it("P1-7: caches valid get_book_tones(view=detail) for 900s at 1 credit on hit while rejecting empty detail shells", async () => {
+it("P1-7: caches valid get_audiobook_voices(view=detail) for 900s at 1 credit on hit while rejecting empty detail shells", async () => {
   const db = new DatabaseSync(":memory:");
   const storage = {
     sql: {
@@ -1539,7 +1543,7 @@ it("P1-7: caches valid get_book_tones(view=detail) for 900s at 1 credit on hit w
           id: 1,
           method: "tools/call",
           params: {
-            name: "get_book_tones",
+            name: "get_audiobook_voices",
             arguments: { book_id: "7143038691944959011", view: "detail" },
           },
         }),
@@ -1573,9 +1577,8 @@ it("P1-7: caches valid get_book_tones(view=detail) for 900s at 1 credit on hit w
 });
 
 it("search_in_book: marks exact_match, stably pins exact hits in-page, and bounds multi-page exact=true scan", async () => {
-  const { normalizeInBookSearch } = await import(
-    "../../servers/tomato-novel/public-normalize"
-  );
+  const { normalizeInBookSearch } =
+    await import("../../servers/tomato-novel/public-normalize");
   const { tools } = await import("../../servers/tomato-novel/tools");
   const tool = tools.find((t) => t.name === "search_in_book")!;
 
@@ -1612,15 +1615,33 @@ it("search_in_book: marks exact_match, stably pins exact hits in-page, and bound
   // 1. Default in-page pinning (chapters & snippets), stripping highlight tags, stable relative order.
   const mixed = makePage(
     [
-      { item_id: "1", title: "细胞壁结构", order_id: 1, snippets: ["观察细胞壁<em>结构</em>"] },
-      { item_id: "2", title: "钢结构", order_id: 2, snippets: ["分析钢<em>结构</em>强度"] },
+      {
+        item_id: "1",
+        title: "细胞壁结构",
+        order_id: 1,
+        snippets: ["观察细胞壁<em>结构</em>"],
+      },
+      {
+        item_id: "2",
+        title: "钢结构",
+        order_id: 2,
+        snippets: ["分析钢<em>结构</em>强度"],
+      },
       {
         item_id: "3",
         title: "精细结构常数跳变",
         order_id: 3,
-        snippets: ["这里的<em>结构</em>异常", "提到<em>精细</em><em>结构</em>常数变化"],
+        snippets: [
+          "这里的<em>结构</em>异常",
+          "提到<em>精细</em><em>结构</em>常数变化",
+        ],
       },
-      { item_id: "4", title: "普通章", order_id: 4, snippets: ["另一个<em>精细结构常数</em>样本"] },
+      {
+        item_id: "4",
+        title: "普通章",
+        order_id: 4,
+        snippets: ["另一个<em>精细结构常数</em>样本"],
+      },
     ],
     1,
     4,
@@ -1673,7 +1694,14 @@ it("search_in_book: marks exact_match, stably pins exact hits in-page, and bound
       if (off === 0) {
         return Response.json(
           makePage(
-            [{ item_id: "10", title: "噪声1", order_id: 1, snippets: ["细胞壁结构"] }],
+            [
+              {
+                item_id: "10",
+                title: "噪声1",
+                order_id: 1,
+                snippets: ["细胞壁结构"],
+              },
+            ],
             1,
             10,
           ),
@@ -1682,7 +1710,14 @@ it("search_in_book: marks exact_match, stably pins exact hits in-page, and bound
       if (off === 10) {
         return Response.json(
           makePage(
-            [{ item_id: "11", title: "噪声2", order_id: 2, snippets: ["钢结构"] }],
+            [
+              {
+                item_id: "11",
+                title: "噪声2",
+                order_id: 2,
+                snippets: ["钢结构"],
+              },
+            ],
             1,
             20,
           ),
@@ -1707,7 +1742,14 @@ it("search_in_book: marks exact_match, stably pins exact hits in-page, and bound
       if (off === 30) {
         return Response.json(
           makePage(
-            [{ item_id: "13", title: "噪声3", order_id: 4, snippets: ["建筑结构"] }],
+            [
+              {
+                item_id: "13",
+                title: "噪声3",
+                order_id: 4,
+                snippets: ["建筑结构"],
+              },
+            ],
             1,
             40,
           ),
@@ -1716,7 +1758,14 @@ it("search_in_book: marks exact_match, stably pins exact hits in-page, and bound
       if (off === 40) {
         return Response.json(
           makePage(
-            [{ item_id: "14", title: "噪声4", order_id: 5, snippets: ["语法结构"] }],
+            [
+              {
+                item_id: "14",
+                title: "噪声4",
+                order_id: 5,
+                snippets: ["语法结构"],
+              },
+            ],
             1,
             50,
           ),
@@ -1734,13 +1783,13 @@ it("search_in_book: marks exact_match, stably pins exact hits in-page, and bound
         query: "精细结构常数",
         limit: 2,
         view: "chapters",
-        exact: true,
+        include_exact_only: true,
       }) as any,
       {} as any,
     )) as any;
     expect(seenOffsets).toEqual([0, 10, 20, 30, 40]);
     expect(capped.returned).toBe(1);
-    expect(capped.chapters[0]).toMatchObject({ item_id: "12", exact_match: true });
+    expect(capped.items[0]).toMatchObject({ item_id: "12", exact_match: true });
     expect(capped.has_more).toBe(true);
     expect(capped.next_offset).toBe(50);
 
@@ -1753,7 +1802,7 @@ it("search_in_book: marks exact_match, stably pins exact hits in-page, and bound
         offset: 50,
         limit: 2,
         view: "snippets",
-        exact: true,
+        include_exact_only: true,
       }) as any,
       {} as any,
     )) as any;

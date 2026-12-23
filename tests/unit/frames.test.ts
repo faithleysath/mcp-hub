@@ -46,7 +46,7 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
         get: () => ({ fetch: () => Response.json({ ok: true }) }),
       },
     } as unknown as Env;
-    for (const tool of ["frames", "overview"]) {
+    for (const tool of ["frames", "overview"] as const) {
       const args =
         tool === "frames"
           ? { video: "av123", timestamps: [6] }
@@ -63,7 +63,7 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
       ).json<any>();
       expect(data.structuredContent).toEqual(JSON.parse(data.content[0].text));
       const schema = schemas.find(
-        (s) => s.name === "bili_" + tool,
+        (s) => s.name === "get_" + tool,
       )!.outputSchema;
       const validate = new Ajv2020({ strict: false }).compile(schema);
       expect(

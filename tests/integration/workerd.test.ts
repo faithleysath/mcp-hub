@@ -127,9 +127,10 @@ async function fixture(interrupt?: {
           } = (await r.json()) as any;
           return Response.json({
             video,
+            source: "asr",
             videoKey: video,
             cid: "9",
-            page: 1,
+            part: 1,
             start: 30,
             end: video === "av99" ? 90 : 60,
             language: "zh",
@@ -306,21 +307,18 @@ it("workerd: NetEase encrypted routes, freshness and risk refund", async () => {
   const { mf, rpc, db } = await fixture();
   try {
     const call = async (name: string, args: object) =>
-      (
-        (await (
-          await rpc("/mcp/netease-music", {}, "netease_" + name, args)
-        ).json()) as any
-      ).result;
+      ((await (await rpc("/mcp/netease-music", {}, name, args)).json()) as any)
+        .result;
     expect(
-      await call("style_catalog", { tag_id: "1020", action: "songs" }),
+      await call("get_style_catalog", { tag_id: "1020", action: "songs" }),
     ).toMatchObject({
       structuredContent: {
-        results: [{ id: "2" }],
+        items: [{ id: "2" }],
         freshness: { cached: false },
       },
     });
-    expect(await call("comments", { song_id: "1" })).toMatchObject({
-      structuredContent: { comments: [{ comment_id: "1" }] },
+    expect(await call("get_comments", { resource_id: "1" })).toMatchObject({
+      structuredContent: { items: [{ comment_id: "1" }] },
     });
     const used = async () =>
       await db.prepare("SELECT sum(used) n FROM ip_windows").first("n");
@@ -328,9 +326,17 @@ it("workerd: NetEase encrypted routes, freshness and risk refund", async () => {
     for (const code of [400, 403, 503, -460, -462, 301, 406]) {
       const result = await call("search", { query: String(code) });
       expect(result.isError).toBe(true);
-      expect(JSON.parse(result.content[0].text).code).toBe(code);
+      expect(JSON.parse(result.content[0].text).code).toBe(
+        code === 400
+          ? "INVALID_ARGUMENTS"
+          : code === 403
+            ? "TOOL_NOT_ALLOWED"
+            : code === 503
+              ? "MAINTENANCE"
+              : "REQUEST_FAILED",
+      );
     }
-    expect(await call("songs", { song_ids: [] })).toMatchObject({
+    expect(await call("get_songs", { song_ids: [] })).toMatchObject({
       isError: true,
     });
     expect(await used()).toBe(10);
@@ -365,7 +371,7 @@ it.each(["/weapi/register/anonimous", "/api/search/defaultkeyword/get"])(
                   jsonrpc: "2.0",
                   id: 1,
                   method: "tools/call",
-                  params: { name: "netease_artist", arguments: args },
+                  params: { name: "get_artist", arguments: args },
                 }),
               }
             : {}),
@@ -380,9 +386,9 @@ it.each(["/weapi/register/anonimous", "/api/search/defaultkeyword/get"])(
       controller.abort();
       await expect(first).rejects.toMatchObject({ name: "AbortError" });
       if (guest) {
-        const r = await rpc("/mcp/netease-music", {}, "netease_artist", args);
+        const r = await rpc("/mcp/netease-music", {}, "get_artist", args);
         expect(await r.json()).toMatchObject({
-          result: { structuredContent: { results: [{ id: "2" }] } },
+          result: { structuredContent: { items: [{ id: "2" }] } },
         });
       } else {
         const services = await mf.dispatchFetch(origin + "/api/services");
@@ -424,8 +430,8 @@ const routes = [
     "resolve_link",
     { url: "https://fanqienovel.com/page/7663395604340411416" },
   ],
-  ["/mcp/bilibili", 16, "bili_resolve", { input: "av170001" }],
-  ["/mcp/netease-music", 26, "netease_charts", {}],
+  ["/mcp/bilibili", 16, "resolve_link", { input: "av170001" }],
+  ["/mcp/netease-music", 26, "get_charts", {}],
 ] as const;
 it("workerd: hub feedback remains available during full maintenance", async () => {
   const { mf, db } = await fixture();
@@ -502,7 +508,7 @@ it.each(routes)(
           .prepare("INSERT INTO code_endpoints VALUES(?,'u','test',?,1,1)")
           .bind(
             path.slice(7),
-            JSON.stringify({ tools: ["bilibili.bili_resolve"] }),
+            JSON.stringify({ tools: ["bilibili.resolve_link"] }),
           )
           .run();
       const auth: Record<string, string> = custom ? { "X-API-Key": key } : {};
@@ -633,10 +639,17 @@ it.each(routes)(
           ]);
           if (custom)
             expect(tools[1].description).toContain(
-              "hub.bilibili.bili_resolve(args)",
+              "hub.bilibili.resolve_link(args)",
             );
           if (structured)
-            expect(tools[0].outputSchema.required).toEqual(["tools", "total"]);
+            expect(tools[0].outputSchema.required).toEqual([
+              "items",
+              "total",
+              "limit",
+              "returned",
+              "cursor",
+              "next_cursor",
+            ]);
           expect(tools[0].inputSchema.properties.limit.maximum).toBe(50);
           expect(tools[0].inputSchema.properties.cursor.type).toBe("string");
           expect(JSON.stringify(tools[0])).not.toMatch(
@@ -651,12 +664,12 @@ it.each(routes)(
         const value = JSON.parse(result.content[0].text);
         if (count === 3) {
           expect(value.total).toBe(custom ? 1 : 74);
-          expect(value.nextCursor).toBe(
-            custom ? undefined : String(value.tools.length),
+          expect(value.next_cursor).toBe(
+            custom ? null : String(value.items.length),
           );
           expect(value).not.toHaveProperty("limits");
         }
-        if (custom) expect(value.tools).toHaveLength(1);
+        if (custom) expect(value.items).toHaveLength(1);
         if (structured) expect(result.structuredContent).toEqual(value);
         else expect(result).not.toHaveProperty("structuredContent");
         const feedback = await call("tools/call", {
@@ -861,7 +874,7 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
     });
     expect(image.content[1].data).toBe("eA==");
     const discarded = await run(
-      "await hub.tomato_novel.get_hot_search({fixture:'image'});hub.images.keep([]);return hub.api({limit:1}).nextCursor",
+      "await hub.tomato_novel.get_hot_search({fixture:'image'});hub.images.keep([]);return hub.api({limit:1}).next_cursor",
     );
     expect(discarded.content).toHaveLength(1);
     expect(discarded.structuredContent.value).toBe("1");
@@ -998,13 +1011,13 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
     expect((await rpc(custom)).status).toBe(401);
     expect((await rpc(custom, { "X-API-Key": foreign.key })).status).toBe(404);
     expect((await rpc(custom + "?services=bilibili", auth)).status).toBe(400);
-    expect((await find(custom, { ...auth, ...bearer })).tools).toHaveLength(1);
+    expect((await find(custom, { ...auth, ...bearer })).items).toHaveLength(1);
     for (const headers of [bearer, {}]) {
       const result = await find("/mcp", headers);
       expect(result.total).toBe(59);
-      expect(result.tools.length).toBeGreaterThan(0);
-      expect(result.tools.length).toBeLessThanOrEqual(20);
-      expect(result.nextCursor).toBe(String(result.tools.length));
+      expect(result.items.length).toBeGreaterThan(0);
+      expect(result.items.length).toBeLessThanOrEqual(20);
+      expect(result.next_cursor).toBe(String(result.items.length));
       expect(result.notice).toContain("maintenance");
       expect(JSON.stringify(result)).not.toContain("bilibili");
     }
@@ -1072,7 +1085,7 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
       const good = await call(t.name, args);
       expect(good.structuredContent).toEqual(JSON.parse(good.content[0].text));
       if (t.name === "search_tools")
-        expect(good.structuredContent.tools).toHaveLength(1);
+        expect(good.structuredContent.items).toHaveLength(1);
       if (t.name === "submit_feedback")
         expect(good.structuredContent.decision).toBe("create");
     }
@@ -1086,7 +1099,7 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
     });
     for (const [code, reason] of [
       ["try{await hub.raw.tomato_novel.submit_feedback()}catch{}", "forbidden"],
-      ["try{await hub.bilibili.bili_search()}catch{}", "not allowed"],
+      ["try{await hub.bilibili.search()}catch{}", "not allowed"],
 
       ["return )", "SyntaxError"],
       ["return null.x", "TypeError"],
@@ -1339,17 +1352,17 @@ it.each([
         const res = await rpc(
           "/mcp/bilibili",
           { "X-Test-IP": "192.0.2." + i },
-          "bili_transcript",
+          "get_transcript",
           { video: "av" + i },
         );
         expect(
-          ((await res.json()) as any).result.structuredContent.chargedMinutes,
+          ((await res.json()) as any).result.structuredContent.charged_minutes,
         ).toBe(1);
       }
       expect((await usage()).freeDaily).toBe(200);
       const res =
         kind === "asr"
-          ? await rpc("/mcp/bilibili", auth, "bili_transcript", {
+          ? await rpc("/mcp/bilibili", auth, "get_transcript", {
               video: "av99",
             })
           : await rpc("/mcp/tomato-novel", auth, "get_chapter_digests", {
@@ -1357,7 +1370,7 @@ it.each([
             });
       const value = ((await res.json()) as any).result.structuredContent;
       expect(
-        kind === "asr" ? value.chargedMinutes : value.counts.generated,
+        kind === "asr" ? value.charged_minutes : value.counts.generated,
       ).toBe(2);
       const after = await usage();
       expect(after.freeDaily).toBe(200);
@@ -1433,11 +1446,11 @@ it("workerd: one free Credit keeps the entire inference in the free pool", async
   const { db, rpc, mf } = await fixture();
   try {
     const auth = await member(db, 1, 250);
-    const res = await rpc("/mcp/bilibili", auth, "bili_transcript", {
+    const res = await rpc("/mcp/bilibili", auth, "get_transcript", {
       video: "av1",
     });
     expect(
-      ((await res.json()) as any).result.structuredContent.chargedMinutes,
+      ((await res.json()) as any).result.structuredContent.charged_minutes,
     ).toBe(1);
     expect(
       await (await mf.dispatchFetch(origin + "/fixture/neurons")).json(),

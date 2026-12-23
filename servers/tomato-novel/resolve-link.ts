@@ -28,14 +28,15 @@ export async function resolveLink(input: string) {
         signal: AbortSignal.timeout(5_000),
       });
       await response.body?.cancel();
-      if(response.status===429||response.status>=500)throw Error();
+      if(response.status===429)throw new ToolError("rate_limited","Rate limited","Retry later",true);if(response.status>=500)throw Error();
       fetching=false;
       const location = response.headers.get("Location");
       if (!location || ![301, 302, 303, 307, 308].includes(response.status))
         break;
       url = new URL(location, url);
     }
-  } catch {
+  } catch (e) {
+    if(e instanceof ToolError)throw e;
     if(fetching)throw new ToolError("upstream_error","Short link temporarily unavailable","Retry later",true);
     // URL and fetch exceptions can include the entire private share URL.
   }

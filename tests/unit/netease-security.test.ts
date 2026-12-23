@@ -11,7 +11,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-const run = (key: string, args: object) => invoke("netease_" + key, args);
+const run = (key: string, args: object) => invoke(key, args);
 it("encrypts WEAPI with fresh keys and signs the exact EAPI path and payload", () => {
   const a = weapi({ id: 1 });
   expect(a.encSecKey).toMatch(/^[a-f0-9]{256}$/);
@@ -70,13 +70,13 @@ it("reuses completed anonymous artist credentials; cools down after risk codes",
   });
   vi.stubGlobal("fetch", f);
   const lookup = (artist_id: string) =>
-    run("artist", { action: "similar", artist_id });
+    run("get_artist", { action: "similar", artist_id });
   const pair = [await lookup("1"), await lookup("2")];
   expect(pair.every((r) => !r.isError)).toBe(true);
   expect(f).toHaveBeenCalledTimes(3);
-  await run("charts", {});
+  await run("get_charts", {});
   expect((await lookup("3")).isError).toBe(true);
-  expect((await lookup("1")).content[0].text).toContain("COOLDOWN");
+  expect((await lookup("1")).content[0].text).toContain("BUSY");
   expect(f).toHaveBeenCalledTimes(5);
   vi.advanceTimersByTime(61000);
   expect((await lookup("1")).isError).not.toBe(true);
@@ -154,13 +154,14 @@ it("only accepts exact template identifiers and projects public fields", async (
     expect((await run("call_read_api", args)).isError).toBe(true);
   expect(f).not.toHaveBeenCalled();
   expect(
-    (await run("call_read_api", { api_id: "mv_picks" })).content[0].text,
+    (await run("call_read_api", { api_id: "exclusive_titles" })).content[0]
+      .text,
   ).not.toContain("private");
   expect(f).toHaveBeenCalledOnce();
 });
 it("rejects poisoned, incomplete and empty data and defers cache writes", async () => {
   for (const value of [
-    { results: [] },
+    { items: [] },
     { name: "Разные артисты.." },
     { partial: true },
   ])
@@ -189,14 +190,14 @@ it("rejects poisoned, incomplete and empty data and defers cache writes", async 
     put: vi.fn(async () => {}),
   };
   for (const [key, args] of [
-    ["charts", {}],
-    ["playlist", { playlist_id: "1" }],
-    ["artist", { artist_id: "1" }],
+    ["get_charts", {}],
+    ["get_playlist", { playlist_id: "1" }],
+    ["get_artist", { artist_id: "1" }],
   ] as const)
-    expect((await invoke("netease_" + key, args, store)).isError).toBe(true);
+    expect((await invoke(key, args, store)).isError).toBe(true);
   expect(store.put).not.toHaveBeenCalled();
   const waitUntil = vi.fn();
-  await invoke("netease_charts", {}, store, undefined, undefined, {
+  await invoke("get_charts", {}, store, undefined, undefined, {
     waitUntil,
   } as unknown as ExecutionContext);
   expect(waitUntil).toHaveBeenCalledOnce();
@@ -216,16 +217,16 @@ it("keeps separate timestamp tracks and bounds a single oversize UTF-8 line", as
     }),
   );
   expect(
-    await run("lyrics", { song_id: "1", mode: "word_by_word" }),
+    await run("get_lyrics", { song_id: "1", mode: "word_by_word" }),
   ).toMatchObject({
     structuredContent: {
       format: "yrc",
-      lines: ["[1000,20](1000,20,0)字"],
+      items: ["[1000,20](1000,20,0)字"],
       translation_lines: ["[00:01]甲"],
       romanization_lines: ["[00:01]zi"],
     },
   });
-  const r = await run("lyrics", { song_id: "1" });
+  const r = await run("get_lyrics", { song_id: "1" });
   expect(r).toMatchObject({ structuredContent: { truncated: true } });
   expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThan(48 * 1024);
   expect(r.content[0].text).not.toContain("�");

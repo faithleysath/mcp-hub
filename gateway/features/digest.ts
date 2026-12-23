@@ -1,3 +1,4 @@
+import { Limited } from "../policy/credits";
 import { runAI, models, generation, output, cost } from "../policy/ai";
 import { z } from "zod";
 import { plot, type Digest } from "../../shared/tools";
@@ -277,6 +278,7 @@ export async function generate(
   meter: Meter,
   chapter: ChapterInput,
   signal: AbortSignal,
+  sandbox = false,
 ): Promise<Digest | null | undefined> {
   if (!env.AI) return;
   const { item_id, title } = chapter;
@@ -294,6 +296,8 @@ export async function generate(
       if (hit) return hydrateCached(hit.value, hit.expires);
     }
   }
+  if (sandbox && slot?.denied) throw new Limited(60);
+  if (sandbox && slot?.busy) throw new Limited(10, "BUSY");
   if (!slot?.token) return;
   let usedNeurons = 0;
   let storedValue: Omit<Digest, "cached" | "freshness"> | undefined;

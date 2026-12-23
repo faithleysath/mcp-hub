@@ -6,6 +6,11 @@ import { remote } from "./bilibili";
 import { tomato } from "./tomato";
 import { netease } from "./netease";
 
+const mediaTools = new Map<string, "frames" | "overview" | "transcript">([
+  ["get_frames", "frames"],
+  ["get_overview", "overview"],
+  ["get_transcript", "transcript"],
+]);
 type Call = {
   env: Env;
   ctx: ExecutionContext;
@@ -63,7 +68,8 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
       miss,
       fail,
     }) {
-      if (!["bili_frames", "bili_overview", "bili_transcript"].includes(tool))
+      const media = mediaTools.get(tool);
+      if (!media)
         return remote(signal, env.BILIBILI_ORIGIN_KEY, {
           data,
           body,
@@ -75,13 +81,6 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
       if (String(id).length > 256) return fail(400, "Invalid id");
       if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
         return fail(503, "Service unavailable");
-      return mediaCall(
-        env,
-        id,
-        tool.slice(5),
-        data.params.arguments,
-        bill,
-        signal,
-      );
+      return mediaCall(env, id, media, data.params.arguments, bill, signal);
     },
   };

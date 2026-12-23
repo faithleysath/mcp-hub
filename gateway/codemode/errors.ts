@@ -1,9 +1,10 @@
+import type { FailureCode } from "../../shared/failure";
 // Only fixed diagnostics may reach MCP clients. Never wrap a guest or upstream message.
 export type Call = {
   tool: string;
   status: "succeeded" | "failed" | "unconfirmed";
-  code?: string;
-  retryAfter?: number;
+  code?: FailureCode;
+  retry_after_seconds?: number;
 };
 export class MetaError extends Error {
   constructor(
@@ -15,8 +16,18 @@ export class MetaError extends Error {
       unconfirmed: number;
       calls: Call[];
     },
+    readonly code: FailureCode = "TOOL_UNAVAILABLE",
+    readonly retry_after_seconds?: number,
   ) {
     super(message);
   }
 }
-export class ToolError extends Error {}
+export class ToolError extends Error {
+  constructor(
+    message: string,
+    readonly code: FailureCode = "REQUEST_FAILED",
+    readonly retry_after_seconds?: number,
+  ) {
+    super(message);
+  }
+}

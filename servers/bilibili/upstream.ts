@@ -9,8 +9,7 @@ export class Fault extends ToolFault {
 }
 export function isRiskBlocked(err: unknown) {
   return err instanceof Fault && (
-    err.code === 412 || err.code === -352 ||
-    (err.code == null && /^(412|-352) /.test(err.message))
+    err.code === 412 || err.code === -352
   );
 }
 export class Queue {
@@ -88,7 +87,7 @@ const hints: Record<string, string> = {
 };
 function check(code: number) {
   if (!Number.isSafeInteger(code)) throw new Fault("Invalid upstream code", "INVALID_RESPONSE");
-  if (code === 429) throw new TransportFault(429);
+  if (code === 429) throw new TransportFault(429,undefined,"RATE_LIMITED");
   if (code !== 0)
     throw new Fault(
       hints[code] ?? `Upstream error (${code}); ${code >= 500 ? "retry later" : "check arguments"}`,

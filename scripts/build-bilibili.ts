@@ -34,7 +34,10 @@ for (const media of ["0", "1"]) {
     const url = "http://127.0.0.1:" + port;
     const health = await fetch(url + "/health");
     assert.equal(health.status, 200);
-    assert.deepEqual(Buffer.from(await health.arrayBuffer()), Buffer.from('{"ok":true}'));
+    assert.deepEqual(
+      Buffer.from(await health.arrayBuffer()),
+      Buffer.from('{"ok":true}'),
+    );
     console.log("BILI_MEDIA=" + media + " health bytes OK");
     if (media === "1") continue;
     for (const method of ["initialize", "tools/list", "tools/call"]) {
@@ -44,15 +47,17 @@ for (const media of ["0", "1"]) {
           jsonrpc: "2.0",
           id: 1,
           method,
-          params: { name: "bili_resolve", arguments: { input: "av170001" } },
+          params: { name: "resolve_link", arguments: { input: "av170001" } },
         }),
       });
       const { result } = (await res.json()) as any;
-      if (method === "initialize") assert.equal(result.protocolVersion, "2025-11-25");
+      if (method === "initialize")
+        assert.equal(result.protocolVersion, "2025-11-25");
       if (method === "tools/list") assert.equal(result.tools.length, 15);
-      if (method === "tools/call") assert.equal(result.structuredContent.aid, "170001");
+      if (method === "tools/call")
+        assert.equal(result.structuredContent.aid, "170001");
     }
-    console.log("bundle offline smoke OK: 15 tools, bili_resolve");
+    console.log("bundle offline smoke OK: 15 tools, resolve_link");
   } finally {
     app.kill();
   }

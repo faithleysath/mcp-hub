@@ -1,8 +1,9 @@
+import {resourceIdPattern} from "../../shared/contracts";
 import { z } from "zod";
 import { Failure } from "./client.ts";
 export const id = z
   .string()
-  .regex(/^\d{1,20}$/)
+  .regex(resourceIdPattern)
   .overwrite((v) => v.replace(/^0+(?=\d)/, ""));
 export const count = z.int().nonnegative();
 export const named = z.object({ id, name: z.string() });

@@ -92,6 +92,7 @@ export const quickjs: CodeSandbox = {
       queries = 0,
       size = 0,
       failed = "";
+    let fatal: MetaError | undefined;
     const logs: string[] = [];
     const allowed = new Set(
       Object.entries(allowedMap).flatMap(([slug, names]) =>
@@ -106,6 +107,7 @@ export const quickjs: CodeSandbox = {
     const diagnostics = new Set<string>();
     function check() {
       if (signal.aborted) throw new MetaError("Timeout");
+      if (fatal) throw fatal;
       if (failed) throw new MetaError(failed);
     }
     function append(s: string) {
@@ -191,6 +193,7 @@ export const quickjs: CodeSandbox = {
                   diagnostics.add(value);
                   return { d, value, reject: true };
                 }
+                if (err instanceof MetaError) fatal = err;
                 failed =
                   err instanceof MetaError ? err.message : "Execution failed";
                 return { d, value: "null" };

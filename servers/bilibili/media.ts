@@ -30,7 +30,7 @@ async function memo(key: string, minutes: number, load: () => Promise<any>) {
 }
 async function page(
   r: Reader,
-  a: { video: string; page: number },
+  a: { video: string; part: number },
 ): Promise<Page> {
   let id;
   try {
@@ -54,7 +54,7 @@ async function page(
       })),
     };
   });
-  const p = v.pages[a.page - 1];
+  const p = v.pages[a.part - 1];
   if (
     !p ||
     !/^\d+$/.test(p.cid) ||
@@ -62,7 +62,7 @@ async function page(
     p.duration < 1
   )
     throw new Invalid();
-  return { ...p, bvid: v.bvid, page: a.page, videoKey: v.pages[0].cid };
+  return { ...p, bvid: v.bvid, part: a.part, videoKey: v.pages[0].cid };
 }
 const query = (p: Page) => ({
   [p.bvid.startsWith("av") ? "aid" : "bvid"]: p.bvid.replace(/^av/, ""),
@@ -139,7 +139,7 @@ async function overview(r: Reader, p: Page, a: any) {
   const complete = i >= times.length || times[i] >= end;
   let { chosen, segments, peaks } = analyse(frames, a.frames);
   let jpeg;
-  if (a.images)
+  if (a.include_images)
     for (const [w, q, n] of [
       [208, 65, 12],
       [208, 46, 12],
@@ -158,7 +158,7 @@ async function overview(r: Reader, p: Page, a: any) {
     start: times[first],
     end: complete ? end : times[i],
     complete,
-    ...(!complete ? { nextStart: times[i] } : {}),
+    ...(!complete ? { next_start_seconds: times[i] } : {}),
   };
   segments.at(-1)!.end = coverage.end;
   return {
@@ -174,7 +174,7 @@ async function overview(r: Reader, p: Page, a: any) {
     ],
     structuredContent: {
       video: p.bvid,
-      page: p.page,
+      part: p.part,
       duration: p.duration,
       source: "videoshot",
       coverage,
@@ -244,7 +244,7 @@ async function frames(r: Reader, p: Page, a: any) {
     ],
     structuredContent: {
       video: p.bvid,
-      page: p.page,
+      part: p.part,
       source,
       frames: list.map(({ bytes, ...x }) => ({ ...x, ...dimensions(bytes) })),
     },
@@ -289,9 +289,9 @@ async function transcript(r: Reader, p: Page, a: any) {
     if (source === "subtitle") throw new Invalid();
   }
   return {
-    video: p.bvid,
+    source:"asr",video: p.bvid,
     videoKey: p.videoKey,
-    page: p.page,
+    part: p.part,
     cid: p.cid,
     language,
     start,
@@ -303,8 +303,8 @@ const schemas = {
   frames: mediaTools.frames.inputSchemaObj,
   transcript: mediaTools.transcript.inputSchemaObj,
   audio: z.strictObject({
-    video: z.string().regex(/^(BV[0-9A-Za-z]{10}|av[1-9]\d{0,19})$/),
-    page: mediaTools.transcript.inputSchemaObj.shape.page,
+    video: z.string().regex(/^(BV[0-9A-Za-z]{10}|av[1-9]\d{0,23})$/),
+    part: mediaTools.transcript.inputSchemaObj.shape.part,
     start: z.int().min(0).max(3599).multipleOf(60),
   }),
 };
@@ -322,11 +322,11 @@ async function processTask(tool: keyof typeof schemas, a: any) {
   const key = JSON.stringify([p.cid, a.start, a.duration, a.frames]);
   const cached = (cache.get(key)?.until ?? 0) > Date.now();
   const result = await memo(key, 360, () =>
-    overview(r, p, { ...a, images: true }),
+    overview(r, p, { ...a, include_images: true }),
   );
   return {
     ...result,
-    content: a.images ? result.content : result.content.slice(0, 1),
+    content: a.include_images ? result.content : result.content.slice(0, 1),
     structuredContent: { ...result.structuredContent, cached },
   };
 }

@@ -1,3 +1,6 @@
+import { makeFreshness } from "../../shared/contracts";
+import { toolFailure, type FailureCode } from "../../shared/failure";
+import { z } from "zod";
 import { mediaOutputs } from "../../shared/media";
 import { models, runAI } from "../policy/ai";
 import { media } from "../../shared/policy";
@@ -5,7 +8,15 @@ import { boundedBody } from "../../shared/crypto";
 import type { Env } from "../env";
 import { Bill, Limited } from "../policy/credits";
 import { Meter, ask, lookup } from "../policy/inference";
-class Notice extends Error {}
+class Notice extends Error {
+  constructor(
+    readonly code: FailureCode,
+    message: string,
+    readonly retry?: number,
+  ) {
+    super(message);
+  }
+}
 async function origin(
   env: Env,
   body: object,
@@ -29,10 +40,16 @@ async function origin(
     void r.body?.cancel();
     throw new Notice(
       r.status === 400
+        ? "INVALID_ARGUMENTS"
+        : r.status === 429
+          ? "BUSY"
+          : "MAINTENANCE",
+      r.status === 400
         ? "Invalid arguments; check video, part, time and ranges"
         : r.status === 429
           ? "Media service busy; retry later"
           : "Media service under maintenance or unavailable; retry later",
+      Number(r.headers.get("Retry-After") ?? NaN),
     );
   }
   if (audio && r.headers.get("Content-Type") !== "audio/mpeg") throw Error();
@@ -40,17 +57,24 @@ async function origin(
 }
 const json = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b));
 
-type Meta = {
-  video: string;
-  videoKey: string;
-  page: number;
-  cid: string;
-  language: string;
-  start: number;
-  end: number;
-};
+const transcriptReply = z.discriminatedUnion("source", [
+  mediaOutputs.transcript
+    .omit({ freshness: true })
+    .extend({ source: z.literal("subtitle") }),
+  z.object({
+    source: z.literal("asr"),
+    video: z.string(),
+    videoKey: z.string(),
+    part: z.int().positive(),
+    cid: z.string(),
+    language: z.string(),
+    start: z.number(),
+    end: z.number(),
+  }),
+]);
+type Meta = Extract<z.infer<typeof transcriptReply>, { source: "asr" }>;
 type Segment = { start: number; end: number; text: string };
-export function blocks({ start, end }: Meta) {
+export function blocks({ start, end }: Omit<Meta, "source">) {
   const offsets = [Math.floor(start / 60) * 60];
   if (end > offsets[0] + 60) offsets.push(offsets[0] + 60);
   return offsets;
@@ -66,14 +90,15 @@ async function infer(
 ) {
   const slot = await meter.start(key, media.asr.perMinute, true);
   if (slot?.hit) return { segments: slot.hit.value as Segment[], seconds: 0 };
-  if (slot?.busy) throw new Notice("Transcription busy; retry later");
-  if (!slot?.token) throw new Notice("AI quota exhausted; retry later");
+  if (slot?.busy) throw new Notice("BUSY", "Transcription busy; retry later");
+  if (!slot?.token)
+    throw new Notice("BUDGET_EXHAUSTED", "AI quota exhausted; retry later");
   let sent = false,
     value: Segment[] | undefined;
   try {
     const bytes = await origin(
       env,
-      { video: m.video, page: m.page, start: offset },
+      { video: m.video, part: m.part, start: offset },
       signal,
       true,
     );
@@ -114,7 +139,7 @@ async function infer(
 export async function mediaCall(
   env: Env,
   id: number | string,
-  tool: string,
+  tool: keyof typeof mediaOutputs,
   args: unknown,
   bill: Bill,
   signal: AbortSignal,
@@ -123,7 +148,7 @@ export async function mediaCall(
   let meter: Meter | undefined,
     actual = 0;
   const reserve = async (n: number) => {
-    meter = new Meter(env, bill, "bili_" + tool, n);
+    meter = new Meter(env, bill, "bilibili.get_" + tool, n);
     await meter.reserve();
   };
   try {
@@ -148,32 +173,38 @@ export async function mediaCall(
             : p.preview
           : p.subtitle;
     if (transcript) {
-      const m: Meta = reply;
-      const offsets = reply.segments ? [] : blocks(m);
-      const keys = offsets.map((o) =>
-        [m.videoKey, m.cid, m.language, o].join(":"),
-      );
-      const hits = new Map(
-        (keys.length ? await lookup<Segment[]>(env, keys, true) : []).map(
-          (h) => [h.key, h.value],
-        ),
-      );
-      const missing = keys.length - hits.size;
-      const max = reply.segments
-        ? p.subtitle
-        : missing
+      const m = transcriptReply.parse(reply);
+      if (m.source === "subtitle") {
+        data = m;
+        if (p.subtitle !== Math.min(p.subtitle, p.asrHit, p.asrBase)) {
+          await meter!.settle(0);
+          meter = undefined;
+          await reserve(p.subtitle);
+        }
+      } else {
+        const offsets = blocks(m);
+        const keys = offsets.map((o) =>
+          [m.videoKey, m.cid, m.language, o].join(":"),
+        );
+        const hits = new Map(
+          (await lookup<Segment[]>(env, keys, true)).map((h) => [
+            h.key,
+            h.value,
+          ]),
+        );
+        const missing = keys.length - hits.size;
+        const max = missing
           ? Math.max(p.asrHit, p.asrBase + missing * p.minute)
           : p.asrHit;
-      if (max !== Math.min(p.subtitle, p.asrHit, p.asrBase)) {
-        await meter!.settle(0);
-        meter = undefined;
-        await reserve(max);
-      }
-      if (!reply.segments) {
+        if (max !== Math.min(p.subtitle, p.asrHit, p.asrBase)) {
+          await meter!.settle(0);
+          meter = undefined;
+          await reserve(max);
+        }
         if (missing > 1) meter!.batchEstimate = missing * media.asr.perMinute;
         const segments: Segment[] = [];
         let seconds = 0,
-          chargedMinutes = 0;
+          charged_minutes = 0;
         for (const [i, key] of keys.entries()) {
           const hit = hits.get(key);
           if (hit) {
@@ -183,7 +214,7 @@ export async function mediaCall(
           const block = await infer(env, m, offsets[i], key, meter!, signal);
           segments.push(...block.segments);
           seconds += block.seconds;
-          if (block.seconds) chargedMinutes++;
+          if (block.seconds) charged_minutes++;
         }
         data = {
           source: "asr",
@@ -191,18 +222,23 @@ export async function mediaCall(
           start: m.start,
           end: m.end,
           segments: segments.filter((s) => s.end > m.start && s.start < m.end),
-          cached: !chargedMinutes,
-          chargedMinutes,
+          cached: !charged_minutes,
+          charged_minutes,
         };
         if (!data.segments.length)
-          throw new Notice("Speech not found; try another segment");
+          throw new Notice(
+            "NOT_FOUND",
+            "Speech not found; try another segment",
+          );
         price = seconds
           ? p.asrBase + Math.ceil((seconds * p.minute) / 60)
           : p.asrHit;
       }
     }
-    const structuredContent =
-      mediaOutputs[tool as keyof typeof mediaOutputs].parse(data);
+    const structuredContent = mediaOutputs[tool].parse({
+      ...data,
+      freshness: makeFreshness(0, !!data.cached),
+    });
     const result = {
       structuredContent,
       content: [
@@ -235,10 +271,20 @@ export async function mediaCall(
           content: [
             {
               type: "text",
-              text:
+              text: JSON.stringify(
                 e instanceof Notice
-                  ? e.message
-                  : "Media service under maintenance or unavailable; retry later",
+                  ? toolFailure(
+                      e.code,
+                      e.message,
+                      !["NOT_FOUND", "INVALID_ARGUMENTS"].includes(e.code),
+                      e.retry,
+                    )
+                  : toolFailure(
+                      "REQUEST_FAILED",
+                      "Media service unavailable; retry later",
+                      true,
+                    ),
+              ),
             },
           ],
         },

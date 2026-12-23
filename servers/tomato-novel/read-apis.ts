@@ -1,400 +1,195 @@
-import { z } from 'zod';
+import { z } from "zod";
+import { resourceIdPattern } from "../../shared/contracts";
+import type { NovelSoundReader, QueryValue } from "./client";
+import { ToolError, asObject, text, int } from "./normalize";
 
-const categories = ['search', 'recommend', 'book', 'chapter', 'audio', 'series', 'comment'] as const;
-export const listInput = {
-  category: z.enum(categories).optional().describe('Filter by API category'),
-  keyword: z.string().trim().min(1).max(100).optional().describe("Match path, summary or parameter name"),
-  path: z
+export const homeTabs = {
+  book: 2,
+  audio: 5,
+  drama: 8,
+  manga: 9,
+  video: 16,
+  manju: 24,
+};
+const channel = z.enum(Object.keys(homeTabs) as (keyof typeof homeTabs)[]);
+const id = z.string().regex(resourceIdPattern);
+const params = {
+  book_id: id.describe("Book ID"),
+  post_id: id.describe("Reader story ID"),
+  series_id: id.describe("Drama ID"),
+  vid: z
     .string()
-    .trim()
+    .regex(/^[a-zA-Z0-9_-]{1,128}$/)
+    .describe("Episode video ID"),
+  mode: z.enum(["share", "excerpt"]).describe("Book share format"),
+  tab_type: channel.describe("Current channel"),
+  last_tab_type: channel.describe("Previous channel"),
+  offset: z.int().min(0).max(10000000).describe("Zero-based story offset"),
+  session_id: z
+    .string()
     .min(1)
-    .max(512)
-    .optional()
-    .describe("Exact template, otherwise a path prefix"),
-  include_aliases: z.boolean().default(false).describe("Include aliases and routes with dedicated tools"),
-  offset: z.int().nonnegative().default(0).describe('Zero-based template offset'),
-  limit: z.int().min(1).max(50).default(20).describe('Templates per page'),
+    .max(1024)
+    .describe("Session from the previous story page"),
 };
-
-function param(
-  name: string,
-  type: 'string' | 'integer' | 'boolean',
-  description: string,
-  fallback: string | number | boolean | null = null,
-  required = false,
-) {
-  return { name, type, description, required, default: fallback };
-}
-const pathId = (label: string, name = 'id') => ({ name, type: 'string', description: label + " (1 to 20 digits)" });
-const book = pathId("Book ID");
-const chapter = pathId("Chapter item_id");
-const series = pathId("Series ID");
-const video = { name: 'vid', type: 'string', description: "Episode vid: 1 to 128 letters, digits, underscores or hyphens" };
-const cursor = param('cursor', 'string', "Reuse the last cursor unchanged");
-const offset = param('offset', 'integer', "Nonnegative result offset", 0);
-const session = param('session_id', 'string', "Reuse the session ID on later pages");
-const keywords = [
-  param('query', 'string', "Supply query or q; query takes precedence"),
-  param('q', 'string', "Search keywords if query is empty"),
-  offset,
-];
-const tone = param('tone_id', 'string', "Voice ID", '0');
-const bookId = param('book_id', 'string', "Parent book ID", null, true);
-const inserts = param('insert_comment_ids', 'string', "Comma-separated comment IDs to insert");
-const large = "Large directories can fail or return only a preview.";
-
-type Api = {
-  path: string;
-  category: (typeof categories)[number];
-  summary: string;
-  path_params: (typeof book)[];
-  query_params: ReturnType<typeof param>[];
-  alias_of?: string;
-  promoted?: boolean;
-  preferred_tool?: string;
-  caution?: string;
+type Field = keyof typeof params;
+type Template = {
+  title: string;
+  route: string;
+  required?: Field;
+  optional?: Field[];
 };
-
-// PR #648 (7731950e): novel_profile.rs gates paths/methods; router.rs and
-// endpoints/*.rs consume the raw query forwarded by this build.
-const routes: Api[] = [
-  {
-    path: '/api/v1/search/catalog',
-    category: 'search',
-    summary: "Web catalog search",
-    path_params: [],
-    query_params: keywords,
-    preferred_tool: 'search_works',
+const registry = {
+  recommend_channels: {
+    title: "Store channels",
+    route: "recommend/channels",
+    optional: ["tab_type", "last_tab_type"],
   },
-  {
-    path: '/api/v1/search/cue',
-    category: 'search',
-    summary: "Rotating search prompts",
-    promoted: true,
-    preferred_tool: 'get_hot_search',
-    path_params: [],
-    query_params: [
-      param('cue_type', 'integer', "Prompt type", 0),
-      param('tab_type', 'integer', "Store channel", 2),
-      param('tab_name', 'string', "Channel name"),
-    ],
+  ugc_stories: {
+    title: "Reader stories",
+    route: "recommend/ugc-stories",
+    optional: ["offset", "session_id"],
   },
-  {
-    path: '/api/v1/recommend/channels',
-    category: 'recommend',
-    summary: "Store channels",
-    path_params: [],
-    query_params: [param('tab_type', 'integer', "Current channel", 16), param('last_tab_type', 'integer', "Previous channel", -1)],
+  book_share: {
+    title: "Book share or excerpt",
+    route: "books/{id}/share",
+    required: "book_id",
+    optional: ["mode"],
   },
-  {
-    path: '/api/v1/recommend/ugc-stories',
-    category: 'recommend',
-    summary: "Reader-submitted story feed",
-    path_params: [],
-    query_params: [offset, session],
+  ugc_story_detail: {
+    title: "Reader story detail",
+    route: "novels/{id}",
+    required: "post_id",
   },
-  {
-    path: '/api/v1/books/{id}/video-match',
-    category: 'book',
-    summary: "Raw chapter-to-episode mapping",
-    path_params: [book],
-    query_params: [],
-    preferred_tool: 'get_book_adaptation',
-    caution: "Large mapping; prefer paging with the dedicated tool.",
+  series_share: {
+    title: "Drama share details",
+    route: "series/{id}/share",
+    required: "series_id",
   },
-  {
-    path: '/api/v1/books/{id}/share',
-    category: 'book',
-    summary: "Book share details or excerpt",
-    path_params: [book],
-    query_params: [param('mode', 'string', "share and both return share details only; excerpt returns text", 'both')],
+  video_playback: {
+    title: "Episode playback metadata",
+    route: "videos/{id}",
+    required: "vid",
   },
-  {
-    path: '/api/v1/books/{id}/directory/novel',
-    category: 'book',
-    summary: "News app chapter directory",
-    path_params: [book],
-    query_params: [],
-    preferred_tool: 'get_book_directory',
-    caution: large,
-  },
-  {
-    path: '/api/v1/books/{id}/directory/catalog',
-    category: 'book',
-    summary: "Web chapter directory",
-    path_params: [book],
-    query_params: [],
-    preferred_tool: 'get_book_directory',
-    caution: large,
-  },
-  {
-    path: '/api/v1/novels/{id}',
-    category: 'book',
-    summary: "Reader submission details",
-    path_params: [pathId("Post ID, not book ID")],
-    query_params: [],
-  },
-  {
-    path: '/api/v1/chapters/{id}/timepoints',
-    category: 'chapter',
-    summary: "Audio milliseconds mapped to paragraph character positions",
-    promoted: true,
-    preferred_tool: 'get_chapter_timeline',
-    path_params: [chapter],
-    query_params: [
-      bookId,
-      tone,
-      param('req_type', 'integer', "1 smart, 2 human, 3 paragraph to audio, 4 paragraph to text, 5 local", 3),
-    ],
-  },
-  {
-    path: '/api/v1/audio/books/{id}',
-    category: 'audio',
-    summary: "Audiobook details",
-    promoted: true,
-    preferred_tool: 'get_book_tones',
-    path_params: [book],
-    query_params: [],
-  },
-  {
-    path: '/api/v1/audio/play',
-    category: 'audio',
-    summary: "Audio playback metadata",
-    path_params: [],
-    query_params: [
-      bookId,
-      param('item_ids', 'string', "Comma-separated chapter IDs", null, true),
-      param('tone_id', 'integer', "Voice number", 0),
-    ],
-    preferred_tool: 'get_audio_source',
-    caution: "Even with code=0, check video_info for playback errors (401/403/429).",
-  },
-  {
-    path: '/api/v1/audio/wkcontent/{id}',
-    category: 'audio',
-    summary: "Audiobook speech text",
-    path_params: [chapter],
-    query_params: [param('genre', 'integer', "Work type", 4), param('tone_id', 'string', "Voice ID", '99')],
-    preferred_tool: 'get_chapter_timeline',
-  },
-  {
-    path: '/api/v1/series/{id}/related',
-    category: 'series',
-    summary: "Related short dramas",
-    promoted: true,
-    preferred_tool: 'get_series_detail',
-    path_params: [series],
-    query_params: [],
-  },
-  {
-    path: '/api/v1/series/{id}/share',
-    category: 'series',
-    summary: "Drama share details",
-    path_params: [series],
-    query_params: [
-      param('album_id', 'string', "Album ID", "Path ID"),
-      param('current_chapter_id', 'string', "Current episode ID"),
-      param('first_chapter_id', 'string', "First episode ID"),
-      param('share_timestamp', 'string', "Share timestamp"),
-      param('entrance', 'string', "Share entry point"),
-      param('video_type', 'string', "Video type"),
-    ],
-  },
-  {
-    path: '/api/v1/videos/{vid}',
-    category: 'series',
-    summary: "Episode playback metadata",
-    path_params: [video],
-    query_params: [
-      param('mode', 'string', "Only stream is supported", 'stream'),
-      param('transcode', 'string', "Use 1 only if you can transcode bytevc2"),
-      param('_playback_purpose', 'string', "foreground or prefetch; other values map to other", 'other'),
-    ],
-    caution: "May require multiple requests. Some videos time out or lack playable resources.",
-  },
-  {
-    path: '/api/v1/videos/{vid}/danmaku',
-    category: 'comment',
-    summary: "Episode danmaku",
-    promoted: true,
-    preferred_tool: 'get_series_comments',
-    path_params: [video],
-    query_params: [
-      param('series_id', 'string', "Parent series ID", null, true),
-      param('start_offset_time', 'integer', "Start in milliseconds", 0),
-      param('playlet_item_duration', 'integer', "Episode duration in seconds", 0),
-      cursor,
-    ],
-  },
-  {
-    path: '/api/v1/series/{id}/comments',
-    category: 'comment',
-    summary: "Drama reviews",
-    promoted: true,
-    preferred_tool: 'get_series_comments',
-    path_params: [series],
-    query_params: [
-      cursor,
-      param('count', 'integer', "Items per page", 10),
-      param('sort', 'integer', "1 popularity, 3 newest", 1),
-      param('need_count', 'boolean', "Request total count", "True without cursor, false otherwise"),
-      param('tag', 'string', "Comment tag"),
-      inserts,
-    ],
-  },
-  {
-    path: '/api/v1/series/{id}/comments/{comment_id}/replies',
-    category: 'comment',
-    summary: "Drama review replies",
-    promoted: true,
-    preferred_tool: 'get_series_comments',
-    path_params: [series, pathId("Comment ID", 'comment_id')],
-    query_params: [
-      cursor,
-      param('count', 'integer', "Items per page (1 to 50)", 5),
-      param('ref_reply_id', 'string', "Target reply ID"),
-      param('insert_reply_ids', 'string', "Comma-separated reply IDs when locating a reply", "Target ref_reply_id when locating"),
-    ],
-  },
-  {
-    path: '/api/v1/series/{id}/hot-comments',
-    category: 'comment',
-    summary: "Popular drama reviews and total count",
-    promoted: true,
-    preferred_tool: 'get_series_comments',
-    path_params: [series],
-    query_params: [
-      param('vid', 'string', "Episode vid or series ID if omitted", "Path ID"),
-      param('server_channel', 'integer', "Comment channel", 17),
-      inserts,
-    ],
-  },
-  {
-    path: '/api/v1/comments/short-url',
-    category: 'comment',
-    summary: "Short link for a share target",
-    path_params: [],
-    query_params: [param('target', 'string', "Target share URL", null, true)],
-  },
-  {
-    path: '/api/v1/books/{id}/reviews',
-    category: 'comment',
-    summary: "Raw book comments",
-    path_params: [book],
-    preferred_tool: 'get_book_comments',
-    caution: "Paragraph comments may return code 110001. Do not rely on this route for paragraph text.",
-    query_params: [
-      param('group_id', 'string', "Comment container ID", "Path ID"),
-      param('group_type', 'integer', "Container type", 1),
-      param('comment_source', 'integer', "Comment source", 1),
-      param('comment_type', 'integer', "Comment type", 2),
-      param('server_channel', 'integer', "Comment channel", 7),
-      param('para_index', 'integer', "Paragraph index", 0),
-      param('item_version', 'string', "Chapter version", ''),
-      inserts,
-      param('item_count', 'integer', "Item count", 0),
-      param('count', 'integer', "Items per page", 20),
-      param('sort', 'integer', "Sort order", 1),
-      param('fold_type', 'integer', "Folding mode", 1),
-      cursor,
-    ],
-  },
-  {
-    path: '/api/v1/search/media',
-    category: 'search',
-    summary: "Media search",
-    alias_of: '/api/v1/search',
-    preferred_tool: 'search_works',
-    path_params: [],
-    query_params: [
-      ...keywords,
-      param('search_type', 'string', "Use catalog for web catalog search; otherwise regular search"),
-      param('count', 'integer', "Requested item count", 0),
-      param('tab_type', 'integer', "Search tab", 1),
-      param('passback', 'string', "Pagination token", 'offset'),
-    ],
-  },
-  {
-    path: '/api/v1/recommend/media-home',
-    category: 'recommend',
-    summary: "Media homepage recommendations",
-    alias_of: '/api/v1/recommend/homepage',
-    preferred_tool: 'get_homepage',
-    path_params: [],
-    query_params: [
-      param('client_template', 'integer', "Client template", 0),
-      param('client_req_type', 'integer', "Request type", 1),
-      param('tab_type', 'integer', "Channel type", 2),
-      param('tab_index', 'integer', "Channel index", 0),
-      param('last_tab_index', 'integer', "Previous channel index", 'tab_index'),
-      offset,
-      session,
-    ],
-  },
-  {
-    path: '/api/v1/books/{id}',
-    category: 'book',
-    summary: "Book details",
-    alias_of: '/api/v1/books/{id}/detail',
-    preferred_tool: 'get_book_detail',
-    path_params: [book],
-    query_params: [],
-  },
-  {
-    path: '/api/v1/videos/{id}/detail',
-    category: 'series',
-    summary: "Video series details",
-    alias_of: '/api/v1/series/{id}',
-    preferred_tool: 'get_series_detail',
-    path_params: [series],
-    query_params: [
-      param('video_platform', 'integer', "Video platform"),
-      param('video_id_type', 'integer', "Video ID type", 1),
-      param('source', 'integer', "Request source", 5),
-    ],
-  },
-  {
-    path: '/api/v1/manga/videos/{id}',
-    category: 'series',
-    summary: "Episode directory",
-    alias_of: '/api/v1/books/{id}/directory',
-    preferred_tool: 'get_book_directory',
-    path_params: [series],
-    query_params: [],
-    caution: large,
-  },
-];
-
-export const promotedReadApiPaths: readonly string[] = routes
-  .filter((api) => api.promoted)
-  .map((api) => api.path);
-
-export function listReadApis(args: z.infer<z.ZodObject<typeof listInput>>) {
-  const keyword = args.keyword?.toLowerCase();
-  let matches = routes.filter(
-    (api) =>
-      (args.include_aliases || (!api.alias_of && !api.promoted)) &&
-      (!args.category || args.category === api.category) &&
-      (!keyword ||
-        [api.path, api.summary, ...api.path_params.map((p) => p.name), ...api.query_params.map((p) => p.name)].some(
-          (value) => value.toLowerCase().includes(keyword),
-        )),
-  );
-  const path = args.path;
-  if (path) {
-    const exact = matches.find((api) => api.path === path);
-    matches = exact ? [exact] : matches.filter((api) => api.path.startsWith(path));
-  }
-  const apis = matches.slice(args.offset, args.offset + args.limit);
-  const next = args.offset + apis.length;
+} satisfies Record<string, Template>;
+export const apiIds = Object.keys(registry) as (keyof typeof registry)[];
+export const callInput = z
+  .strictObject(params)
+  .partial()
+  .extend({ api_id: z.enum(apiIds).describe("Template from list_read_apis") });
+export function listReadApis() {
+  const items = apiIds.map((api_id) => {
+    const { title, required, optional }: Template = registry[api_id];
+    return {
+      api_id,
+      title,
+      required: required ?? null,
+      optional: optional ?? [],
+    };
+  });
   return {
-    total: matches.length,
-    returned: apis.length,
-    next_offset: next < matches.length ? next : null,
-    has_more: next < matches.length,
-    categories,
-    apis,
-    usage_tip:
-      "Prefer dedicated tools. Substitute path parameters for call_read_api GET. Send only needed query fields; null means no fixed default. Set include_aliases=true for aliases. Listed routes may be unavailable.",
+    items,
+    total: items.length,
+    returned: items.length,
+    limit: items.length,
+  };
+}
+export const projection = z.object({
+  id: z.string().optional(),
+  tab_type: channel.optional(),
+  title: z.string().optional(),
+  url: z.string().optional(),
+  description: z.string().optional(),
+  duration_seconds: z.number().optional(),
+});
+export async function callReadApi(
+  client: NovelSoundReader,
+  a: z.infer<typeof callInput>,
+) {
+  const { api_id } = a;
+  const { route, required, optional = [] }: Template = registry[api_id];
+  const key = required ? a[required] : undefined;
+  if (
+    (required && !key) ||
+    Object.keys(a).some(
+      (k) => k !== "api_id" && k !== required && !optional.includes(k as Field),
+    )
+  )
+    throw new ToolError(
+      "invalid_arguments",
+      "Invalid template parameters",
+      "Check list_read_apis",
+    );
+  const query: Record<string, QueryValue> = {};
+  for (const field of optional)
+    if (a[field] !== undefined) query[field] = a[field];
+  if (api_id === "recommend_channels") {
+    query.tab_type = homeTabs[a.tab_type ?? "video"];
+    query.last_tab_type = a.last_tab_type ? homeTabs[a.last_tab_type] : -1;
+  }
+  if (api_id === "book_share") query.mode = a.mode ?? "share";
+  if (api_id === "video_playback") query.mode = "stream";
+  // The reader enforces the fixed 0/200 success policy before projection.
+  const payload = await client.get(
+    "/api/v1/" + route.replace("{id}", String(key)),
+    query,
+  );
+  const data = asObject(payload)?.data ?? payload;
+  const root = asObject(data) ?? {};
+  const list =
+    api_id === "recommend_channels"
+      ? (root.channels ?? root.tab_item ?? data)
+      : api_id === "ugc_stories"
+        ? (root.stories ?? root.items ?? root.list ?? data)
+        : (root.share_info ?? root.video_info ?? data);
+  const items = (Array.isArray(list) ? list : [list]).map((value) => {
+    const x = asObject(value) ?? {};
+    const title =
+      text(x.title ?? x.name ?? x.tab_name ?? x.book_name) || undefined;
+    if (api_id === "recommend_channels")
+      return {
+        title,
+        tab_type: Object.keys(homeTabs).find(
+          (k) => homeTabs[k as keyof typeof homeTabs] === int(x.tab_type),
+        ),
+      };
+    const id =
+      text(x.id ?? x.book_id ?? x.story_id ?? x.post_id ?? key) || undefined;
+    if (api_id === "video_playback")
+      return {
+        id,
+        title,
+        url: text(x.play_url ?? x.main_url ?? x.url) || undefined,
+        duration_seconds: int(x.duration_seconds) ?? undefined,
+      };
+    return {
+      id,
+      title,
+      url: text(x.share_url ?? x.url) || undefined,
+      description:
+        text(
+          x.description ??
+            x.excerpt ??
+            x.content ??
+            x.abstract ??
+            (typeof value === "string" ? value : ""),
+        ) || undefined,
+    };
+  });
+  const next = int(root.next_offset);
+  return {
+    api_id,
+    items,
+    returned: items.length,
+    limit: items.length,
+    ...(api_id === "ugc_stories"
+      ? {
+          offset: a.offset ?? 0,
+          session_id: text(root.session_id) || undefined,
+          next_offset:
+            root.has_more !== false && next !== null && next > (a.offset ?? 0)
+              ? next
+              : null,
+        }
+      : {}),
   };
 }

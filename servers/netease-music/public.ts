@@ -1,3 +1,5 @@
+import { encodeCursor, decodeCursor } from "../../shared/contracts";
+import { z as cursorSchema } from "zod";
 import { ToolFault } from "../../shared/mcp";
 import { type Get, Failure } from "./client";
 import {
@@ -216,7 +218,10 @@ export async function playlist(
   });
   const ids = ensureArray(p.trackIds).map((x) => id.parse(String(x.id)));
   if (ids.length !== p.trackCount)
-    throw new Failure("Playlist tracks truncated; try a smaller playlist", "TRUNCATED");
+    throw new Failure(
+      "Playlist tracks truncated; try a smaller playlist",
+      "TRUNCATED",
+    );
   if (action === "detail")
     return {
       ...list(p),
@@ -279,12 +284,20 @@ export async function comments(get: Get, a: Row) {
     podcast: "A_DJ_1_",
     video: "R_VI_62_",
   };
-  if (a.song_id && (a.type !== "song" || a.resource_id))
-    throw new ToolFault("Invalid resource ID: use resource_id or, for songs only, song_id, not both");
-  const key = need(
-    a.type === "song" ? "resource_id or song_id" : "resource_id",
-    a.resource_id ?? (a.type === "song" ? a.song_id : undefined),
-  );
+  const key = a.resource_id;
+  let state = { page: 1, cursor: "-1" };
+  if (a.cursor !== undefined)
+    try {
+      state = decodeCursor(
+        a.cursor,
+        cursorSchema.strictObject({
+          page: cursorSchema.int().min(1).max(1000000),
+          cursor: cursorSchema.string().regex(/^[\w#:-]{1,160}$/),
+        }),
+      );
+    } catch {
+      throw new ToolFault("Invalid cursor");
+    }
   if (a.type !== "video" && !id.safeParse(key).success)
     throw new ToolFault("Invalid resource_id; use a numeric ID");
   const threadId = prefix[a.type] + key;
@@ -295,7 +308,7 @@ export async function comments(get: Get, a: Row) {
         {
           threadId,
           parentCommentId: a.comment_id,
-          time: a.cursor,
+          time: state.cursor,
           limit: a.limit,
         },
         "eapi",
@@ -305,9 +318,9 @@ export async function comments(get: Get, a: Row) {
         {
           threadId,
           sortType: a.sort === "hot" ? 2 : a.sort === "latest" ? 3 : 1,
-          pageNo: a.page,
+          pageNo: state.page,
           pageSize: a.limit,
-          cursor: a.cursor,
+          cursor: state.cursor,
           showInner: true,
         },
         "eapi",
@@ -328,7 +341,8 @@ export async function comments(get: Get, a: Row) {
         nickname: clip(c.user?.nickname ?? "", 50),
       })),
     total: data.totalCount,
-    next_cursor: nextCursor,
-    next_page: !floor && nextCursor ? a.page + 1 : null,
+    next_cursor: nextCursor
+      ? encodeCursor({ cursor: nextCursor, page: state.page + 1 })
+      : null,
   };
 }

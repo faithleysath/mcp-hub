@@ -3,7 +3,11 @@ import { API } from "typescript/sync";
 import { lint, artifact, configErrors, serverContract } from "../scripts/lint";
 import { readFileSync } from "node:fs";
 import { buildCatalog, manifests } from "../scripts/catalog";
-import { lintAllPrompts, lintPromptGroup, PROMPT_LIMITS } from "../scripts/prompt-lint";
+import {
+  lintAllPrompts,
+  lintPromptGroup,
+  PROMPT_LIMITS,
+} from "../scripts/prompt-lint";
 import { feedbackTool, tools as hubMetadata } from "../shared/tools";
 import meta from "../catalog/meta.json";
 import tools from "../catalog/tools.json";
@@ -183,11 +187,11 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
   const check = (patch: object) => () =>
     buildCatalog({ ...manifests, bilibili: { ...m, ...patch } });
   expect(check({})).not.toThrow();
+  expect(check({ tools: [manifests["tomato-novel"].tools[0]] })).not.toThrow();
   for (const patch of [
     { serverInfo: undefined },
     { tools: [] },
     { tools: [t, t] },
-    { tools: [manifests["tomato-novel"].tools[0]] },
   ])
     expect(check(patch)).toThrow("catalog-schema");
   for (const patch of [
@@ -196,35 +200,67 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
     { annotations: {} },
     { annotations: { ...t.annotations, title: "bad" } },
     { inputSchemaObj: z.looseObject({}) },
+    { inputSchemaObj: z.strictObject({ count: z.number() }) },
+    { output: z.object({ badKey: z.string() }) },
+    { output: z.object({ items: z.array(z.looseObject({})) }) },
     { output: z.string() },
   ])
     expect(check({ tools: [{ ...t, ...patch }] })).toThrow("catalog-schema");
 });
 it("prompt-lint passes the live hub and all three services", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
-  for (const service of Object.values(meta)) expect(service.instructions).not.toMatch(/\p{Script=Han}/u);
+  for (const service of Object.values(meta))
+    expect(service.instructions).not.toMatch(/\p{Script=Han}/u);
   for (const tool of tools) {
-    const params = Object.values(tool.inputSchema.properties) as { description: string }[];
-    expect([tool.title, tool.description, ...params.map(p => p.description)].join(" "), tool.name).not.toMatch(/\p{Script=Han}/u);
+    const params = Object.values(tool.inputSchema.properties) as {
+      description: string;
+    }[];
+    expect(
+      [tool.title, tool.description, ...params.map((p) => p.description)].join(
+        " ",
+      ),
+      tool.name,
+    ).not.toMatch(/\p{Script=Han}/u);
   }
 });
 it("rejects shells, unmatched paging, vague parameters and stale description references", () => {
   const errors = lintPromptGroup({
-    scope: "bilibili", limits: PROMPT_LIMITS.service, instructions: "Use bili_sample.",
-    tools: [{name:"bili_sample", description:"Supply book_id to bili_missing.",
-      inputSchema: {properties:{book_id:{}, action:{description:"要查询的内容"}, mode:{description:"What to query"}}},
-      outputSchema: {properties:{freshness:{}, truncated:{}, next_cursor:{}, next_offset:{}}},
-    }],
+    scope: "bilibili",
+    limits: PROMPT_LIMITS.service,
+    instructions: "Use bili_sample.",
+    tools: [
+      {
+        name: "bili_sample",
+        description: "Supply book_id to bili_missing.",
+        inputSchema: {
+          properties: {
+            book_id: {},
+            action: { description: "要查询的内容" },
+            mode: { description: "What to query" },
+          },
+        },
+        outputSchema: {
+          properties: {
+            freshness: {},
+            truncated: {},
+            next_cursor: {},
+            next_offset: {},
+          },
+        },
+      },
+    ],
   });
-  expect(errors).toEqual(expect.arrayContaining([
-    "bilibili.bili_sample: empty-output-schema",
-    "bilibili.bili_sample: asymmetric-pagination (next_cursor)",
-    "bilibili.bili_sample: asymmetric-pagination (next_offset)",
-    "bilibili.bili_sample: dead-tool-ref (bili_missing)",
-    "bilibili.bili_sample.book_id: missing-param-desc",
-    "bilibili.bili_sample.action: placeholder",
-    "bilibili.bili_sample.mode: placeholder",
-  ]));
+  expect(errors).toEqual(
+    expect.arrayContaining([
+      "bilibili.bili_sample: empty-output-schema",
+      "bilibili.bili_sample: asymmetric-pagination (next_cursor)",
+      "bilibili.bili_sample: asymmetric-pagination (next_offset)",
+      "bilibili.bili_sample: dead-tool-ref (bili_missing)",
+      "bilibili.bili_sample.book_id: missing-param-desc",
+      "bilibili.bili_sample.action: placeholder",
+      "bilibili.bili_sample.mode: placeholder",
+    ]),
+  );
   expect(errors.join()).not.toContain("dead-tool-ref (book_id)");
 });
 it("counts UTF-8 bytes and catches English leakage and duplicated ranges", () => {
@@ -310,12 +346,21 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
       properties: {
         book_id: { type: "string", description: "Book ID" },
         offset: { type: "integer", description: "Start position" },
-        count: { type: "integer", default: 10, minimum: 1, maximum: 50, description: "Items per page" },
+        limit: {
+          type: "integer",
+          default: 10,
+          minimum: 1,
+          maximum: 50,
+          description: "Items per page",
+        },
       },
     },
     outputSchema: {
       type: "object",
-      properties: { title: { type: "string" }, next_offset: { type: ["integer", "null"] } },
+      properties: {
+        title: { type: "string" },
+        next_offset: { type: ["integer", "null"] },
+      },
     },
   };
   expect(
@@ -340,8 +385,7 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
       {
         ...baseTool,
         name: "bad_long",
-        description:
-          "免签直连读取 /api/v1/series/123/related，".repeat(7),
+        description: "免签直连读取 /api/v1/series/123/related，".repeat(7),
         inputSchema: {
           type: "object",
           required: ["book_id"],
@@ -362,12 +406,16 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
     limits: PROMPT_LIMITS.service,
     promotedPaths: ["/api/v1/series/{id}/related"],
   });
-  expect(errs.some((e) => e.includes("dead-tool-ref (get_nonexistent)"))).toBe(true);
+  expect(errs.some((e) => e.includes("dead-tool-ref (get_nonexistent)"))).toBe(
+    true,
+  );
   expect(errs.some((e) => e.includes("forbidden-term (WASM)"))).toBe(true);
   expect(errs.some((e) => e.includes("tool-equals-title"))).toBe(true);
   expect(errs.some((e) => e.includes("tool-too-long"))).toBe(true);
   expect(errs.some((e) => e.includes("forbidden-term (免签)"))).toBe(true);
-  expect(errs.some((e) => e.includes("promoted-path (/api/v1/series/123/related"))).toBe(true);
+  expect(
+    errs.some((e) => e.includes("promoted-path (/api/v1/series/123/related")),
+  ).toBe(true);
   expect(errs.some((e) => e.includes("schema-dup-required"))).toBe(true);
   expect(errs.some((e) => e.includes("param-too-long"))).toBe(true);
   expect(errs.some((e) => e.includes("schema-dup-default"))).toBe(true);

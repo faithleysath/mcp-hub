@@ -42,7 +42,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
   const market = html["servers/index.html"];
   expect(market).toContain('class="heat"');
   expect(Object.keys(toolTitles).sort()).toEqual(
-    catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
+    catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
   );
   expect(market).toContain("章节正文 get_chapter_content Chapter content");
   expect(html["servers/tomato-novel.html"]).toContain(
