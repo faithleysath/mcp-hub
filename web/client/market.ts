@@ -7,7 +7,7 @@ export async function market(states: States) {
     search = $<HTMLInputElement>("input[type=search]"),
     detail = $(".detail");
   const nodes = all(grid ? ".tile" : ".tool");
-  const pricing = await api("/api/pricing").catch(() => null);
+  const pricing = detail && (await api("/api/pricing").catch(() => null));
   if (pricing) {
     const { prices: p, ipLimit, overrides } = pricing;
     const notice = el(
@@ -19,10 +19,9 @@ export async function market(states: States) {
         " 起，子调用另计 · 检索和反馈免费",
       "rate",
     );
-    if (grid) grid.before(notice);
-    else $("aside .rate").replaceWith(notice);
+    $("aside .rate").replaceWith(notice);
     for (const n of nodes) {
-      const slug = n.dataset.slug ?? detail.dataset.slug!,
+      const slug = detail.dataset.slug!,
         tool = n.dataset.tool ?? "";
       const special: Record<string, string> = {
         bili_overview: "命中 " + p.overviewHit + " / 新算 " + p.overview,
@@ -47,8 +46,7 @@ export async function market(states: States) {
             ? String(overrides[tool] ?? p.hit)
             : "命中 " + p.hit + " / 回源 " + (overrides[tool] ?? p[slug]));
       const rate = el("small", label + " Credits", "rate");
-      if (grid) $(".caption", n).append(rate);
-      else $("summary span", n).append(rate);
+      $("summary span", n).append(rate);
     }
   }
   const empty = el("p", "没有匹配结果", "empty");

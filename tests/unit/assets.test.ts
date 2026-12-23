@@ -36,8 +36,11 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
     ]);
 });
 
-it("uses the market title unchanged on each service page", async () => {
+it("keeps pricing off the market and preserves service titles", async () => {
   const html = await pages(await assets());
+  const market = html["servers/index.html"];
+  expect(market).toContain('class="heat"');
+  expect(market).not.toMatch(/class="rate"|命中|回源|Credits/);
   for (const entry of catalog)
     expect(html[`servers/${entry.slug}.html`]).toContain(
       `<h1>${title(entry)}</h1>`,
