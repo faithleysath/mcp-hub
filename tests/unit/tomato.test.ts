@@ -24,6 +24,7 @@ const plot = {
   summary: "小王出门散步遇雨归家。".repeat(9),
   key_events: ["出门", "归家"],
   characters: ["小王"],
+  terms: [],
   cliffhanger: null,
 };
 function setup() {
@@ -202,7 +203,7 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   expect(run.mock.calls[0][0]).toBe(models.digest);
   expect(run.mock.calls[0][1]).toMatchObject({
     temperature: 0,
-    max_tokens: 420,
+    max_tokens: 560,
     chat_template_kwargs: { enable_thinking: false },
     response_format: { json_schema: { strict: true } },
   });
@@ -213,7 +214,7 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
   expect(
     db.prepare("SELECT n FROM neurons WHERE pool='freeDaily'").get()?.n,
-  ).toBe(Math.ceil((bytes * 5500 + 420 * 36400) / 1e6));
+  ).toBe(Math.ceil((bytes * 5500 + 560 * 36400) / 1e6));
   const hit1 = await digest("123");
   expect(hit1).toMatchObject({
     ...plot,
@@ -292,6 +293,7 @@ it("never stores invalid generations or timeout fallbacks; reuses chapter cache"
     expect(await digest(1)).toMatchObject({
       source: "fallback",
       cached: false,
+      terms: [],
       key_events: ["小王出门。", "小王归家。"],
     });
   expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
@@ -318,8 +320,8 @@ it("reads all digest hits with one bound SQL query and no reservations", async (
   expect(sql.mock.calls[0]).toEqual([
     expect.stringContaining("k IN (?,?)"),
     expect.any(Number),
-    expect.stringMatching(/:100001$/),
-    expect.stringMatching(/:100002$/),
+    expect.stringMatching(/:v5:100001$/),
+    expect.stringMatching(/:v5:100002$/),
   ]);
   expect(result.structuredContent).toMatchObject({
     items: ids
@@ -436,4 +438,73 @@ it("rejects invalid batches before deduplication or upstream work", async () => 
   }
   expect(fetch).not.toHaveBeenCalled();
   expect(sql).not.toHaveBeenCalled();
+});
+
+it("filters hallucinated terms, deduplicates valid terms, and isolates :v4: cache from :v5:", async () => {
+  const { run, digest, fetch, db } = setup();
+  const content = "小王在玄霜阁修习青莲剑典，门外下雨了。小王归家。";
+  fetch.mockResolvedValueOnce(
+    Response.json(
+      {
+        id: 1,
+        jsonrpc: "2.0",
+        result: {
+          content: [{ type: "text", text: JSON.stringify({ content }) }],
+          structuredContent: {
+            item_id: "88",
+            title: "玄霜阁",
+            content,
+            content_decrypted: true,
+          },
+        },
+      },
+      { headers: { "X-MCP-Outcome": "ok" } },
+    ),
+  );
+  // Seed a stale v4 cache entry; v5 lookup must miss and regenerate with terms.
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS digest_cache (k TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)",
+  );
+  db.prepare("INSERT INTO digest_cache VALUES(?,?,?)").run(
+    models.digest + ":v4:88",
+    JSON.stringify({ ...plot, item_id: "88", source: "ai", coverage: "full" }),
+    Date.now() + 86_400_000,
+  );
+  run.mockResolvedValueOnce({
+    choices: [
+      {
+        finish_reason: "stop",
+        message: {
+          content: JSON.stringify({
+            ...plot,
+            terms: [
+              { name: "玄霜阁", note: "小王所在的宗门或阁楼" },
+              { name: "小王", note: "角色名不应重复进入术语" },
+              { name: "不存在的功法", note: "幻觉词条" },
+              { name: "青莲剑典", note: "小王修习的剑法" },
+              { name: "玄霜阁", note: "重复词条应丢弃" },
+            ],
+          }),
+        },
+      },
+    ],
+  });
+  const res = await digest(88);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(res).toMatchObject({
+    source: "ai",
+    cached: false,
+    terms: [
+      { name: "玄霜阁", note: "小王所在的宗门或阁楼" },
+      { name: "青莲剑典", note: "小王修习的剑法" },
+    ],
+  });
+  const keys = db
+    .prepare("SELECT k FROM digest_cache ORDER BY k")
+    .all()
+    .map((r: any) => r.k);
+  expect(keys).toEqual([
+    models.digest + ":v4:88",
+    models.digest + ":v5:88",
+  ]);
 });

@@ -1050,12 +1050,12 @@ export const tools = [
     name: 'search_in_book',
     title: '书内全文检索（定位章节与原句）',
     description:
-      '在单本书正文内搜关键词，返回命中章节与片段；页内精确命中置顶并标 exact_match，传 exact=true 仅留精确项并有界续扫。',
+      '在单本书正文内搜关键词，返回命中章节与片段；按上游原序、页内精确置顶并标 exact_match，exact=true 仅留精确项并有界续扫。',
     input: z.strictObject({
       book_id: id,
       query: z.string().trim().min(1).max(100),
-      offset,
-      count: z.int().min(1).max(50).optional().default(10),
+      offset: offset.describe('按命中片段计'),
+      count: z.int().min(1).max(50).optional().default(10).describe('按命中片段计'),
       limit: z.int().min(1).max(50).optional().describe('count 别名，传入时优先'),
       view: z.enum(['chapters', 'snippets']).optional().default('chapters').describe('chapters 按章聚合；snippets 平铺片段'),
       exact: z.boolean().optional().default(false).describe('仅留完整含原词项（有界自动多扫）'),

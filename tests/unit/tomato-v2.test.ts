@@ -227,7 +227,7 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
     },
   });
 
-  const longPart1 = "齐夏在空屋里观察四周的线索。".repeat(1200); // ~16,800 chars
+  const longPart1 = "回响能力与终焉之地规则。".repeat(2) + "齐夏在空屋里观察四周的线索。".repeat(1200); // ~16,800 chars
   const longPart2 = "山羊头揭露了第一场游戏的规则。".repeat(600); // ~9,000 chars
   const totalLong = longPart1.length + longPart2.length;
 
@@ -236,17 +236,25 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
       "齐夏在封闭空屋中冷静观察墙面结构与人数异常，察觉十人中必有非参与者并持续推演脱离线索；山羊头面具男随后现身揭露第一场死亡游戏的残酷规则，当众立威击溃众人防线，团队陷入高度紧张的对峙与求生危机之中。",
     key_events: ["齐夏观察空屋线索", "山羊头揭露游戏规则"],
     characters: ["齐夏", "山羊头"],
+    terms: [
+      { name: "终焉之地", note: "众人被卷入的封闭异空间" },
+      { name: "回响能力", note: "游戏中提及的特殊能力设定" },
+    ],
     cliffhanger: "第一场游戏该如何破局？",
   };
   const run = vi.fn(async (_model: string, input: any) => {
     const userMsg = String(input?.messages?.[1]?.content ?? "");
     const chars = ["齐夏", "山羊头"].filter((c) => userMsg.includes(c));
+    const terms = aiPlot.terms.filter((t) => userMsg.includes(t.name));
+    if (userMsg.includes("分段摘要")) {
+      terms.push({ name: "虚构阵法", note: "不应通过校验的幻觉词" });
+    }
     return {
       choices: [
         {
           finish_reason: "stop",
           message: {
-            content: JSON.stringify({ ...aiPlot, characters: chars }),
+            content: JSON.stringify({ ...aiPlot, characters: chars, terms }),
           },
         },
       ],
@@ -466,6 +474,7 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
     source: "ai",
     coverage: "full",
     cached: false,
+    terms: aiPlot.terms,
   });
   expect(run).toHaveBeenCalledTimes(3); // 2 chunk extractions + 1 merge
   expect((await usedCredits()) - beforeLong).toBe(105); // 5 base + 100 (1 chapter, NOT 205/305)
@@ -560,6 +569,7 @@ it("P1-1: defers single-chapter digest cache until settlement succeeds, extends 
       "齐夏在封闭空屋中冷静观察墙面结构与人数异常，察觉十人中必有非参与者并持续推演脱离线索；山羊头面具男随后现身揭露第一场死亡游戏的残酷规则，当众立威击溃众人防线，众人陷入紧张对峙之中。",
     key_events: ["齐夏观察空屋线索", "山羊头揭露游戏规则"],
     characters: ["齐夏", "山羊头"],
+    terms: [],
     cliffhanger: "第一场游戏该如何破局？",
   };
 
@@ -748,13 +758,20 @@ it("P1-2: reserves super-long chapter neurons including title & Chinese merge up
     characters: Array.from({ length: 8 }, (_, i) =>
       `角色${i + 1}号参与者齐夏山羊头测试全名长度二十四字`.slice(0, 24),
     ),
+    terms: Array.from({ length: 6 }, (_, i) => ({
+      name: `专有设定词${i + 1}号规则境界功法道具名称满二十四字`.slice(0, 24),
+      note: `第${i + 1}条专有设定释义内容测试上限长度二十四个汉字`.slice(0, 24),
+    })),
     cliffhanger:
       '倒计时归零前，隐藏在众人之中的"伪装者"究竟是谁？下一轮死亡游戏又将如何开启？众人能否在绝境中找出破局之法并活到最后？'.slice(
         0,
         64,
       ),
   };
-  const charSeed = heavyPlot.characters.join("、");
+  const charSeed = [
+    ...heavyPlot.characters,
+    ...heavyPlot.terms.map((t) => t.name),
+  ].join("、");
   const part1 = charSeed + "。" + "齐夏在空屋里观察四周的线索。".repeat(1150);
   const part2 = charSeed + "。" + "山羊头揭露了第一场游戏的规则。".repeat(650);
   const fullEst = estimateDigest({
@@ -920,6 +937,7 @@ it("P1-3: isolates fetch transport errors, malformed JSON, and mid-chapter 503 i
       "齐夏在封闭空屋中冷静观察墙面结构与人数异常，察觉十人中必有非参与者并持续推演脱离线索；山羊头面具男随后现身揭露第一场死亡游戏的残酷规则，当众立威击溃众人防线，众人陷入紧张对峙之中。",
     key_events: ["齐夏观察空屋线索", "山羊头揭露游戏规则"],
     characters: ["齐夏", "山羊头"],
+    terms: [],
     cliffhanger: "第一场游戏该如何破局？",
   };
   const run = vi.fn(async () => ({

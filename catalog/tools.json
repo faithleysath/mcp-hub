@@ -1777,7 +1777,7 @@
     "service": "tomato-novel",
     "name": "search_in_book",
     "title": "书内全文检索（定位章节与原句）",
-    "description": "在单本书正文内搜关键词，返回命中章节与片段；页内精确命中置顶并标 exact_match，传 exact=true 仅留精确项并有界续扫。",
+    "description": "在单本书正文内搜关键词，返回命中章节与片段；按上游原序、页内精确置顶并标 exact_match，exact=true 仅留精确项并有界续扫。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1808,12 +1808,14 @@
         },
         "offset": {
           "default": 0,
+          "description": "按命中片段计",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "count": {
           "default": 10,
+          "description": "按命中片段计",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -6273,7 +6275,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digest",
     "title": "章节梗概",
-    "description": "AI 提炼单章剧情、事件、人物与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
+    "description": "AI 提炼单章剧情、事件、人物、专有设定与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6345,6 +6347,30 @@
             "maxLength": 24
           }
         },
+        "terms": {
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              }
+            },
+            "required": [
+              "name",
+              "note"
+            ],
+            "additionalProperties": false
+          }
+        },
         "cliffhanger": {
           "anyOf": [
             {
@@ -6414,6 +6440,7 @@
         "summary",
         "key_events",
         "characters",
+        "terms",
         "cliffhanger",
         "item_id",
         "source",
@@ -6428,7 +6455,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digests",
     "title": "批量章节梗概",
-    "description": "按序去重批量返回章节 AI 梗概（含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
+    "description": "按序去重批量返回章节 AI 梗概（含专有设定，含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6518,6 +6545,30 @@
                   "maxLength": 24
                 }
               },
+              "terms": {
+                "maxItems": 6,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 24
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 24
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "cliffhanger": {
                 "anyOf": [
                   {
@@ -6587,6 +6638,7 @@
               "summary",
               "key_events",
               "characters",
+              "terms",
               "cliffhanger",
               "item_id",
               "source",

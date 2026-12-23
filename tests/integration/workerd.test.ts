@@ -30,7 +30,7 @@ async function fixture() {
  let starts=0;
  env={...env,LEDGER:{idFromName:()=>1,get:()=>({fetch:(url,init)=>url.endsWith("/start")&&++starts===2?Response.json(null,{status:503}):ledger.fetch(url,init)})}};
  }
- return gateway.fetch(r,{...env,AI:{run:async(model)=>model.includes("whisper")?{segments:[{start:0,end:60,text:"测试"}]}:({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],cliffhanger:null}})},FEEDBACK_GITHUB_TOKEN:"fixture",FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
+ return gateway.fetch(r,{...env,AI:{run:async(model)=>model.includes("whisper")?{segments:[{start:0,end:60,text:"测试"}]}:({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],terms:[],cliffhanger:null}})},FEEDBACK_GITHUB_TOKEN:"fixture",FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
  }}`,
       resolveDir: process.cwd(),
     },

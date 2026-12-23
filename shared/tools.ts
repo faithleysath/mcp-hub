@@ -7,10 +7,15 @@ export const digestArgs = z.strictObject({
   book_id: id.optional().describe("仅作上下文，不参与定位"),
 });
 const short = (max: number) => z.string().trim().min(1).max(max);
+export const digestTerm = z.strictObject({
+  name: short(24),
+  note: short(24),
+});
 export const plot = z.strictObject({
   summary: short(260).min(80),
   key_events: z.array(short(48)).min(2).max(5),
   characters: z.array(short(24)).max(8),
+  terms: z.array(digestTerm).max(6),
   cliffhanger: short(64).nullable(),
 });
 export const digestCoverage = z.enum(["full", "sampled", "excerpt"]);
@@ -28,7 +33,7 @@ export const digestTool = defineGatewayTool({
   name: "get_chapter_digest",
   title: "章节梗概",
   description:
-    "AI 提炼单章剧情、事件、人物与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
+    "AI 提炼单章剧情、事件、人物、专有设定与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
   input: digestArgs,
   output: response,
 });
@@ -71,7 +76,7 @@ export const digestsTool = defineGatewayTool({
   name: "get_chapter_digests",
   title: "批量章节梗概",
   description:
-    "按序去重批量返回章节 AI 梗概（含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
+    "按序去重批量返回章节 AI 梗概（含专有设定，含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
   input: digestsArgs,
   output: batchResponse,
 });
