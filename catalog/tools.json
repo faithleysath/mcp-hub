@@ -1777,7 +1777,7 @@
     "service": "tomato-novel",
     "name": "search_in_book",
     "title": "书内全文检索（定位章节与原句）",
-    "description": "在单本书正文内搜关键词，返回命中章节及高亮片段。",
+    "description": "在单本书正文内搜关键词，返回命中章节与片段；页内精确命中置顶并标 exact_match，传 exact=true 仅留精确项并有界续扫。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1832,6 +1832,11 @@
             "chapters",
             "snippets"
           ]
+        },
+        "exact": {
+          "default": false,
+          "description": "仅留完整含原词项（有界自动多扫）",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1898,6 +1903,9 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "exact_match": {
+                "type": "boolean"
+              },
               "snippets": {
                 "type": "array",
                 "items": {
@@ -1908,6 +1916,7 @@
             "required": [
               "item_id",
               "hit_count",
+              "exact_match",
               "snippets"
             ],
             "additionalProperties": {}
@@ -1936,11 +1945,15 @@
               },
               "text": {
                 "type": "string"
+              },
+              "exact_match": {
+                "type": "boolean"
               }
             },
             "required": [
               "item_id",
-              "text"
+              "text",
+              "exact_match"
             ],
             "additionalProperties": {}
           }

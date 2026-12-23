@@ -21,6 +21,24 @@ function asBool(v: unknown): boolean {
   return false;
 }
 
+function stripHighlightTags(raw: string): string {
+  return raw.replace(/<\/?[a-z][a-z0-9]*\b[^>]*>/gi, '');
+}
+
+function containsQuery(raw: string, needleLower: string): boolean {
+  return needleLower.length > 0 && stripHighlightTags(raw).toLowerCase().includes(needleLower);
+}
+
+function stablePinExact<T extends JsonObject>(items: T[]): T[] {
+  const exact: T[] = [];
+  const rest: T[] = [];
+  for (const item of items) {
+    if (item.exact_match === true) exact.push(item);
+    else rest.push(item);
+  }
+  return [...exact, ...rest];
+}
+
 export function normalizeInBookSearch(
   payload: JsonObject,
   args: { book_id: string; query: string; offset: number; count: number; view: 'chapters' | 'snippets' },
@@ -32,26 +50,34 @@ export function normalizeInBookSearch(
   const remainingRaw = data.has_more;
   const hasMore = asBool(remainingRaw);
   const upstreamNext = int(data.nextOffset ?? data.next_offset);
+  const needleLower = stripHighlightTags(args.query.trim()).toLowerCase();
 
   const chapters: JsonObject[] = [];
   const matches: JsonObject[] = [];
+  let rawMatchCount = 0;
 
   for (const entry of rawResults) {
     const ch = asObject(entry);
     if (!ch) continue;
     const item_id = text(ch.item_id);
     const title = text(ch.chapter_title ?? ch.title);
+    const titleExact = containsQuery(title, needleLower);
     const order = int(ch.order_id ?? ch.order) ?? undefined;
     const rawHighlights = asArray(ch.search_high_light);
-    const snippets: string[] = [];
+    const exactSnippets: string[] = [];
+    const fuzzySnippets: string[] = [];
 
     for (const h of rawHighlights) {
       const ho = asObject(h);
       if (!ho) continue;
       const snippetText = text(ho.text);
       if (!snippetText) continue;
+      rawMatchCount++;
+      const snippetExact = containsQuery(snippetText, needleLower);
+      const exactMatch = titleExact || snippetExact;
       const clipped = truncate(snippetText, 240);
-      snippets.push(clipped);
+      if (snippetExact) exactSnippets.push(clipped);
+      else fuzzySnippets.push(clipped);
       const posList = asArray(ho.content_highlight_list);
       const firstPos = asObject(posList[0]);
       const redir = asObject(firstPos?.content_redirect_position);
@@ -63,17 +89,21 @@ export function normalizeInBookSearch(
           order,
           paragraph_index: paraIndex ?? undefined,
           text: clipped,
+          exact_match: exactMatch,
         }),
       );
     }
 
     if (item_id || title) {
+      const snippets = [...exactSnippets, ...fuzzySnippets];
+      const chapterExact = titleExact || exactSnippets.length > 0;
       chapters.push(
         compact({
           item_id,
           title,
           order,
           hit_count: snippets.length,
+          exact_match: chapterExact,
           snippets,
         }),
       );
@@ -83,35 +113,37 @@ export function normalizeInBookSearch(
   const nextOffset =
     hasMore && upstreamNext !== null && upstreamNext > args.offset
       ? upstreamNext
-      : hasMore && matches.length > 0
-        ? args.offset + matches.length
+      : hasMore && rawMatchCount > 0
+        ? args.offset + rawMatchCount
         : null;
 
   if (args.view === 'snippets') {
+    const orderedMatches = stablePinExact(matches);
     return {
       book_id: args.book_id,
       query: args.query,
       view: 'snippets',
       total_hits: totalHits,
       offset: args.offset,
-      returned: matches.length,
+      returned: orderedMatches.length,
       has_more: nextOffset !== null,
       next_offset: nextOffset,
-      matches,
+      matches: orderedMatches,
     };
   }
 
+  const orderedChapters = stablePinExact(chapters);
   return {
     book_id: args.book_id,
     query: args.query,
     view: 'chapters',
     total_hits: totalHits,
     offset: args.offset,
-    returned: chapters.length,
-    returned_hits: matches.length,
+    returned: orderedChapters.length,
+    returned_hits: rawMatchCount,
     has_more: nextOffset !== null,
     next_offset: nextOffset,
-    chapters,
+    chapters: orderedChapters,
   };
 }
 

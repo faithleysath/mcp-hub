@@ -1553,3 +1553,197 @@ it("P1-7: caches valid get_book_tones(view=detail) for 900s at 1 credit on hit w
   expect(await usedCredits()).toBe(21); // +1 credit on cache hit
   expect(backendFetch).toHaveBeenCalledTimes(2);
 });
+
+it("search_in_book: marks exact_match, stably pins exact hits in-page, and bounds multi-page exact=true scan", async () => {
+  const { normalizeInBookSearch } = await import(
+    "../../servers/tomato-novel/public-normalize"
+  );
+  const { tools } = await import("../../servers/tomato-novel/tools");
+  const tool = tools.find((t) => t.name === "search_in_book")!;
+
+  const makePage = (
+    items: Array<{
+      item_id: string;
+      title: string;
+      order_id: number;
+      snippets: string[];
+    }>,
+    hasMore: number,
+    nextOffset: number | null,
+    total = 30,
+  ) => ({
+    code: 0,
+    data: {
+      total,
+      has_more: hasMore,
+      nextOffset,
+      search_result: items.map((ch) => ({
+        item_id: ch.item_id,
+        chapter_title: ch.title,
+        order_id: ch.order_id,
+        search_high_light: ch.snippets.map((text, idx) => ({
+          text,
+          content_highlight_list: [
+            { content_redirect_position: { startParaId: idx } },
+          ],
+        })),
+      })),
+    },
+  });
+
+  // 1. Default in-page pinning (chapters & snippets), stripping highlight tags, stable relative order.
+  const mixed = makePage(
+    [
+      { item_id: "1", title: "细胞壁结构", order_id: 1, snippets: ["观察细胞壁<em>结构</em>"] },
+      { item_id: "2", title: "钢结构", order_id: 2, snippets: ["分析钢<em>结构</em>强度"] },
+      {
+        item_id: "3",
+        title: "精细结构常数跳变",
+        order_id: 3,
+        snippets: ["这里的<em>结构</em>异常", "提到<em>精细</em><em>结构</em>常数变化"],
+      },
+      { item_id: "4", title: "普通章", order_id: 4, snippets: ["另一个<em>精细结构常数</em>样本"] },
+    ],
+    1,
+    4,
+  );
+  const chOut = normalizeInBookSearch(mixed, {
+    book_id: "100",
+    query: "精细结构常数",
+    offset: 0,
+    count: 10,
+    view: "chapters",
+  }) as any;
+  expect(chOut.chapters.map((c: any) => [c.item_id, c.exact_match])).toEqual([
+    ["3", true],
+    ["4", true],
+    ["1", false],
+    ["2", false],
+  ]);
+  expect(chOut.chapters[0].snippets).toEqual([
+    "提到<em>精细</em><em>结构</em>常数变化",
+    "这里的<em>结构</em>异常",
+  ]);
+  expect(chOut.has_more).toBe(true);
+  expect(chOut.next_offset).toBe(4);
+
+  const snOut = normalizeInBookSearch(mixed, {
+    book_id: "100",
+    query: "精细结构常数",
+    offset: 0,
+    count: 10,
+    view: "snippets",
+  }) as any;
+  // Chapter 3's title matches exact query, so both of its snippets count as exact_match=true.
+  expect(snOut.matches.map((m: any) => [m.item_id, m.exact_match])).toEqual([
+    ["3", true],
+    ["3", true],
+    ["4", true],
+    ["1", false],
+    ["2", false],
+  ]);
+
+  // 2. exact=true bounded scan across multiple pages (skips fuzzy noise, stops at 5 pages, advances next_offset).
+  const origFetch = globalThis.fetch;
+  const seenOffsets: number[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const off = Number(url.searchParams.get("nextOffset") ?? "0");
+      seenOffsets.push(off);
+      if (off === 0) {
+        return Response.json(
+          makePage(
+            [{ item_id: "10", title: "噪声1", order_id: 1, snippets: ["细胞壁结构"] }],
+            1,
+            10,
+          ),
+        );
+      }
+      if (off === 10) {
+        return Response.json(
+          makePage(
+            [{ item_id: "11", title: "噪声2", order_id: 2, snippets: ["钢结构"] }],
+            1,
+            20,
+          ),
+        );
+      }
+      if (off === 20) {
+        return Response.json(
+          makePage(
+            [
+              {
+                item_id: "12",
+                title: "精确章",
+                order_id: 3,
+                snippets: ["观测到精细结构常数偏移"],
+              },
+            ],
+            1,
+            30,
+          ),
+        );
+      }
+      if (off === 30) {
+        return Response.json(
+          makePage(
+            [{ item_id: "13", title: "噪声3", order_id: 4, snippets: ["建筑结构"] }],
+            1,
+            40,
+          ),
+        );
+      }
+      if (off === 40) {
+        return Response.json(
+          makePage(
+            [{ item_id: "14", title: "噪声4", order_id: 5, snippets: ["语法结构"] }],
+            1,
+            50,
+          ),
+        );
+      }
+      return Response.json(makePage([], 0, null));
+    }),
+  );
+
+  try {
+    // Hits 5-page cap with limit=2 -> stops cleanly at offset 50 with has_more=true.
+    const capped = (await tool.handler(
+      tool.inputSchemaObj.parse({
+        book_id: "100",
+        query: "精细结构常数",
+        limit: 2,
+        view: "chapters",
+        exact: true,
+      }) as any,
+      {} as any,
+    )) as any;
+    expect(seenOffsets).toEqual([0, 10, 20, 30, 40]);
+    expect(capped.returned).toBe(1);
+    expect(capped.chapters[0]).toMatchObject({ item_id: "12", exact_match: true });
+    expect(capped.has_more).toBe(true);
+    expect(capped.next_offset).toBe(50);
+
+    // Exhausted upstream terminates early with has_more=false and next_offset=null.
+    seenOffsets.length = 0;
+    const exhausted = (await tool.handler(
+      tool.inputSchemaObj.parse({
+        book_id: "100",
+        query: "精细结构常数",
+        offset: 50,
+        limit: 2,
+        view: "snippets",
+        exact: true,
+      }) as any,
+      {} as any,
+    )) as any;
+    expect(seenOffsets).toEqual([50]);
+    expect(exhausted.returned).toBe(0);
+    expect(exhausted.has_more).toBe(false);
+    expect(exhausted.next_offset).toBeNull();
+  } finally {
+    vi.stubGlobal("fetch", origFetch);
+  }
+});

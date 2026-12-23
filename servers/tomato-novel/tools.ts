@@ -290,10 +290,12 @@ const outputs = {
     book_id: str, query: str, view: z.enum(['chapters', 'snippets']),
     total_hits: z.int(), offset: z.int(), returned: z.int(), returned_hits: z.int().optional(),
     chapters: z.array(z.looseObject({
-      item_id: str, title: str.optional(), order: z.int().optional(), hit_count: z.int(), snippets: z.array(str),
+      item_id: str, title: str.optional(), order: z.int().optional(), hit_count: z.int(),
+      exact_match: bool, snippets: z.array(str),
     })).optional(),
     matches: z.array(z.looseObject({
-      item_id: str, chapter_title: str.optional(), order: z.int().optional(), paragraph_index: z.int().optional(), text: str,
+      item_id: str, chapter_title: str.optional(), order: z.int().optional(), paragraph_index: z.int().optional(),
+      text: str, exact_match: bool,
     })).optional(),
     ...cursor, ...fresh,
   }),
@@ -1047,7 +1049,8 @@ export const tools = [
   defineTool({
     name: 'search_in_book',
     title: '书内全文检索（定位章节与原句）',
-    description: '在单本书正文内搜关键词，返回命中章节及高亮片段。',
+    description:
+      '在单本书正文内搜关键词，返回命中章节与片段；页内精确命中置顶并标 exact_match，传 exact=true 仅留精确项并有界续扫。',
     input: z.strictObject({
       book_id: id,
       query: z.string().trim().min(1).max(100),
@@ -1055,6 +1058,7 @@ export const tools = [
       count: z.int().min(1).max(50).optional().default(10),
       limit: z.int().min(1).max(50).optional().describe('count 别名，传入时优先'),
       view: z.enum(['chapters', 'snippets']).optional().default('chapters').describe('chapters 按章聚合；snippets 平铺片段'),
+      exact: z.boolean().optional().default(false).describe('仅留完整含原词项（有界自动多扫）'),
     }),
     output: outputs.search_in_book,
     meta: { wasm: false },
@@ -1062,17 +1066,126 @@ export const tools = [
       run('search_in_book', () =>
         withPublicBudget(async (signal) => {
           const count = args.limit ?? args.count;
-          const payload = await P.searchReaderContent(
-            { book_id: args.book_id, query: args.query, offset: args.offset, count },
-            signal,
+          if (!args.exact) {
+            const payload = await P.searchReaderContent(
+              { book_id: args.book_id, query: args.query, offset: args.offset, count },
+              signal,
+            );
+            return PN.normalizeInBookSearch(payload, {
+              book_id: args.book_id,
+              query: args.query,
+              offset: args.offset,
+              count,
+              view: args.view,
+            });
+          }
+
+          const maxPages = 5;
+          const deadline = Date.now() + 8_500;
+          let cursorOffset = args.offset;
+          let totalHits = 0;
+          let hasMore = false;
+          let nextOffset: number | null = null;
+          const collectedMatches: N.JsonObject[] = [];
+          const collectedChapters: N.JsonObject[] = [];
+          const chapterMap = new Map<string, N.JsonObject>();
+
+          for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+            if (pageIdx > 0 && Date.now() >= deadline) break;
+            let payload: N.JsonObject;
+            try {
+              payload = await P.searchReaderContent(
+                { book_id: args.book_id, query: args.query, offset: cursorOffset, count },
+                signal,
+              );
+            } catch (err) {
+              if (pageIdx === 0) throw err;
+              // Keep exact hits gathered from earlier pages and let caller resume at cursorOffset.
+              hasMore = true;
+              nextOffset = cursorOffset;
+              break;
+            }
+            const page = PN.normalizeInBookSearch(payload, {
+              book_id: args.book_id,
+              query: args.query,
+              offset: cursorOffset,
+              count,
+              view: args.view,
+            });
+            totalHits = Math.max(totalHits, N.int(page.total_hits) ?? 0);
+
+            if (args.view === 'snippets') {
+              for (const m of N.asArray(page.matches) as N.JsonObject[]) {
+                if (m.exact_match === true) collectedMatches.push(m);
+              }
+            } else {
+              for (const ch of N.asArray(page.chapters) as N.JsonObject[]) {
+                if (ch.exact_match !== true) continue;
+                const key = N.text(ch.item_id) || N.text(ch.title);
+                const prev = key ? chapterMap.get(key) : undefined;
+                if (!prev) {
+                  const copy = { ...ch, snippets: [...N.asArray(ch.snippets)] };
+                  collectedChapters.push(copy);
+                  if (key) chapterMap.set(key, copy);
+                } else {
+                  const merged = N.asArray(prev.snippets) as string[];
+                  const seen = new Set(merged);
+                  for (const s of N.asArray(ch.snippets) as string[]) {
+                    if (!seen.has(s)) {
+                      merged.push(s);
+                      seen.add(s);
+                    }
+                  }
+                  prev.hit_count = merged.length;
+                }
+              }
+            }
+
+            const pageHasMore = page.has_more === true;
+            const pageNext = N.int(page.next_offset);
+            if (!pageHasMore || pageNext === null || pageNext <= cursorOffset) {
+              hasMore = false;
+              nextOffset = null;
+              break;
+            }
+            cursorOffset = pageNext;
+            hasMore = true;
+            nextOffset = pageNext;
+
+            const gathered = args.view === 'snippets' ? collectedMatches.length : collectedChapters.length;
+            if (gathered >= count) break;
+          }
+
+          if (args.view === 'snippets') {
+            return {
+              book_id: args.book_id,
+              query: args.query,
+              view: 'snippets',
+              total_hits: totalHits,
+              offset: args.offset,
+              returned: collectedMatches.length,
+              has_more: hasMore,
+              next_offset: nextOffset,
+              matches: collectedMatches,
+            };
+          }
+
+          const returnedHits = collectedChapters.reduce(
+            (sum, ch) => sum + (N.int(ch.hit_count) ?? 0),
+            0,
           );
-          return PN.normalizeInBookSearch(payload, {
+          return {
             book_id: args.book_id,
             query: args.query,
+            view: 'chapters',
+            total_hits: totalHits,
             offset: args.offset,
-            count,
-            view: args.view,
-          });
+            returned: collectedChapters.length,
+            returned_hits: returnedHits,
+            has_more: hasMore,
+            next_offset: nextOffset,
+            chapters: collectedChapters,
+          };
         }, client.signal),
       args.offset),
   }),
