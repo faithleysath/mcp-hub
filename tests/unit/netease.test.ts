@@ -570,12 +570,12 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
     const music = tools.filter((t) => t.name.startsWith("netease_"));
     expect(music).toHaveLength(25);
     for (const t of music) {
-      expect(t.title).toMatch(/[一-龥]/);
+      expect(t.title).toMatch(/^[ -~]+$/);
       expect(t.annotations).toMatchObject({
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,
-        openWorldHint: true,
+        openWorldHint: t.name !== "netease_list_read_apis",
       });
       expect(t.inputSchema.properties).toBeDefined();
       expect(t.outputSchema?.properties).toBeDefined();

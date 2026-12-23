@@ -26,14 +26,19 @@ function official(value: unknown, lyric = false) {
 export const moreTools = [
   tool(
     "new_releases",
-    "网易云新发行",
-    "按地区浏览新歌速递、新碟上架或全部新碟。新碟上架为全站精选。",
+    "New releases",
+    "Browse new songs and albums by region or featured albums across all regions.",
     {
-      action: action("songs", "featured", "albums"),
+      action: action(
+        "New songs, featured albums or all new albums",
+        "songs",
+        "featured",
+        "albums",
+      ),
       area: z
         .enum(["ALL", "ZH", "EA", "KR", "JP"])
         .default("ALL")
-        .describe("地区：全部、华语、欧美、韩国或日本"),
+        .describe("All, Chinese, Western, Korean or Japanese releases"),
       ...paging,
     },
     async ({ action, area, offset, limit }, get) => {
@@ -56,10 +61,11 @@ export const moreTools = [
   ),
   tool(
     "style_catalog",
-    "网易云曲风图谱",
-    "从曲风目录选择标签，查看介绍或分页找歌曲、专辑、歌手和歌单。",
+    "Genre catalog",
+    "Choose a genre tag, read its description or browse songs, albums, artists and playlists.",
     {
       action: action(
+        "Genre list, profile or releases by type",
         "list",
         "detail",
         "songs",
@@ -67,7 +73,9 @@ export const moreTools = [
         "artists",
         "playlists",
       ),
-      tag_id: id.optional().describe("除目录外使用曲风标签 ID"),
+      tag_id: id
+        .optional()
+        .describe("Genre tag ID for all actions except list"),
       ...paging,
     },
     async ({ action, tag_id, offset, limit }, get) => {
@@ -107,12 +115,17 @@ export const moreTools = [
   ),
   tool(
     "podcast",
-    "播客与声音节目",
-    "查播客资料、单集详情或官方声音歌词文件。单集和歌词用节目 ID。",
+    "Podcasts and episodes",
+    "Read podcast or episode metadata or get the official voice lyric file. Use a program ID for episodes and lyrics.",
     {
-      action: action("detail", "episode_detail", "voice_lyric"),
-      podcast_id: id.optional().describe("播客 ID，用于播客详情"),
-      program_id: id.optional().describe("单集节目 ID"),
+      action: action(
+        "Podcast profile, episode details or lyrics",
+        "detail",
+        "episode_detail",
+        "voice_lyric",
+      ),
+      podcast_id: id.optional().describe("Podcast ID for channel details"),
+      program_id: id.optional().describe("Episode ID for details or lyrics"),
     },
     async (a, get) => {
       if (a.action === "voice_lyric") {
@@ -135,12 +148,23 @@ export const moreTools = [
   ),
   tool(
     "discover_podcasts",
-    "播客发现与排行",
-    "查播客分类、分类热门播客、播客榜和单集节目榜。",
+    "Discover podcasts",
+    "Browse podcast categories, trending channels, podcast rankings and episode charts.",
     {
-      action: action("categories", "hot", "toplist", "program_toplist"),
-      category_id: id.default("3").describe("热门播客分类 ID"),
-      rank: z.enum(["new", "hot"]).default("new").describe("播客榜类型"),
+      action: action(
+        "Categories, trending podcasts or charts",
+        "categories",
+        "hot",
+        "toplist",
+        "program_toplist",
+      ),
+      category_id: id
+        .default("3")
+        .describe("Category ID for trending podcasts"),
+      rank: z
+        .enum(["new", "hot"])
+        .default("new")
+        .describe("Podcast chart order"),
       ...paging,
     },
     async ({ action, category_id, rank, offset, limit }, get) => {
@@ -171,10 +195,15 @@ export const moreTools = [
   ),
   tool(
     "mv",
-    "音乐视频资料",
-    "查询 MV 详情、互动统计或相似作品，不提供视频播放地址。",
+    "Music video details",
+    "Read MV metadata, engagement counts or similar videos. No playback URL.",
     {
-      action: action("detail", "stats", "similar"),
+      action: action(
+        "MV profile, counts or similar videos",
+        "detail",
+        "stats",
+        "similar",
+      ),
       mv_id: id.describe("MV ID"),
     },
     async ({ action, mv_id: id }, get) => {
@@ -202,9 +231,17 @@ export const moreTools = [
   ),
   tool(
     "discover_mvs",
-    "发现音乐视频",
-    "浏览 MV 排行榜、全部作品或最新首发。",
-    { action: action("toplist", "all", "first"), ...paging },
+    "Discover music videos",
+    "Browse MV charts, all videos or premieres.",
+    {
+      action: action(
+        "MV charts, catalog or premieres",
+        "toplist",
+        "all",
+        "first",
+      ),
+      ...paging,
+    },
     async ({ action, offset, limit }, get) => {
       const d = await get("mv/" + action, { limit, offset });
       return remote(d.data, offset, limit, d.count, d.hasMore);
@@ -212,22 +249,22 @@ export const moreTools = [
   ),
   tool(
     "artist_catalog",
-    "分类浏览歌手",
-    "按地区、组合类型和首字母查找歌手。",
+    "Artist directory",
+    "Filter artists by region, performer type and initial.",
     {
       area: z
         .enum(["all", "zh", "western", "jp", "kr", "other"])
         .default("all")
-        .describe("地区：全部、华语、欧美、日本、韩国或其他"),
+        .describe("Artist region or language market"),
       type: z
         .enum(["all", "male", "female", "group"])
         .default("all")
-        .describe("歌手类型"),
+        .describe("Solo performer or group filter"),
       initial: z
         .string()
         .regex(/^[a-zA-Z#]$/)
         .optional()
-        .describe("英文字母，或用 # 查其他"),
+        .describe("Latin initial or # for other names"),
       ...paging,
     },
     async ({ area, type, initial, limit, offset }, get) => {
@@ -245,13 +282,13 @@ export const moreTools = [
   ),
   tool(
     "recommended_public",
-    "网易云公共精选",
-    "浏览未登录状态的公共歌单、新歌、MV 或节目精选。",
+    "Public recommendations",
+    "Browse signed-out picks for playlists, songs, music videos or radio programs.",
     {
       kind: z
         .enum(["playlists", "songs", "mvs", "programs"])
         .default("playlists")
-        .describe("精选类型"),
+        .describe("Type of public pick"),
       limit,
     },
     async ({ kind, limit }, get) => {
@@ -270,13 +307,13 @@ export const moreTools = [
   ),
   tool(
     "covers",
-    "获取官方封面",
-    "按资源类型和 ID 单独获取官方图片地址；歌曲使用专辑封面。",
+    "Official cover art",
+    "Get the official image URL for a resource. Songs use album artwork.",
     {
       type: z
         .enum(["song", "album", "artist", "playlist", "mv", "podcast"])
-        .describe("封面所属资源类型"),
-      id: id.describe("资源 ID"),
+        .describe("Resource type for artwork"),
+      id: id.describe("Resource ID"),
     },
     async ({ id, type }, get) => {
       let x: Row;
@@ -311,20 +348,22 @@ export const moreTools = [
   ),
   tool(
     "list_read_apis",
-    "网易云补充查询目录",
-    "列出可用的补充只读模板、用途与参数，选定后用 netease_call_read_api 调用。",
+    "List music read templates",
+    "List supplemental read templates and their parameters locally. Call one with netease_call_read_api.",
     {},
     listTemplates,
     3600,
   ),
   tool(
     "call_read_api",
-    "网易云补充查询",
-    "只按目录中的模板 ID 查询；不接受网址、路径、请求头或自定义参数。",
+    "Run a music read template",
+    "Use an exact template ID from netease_list_read_apis. URLs, paths, headers and custom parameters are not accepted.",
     {
-      api_id: z.enum(apiIds).describe("目录中的精确模板 ID"),
-      id: id.optional().describe("模板指定的资源或分类 ID"),
-      query: query.optional().describe("关键词补全模板的搜索词"),
+      api_id: z.enum(apiIds).describe("Exact template ID from the catalog"),
+      id: id
+        .optional()
+        .describe("Resource or category ID specified by the template"),
+      query: query.optional().describe("Search term for keyword completion"),
       limit,
     },
     (a, get) => callTemplate(get, a),

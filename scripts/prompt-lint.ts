@@ -6,13 +6,17 @@ import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 import { protocol } from "../gateway/mcp/protocol";
-import { promotedReadApiPaths } from "../servers/tomato-novel/read-apis";
+import {
+  listReadApis,
+  promotedReadApiPaths,
+} from "../servers/tomato-novel/read-apis";
+import { listTemplates } from "../servers/netease-music/read-apis";
 
-/**
- * Services subject to strict MCP prompt hygiene lint.
- * Append another service slug (e.g., "bilibili", "netease-music") once tuned.
- */
-export const PROMPT_HYGIENE_SERVICES: readonly string[] = ["tomato-novel","netease-music"];
+export const PROMPT_HYGIENE_SERVICES = [
+  "tomato-novel",
+  "netease-music",
+  "bilibili",
+] as const;
 
 export const PROMPT_LIMITS = {
   hub: {
@@ -30,6 +34,7 @@ export const PROMPT_LIMITS = {
 export const FORBIDDEN_TERMS: readonly string[] = [
   "免签",
   "本机实测",
+  "实测",
   "WASM",
   "归一化",
   "DO SQLite",
@@ -101,7 +106,11 @@ function promotedMatchers(paths: readonly string[]) {
   });
 }
 
+const placeholder =
+  /^(?:要查询的内容|查询内容|查询类型|操作类型|要执行的操作|操作|参数描述|待补充|todo|tbd|placeholder|action|action type|query type|what to retrieve|what to fetch|query content|what to query|content to query|the action to perform|action to perform|parameter description)[.。]?$/i;
+
 function checkForbidden(label: string, text: string, errors: string[]) {
+  if (placeholder.test(text.trim())) errors.push(label + ": placeholder");
   const lower = text.toLowerCase();
   for (const term of FORBIDDEN_TERMS) {
     if (lower.includes(term.toLowerCase())) {
@@ -145,7 +154,9 @@ function checkSchemaParams(
           errors.push(`${pLabel}: param-empty`);
         } else {
           if (bytes(desc) > maxParamDesc) {
-            errors.push(`${pLabel}: param-too-long (${bytes(desc)}>${maxParamDesc})`);
+            errors.push(
+              `${pLabel}: param-too-long (${bytes(desc)}>${maxParamDesc})`,
+            );
           }
           if ("default" in prop && prop.default !== undefined) {
             if (/默认|\bdefault\b/i.test(desc)) {
@@ -153,7 +164,11 @@ function checkSchemaParams(
             }
           }
           if ("minimum" in prop || "maximum" in prop) {
-            if (/范围|最大|最小|上限|\b(?:range|min(?:imum)?|max(?:imum)?|at least|at most|up to|between)\b|\d+\s*(?:[–—~\-]|to)\s*\d+/i.test(desc)) {
+            if (
+              /范围|最大|最小|上限|\b(?:range|min(?:imum)?|max(?:imum)?|at least|at most|up to|between)\b|\d+\s*(?:[–—~\-]|to)\s*\d+/i.test(
+                desc,
+              )
+            ) {
               errors.push(`${pLabel}: schema-dup-range`);
             }
           }
@@ -170,30 +185,57 @@ function checkSchemaParams(
     }
   }
   if (schema.items) {
-    checkSchemaParams(`${label}[]`, schema.items, maxParamDesc, matchers, errors);
+    checkSchemaParams(
+      `${label}[]`,
+      schema.items,
+      maxParamDesc,
+      matchers,
+      errors,
+    );
   }
 }
 
-function checkDeadToolRefs(
-  label: string,
-  instructions: string,
-  tools: PromptTool[],
-  errors: string[],
-) {
-  const knownTools = new Set(tools.map((t) => t.name));
-  const knownFields = new Set<string>();
+function referenceNames(tools: PromptTool[]) {
+  const known = new Set<string>(hubTools.map((t) => t.name));
   for (const t of tools) {
-    collectFieldNames(t.inputSchema, knownFields);
-    collectFieldNames(t.outputSchema, knownFields);
+    known.add(t.name);
+    collectFieldNames(t.inputSchema, known);
+    collectFieldNames(t.outputSchema, known);
   }
-  const tokens = instructions.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g) ?? [];
-  const seen = new Set<string>();
-  for (const tok of tokens) {
-    if (seen.has(tok)) continue;
-    seen.add(tok);
-    if (!knownTools.has(tok) && !knownFields.has(tok)) {
-      errors.push(`${label}: dead-tool-ref (${tok})`);
-    }
+  return known;
+}
+
+const metadata = new Set([
+  "freshness",
+  "truncated",
+  "next_offset",
+  "next_cursor",
+  "next_page",
+  "has_more",
+  "message",
+  "notice",
+]);
+
+function checkContract(label: string, tool: PromptTool, errors: string[]) {
+  const input = tool.inputSchema?.properties ?? {};
+  for (const [key, prop] of Object.entries(input)) {
+    if (!prop.description?.trim())
+      errors.push(label + "." + key + ": missing-param-desc");
+  }
+  const output = tool.outputSchema?.properties ?? {};
+  if (!Object.keys(output).some((k) => !metadata.has(k)))
+    errors.push(label + ": empty-output-schema");
+  for (const key of ["offset", "cursor"]) {
+    const next = "next_" + key;
+    // Paragraph summaries report a terminal null when capped, never a resumable offset.
+    if (
+      label === "tomato-novel.get_chapter_reviews" &&
+      next === "next_offset" &&
+      output[next]?.type === "null"
+    )
+      continue;
+    if (next in output && !(key in input))
+      errors.push(label + ": asymmetric-pagination (" + next + ")");
   }
 }
 
@@ -202,12 +244,25 @@ export function lintPromptGroup(options: {
   instructions: string;
   tools: PromptTool[];
   limits: (typeof PROMPT_LIMITS)["hub"] | (typeof PROMPT_LIMITS)["service"];
+  mounted?: Record<string, string[]>;
   promotedPaths?: readonly string[];
 }): string[] {
   const { scope, instructions, tools, limits, promotedPaths } = options;
   const errors: string[] = [];
   const matchers = promotedPaths ? promotedMatchers(promotedPaths) : null;
 
+  const known = referenceNames(tools);
+  for (const [slug, names] of Object.entries(options.mounted ?? {})) {
+    known.add(slug.replaceAll("-", "_"));
+    for (const name of names) known.add(name);
+  }
+  function checkRefs(label: string, value: string) {
+    const tokens = value.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g) ?? [];
+    for (const token of new Set(tokens)) {
+      if (!known.has(token))
+        errors.push(label + ": dead-tool-ref (" + token + ")");
+    }
+  }
   if (!instructions || !instructions.trim()) {
     errors.push(`${scope}.instructions: empty`);
   } else {
@@ -217,14 +272,21 @@ export function lintPromptGroup(options: {
       );
     }
     checkForbidden(`${scope}.instructions`, instructions, errors);
-    checkDeadToolRefs(`${scope}.instructions`, instructions, tools, errors);
+    checkRefs(`${scope}.instructions`, instructions);
     if (matchers) {
-      checkPromotedPaths(`${scope}.instructions`, instructions, matchers, errors);
+      checkPromotedPaths(
+        `${scope}.instructions`,
+        instructions,
+        matchers,
+        errors,
+      );
     }
   }
 
   for (const tool of tools) {
     const tLabel = `${scope}.${tool.name}`;
+    checkContract(tLabel, tool, errors);
+    if (tool.title) checkForbidden(tLabel + ".title", tool.title, errors);
     const desc = tool.description ?? "";
     if (!desc.trim()) {
       errors.push(`${tLabel}: tool-empty`);
@@ -238,9 +300,16 @@ export function lintPromptGroup(options: {
         );
       }
       checkForbidden(tLabel, desc, errors);
+      checkRefs(tLabel, desc);
       if (matchers) checkPromotedPaths(tLabel, desc, matchers, errors);
     }
-    checkSchemaParams(tLabel, tool.inputSchema, limits.paramDescription, matchers, errors);
+    checkSchemaParams(
+      tLabel,
+      tool.inputSchema,
+      limits.paramDescription,
+      matchers,
+      errors,
+    );
   }
 
   return errors;
@@ -287,6 +356,22 @@ export function lintAllPrompts(options: {
     }),
   );
 
+  const routes = listReadApis({
+    include_aliases: true,
+    offset: 0,
+    limit: Infinity,
+  });
+  checkForbidden("tomato-novel.read-apis.usage_tip", routes.usage_tip, errors);
+  for (const api of routes.apis) {
+    const label = "tomato-novel.read-apis." + api.path;
+    checkForbidden(label, api.summary, errors);
+    if (api.caution) checkForbidden(label, api.caution, errors);
+    for (const p of [...api.path_params, ...api.query_params])
+      checkForbidden(label + "." + p.name, p.description, errors);
+  }
+  for (const t of listTemplates().results)
+    checkForbidden("netease-music.read-apis." + t.api_id, t.title, errors);
+
   const all = scope();
   for (const slug of [undefined, ...services.map((s) => s.slug)]) {
     const access = slug ? scope({ services: [slug] }) : all;
@@ -295,6 +380,7 @@ export function lintAllPrompts(options: {
         scope: "hub:" + (slug ?? "all"),
         instructions: hub.instructions,
         tools: scopedTools(access).tools as PromptTool[],
+        mounted: access.map,
         limits: PROMPT_LIMITS.hub,
       }),
     );
@@ -305,7 +391,7 @@ export function lintAllPrompts(options: {
     const input = signature(tool.inputSchema ?? {});
     let output = signature(tool.outputSchema ?? {}, label);
     if (label === "tomato-novel.call_read_api")
-      output = output.replace(/\b(?:data|code|preview)\?:unknown(?=[,}])/g, "");
+      output = output.replace(/\b(?:data|code)\?:unknown(?=[,}])/g, "");
     if (/\bunknown\b/.test(input + output))
       errors.push(label + ": signature-unknown");
     const emptyArgs =
@@ -366,7 +452,9 @@ if (import.meta.main) {
     : readCatalogFromDisk();
   const errors = lintAllPrompts({ meta, catalogTools });
   if (errors.length) {
-    console.error("Prompt lint failed:\n" + errors.map((e) => `  - ${e}`).join("\n"));
+    console.error(
+      "Prompt lint failed:\n" + errors.map((e) => `  - ${e}`).join("\n"),
+    );
     process.exit(1);
   }
 }

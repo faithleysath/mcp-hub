@@ -1,3 +1,4 @@
+import { toolTitles } from "./copy/tool-titles.zh-CN.ts";
 import type { ServiceSlug } from "../shared/services";
 import { catalog } from "../catalog/index.ts";
 export const escape = (s: string) =>
@@ -90,7 +91,7 @@ export function picker() {
     catalog
       .map(
         (e) =>
-          `<section data-service="${e.slug}"><button role="switch" aria-checked="true">${title(e)}</button><details class="fold"><summary aria-label="选择${title(e)}工具"><small></small></summary><div class="row chips">${e.tools.map((t) => `<button data-id="${e.slug}.${escape(t.name)}" title="${escape(t.name)}" aria-pressed="true">${escape(t.title.split(/[（，、/]/)[0].trim())}</button>`).join("")}</div></details></section>`,
+          `<section data-service="${e.slug}"><button role="switch" aria-checked="true">${title(e)}</button><details class="fold"><summary aria-label="选择${title(e)}工具"><small></small></summary><div class="row chips">${e.tools.map((t) => `<button data-id="${e.slug}.${escape(t.name)}" title="${escape(t.name)}" aria-pressed="true">${escape(toolTitles[t.name])}</button>`).join("")}</div></details></section>`,
       )
       .join("") +
     "</div>"

@@ -29,19 +29,21 @@ const thread = {
   type: z
     .enum(["song", "album", "playlist", "mv", "podcast", "video"])
     .default("song")
-    .describe("评论区类型，播客使用节目 ID"),
+    .describe("Thread type; podcasts use the episode ID"),
   resource_id: z
     .string()
     .regex(/^(?:\d{1,20}|[\da-fA-F]{32})$/)
     .optional()
-    .describe("资源 ID，视频可用十六进制 ID"),
-  song_id: song_id.optional().describe("歌曲 ID，可替代歌曲资源 ID"),
+    .describe("Resource ID; videos also accept hexadecimal IDs"),
+  song_id: song_id
+    .optional()
+    .describe("Song ID instead of resource_id for song threads"),
   cursor: z
     .string()
     .regex(/^[\w#:-]{1,160}$/)
     .default("-1")
-    .describe("上页返回的评论游标"),
-  limit: z.int().min(1).max(10).default(5).describe("本页评论数"),
+    .describe("Cursor from the previous comment or reply page"),
+  limit: z.int().min(1).max(10).default(5).describe("Comments per page"),
 };
 async function similar(
   get: Get,
@@ -55,8 +57,8 @@ async function similar(
 export const tools = [
   tool(
     "search",
-    "搜索网易云音乐",
-    "按关键词找歌曲、专辑、歌手、歌单、歌词、MV、播客、声音或用户。封面请另查 netease_covers。",
+    "Search NetEase Music",
+    "Find songs, albums, artists, playlists, lyrics, MVs, podcasts, voice clips or users. Use netease_covers for images.",
     {
       query,
       type: z
@@ -72,7 +74,7 @@ export const tools = [
           "user",
         ])
         .default("song")
-        .describe("搜索对象"),
+        .describe("Resource type to search"),
       ...paging,
     },
     ({ query, type, offset, limit }, get) =>
@@ -80,11 +82,19 @@ export const tools = [
   ),
   tool(
     "search_discovery",
-    "热搜与联想",
-    "查看热搜详情、推荐搜索词，或按关键词查询联想和综合匹配。",
+    "Search trends and suggestions",
+    "Get trending terms, the suggested search prompt, completions or matches across resource types.",
     {
-      action: action("hot_detail", "default", "suggest", "multimatch"),
-      query: query.optional().describe("联想和综合匹配使用的关键词"),
+      action: action(
+        "Trends, prompt, suggestions or mixed matches",
+        "hot_detail",
+        "default",
+        "suggest",
+        "multimatch",
+      ),
+      query: query
+        .optional()
+        .describe("Keywords for suggestions or multi-type matches"),
     },
     async ({ action, query }, get) => {
       if (action === "hot_detail")
@@ -117,31 +127,36 @@ export const tools = [
   ),
   tool(
     "resolve_link",
-    "解析网易云分享",
-    "从官方链接、短链或分享文案提取资源类型、ID 与标准页面地址。",
+    "Resolve NetEase shares",
+    "Extract the resource type, ID and canonical URL from an official link, short link or share text.",
     {
       input: z
         .string()
         .trim()
         .min(1)
         .max(4096)
-        .describe("官方链接或含链接的分享文案"),
+        .describe("Official link or text containing one"),
     },
     (a) => resolveLink(a.input),
     3600,
   ),
   tool(
     "charts",
-    "网易云排行榜",
-    "浏览榜单目录、榜单摘要或歌手榜。榜单曲目用 netease_playlist 查询。",
+    "Music charts",
+    "Browse charts, track previews or artist rankings. Use netease_playlist for chart tracks.",
     {
-      action: action("list", "summary", "artists"),
+      action: action(
+        "Chart list, track previews or artist rankings",
+        "list",
+        "summary",
+        "artists",
+      ),
       region: z
         .int()
         .min(1)
         .max(4)
         .default(1)
-        .describe("歌手榜：1 华语、2 欧美、3 韩国、4 日本"),
+        .describe("Artist chart: 1 Chinese, 2 Western, 3 Korean, 4 Japanese"),
       ...paging,
     },
     async ({ action, region, offset, limit }, get) => {
@@ -173,19 +188,30 @@ export const tools = [
   ),
   tool(
     "discover_playlists",
-    "发现歌单",
-    "浏览歌单分类和热门标签，按分类找歌单，或按时间游标浏览精品歌单。",
+    "Discover playlists",
+    "Browse categories and hot tags, filter playlists by category or use a time cursor for premium picks.",
     {
-      action: action("categories", "hot_tags", "by_category", "highquality"),
+      action: action(
+        "Categories, tags, category results or premium picks",
+        "categories",
+        "hot_tags",
+        "by_category",
+        "highquality",
+      ),
       category: z
         .string()
         .trim()
         .min(1)
         .max(40)
         .default("全部")
-        .describe("歌单标签名"),
-      order: z.enum(["hot", "new"]).default("hot").describe("分类歌单排序"),
-      cursor: id.default("0").describe("精品歌单的时间游标"),
+        .describe("Playlist tag as returned by the catalog"),
+      order: z
+        .enum(["hot", "new"])
+        .default("hot")
+        .describe("Sort order within a category"),
+      cursor: id
+        .default("0")
+        .describe("Time cursor for premium playlists only"),
       ...paging,
     },
     async ({ action, category: cat, order, cursor, offset, limit }, get) => {
@@ -215,46 +241,57 @@ export const tools = [
   ),
   tool(
     "playlist",
-    "网易云歌单",
-    "查歌单详情或按原顺序分页取曲目。缺失曲目会单列，翻页仍按原始位置推进。",
+    "Playlist details and tracks",
+    "Read metadata or page through tracks in original order. Missing IDs are listed separately; offsets follow original positions.",
     {
-      playlist_id: id.describe("歌单或榜单 ID"),
-      action: action("tracks", "detail"),
+      playlist_id: id.describe("Playlist or chart ID"),
+      action: action("Ordered tracks or playlist metadata", "tracks", "detail"),
       ...paging,
     },
     (a, get) => playlist(get, a.playlist_id, a.action, a.offset, a.limit),
   ),
   tool(
     "songs",
-    "批量查询歌曲",
-    "按输入顺序返回歌曲、费用标记和权限。海外节点可能因地域版权返回 st=-100，音质仅含规格。",
+    "Batch song details",
+    "Return songs in input order with fees and privileges. Regional restrictions may appear as st=-100. Quality data describes formats only.",
     {
       song_ids: z
         .array(song_id)
         .min(1)
         .max(50)
-        .describe("歌曲 ID 列表，可重复"),
+        .describe("Ordered song IDs; duplicates allowed"),
       include_quality: z
         .boolean()
         .default(false)
-        .describe("逐首补查音质规格，耗时较长"),
+        .describe("Fetch quality specs per song; slower"),
     },
     (a, get) => details(get, a.song_ids, a.include_quality),
   ),
   tool(
     "lyrics",
-    "网易云歌词",
-    "查普通或逐字歌词，逐字缺失时回退普通歌词。原文、译文与音译保留各自时间戳，按时间而非行号对应。",
+    "Timed lyrics",
+    "Get standard or word-level lyrics with standard fallback. Align original, translation and romanization by timestamp, not line index.",
     {
       song_id,
       mode: z
         .enum(["standard", "word_by_word"])
         .default("standard")
-        .describe("歌词格式偏好"),
-      include_translation: z.boolean().default(true).describe("附上译文"),
-      include_romanization: z.boolean().default(true).describe("附上音译"),
+        .describe("Preferred lyric timing"),
+      include_translation: z
+        .boolean()
+        .default(true)
+        .describe("Include translated lines"),
+      include_romanization: z
+        .boolean()
+        .default(true)
+        .describe("Include romanized lines"),
       offset,
-      limit: z.int().min(1).max(200).default(80).describe("各轨返回行数"),
+      limit: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(80)
+        .describe("Lines per lyric track"),
     },
     async (a, get) =>
       lyrics(
@@ -272,12 +309,20 @@ export const tools = [
   ),
   tool(
     "artist",
-    "网易云歌手",
-    "查歌手资料、介绍、热门五十首、全部歌曲、MV 或相似歌手。歌曲可按热度或时间翻页。",
+    "Artist profile and catalog",
+    "Read artist details, biography, top 50 tracks, songs, MVs or similar artists. Sort songs by popularity or date.",
     {
       artist_id,
-      action: action("detail", "intro", "top50", "songs", "mvs", "similar"),
-      order: z.enum(["hot", "time"]).default("hot").describe("歌曲排序"),
+      action: action(
+        "Profile, bio, top tracks, songs, MVs or peers",
+        "detail",
+        "intro",
+        "top50",
+        "songs",
+        "mvs",
+        "similar",
+      ),
+      order: z.enum(["hot", "time"]).default("hot").describe("Song order"),
       ...paging,
     },
     async ({ artist_id: id, action, order, offset, limit }, get) => {
@@ -329,11 +374,16 @@ export const tools = [
   ),
   tool(
     "album",
-    "网易云专辑",
-    "查询专辑介绍、按原顺序分页查看曲目或获取评论与分享统计。",
+    "Album details and tracks",
+    "Read album notes, tracks in original order or engagement counts.",
     {
-      album_id: id.describe("专辑 ID"),
-      action: action("tracks", "detail", "dynamic"),
+      album_id: id.describe("Album ID"),
+      action: action(
+        "Tracks, album notes or engagement",
+        "tracks",
+        "detail",
+        "dynamic",
+      ),
       ...paging,
     },
     async ({ album_id: id, action, offset, limit }, get) => {
@@ -364,15 +414,15 @@ export const tools = [
   ),
   tool(
     "similar",
-    "相似音乐推荐",
-    "从歌曲查相似歌曲或相关歌单；从歌手查相似歌手。",
+    "Similar music",
+    "Find similar songs or playlists from a song, or similar artists from an artist.",
     {
       kind: z
         .enum(["songs", "playlists", "artists"])
         .default("songs")
-        .describe("推荐对象"),
-      song_id: song_id.optional().describe("推荐歌曲或歌单时用"),
-      artist_id: artist_id.optional().describe("推荐歌手时用"),
+        .describe("Recommendation type"),
+      song_id: song_id.optional().describe("Seed for songs or playlists"),
+      artist_id: artist_id.optional().describe("Seed for artists"),
       ...paging,
     },
     async ({ kind, artist_id, song_id, offset, limit }, get) => {
@@ -394,32 +444,46 @@ export const tools = [
   ),
   tool(
     "comments",
-    "网易云公开评论",
-    "按推荐、热度或最新浏览公开评论。连续翻页时同时传回上一页的游标与下一页码。",
+    "Public music comments",
+    "Read recommended, popular or recent comments. Pass both next_cursor and next_page back as cursor and page.",
     {
       ...thread,
       sort: z
         .enum(["recommend", "hot", "latest"])
         .default("hot")
-        .describe("评论排序"),
-      page: z.int().min(1).max(1000000).default(1).describe("页码，从一开始"),
+        .describe("Comment order"),
+      page: z
+        .int()
+        .min(1)
+        .max(1000000)
+        .default(1)
+        .describe("One-based page number"),
     },
     (a, get) => comments(get, a),
     60,
   ),
   tool(
     "comment_replies",
-    "网易云评论回复",
-    "用资源和父评论 ID 读取楼中楼回复，按时间游标继续。",
-    { ...thread, comment_id: id.describe("父评论 ID") },
+    "Comment replies",
+    "Read replies by resource and parent comment ID. Continue with the time cursor.",
+    { ...thread, comment_id: id.describe("Parent comment ID") },
     (a, get) => comments(get, a),
     60,
   ),
   tool(
     "song_insights",
-    "歌曲百科",
-    "查询音乐百科、标记的副歌起止毫秒、红心数或创作者分工。",
-    { song_id, action: action("wiki", "chorus", "red_count", "creators") },
+    "Song insights",
+    "Read song trivia, chorus boundaries in milliseconds, heart counts or creator credits.",
+    {
+      song_id,
+      action: action(
+        "Trivia, chorus times, hearts or credits",
+        "wiki",
+        "chorus",
+        "red_count",
+        "creators",
+      ),
+    },
     async ({ song_id: songId, action }, get) => {
       if (action === "chorus")
         return {

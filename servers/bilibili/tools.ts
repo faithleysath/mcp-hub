@@ -12,7 +12,7 @@ import { api, Fault } from "./upstream";
 import { id, bv, video, limit } from "./shared";
 import { mediaOutputs } from "../../shared/media";
 const page = {
-  page: z.int().min(1).max(10000).default(1),
+  page: z.int().min(1).max(10000).default(1).describe("One-based results page"),
   limit: limit(50, 20),
 };
 const str = z.string(),
@@ -31,24 +31,44 @@ const ids = z.object({
   p: str.optional(),
 });
 const mediaBase = {
-  video: str.trim().min(1).max(512).describe("BV、av 或哔哩哔哩完整链接"),
-  page: page.page,
+  video: str
+    .trim()
+    .min(1)
+    .max(512)
+    .describe("BV or AV code or full Bilibili URL"),
+  page: page.page.describe("One-based video part"),
 };
-const start = z.int().min(0).max(7199).default(0);
+const start = z
+  .int()
+  .min(0)
+  .max(7199)
+  .default(0)
+  .describe("Start time in seconds");
 const mediaInputs = {
   overview: {
     ...mediaBase,
     start,
-    duration: limit(7200, 7200),
-    frames: limit(12, 8),
-    images: z.boolean().default(true),
+    duration: limit(7200, 7200).describe("Analysis window in seconds"),
+    frames: limit(12, 8).describe("Number of representative frames"),
+    images: z.boolean().default(true).describe("Include a contact sheet"),
   },
   transcript: {
     ...mediaBase,
     start,
-    duration: z.int().min(5).max(60).default(60),
-    source: z.enum(["auto", "subtitle", "asr"]).default("auto"),
-    language: str.regex(/^[a-z]{2}$/).default("zh"),
+    duration: z
+      .int()
+      .min(5)
+      .max(60)
+      .default(60)
+      .describe("Transcript window in seconds"),
+    source: z
+      .enum(["auto", "subtitle", "asr"])
+      .default("auto")
+      .describe("Caption or speech recognition strategy"),
+    language: str
+      .regex(/^[a-z]{2}$/)
+      .default("zh")
+      .describe("Two-letter subtitle language code"),
   },
   frames: {
     ...mediaBase,
@@ -56,8 +76,11 @@ const mediaInputs = {
       .array(z.int().min(0).max(3599))
       .min(1)
       .max(4)
-      .describe("整数秒，跨度最多 60 秒"),
-    quality: z.enum(["360p", "480p"]).default("360p"),
+      .describe("Whole seconds spanning no more than 60 seconds"),
+    quality: z
+      .enum(["360p", "480p"])
+      .default("360p")
+      .describe("Requested frame resolution"),
   },
 };
 const inputs = {
@@ -65,32 +88,53 @@ const inputs = {
   resolve: {
     input: z
       .union([str.trim().min(1).max(512), id])
-      .describe("BV/AV/UID/CID/EP/SS/MD/直播间/收藏夹/完整链接，纯数字为 aid"),
+      .describe(
+        "Full link or BV/AV/UID/CID/EP/SS/MD/room/fid code; bare numbers mean aid",
+      ),
   },
   search: {
-    keyword: str.trim().min(1).max(80),
-    type: z.enum(["video", "user", "live"]).default("video"),
+    keyword: str.trim().min(1).max(80).describe("Search keywords"),
+    type: z
+      .enum(["video", "user", "live"])
+      .default("video")
+      .describe("Search target"),
     limit: limit(),
   },
   hot_search: { limit: limit() },
   popular: { limit: limit() },
-  video: { video, tags: z.boolean().default(false), limit: limit(50, 20) },
+  video: {
+    video,
+    tags: z.boolean().default(false).describe("Include video tags"),
+    limit: limit(50, 20),
+  },
   related: { video, limit: limit() },
-  comments: { aid: id, limit: limit() },
+  comments: { aid: id.describe("Numeric video ID"), limit: limit() },
   danmaku: {
-    cid: id,
-    start: z.int().min(0).max(86400).default(0),
-    duration: limit(300, 60),
+    cid: id.describe("Video part ID from bili_video"),
+    start: z
+      .int()
+      .min(0)
+      .max(86400)
+      .default(0)
+      .describe("Window start in seconds"),
+    duration: limit(300, 60).describe("Window length in seconds"),
     limit: limit(100, 50),
   },
   user: {
-    uid: id,
-    stats: z.boolean().default(false),
-    profile: z.boolean().default(false),
+    uid: id.describe("User ID"),
+    stats: z.boolean().default(false).describe("Include following count"),
+    profile: z.boolean().default(false).describe("Include user level"),
   },
-  season: { ss: id.optional(), ep: id.optional(), ...page },
+  season: {
+    ss: id.optional().describe("Season ID instead of ep"),
+    ep: id.optional().describe("Episode ID instead of ss"),
+    ...page,
+  },
   live_areas: page,
-  live_room: { room: id, master: z.boolean().default(false) },
+  live_room: {
+    room: id.describe("Live room ID"),
+    master: z.boolean().default(false).describe("Include host name"),
+  },
 };
 const outputs: Record<keyof typeof inputs, z.ZodObject> = {
   related: z.object({ items: z.array(vid) }),
@@ -243,25 +287,25 @@ function helpers(a: any, fetcher: Api) {
 export const mediaTools = {
   overview: defineGatewayTool({
     name: "bili_overview",
-    title: "按画面变化生成视频导览与代表帧",
+    title: "Visual video overview",
     description:
-      "按画面变化分段，返回覆盖时间、变化峰值和代表帧；images=false 可省略拼图。",
+      "Segment video by scene changes and return time coverage, peaks and keyframes. Set images=false to skip the contact sheet.",
     input: z.strictObject(inputs.overview),
     output: outputs.overview,
   }),
   transcript: defineGatewayTool({
     name: "bili_transcript",
-    title: "读取公开字幕或按分钟分块转写语音",
+    title: "Subtitles and transcription",
     description:
-      "按秒读取指定语言的字幕，自动模式缺字幕时用 ASR 语音转写，每次最多 60 秒。",
+      "Read captions in a language or transcribe speech in windows of up to 60 seconds. Auto mode uses ASR if captions are absent.",
     input: z.strictObject(inputs.transcript),
     output: outputs.transcript,
   }),
   frames: defineGatewayTool({
     name: "bili_frames",
-    title: "定点截帧，局部解码失败时返回预览图",
+    title: "Video frames",
     description:
-      "按秒截取最多 4 张视频画面，跨度不超过 60 秒；解码失败时降级为预览图，actual 为实际时间。",
+      "Capture up to four frames within 60 seconds. Preview images may replace failed decodes; actual gives capture time.",
     input: z.strictObject(inputs.frames),
     output: outputs.frames,
   }),
@@ -269,9 +313,9 @@ export const mediaTools = {
 export const tools = [
   defineTool({
     name: "bili_resolve",
-    title: "解析链接与编号",
+    title: "Resolve Bilibili IDs",
     description:
-      "从哔哩哔哩完整链接或 BV、AV、UID 等编号提取字符串 ID 和分 P；不支持短链。",
+      "Extract string IDs and part number from a full Bilibili URL or code. Short links are unsupported.",
     input: z.strictObject(inputs.resolve),
     output: outputs.resolve,
     handler: (a) => resolve(a.input),
@@ -279,9 +323,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_search",
-    title: "搜索视频、用户和直播",
+    title: "Search Bilibili",
     description:
-      "按关键词搜索视频、用户或直播间，返回首批匹配项的编号、标题和作者。",
+      "Search videos, users or live rooms by keyword and return the first matches with IDs, titles and authors.",
     input: z.strictObject(inputs.search),
     output: outputs.search,
     handler: async (a, fetcher: Api) => {
@@ -308,8 +352,8 @@ export const tools = [
   }),
   defineTool({
     name: "bili_hot_search",
-    title: "热搜词",
-    description: "获取当前热搜关键词列表，可用于搜索建议。",
+    title: "Trending searches",
+    description: "List current search terms for query suggestions.",
     input: z.strictObject(inputs.hot_search),
     output: outputs.hot_search,
     handler: async (a, fetcher: Api) => {
@@ -339,8 +383,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_popular",
-    title: "热门视频",
-    description: "列出热门视频的 BV 号、AV 号、标题、UP 主和播放量。",
+    title: "Popular videos",
+    description:
+      "List popular videos with BV and AV IDs, titles, creators and views.",
     input: z.strictObject(inputs.popular),
     output: outputs.popular,
     handler: async (a, fetcher: Api) => {
@@ -354,9 +399,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_video",
-    title: "视频详情与分 P",
+    title: "Video details and parts",
     description:
-      "按 BV 或 AV 查询视频详情、分 P 和 cid，可选标签；cid 可用于查询弹幕。",
+      "Read metadata and part IDs by BV or AV, optionally with tags. Use each cid for danmaku.",
     input: z.strictObject(inputs.video),
     output: outputs.video,
     handler: async (a, fetcher: Api) => {
@@ -380,8 +425,8 @@ export const tools = [
   ...Object.values(mediaTools),
   defineTool({
     name: "bili_related",
-    title: "相关视频",
-    description: "按 BV 或 AV 获取相关推荐视频及播放量。",
+    title: "Related videos",
+    description: "Find recommended videos and view counts by BV or AV.",
     input: z.strictObject(inputs.related),
     output: outputs.related,
     handler: async (a, fetcher: Api) => {
@@ -391,8 +436,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_comments",
-    title: "一级评论",
-    description: "按视频 aid 读取首批一级评论、作者 UID 和评论正文。",
+    title: "Video comments",
+    description:
+      "Read the first top-level comments with author UIDs and text by video aid.",
     input: z.strictObject(inputs.comments),
     output: outputs.comments,
     handler: async (a, fetcher: Api) => {
@@ -412,8 +458,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_danmaku",
-    title: "时间段弹幕",
-    description: "按分 P 的 cid 和时间范围读取弹幕文本与出现时间（秒）。",
+    title: "Timed danmaku",
+    description:
+      "Read scrolling comments for a part by cid and time window, with timestamps in seconds.",
     input: z.strictObject(inputs.danmaku),
     output: outputs.danmaku,
     handler: async (a, fetcher: Api) => {
@@ -426,8 +473,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_user",
-    title: "用户资料",
-    description: "按 UID 查询用户昵称、签名和粉丝数，可选关注数与等级。",
+    title: "User profile",
+    description:
+      "Look up nickname, bio and followers by UID, optionally including following count and level.",
     input: z.strictObject(inputs.user),
     output: outputs.user,
     handler: async (a, fetcher: Api) => {
@@ -447,8 +495,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_season",
-    title: "番剧与剧集",
-    description: "传 ss 或 ep 其中之一，分页查询番剧标题、总集数与剧集编号。",
+    title: "Bangumi seasons and episodes",
+    description:
+      "Supply either ss or ep to page through an anime or series season with title, episode count and IDs.",
     input: z.strictObject(inputs.season),
     output: outputs.season,
     handler: async (a, fetcher: Api) => {
@@ -472,8 +521,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_live_areas",
-    title: "直播分区",
-    description: "分页列出直播分区的编号、名称和上级分区。",
+    title: "Live categories",
+    description:
+      "Page through live streaming categories with IDs, names and parent categories.",
     input: z.strictObject(inputs.live_areas),
     output: outputs.live_areas,
     handler: async (a, fetcher: Api) => {
@@ -490,8 +540,9 @@ export const tools = [
   }),
   defineTool({
     name: "bili_live_room",
-    title: "直播间信息",
-    description: "按直播间编号查询开播状态、在线人数和主播 UID，可选主播昵称。",
+    title: "Live room",
+    description:
+      "Read streaming status, audience and host UID by room ID, optionally including host name.",
     input: z.strictObject(inputs.live_room),
     output: outputs.live_room,
     handler: async (a, fetcher: Api) => {

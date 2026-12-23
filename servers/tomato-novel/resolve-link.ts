@@ -5,7 +5,8 @@ export const bookIdPattern = /^\d{6,24}$/;
 export async function resolveLink(input: string) {
   let fetching=false;
   try {
-    let url = new URL(input);
+    const link = input.match(/https?:\/\/[^\s<>"'，。！？；、“”‘’【】）)》]+/i)?.[0];
+    let url = new URL(link ?? input);
     for (let hop = 0; hop <= 3; hop++) {
       if (url.protocol !== "https:" || url.port || url.username || url.password)
         break;

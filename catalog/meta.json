@@ -4,19 +4,20 @@
       "name": "tomato-novel",
       "version": "1.0.0"
     },
-    "instructions": "番茄小说/短剧/漫剧/漫画/听书只读工具集；内容源自第三方，仅供个人合法阅读。\n规则：所有 ID（book_id/item_id/series_id/author_id/vid/comment_id）均取自工具返回，长 ID 传字符串勿猜测；分页原样回传 next_offset 或 next_cursor（有 session_id/cell_id 时一并回传）；成功响应均附带 freshness 缓存元数据；优先具名工具，仅缺口时先调 list_read_apis 查路径再 call_read_api。\n典型流程：search_works/search_characters → get_book_detail/get_series_detail → get_book_directory/search_in_book → get_chapter_content/get_chapter_digests/评论与划线。"
+    "instructions": "Read-only Fanqie fiction, manga, short dramas, motion comics and audiobooks for lawful personal use. Use string IDs from search_works or resolve_link, then get_book_directory and get_chapter_content.\nReuse next_offset or next_cursor with session_id and cell_id where present. At 48 KiB results may be trimmed: if has_more=true but next_cursor=null, retry with fewer items; do not invent a cursor. max_chars fits about 15k Chinese characters. Sandbox digest quota exhaustion raises BUDGET_EXHAUSTED without fallback.\nPrefer named tools. Use list_read_apis for supplemental GET templates before call_read_api. No accounts, writes or bulk chapter text."
   },
   "bilibili": {
     "serverInfo": {
       "name": "bilibili",
       "version": "1.0.0"
-    }
+    },
+    "instructions": "Read public Bilibili data. Use bili_resolve for IDs or full links, not short links. Use bili_video to find aid for comments and part-specific cid for danmaku. Parts and pages start at 1. For media use a video and page; times are seconds. Use bili_overview to locate scenes, bili_frames for stills and bili_transcript for captions or speech recognition in short windows. For bangumi supply either ss or ep to bili_season."
   },
   "netease-music": {
     "serverInfo": {
       "name": "netease-music",
       "version": "2.0.0"
     },
-    "instructions": "网易云音乐公开只读查询。先用 netease_search 搜索或 netease_resolve_link 解析分享，再用字符串 ID 查询详情。榜单按歌单读取；按返回的下一偏移量或游标翻页，截断时缩小每页条数。列表省略封面，需要图片时调用 netease_covers。权限和音质仅代表查询节点看到的元数据，不提供播放、下载、账号或写入操作。"
+    "instructions": "Read-only NetEase Cloud Music metadata. Find string IDs with netease_search or netease_resolve_link. Read charts via netease_playlist; fetch artwork with netease_covers. Pass next_offset as offset or next_cursor as cursor. For netease_comments send BOTH next_cursor and next_page as cursor and page. Reduce limit if truncated. Prefer named tools; netease_list_read_apis lists fixed templates for gaps, not arbitrary URLs. After a simiArtist rate limit wait 60 seconds. st=-100 may reflect regional rights at the query location. No playback, downloads, accounts or writes."
   }
 }

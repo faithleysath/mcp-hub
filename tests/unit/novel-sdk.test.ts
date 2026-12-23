@@ -41,6 +41,7 @@ it("resolves only trusted book links without disclosing share data", async ({
     );
   };
   for (const url of [
+    "分享：https://fanqienovel.com/page/" + book_id + "。一起看！",
     "https://fanqienovel.com/page/" + book_id,
     "https://fanqienovel.com:443/?book_id=" + book_id,
   ])
@@ -48,6 +49,7 @@ it("resolves only trusted book links without disclosing share data", async ({
       ...book,
       freshness: { cached: false, age_sec: 0, ttl_sec: 21600 },
     });
+  await call("resolve_link", { url: "   " }, true);
   const unsafe = [
     "https://changdunovel.com.evil.test",
     "http://changdunovel.com",
@@ -156,7 +158,7 @@ it("filters and pages the static API directory without guest calls", async ({
   expect((await list({ keyword: "PLAYLET_ITEM_DURATION", include_aliases: true })).apis[0].path).toBe(
     "/api/v1/videos/{vid}/danmaku",
   );
-  expect((await list({ keyword: "剧评", category: "comment", include_aliases: true })).total).toBe(2);
+  expect((await list({ keyword: "drama review", category: "comment", include_aliases: true })).total).toBe(3);
   expect((await list({ category: "audio", keyword: "/series/" })).total).toBe(
     0,
   );
@@ -246,12 +248,12 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
   expect(tools).toHaveLength(35);
   expect(tools.every((t) => t.outputSchema?.type === "object")).toBe(true);
   for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
-    expect(t.title).toMatch(/[\u4e00-\u9fff]/);
+    expect(t.title).toMatch(/^[ -~]+$/);
     expect(t.annotations).toMatchObject({
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: true,
+      openWorldHint: t.name !== "list_read_apis",
     });
   }
   const book = { book_id: 1 };

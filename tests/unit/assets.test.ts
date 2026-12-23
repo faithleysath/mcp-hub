@@ -5,6 +5,7 @@ import { headers } from "../../shared/security";
 import { panel } from "../../web/pages/admin";
 import { panel as generated } from "#admin-html";
 import { catalog } from "../../catalog";
+import { toolTitles } from "../../web/copy/tool-titles.zh-CN";
 import { title } from "../../web/components";
 
 function cacheRules(url: string) {
@@ -40,6 +41,19 @@ it("keeps pricing off the market and preserves service titles", async () => {
   const html = await pages(await assets());
   const market = html["servers/index.html"];
   expect(market).toContain('class="heat"');
+  expect(Object.keys(toolTitles).sort()).toEqual(
+    catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
+  );
+  expect(market).toContain("章节正文 get_chapter_content Chapter content");
+  expect(html["servers/tomato-novel.html"]).toContain(
+    "<b>get_chapter_content</b><span>章节正文</span>",
+  );
+  expect(html["servers/tomato-novel.html"]).toContain(
+    "Read illustrated chapter text.",
+  );
+  expect(html["account.html"]).toContain(
+    'title="get_chapter_content" aria-pressed="true">章节正文</button>',
+  );
   expect(market).not.toMatch(/class="rate"|命中|回源|Credits/);
   for (const entry of catalog)
     expect(html[`servers/${entry.slug}.html`]).toContain(

@@ -200,8 +200,32 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
   ])
     expect(check({ tools: [{ ...t, ...patch }] })).toThrow("catalog-schema");
 });
-it("prompt-lint passes live hub and tomato-novel catalog", () => {
+it("prompt-lint passes the live hub and all three services", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
+  for (const service of Object.values(meta)) expect(service.instructions).not.toMatch(/\p{Script=Han}/u);
+  for (const tool of tools) {
+    const params = Object.values(tool.inputSchema.properties) as { description: string }[];
+    expect([tool.title, tool.description, ...params.map(p => p.description)].join(" "), tool.name).not.toMatch(/\p{Script=Han}/u);
+  }
+});
+it("rejects shells, unmatched paging, vague parameters and stale description references", () => {
+  const errors = lintPromptGroup({
+    scope: "bilibili", limits: PROMPT_LIMITS.service, instructions: "Use bili_sample.",
+    tools: [{name:"bili_sample", description:"Supply book_id to bili_missing.",
+      inputSchema: {properties:{book_id:{}, action:{description:"要查询的内容"}, mode:{description:"What to query"}}},
+      outputSchema: {properties:{freshness:{}, truncated:{}, next_cursor:{}, next_offset:{}}},
+    }],
+  });
+  expect(errors).toEqual(expect.arrayContaining([
+    "bilibili.bili_sample: empty-output-schema",
+    "bilibili.bili_sample: asymmetric-pagination (next_cursor)",
+    "bilibili.bili_sample: asymmetric-pagination (next_offset)",
+    "bilibili.bili_sample: dead-tool-ref (bili_missing)",
+    "bilibili.bili_sample.book_id: missing-param-desc",
+    "bilibili.bili_sample.action: placeholder",
+    "bilibili.bili_sample.mode: placeholder",
+  ]));
+  expect(errors.join()).not.toContain("dead-tool-ref (book_id)");
 });
 it("counts UTF-8 bytes and catches English leakage and duplicated ranges", () => {
   const errors = lintPromptGroup({
@@ -284,13 +308,14 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
       type: "object",
       required: ["book_id"],
       properties: {
-        book_id: { type: "string" },
-        count: { type: "integer", default: 10, minimum: 1, maximum: 50 },
+        book_id: { type: "string", description: "Book ID" },
+        offset: { type: "integer", description: "Start position" },
+        count: { type: "integer", default: 10, minimum: 1, maximum: 50, description: "Items per page" },
       },
     },
     outputSchema: {
       type: "object",
-      properties: { next_offset: { type: ["integer", "null"] } },
+      properties: { title: { type: "string" }, next_offset: { type: ["integer", "null"] } },
     },
   };
   expect(

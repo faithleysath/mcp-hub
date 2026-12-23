@@ -87,6 +87,16 @@ it("queues six concurrent requests behind four host slots", async () => {
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
 it.each([
+  ["听书音色", "get_book_tones"],
+  ["漫剧", "get_series_detail"],
+  ["书圈", "get_book_circle"],
+  ["巅峰榜", "get_rank_board"],
+  ["划线", "get_book_quotes"],
+  ["弹幕", "bili_danmaku"],
+  ["番剧", "bili_season"],
+  ["duanping", "get_chapter_reviews"],
+  ["manju", "get_series_detail"],
+  ["bangumi", "bili_season"],
   ["段评", "get_chapter_reviews"],
   ["motion comics", "get_series_detail"],
   ["motion comic comments", "get_series_comments"],
@@ -129,8 +139,8 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
     ),
   ).toEqual([
     "bili_search",
-    "netease_search",
     "bili_hot_search",
+    "netease_search",
     "netease_search_discovery",
   ]);
   expect(search({ query: "bilibili" })).toEqual(

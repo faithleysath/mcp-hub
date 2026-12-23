@@ -1,7 +1,7 @@
 /**
  * MCP server definition for tomato-novel-mcp: read-only novel-sound interface tools.
  */
-import { defineTool, ToolFault } from '../../shared/mcp';
+import { defineTool, READ_ONLY, ToolFault } from '../../shared/mcp';
 import { freshnessSchema, makeFreshness, TOMATO_TTL } from '../../shared/tomato';
 import { z } from 'zod';
 import { UpstreamError, type NovelSoundReader } from './client';
@@ -25,8 +25,8 @@ function safeSlice(s: string, end: number): string {
 }
 
 const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]).transform(String);
-const offset = z.int().min(0).max(10_000_000).default(0);
-const page = (size: number) => ({ offset, limit: z.int().min(1).max(200).default(size) });
+const offset = z.int().min(0).max(10_000_000).default(0).describe('Zero-based start position');
+const page = (size: number) => ({ offset, limit: z.int().min(1).max(200).default(size).describe('Items per page') });
 const tabCodes = {
   search: { all: 1, audio: 2, book: 3, community: 4, fulltext: 5, user: 6, manga: 8, video: 11, shop: 13 },
   home: { book: 2, audio: 5, drama: 8, manga: 9, video: 16, manju: 24 },
@@ -41,9 +41,24 @@ const cursor = { has_more: z.boolean(), next_offset: z.int().nullable() };
 const named = z.looseObject({ id: z.string(), title: z.string().optional() });
 const str = z.string(), num = z.number(), bool = z.boolean();
 const pageResult = { total: num, offset: num, returned: num, ...cursor };
-const work = named.extend({ kind: str, author: str.optional(), cover: str.optional() });
+const bookFields = {
+  author: str.optional(), cover: str.optional(), abstract: str.optional(), category: str.optional(),
+  categories: z.array(str).optional(), tags: z.array(str).optional(), score: num.optional(), status: str.optional(),
+  chapter_count: num.optional(), word_count: num.optional(), read_count: str.optional(),
+};
+const work = named.extend({
+  kind: str, ...bookFields, read_label: str.optional(), episode_count: num.optional(), episode_id: str.optional(),
+  duration_seconds: num.optional(), source: str.optional(),
+});
+const tone = named.extend({
+  description: str.optional(), badge: str.optional(), is_multi_tone: bool.optional(),
+  parent_tone_id: str.optional(), tone_gender: num.optional(),
+});
 const category = z.looseObject({ id: str.optional(), name: str.optional() });
-const param = z.looseObject({ name: str, type: str, description: str });
+const param = z.looseObject({
+  name: str, type: str, description: str, required: bool.optional(),
+  default: z.union([str, num, bool]).nullable().optional(),
+});
 const replyItem = z.looseObject({
   reply_id: str.optional(),
   text: str,
@@ -81,21 +96,26 @@ const circleTopicItem = z.looseObject({
   commenter_id: str.optional(),
   created_at: num.optional(),
 });
-const fresh = { freshness: freshnessSchema };
+const fresh = { freshness: freshnessSchema, truncated: bool.optional(), message: str.optional() };
 const outputs = {
   get_homepage: z.looseObject({
-    tab_type: num, tab_title: str, items: z.array(work), channels: z.array(z.object({ tab_type: num, title: str })),
+    returned: num.optional(), tab_type: num, tab_title: str, items: z.array(work), channels: z.array(z.object({ tab_type: num, title: str })),
     session_id: str, cell_id: str, used_series_feed: bool, next_page_hint: str.optional(), ...cursor, ...fresh,
   }),
   get_categories: z.looseObject({
     mode: z.enum(['default', 'selection', 'video']).optional(),
     category_tab: num, available: bool.optional(), hot_categories: z.array(category).optional(),
-    categories: z.array(category.extend({ selection: str.optional(), book_num: num.optional(), cover: str.optional() })),
+    tabs: z.array(z.object({ name: str.optional(), value: str.optional(), category_tab: num.optional() })).optional(),
+    dims: z.array(z.object({ name: str, value: str })).optional(),
+    categories: z.array(category.extend({
+      selection: str.optional(), book_num: num.optional(), cover: str.optional(), dim: str.optional(), hot: bool.optional(),
+      description: str.optional(), genre_type: num.optional(), book_type: num.optional(), group: str.optional(), category_type: num.optional(),
+    })),
     ...pageResult, ...fresh,
   }),
   get_hot_search: z.looseObject({
     mode: z.enum(['rank', 'words', 'tags', 'cues']).optional(),
-    topics: z.array(z.looseObject({ title: str, hot: str.optional(), reason: str.optional() })).optional(),
+    topics: z.array(z.looseObject({ title: str, hot: str.optional(), reason: str.optional(), tag: str.optional(), source_id: str.optional(), url: str.optional() })).optional(),
     words: z.array(z.looseObject({ title: str, is_hot: bool.optional(), book_id: str.optional(), tag_type: num.optional() })).optional(),
     tags: z.array(z.looseObject({ title: str, is_hot: bool.optional(), book_id: str.optional(), tag_type: num.optional() })).optional(),
     cues: z.array(z.looseObject({
@@ -109,11 +129,11 @@ const outputs = {
     categories: z.array(z.object({ id: str, name: str })), ...fresh,
   }),
   get_rank_board: z.looseObject({
-    rank_id: str, rank_name: str.nullable(), algo_type: num, category_id: str, offset: num, count: num,
+    returned: num.optional(), session_id: str.optional(), rank_id: str, rank_name: str.nullable(), algo_type: num, category_id: str, offset: num, count: num,
     items: z.array(work.extend({ rank: num })).optional(), has_more: bool, next_offset: num.nullable().optional(), ...fresh,
   }),
   get_audio_source: z.looseObject({
-    book_id: str, item_id: str, tone_id: str, available: bool, message: str.optional(),
+    book_id: str, item_id: str, tone_id: str, available: bool, quality: num.optional(), vid: str.optional(), note: str.optional(),
     url: str.optional(), backup_url: str.optional(), is_encrypt: bool.optional(), encryption_key: str.optional(),
     duration_seconds: num.optional(), url_valid_seconds: num.optional(), ...fresh,
   }),
@@ -129,7 +149,12 @@ const outputs = {
   get_series_detail: z.looseObject({
     series_id: str, view: z.enum(['detail', 'related', 'related_books']).optional(),
     title: str.optional(), intro: str.optional(), episode_count: num.optional(),
+    cover: str.optional(), episode_label: str.optional(), status: str.optional(), categories: z.array(str).optional(),
+    play_count: num.optional(), follower_count: num.optional(), comment_count: num.optional(),
+    cast: z.array(z.object({ name: str, role: str.optional(), avatar: str.optional() })).optional(),
+    original_book: named.partial().extend({ cover: str.optional(), author: str.optional() }).optional(),
     episodes: z.array(z.looseObject({
+      cover: str.optional(),
       vid: str.optional(), index: num.optional(), title: str.optional(), duration_seconds: num.optional(),
     })),
     related_series: z.array(work).optional(),
@@ -147,7 +172,9 @@ const outputs = {
   }),
   get_chapter_reviews: z.looseObject({
     item_id: str, comment_source: num, available: bool, total: num,
-    paragraphs: z.array(z.looseObject({ paragraph_index: num, count: num, comment_ids: z.array(str).optional() })).optional(), ...fresh,
+    item_version: str.optional(), returned: num.optional(), has_more: bool.optional(), next_offset: z.null().optional(),
+    paragraphs_truncated: bool.optional(),
+    paragraphs: z.array(z.looseObject({ paragraph_index: num, count: num, is_author: bool.optional(), comment_ids: z.array(str).optional() })).optional(), ...fresh,
   }),
   get_related_works: z.looseObject({
     book_id: str,
@@ -162,7 +189,8 @@ const outputs = {
   }),
   get_author_profile: z.looseObject({
     user_id: str.optional(), name: str.optional(), description: str.optional(), follower_count: num.optional(),
-    works: z.array(named.partial()), ...pageResult, ...fresh,
+    work_count: num.optional(), level: str.optional(), avatar: str.optional(),
+    works: z.array(named.partial().extend({ ...bookFields, creation_status: num.optional(), read_label: str.optional() })), ...pageResult, ...fresh,
   }),
   get_chapter_summaries: z.looseObject({
     book_id: str, summaries: z.array(z.object({ item_id: str, summary: str, truncated: bool })),
@@ -171,34 +199,35 @@ const outputs = {
   get_item_info: z.looseObject({
     item_id: str, book_id: str, book_title: str, author: str, title: str,
     chapter_number: num.nullable(), word_count: num.nullable(), version: str,
-    publish_time: num.nullable().optional(), ...fresh,
+    publish_time: num.nullable().optional().describe('Publication time in Unix seconds'), ...fresh,
   }),
   get_book_adaptation: z.looseObject({
     book_id: str, matched: bool, series_id: str.nullable(), last_matched_item_id: str.nullable(),
     chapters: z.array(z.object({ item_id: str, series_id: str, video_id: str })), ...pageResult, ...fresh,
   }),
   get_category_results: z.looseObject({
-    items: z.array(z.looseObject({ book_id: str, title: str, author: str, author_id: str, abstract: str })),
+    items: z.array(z.looseObject({ book_id: str, title: str, author: str, author_id: str, abstract: str,
+      score: z.union([str, num]).nullish(), tags: z.array(str).nullish(), word_count: num.nullish() })),
     returned: num, next_cursor: str.nullable(), has_more: bool, filters: z.array(z.unknown()), ...fresh,
   }),
   list_read_apis: z.looseObject({
     total: num, returned: num, ...cursor, categories: z.array(str), usage_tip: str,
     apis: z.array(z.looseObject({
+      alias_of: str.optional(), promoted: bool.optional(), preferred_tool: str.optional(), caution: str.optional(),
       path: str, category: str, summary: str, path_params: z.array(param), query_params: z.array(param),
     })), ...fresh,
   }),
-  call_read_api: z.looseObject({ data: z.unknown().optional(), code: z.unknown().optional(), preview: z.unknown().optional(), ...fresh }),
+  call_read_api: z.looseObject({ data: z.unknown().optional(), code: z.unknown().optional(), preview: str.optional(), ...fresh }),
   resolve_link: z.strictObject({ kind: z.literal('book'), book_id: z.string().regex(bookIdPattern), ...fresh }),
   search_works: z.looseObject({
     query: z.string(), tab_type: z.int(), tab_title: str.optional(),
-    items: z.array(named.extend({
-      kind: z.string(), cover: str.optional(), word_count: num.optional(), score: num.optional(),
+    items: z.array(work.extend({
       matches: z.array(z.looseObject({
         item_id: str.optional(), chapter_order: num.optional(), paragraph_id: num.optional(), snippet: str.optional(),
       })).optional(),
     })),
     tabs: z.array(z.object({ tab_type: z.int(), title: str })).optional(),
-    unfiltered_next_offset: z.int().optional(),
+    returned: num.optional(), unfiltered_next_offset: z.int().optional(),
     ...cursor, ...fresh,
   }),
   get_book_detail: z.looseObject({
@@ -264,8 +293,9 @@ const outputs = {
   }),
   get_chapter_content: z.looseObject({
     item_id: z.string(), title: str.optional(), content_decrypted: bool.optional(),
+    source: z.enum(['novel', 'legacy_text']), note: str.optional(),
     format: z.enum(['text', 'html']), content: z.string(), offset: z.int(),
-    returned_chars: z.int(), total_chars: z.int(), truncated: z.boolean(),
+    returned_chars: z.int(), total_chars: z.int(),
     anchor_matched: bool.optional(), anchor_offset: z.int().optional(),
     occurrence: z.int().optional(), total_occurrences: z.int().optional(),
     nav: z.looseObject({
@@ -273,16 +303,18 @@ const outputs = {
       prev_item_id: str.optional(), prev_title: str.optional(),
       next_item_id: str.optional(), next_title: str.optional(),
     }).optional(),
-    ...cursor, ...fresh,
+    ...cursor, ...fresh, truncated: bool,
   }),
   get_book_tones: z.looseObject({
     book_id: z.string(),
     view: z.enum(['tones', 'detail']).optional(),
-    tts_tones: z.array(named),
-    audio_tones: z.array(named),
-    offline_tts_tones: z.array(named),
+    tts_tones: z.array(tone),
+    audio_tones: z.array(tone),
+    offline_tts_tones: z.array(tone),
+    recommend_tone: str.optional(), novel_book_status: num.optional(),
     audio_detail: z.looseObject({
-      book_id: str.optional(), title: str.optional(), author: str.optional(),
+      book_id: str.optional(), title: str.optional(), ...bookFields,
+      first_chapter_title: str.optional(), last_chapter_title: str.optional(), last_update_time: num.optional(),
       duration_seconds: num.optional(), listen_count: num.optional(), tone_ids: z.array(str).optional(),
     }).optional(),
     ...fresh,
@@ -383,7 +415,7 @@ const outputs = {
     returned: z.int(),
     has_more: bool,
     next_cursor: str.nullable(),
-    message: str.optional(),
+
     comments: z.array(commentItem).optional(),
     replies: z.array(commentItem).optional(),
     danmaku: z.array(z.looseObject({
@@ -623,7 +655,7 @@ async function run(toolName: string, fn: () => Promise<unknown>, start = 0, raw 
   return result(toolName, await fn(), start, raw);
 }
 
-export const API_GUIDE = '优先具名工具，仅缺口时先调 list_read_apis 查路径再 call_read_api。';
+export const API_GUIDE = 'Prefer named tools. Use list_read_apis for supplemental GET templates before call_read_api. No accounts, writes or bulk chapter text.';
 
 
 
@@ -673,18 +705,17 @@ export const tools = [
 
   defineTool({
     name: 'search_works',
-    title: '搜索作品（小说/短剧/漫剧/漫画/听书）',
-    description:
-      '跨品类搜作品。字数与评分只筛当前页，缺对应字段的作品不入选；整页被滤空时可用 unfiltered_next_offset 继续查下一原始页。',
+    title: 'Search works',
+    description: 'Search novels, short dramas, motion comics (manju), manga and audiobooks. Score and length filters apply per page and exclude missing values. If empty, resume at unfiltered_next_offset.',
     input: z.strictObject({
-      query: z.string().trim().min(1).max(100),
-      tab_type: tab(tabCodes.search, 'all', 'fulltext 按正文搜（附 matches[]）'),
+      query: z.string().trim().min(1).max(100).describe('Search text'),
+      tab_type: tab(tabCodes.search, 'all', 'Search tab; fulltext returns matching passages'),
       offset,
-      count: z.number().int().min(1).max(20).optional().default(10),
-      include_cover: z.boolean().default(false),
-      include_tabs: z.boolean().default(false).describe('附可用分类编号和名称'),
-      min_word_count: z.int().positive().optional(),
-      min_score: z.number().positive().max(10).optional(),
+      count: z.number().int().min(1).max(20).optional().default(10).describe('Items per page'),
+      include_cover: z.boolean().default(false).describe('Include cover image URLs'),
+      include_tabs: z.boolean().default(false).describe('Include available search tab IDs and names'),
+      min_word_count: z.int().positive().optional().describe('Keep works meeting this word count on the current page'),
+      min_score: z.number().positive().max(10).optional().describe('Keep works meeting this rating on the current page'),
     }),
     output: outputs.search_works,
     handler: (args, client: NovelSoundReader) =>
@@ -701,16 +732,16 @@ export const tools = [
 
   defineTool({
     name: 'get_homepage',
-    title: '首页推荐流 / 频道列表',
+    title: 'Homepage feeds',
     output: outputs.get_homepage,
-    description: '获取首页频道表与推荐流。',
+    description: 'List channels and recommendations. Continue with the returned session_id and cell_id alongside the offset.',
     input: z.strictObject({
-      tab_type: tab(tabCodes.home, 'book', 'video 短剧，manju 漫剧，drama 剧场'),
+      tab_type: tab(tabCodes.home, 'book', 'Channel: video for short dramas, manju for motion comics, drama for theater'),
       offset,
-      session_id: z.string().max(1024).optional(),
-      cell_id: id.optional().describe('两段式频道续页令牌'),
-      tab_index: z.int().min(0).max(2147483647).optional(),
-      last_tab_index: z.int().min(0).max(2147483647).optional(),
+      session_id: z.string().max(1024).optional().describe('Reuse the session ID from the previous page'),
+      cell_id: id.optional().describe('Continuation token for two-stage feeds'),
+      tab_index: z.int().min(0).max(2147483647).optional().describe('Current channel index'),
+      last_tab_index: z.int().min(0).max(2147483647).optional().describe('Previous channel index'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_homepage', async () => {
@@ -802,15 +833,14 @@ export const tools = [
 
   defineTool({
     name: 'get_categories',
-    title: '分类页（频道分类 / 短剧分类）',
+    title: 'Browse categories',
     output: outputs.get_categories,
-    description:
-      '获取书城或短剧分类；mode="selection" 返回可传给 get_category_results 的 selection 令牌（available=false 表示上游无令牌）。',
+    description: 'List book or drama categories. Use selection mode for tokens accepted by get_category_results; available=false means no token.',
     input: z.strictObject({
-      mode: z.enum(['default', 'selection', 'video']).default('default').describe('selection 返回选书令牌；video 返回短剧分类'),
-      category_tab: z.number().int().min(1).max(10).optional().default(1).describe('1 男生，2 女生（video 忽略）'),
+      mode: z.enum(['default', 'selection', 'video']).default('default').describe('Selection returns tokens; video lists short drama categories'),
+      category_tab: z.number().int().min(1).max(10).optional().default(1).describe('1 male, 2 female audience; ignored for video'),
       offset,
-      limit: z.int().min(1).max(100).default(30),
+      limit: z.int().min(1).max(100).default(30).describe('Items per page'),
     }),
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
@@ -832,11 +862,11 @@ export const tools = [
 
   defineTool({
     name: 'get_hot_search',
-    title: '热搜榜 / 热搜词 / 热标签 / 搜索提示词',
+    title: 'Trending searches',
     output: outputs.get_hot_search,
-    description: '获取热搜榜、热搜词、热标签或搜索框提示词。',
+    description: 'Read the search chart, popular terms, hot tags or search box prompts.',
     input: z.strictObject({
-      mode: z.enum(['rank', 'words', 'tags', 'cues']).optional().default('rank').describe('rank 热搜榜；words 热搜词；tags 热标签；cues 提示词'),
+      mode: z.enum(['rank', 'words', 'tags', 'cues']).optional().default('rank').describe('Chart, popular terms, tags or rotating prompts'),
     }),
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
@@ -866,9 +896,9 @@ export const tools = [
 
   defineTool({
     name: 'get_rank_catalog',
-    title: '排行榜目录（榜单名 / 分类）',
+    title: 'Ranking catalog',
     output: outputs.get_rank_catalog,
-    description: '读取榜单目录（rank_id、algo_type、分类 ID），供 get_rank_board 使用。',
+    description: 'Find rank_id, algorithm and category IDs for get_rank_board.',
     input: z.strictObject({}),
     handler: (_, client: NovelSoundReader) =>
       run('get_rank_catalog', async () => {
@@ -879,14 +909,14 @@ export const tools = [
 
   defineTool({
     name: 'get_rank_board',
-    title: '排行榜榜单内容',
+    title: 'Ranked works',
     output: outputs.get_rank_board,
-    description: '获取指定榜单分页内容（如推荐榜/完本榜/巅峰榜/新书榜/短剧榜），返回带 rank 序号的条目。',
+    description: 'Page through recommendations, completed books, Peak rankings, new books or dramas with rank numbers.',
     input: z.strictObject({
-      rank_name: z.string().trim().min(1).max(60).optional().describe('缺省推荐榜；传 algo_type 时忽略'),
-      algo_type: z.int().min(0).max(2147483647).optional().describe('指定后覆盖 rank_name'),
-      rank_id: id.optional().describe('缺省自动取自首页目录'),
-      category_id: id.default('0').describe('0 表示全部'),
+      rank_name: z.string().trim().min(1).max(60).optional().describe('Chart name; recommendations if omitted, ignored with algo_type'),
+      algo_type: z.int().min(0).max(2147483647).optional().describe('Ranking algorithm overriding rank_name'),
+      rank_id: id.optional().describe('Chart ID; fetched from homepage if omitted'),
+      category_id: id.default('0').describe('Category ID; 0 selects all'),
       offset,
     }),
     handler: (args, client: NovelSoundReader) =>
@@ -928,11 +958,11 @@ export const tools = [
 
   defineTool({
     name: 'get_book_detail',
-    title: '作品详情（小说/听书/漫画）',
-    description: '获取作品详情（标题、作者、简介、标签、评分、字数、首末章 ID 等）。',
+    title: 'Book details',
+    description: 'Read title, author, synopsis, tags, rating, word count and first and last chapter IDs for novels, audiobooks or manga.',
     input: z.strictObject({
-      book_id: id,
-      include_stats: z.boolean().optional().default(false).describe('附加催更统计（失败不影响详情）'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      include_stats: z.boolean().optional().default(false).describe('Include update requests when available'),
     }),
     output: outputs.get_book_detail,
     meta: { wasm: false },
@@ -959,19 +989,18 @@ export const tools = [
 
   defineTool({
     name: 'get_book_directory',
-    title: '作品目录（章节列表 / 卷章大纲 / 精准定位）',
-    description:
-      '获取分卷/章节目录；支持 outline 骨架、desc 倒序，或用 index/item_id/title_query 三选一配合 around 定位邻章。',
+    title: 'Chapter directory',
+    description: 'List chapters or volumes. To locate neighboring chapters, supply exactly one of index, item_id or title_query with around.',
     input: z.strictObject({
-      book_id: id,
-      view: z.enum(['chapters', 'outline']).default('chapters').describe('outline 为分卷骨架'),
-      order: z.enum(['asc', 'desc']).default('asc').describe('desc 最新章在前'),
-      index: z.int().min(1).max(1_000_000).optional().describe('1-based 章序（三选一互斥）'),
-      item_id: id.optional().describe('按章 ID 定位（三选一互斥）'),
-      title_query: z.string().trim().min(1).max(100).optional().describe('按标题关键词定位（三选一互斥）'),
-      around: z.int().min(0).max(50).default(5).describe('定位模式下前后邻章数'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      view: z.enum(['chapters', 'outline']).default('chapters').describe('Chapter list or volume outline'),
+      order: z.enum(['asc', 'desc']).default('asc').describe('Use desc for newest first'),
+      index: z.int().min(1).max(1_000_000).optional().describe('One-based chapter number; use one locator'),
+      item_id: id.optional().describe('Locate by chapter ID alone'),
+      title_query: z.string().trim().min(1).max(100).optional().describe('Locate by title substring alone'),
+      around: z.int().min(0).max(50).default(5).describe('Adjacent chapters on each side'),
       offset,
-      limit: z.int().min(1).max(200).default(25),
+      limit: z.int().min(1).max(200).default(25).describe('Items per page'),
     }),
     output: outputs.get_book_directory,
     handler: (args, client: NovelSoundReader) =>
@@ -994,20 +1023,19 @@ export const tools = [
 
   defineTool({
     name: 'get_chapter_content',
-    title: '章节正文（含插图 / 锚点精读 / 上下章导航）',
-    description:
-      '读取单章正文；传 anchor 可章内定位精读（忽略 offset/max_chars），同时传 book_id 与 with_nav 可附上下章导航。',
+    title: 'Chapter content',
+    description: 'Read illustrated chapter text. An anchor selects a passage instead of offset and max_chars. Supply book_id with navigation enabled for adjacent chapters.',
     input: z.strictObject({
-      item_id: id,
-      format: z.enum(['text', 'html']).optional().default('text').describe('html 保留段落与插图标签'),
-      offset,
-      max_chars: z.number().int().min(1).max(50000).optional().default(6000),
-      include_images: z.boolean().optional().default(true).describe('text 下是否标出插图 URL'),
-      anchor: z.string().trim().min(1).max(200).optional().describe('章内锚点词句，开启定位精读'),
-      occurrence: z.int().min(1).max(50).optional().default(1).describe('锚点第几次出现（1 起）'),
-      context_chars: z.int().min(50).max(4000).optional().default(600).describe('锚点前后保留字符数'),
-      book_id: id.optional().describe('仅配合 with_nav 返回导航'),
-      with_nav: z.boolean().optional().default(false).describe('附上下章导航（需 book_id）'),
+      item_id: id.describe('Chapter ID from the book directory'),
+      format: z.enum(['text', 'html']).optional().default('text').describe('HTML retains paragraph and image markup'),
+      offset: offset.describe('Zero-based character offset; ignored with anchor'),
+      max_chars: z.number().int().min(1).max(50000).optional().default(6000).describe('Requested characters; about 15k Chinese characters fit in 48 KiB'),
+      include_images: z.boolean().optional().default(true).describe('Show image URLs in plain text'),
+      anchor: z.string().trim().min(1).max(200).optional().describe('Phrase to locate in this chapter'),
+      occurrence: z.int().min(1).max(50).optional().default(1).describe('One-based occurrence of the phrase'),
+      context_chars: z.int().min(50).max(4000).optional().default(600).describe('Context characters on each side'),
+      book_id: id.optional().describe('Book ID for chapter navigation only'),
+      with_nav: z.boolean().optional().default(false).describe('Include adjacent chapters; needs book_id'),
     }),
     output: outputs.get_chapter_content,
     handler: (args, client: NovelSoundReader) =>
@@ -1060,17 +1088,16 @@ export const tools = [
   // Phase 1 pure-TS tools: in-book search, quotes, chapter comments, book circle
   defineTool({
     name: 'search_in_book',
-    title: '书内全文检索（定位章节与原句）',
-    description:
-      '在单本书正文内搜关键词，返回命中章节与片段；按上游原序、页内精确置顶并标 exact_match，exact=true 仅留精确项并有界续扫。',
+    title: 'Search within a book',
+    description: 'Find chapters and passages. Exact matches rank first within each page; exact=true scans a bounded number of pages and keeps literal matches only.',
     input: z.strictObject({
-      book_id: id,
-      query: z.string().trim().min(1).max(100),
-      offset: offset.describe('按命中片段计'),
-      count: z.int().min(1).max(50).optional().default(10).describe('按命中片段计'),
-      limit: z.int().min(1).max(50).optional().describe('count 别名，传入时优先'),
-      view: z.enum(['chapters', 'snippets']).optional().default('chapters').describe('chapters 按章聚合；snippets 平铺片段'),
-      exact: z.boolean().optional().default(false).describe('仅留完整含原词项（有界自动多扫）'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      query: z.string().trim().min(1).max(100).describe('Search text'),
+      offset: offset.describe('Start position in matching snippets'),
+      count: z.int().min(1).max(50).optional().default(10).describe('Matching snippets per page'),
+      limit: z.int().min(1).max(50).optional().describe('Alias overriding count'),
+      view: z.enum(['chapters', 'snippets']).optional().default('chapters').describe('Group by chapter or list snippets'),
+      exact: z.boolean().optional().default(false).describe('Only literal matches; bounded scan'),
     }),
     output: outputs.search_in_book,
     meta: { wasm: false },
@@ -1204,14 +1231,14 @@ export const tools = [
 
   defineTool({
     name: 'get_book_quotes',
-    title: '作品热门划线与书摘',
-    description: '获取作品热门划线名场面或书摘。',
+    title: 'Reader highlights and excerpts',
+    description: 'Get popular highlighted passages or selected book excerpts, optionally for one chapter.',
     input: z.strictObject({
-      book_id: id,
-      mode: z.enum(['highlights', 'excerpts']).optional().default('highlights').describe('highlights 热门划线；excerpts 书摘'),
-      item_id: id.optional().describe('限定单章'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      mode: z.enum(['highlights', 'excerpts']).optional().default('highlights').describe('Popular reader highlights or excerpts'),
+      item_id: id.optional().describe('Restrict to one chapter'),
       offset,
-      limit: z.int().min(1).max(50).optional().default(20),
+      limit: z.int().min(1).max(50).optional().default(20).describe('Items per page'),
     }),
     output: outputs.get_book_quotes,
     meta: { wasm: false },
@@ -1243,16 +1270,16 @@ export const tools = [
 
   defineTool({
     name: 'get_chapter_comments',
-    title: '章评正文与弹幕段评',
-    description: '读取单章评论正文与回复，或弹幕段评；mode="comments" 需同时传 book_id。',
+    title: 'Chapter comments',
+    description: 'Read comments with replies or scrolling paragraph comments (duanping). Supply book_id in comments mode.',
     input: z.strictObject({
-      item_id: id,
-      book_id: id.optional().describe('comments 模式必填'),
-      mode: z.enum(['comments', 'bullets']).optional().default('comments').describe('comments 章评正文；bullets 弹幕段评'),
-      sort: z.enum(['hot', 'latest']).optional().default('hot').describe('仅 comments 生效'),
-      include_replies: z.boolean().optional().default(true).describe('仅 comments 生效'),
+      item_id: id.describe('Chapter ID from the book directory'),
+      book_id: id.optional().describe('Book ID needed for comments mode'),
+      mode: z.enum(['comments', 'bullets']).optional().default('comments').describe('Chapter text comments or scrolling paragraph comments'),
+      sort: z.enum(['hot', 'latest']).optional().default('hot').describe('Order for comments only'),
+      include_replies: z.boolean().optional().default(true).describe('Include replies in comments mode'),
       offset,
-      count: z.int().min(1).max(50).optional().default(10),
+      count: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
     }),
     output: outputs.get_chapter_comments,
     meta: { wasm: false },
@@ -1298,14 +1325,14 @@ export const tools = [
 
   defineTool({
     name: 'get_book_circle',
-    title: '书圈话题与社区讨论',
-    description: '获取作品书圈用户话题或社区讨论流。',
+    title: 'Book community',
+    description: 'Browse reader topics or the discussion feed for a book community (book circle).',
     input: z.strictObject({
-      book_id: id,
-      mode: z.enum(['topics', 'comments']).optional().default('topics').describe('topics 话题；comments 讨论流'),
-      include_pinned: z.boolean().optional().default(false).describe('附带运营置顶（仅 topics）'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      mode: z.enum(['topics', 'comments']).optional().default('topics').describe('Topics or discussion feed'),
+      include_pinned: z.boolean().optional().default(false).describe('Include pinned topics in topics mode'),
       offset,
-      count: z.int().min(1).max(50).optional().default(10),
+      count: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
     }),
     output: outputs.get_book_circle,
     meta: { wasm: false },
@@ -1343,11 +1370,11 @@ export const tools = [
 
   defineTool({
     name: 'get_book_tones',
-    title: '听书音色列表 / 有声书详情',
-    description: '获取作品朗读音色列表，或有声书详情（时长、热度、关联音色）。',
+    title: 'Audiobook TTS voices',
+    description: 'List narration voices or read audiobook duration, popularity and associated voice IDs.',
     input: z.strictObject({
-      book_id: id,
-      view: z.enum(['tones', 'detail']).optional().default('tones').describe('detail 为有声书详情'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      view: z.enum(['tones', 'detail']).optional().default('tones').describe('Voice list or audiobook details'),
     }),
     output: outputs.get_book_tones,
     handler: (args, client: NovelSoundReader) =>
@@ -1371,14 +1398,13 @@ export const tools = [
 
   defineTool({
     name: 'get_audio_source',
-    title: '听书音频地址（单章）',
+    title: 'Chapter audio source',
     output: outputs.get_audio_source,
-    description:
-      '获取单章听书音频签名 URL（会过期，重调可刷新）；若报 NO_THIS_TONE 请先用 get_book_tones 选音色。',
+    description: 'Get a temporary signed audio URL for one chapter. Call again to refresh. If NO_THIS_TONE occurs, choose a voice with get_book_tones.',
     input: z.strictObject({
-      book_id: id,
-      item_id: id,
-      tone_id: id.default('0').describe('可从 get_book_tones 选取'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      item_id: id.describe('Chapter ID from the book directory'),
+      tone_id: id.default('0').describe('Voice ID from get_book_tones'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_audio_source', async () => {
@@ -1392,18 +1418,17 @@ export const tools = [
 
   defineTool({
     name: 'get_chapter_timeline',
-    title: '边听边读字幕轨 / 音频段落时间点',
+    title: 'Audiobook timeline',
     output: outputs.get_chapter_timeline,
-    description:
-      '获取边听边读字幕轨或音频-段落毫秒映射；view="timepoints" 需传 book_id；无数据返 available=false。',
+    description: 'Read synchronized subtitles or millisecond paragraph mappings. Timepoints need book_id. Missing data returns available=false.',
     input: z.strictObject({
       ...page(100),
-      item_id: id,
-      view: z.enum(['cues', 'timepoints']).optional().default('cues').describe('cues 字幕轨；timepoints 段落映射'),
-      book_id: id.optional().describe('timepoints 模式必填'),
-      tone_id: id.default('0').describe('可从 get_book_tones 选取'),
-      genre: z.int().min(0).max(2147483647).optional().default(1).describe('作品类型，小说通常为 1'),
-      req_type: z.int().min(1).max(5).optional().default(3).describe('1 智能 2 真人 3 段落→音频 4 段落→文字 5 本地（仅 timepoints）'),
+      item_id: id.describe('Chapter ID from the book directory'),
+      view: z.enum(['cues', 'timepoints']).optional().default('cues').describe('Subtitle cues or paragraph alignment'),
+      book_id: id.optional().describe('Book ID needed for timepoints'),
+      tone_id: id.default('0').describe('Voice ID from get_book_tones'),
+      genre: z.int().min(0).max(2147483647).optional().default(1).describe('Work type; usually 1 for novels'),
+      req_type: z.int().min(1).max(5).optional().default(3).describe('Timepoints: 1 smart, 2 human, 3 paragraph to audio, 4 paragraph to text, 5 local'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_chapter_timeline', async () => {
@@ -1459,13 +1484,13 @@ export const tools = [
 
   defineTool({
     name: 'get_series_detail',
-    title: '短剧 / 漫剧系列详情与关联推荐',
+    title: 'Series and episodes',
     output: outputs.get_series_detail,
-    description: '获取短剧/漫剧详情与剧集、相关短剧，或关联同类小说。',
+    description: 'Read short drama or motion comic (manju) episodes, related shows or similar novels.',
     input: z.strictObject({
       ...page(20),
-      series_id: id,
-      view: z.enum(['detail', 'related', 'related_books']).optional().default('detail').describe('related 相关短剧；related_books 同类小说'),
+      series_id: id.describe('Short drama or motion comic series ID'),
+      view: z.enum(['detail', 'related', 'related_books']).optional().default('detail').describe('Episodes, related dramas or similar novels'),
     }),
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
@@ -1489,13 +1514,13 @@ export const tools = [
 
   defineTool({
     name: 'get_manga_images',
-    title: '漫画章节图片',
+    title: 'Manga chapter images',
     output: outputs.get_manga_images,
-    description: '获取漫画单话的公开 CDN 图片 URL 列表。',
+    description: 'List public image URLs for one manga chapter in reading order.',
     input: z.strictObject({
       ...page(20),
-      item_id: id,
-      book_id: id,
+      item_id: id.describe('Chapter ID from the book directory'),
+      book_id: id.describe('Book ID from search or a resolved link'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_manga_images', async () => {
@@ -1519,16 +1544,16 @@ export const tools = [
 
   defineTool({
     name: 'get_book_comments',
-    title: '书评列表（作品评论与热评）',
+    title: 'Book reviews',
     output: outputs.get_book_comments,
-    description: '获取作品书评、评分统计、热评与标签。',
+    description: 'Read book reviews, rating statistics, popular comments and tags.',
     input: z.strictObject({
-      book_id: id,
-      sort: z.enum(['hot', 'latest']).optional().default('hot'),
-      include_hot: z.boolean().optional().default(false),
-      include_replies: z.boolean().optional().default(false),
-      session_id: z.string().max(256).optional(),
-      count: z.number().int().min(1).max(50).optional().default(10),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      sort: z.enum(['hot', 'latest']).optional().default('hot').describe('Review order'),
+      include_hot: z.boolean().optional().default(false).describe('Include popular reviews'),
+      include_replies: z.boolean().optional().default(false).describe('Include review replies'),
+      session_id: z.string().max(256).optional().describe('Reuse the session ID from the previous page'),
+      count: z.number().int().min(1).max(50).optional().default(10).describe('Items per page'),
       offset,
     }),
     meta: { wasm: false },
@@ -1559,13 +1584,13 @@ export const tools = [
 
   defineTool({
     name: 'get_chapter_reviews',
-    title: '章评 / 段评（按段落汇总）',
+    title: 'Paragraph comment counts',
     output: outputs.get_chapter_reviews,
-    description: '获取章节按段落汇总的评论计数与 comment_ids（不含正文，最多 120 段）。',
+    description: 'Get paragraph comments (duanping) grouped by paragraph: counts and IDs only, no text. Limited to 120 paragraphs without continuation.',
     input: z.strictObject({
-      item_id: id,
-      comment_source: z.int().min(0).max(2147483647).optional().default(3).describe('3 为段评'),
-      item_version: z.string().max(64).optional().describe('取自目录章节 version'),
+      item_id: id.describe('Chapter ID from the book directory'),
+      comment_source: z.int().min(0).max(2147483647).optional().default(3).describe('Comment source; 3 selects paragraph comments'),
+      item_version: z.string().max(64).optional().describe('Chapter version from the directory'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_chapter_reviews', async () => {
@@ -1579,14 +1604,14 @@ export const tools = [
 
   defineTool({
     name: 'get_related_works',
-    title: '关联作品 / 同类推荐 / 单书上榜',
+    title: 'Related works',
     output: outputs.get_related_works,
-    description: '获取原著/改编关联作品、阅读器同类推荐或该书所在榜单书籍。',
+    description: 'Find source books, adaptations, reader recommendations or other books on the same chart.',
     input: z.strictObject({
-      book_id: id,
-      mode: z.enum(['related', 'reader', 'rank']).optional().default('related').describe('related 关联；reader 同类；rank 所在榜单'),
-      offset: offset.describe('仅 reader/rank 生效'),
-      limit: z.int().min(1).max(30).optional().default(15),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      mode: z.enum(['related', 'reader', 'rank']).optional().default('related').describe('Adaptations, reader picks or chart peers'),
+      offset: offset.describe('Start position for reader or rank mode'),
+      limit: z.int().min(1).max(30).optional().default(15).describe('Items per page'),
     }),
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
@@ -1628,14 +1653,13 @@ export const tools = [
   // Phase 2 new tool: character card search
   defineTool({
     name: 'search_characters',
-    title: '搜索作品角色卡',
+    title: 'Find characters',
     output: outputs.search_characters,
-    description:
-      '按角色名全局搜索角色卡并按书分组（不支持按 book_id 过滤；仅当返非空 next_cursor 才可续页）。',
+    description: 'Search character cards globally by name, grouped by book. No book filter. Continue only with a nonempty next_cursor.',
     input: z.strictObject({
-      query: z.string().trim().min(1).max(100),
-      limit: z.int().min(1).max(30).optional().default(10),
-      cursor: z.string().max(256).optional(),
+      query: z.string().trim().min(1).max(100).describe('Character name'),
+      limit: z.int().min(1).max(30).optional().default(10).describe('Items per page'),
+      cursor: z.string().max(256).optional().describe('Reuse next_cursor unchanged'),
     }),
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
@@ -1652,12 +1676,12 @@ export const tools = [
 
   defineTool({
     name: 'get_author_profile',
-    title: '作者主页',
+    title: 'Author profile',
     output: outputs.get_author_profile,
-    description: '获取作者资料及作品列表。',
+    description: 'Read an author biography, follower count and paged list of works.',
     input: z.strictObject({
       ...page(10),
-      author_id: id.describe('作者 user_id（如详情 author.id）'),
+      author_id: id.describe('Author user ID from book details'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_author_profile', async () => {
@@ -1674,14 +1698,13 @@ export const tools = [
 
   defineTool({
     name: 'get_chapter_summaries',
-    title: '批量章节预览与摘要',
+    title: 'Chapter previews',
     output: outputs.get_chapter_summaries,
-    description:
-      '批量获取上游自带章节预览（非 AI、不含全文）；暂无预览的章列于 missing_item_ids。',
+    description: 'Batch non-AI chapter previews, not full text. Chapters without previews appear in missing_item_ids.',
     input: z.strictObject({
-      book_id: id,
-      item_ids: z.array(id).min(1).max(20),
-      max_chars: z.int().min(40).max(2000).optional().default(120).describe('每章预览截断字数'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      item_ids: z.array(id).min(1).max(20).describe('Chapter IDs to preview'),
+      max_chars: z.int().min(40).max(2000).optional().default(120).describe('Preview characters per chapter'),
     }),
     handler: ({ book_id, item_ids, max_chars }, client: NovelSoundReader) =>
       run('get_chapter_summaries', async () => {
@@ -1706,19 +1729,18 @@ export const tools = [
   // Phase 3 new tools: multimedia & series comments
   defineTool({
     name: 'get_media_comments',
-    title: '有声书 / 漫画评论与音频弹幕',
+    title: 'Audiobook and manga comments',
     output: outputs.get_media_comments,
-    description:
-      '获取听书/漫画单章评论或有声书音频弹幕（audio_danmaku 按时间窗返 next_start_time）。',
+    description: 'Read chapter comments or timed audiobook danmaku. Use next_start_time for the next time window.',
     input: z.strictObject({
-      book_id: id,
-      item_id: id,
-      kind: z.enum(['audio', 'comic', 'audio_danmaku']).optional().default('audio').describe('audio 听书评；comic 漫画评；audio_danmaku 音频弹幕'),
-      sort: z.enum(['hot', 'latest']).optional().default('hot').describe('仅 audio/comic 生效'),
-      offset: offset.describe('audio_danmaku 为当前窗内偏移'),
-      count: z.int().min(1).max(50).optional().default(15),
-      start_time: z.int().min(0).max(86_400_000).optional().default(0).describe('起始毫秒（仅 audio_danmaku）'),
-      total_time: z.int().min(1).max(86_400_000).optional().default(300_000).describe('时间窗毫秒（仅 audio_danmaku）'),
+      book_id: id.describe('Book ID from search or a resolved link'),
+      item_id: id.describe('Chapter ID from the book directory'),
+      kind: z.enum(['audio', 'comic', 'audio_danmaku']).optional().default('audio').describe('Audiobook or comic comments, or timed audio danmaku'),
+      sort: z.enum(['hot', 'latest']).optional().default('hot').describe('Sort order for audio or comic comments'),
+      offset: offset.describe('For audio danmaku, position within this window'),
+      count: z.int().min(1).max(50).optional().default(15).describe('Items per page'),
+      start_time: z.int().min(0).max(86_400_000).optional().default(0).describe('Audio danmaku window start in milliseconds'),
+      total_time: z.int().min(1).max(86_400_000).optional().default(300_000).describe('Audio danmaku window length in milliseconds'),
     }),
     meta: { wasm: false },
     handler: (args, client: NovelSoundReader) =>
@@ -1760,20 +1782,19 @@ export const tools = [
 
   defineTool({
     name: 'get_series_comments',
-    title: '短剧 / 漫剧剧评、热评、回复与单集弹幕',
+    title: 'Series comments and danmaku',
     output: outputs.get_series_comments,
-    description:
-      '获取短剧/漫剧剧评、热评、回复或单集弹幕；replies 需 comment_id，danmaku 需 vid；未开放返 available=false。',
+    description: 'Read drama or motion comic reviews, popular comments, replies by comment_id or episode danmaku by vid. Unavailable feeds return available=false.',
     input: z.strictObject({
-      series_id: id,
-      mode: z.enum(['comments', 'hot', 'replies', 'danmaku']).optional().default('comments').describe('comments 剧评；hot 热评；replies 回复；danmaku 弹幕'),
-      vid: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional().describe('danmaku 必填，hot 可选'),
-      comment_id: id.optional().describe('replies 必填'),
-      sort: z.enum(['hot', 'latest']).optional().default('hot').describe('仅 comments 生效'),
-      cursor: z.string().max(256).optional(),
-      count: z.int().min(1).max(50).optional().default(10),
-      start_offset_time: z.int().min(0).max(86_400_000).optional().default(0).describe('起始毫秒（仅 danmaku）'),
-      playlet_item_duration: z.int().min(0).max(86_400).optional().default(120).describe('单集秒数（仅 danmaku）'),
+      series_id: id.describe('Short drama or motion comic series ID'),
+      mode: z.enum(['comments', 'hot', 'replies', 'danmaku']).optional().default('comments').describe('Series reviews, popular comments, replies or timed danmaku'),
+      vid: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional().describe('Episode ID needed for danmaku and optional for hot'),
+      comment_id: id.optional().describe('Parent comment ID needed for replies'),
+      sort: z.enum(['hot', 'latest']).optional().default('hot').describe('Order for comments only'),
+      cursor: z.string().max(256).optional().describe('Reuse next_cursor unchanged'),
+      count: z.int().min(1).max(50).optional().default(10).describe('Items per page'),
+      start_offset_time: z.int().min(0).max(86_400_000).optional().default(0).describe('Danmaku start in milliseconds'),
+      playlet_item_duration: z.int().min(0).max(86_400).optional().default(120).describe('Episode duration in seconds for danmaku'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('get_series_comments', async () => {
@@ -1830,10 +1851,10 @@ export const tools = [
 
   defineTool({
     name: 'get_item_info',
-    title: '章节反查所属作品',
+    title: 'Chapter lookup',
     output: outputs.get_item_info,
-    description: '按章节 item_id 反查所属作品、标题、字数与发布时间戳。',
-    input: z.strictObject({ item_id: id }),
+    description: 'Find the parent book, title, word count and publication time (Unix seconds) by chapter ID.',
+    input: z.strictObject({ item_id: id.describe('Chapter ID to trace to its parent book') }),
     handler: ({ item_id }, client: NovelSoundReader) =>
       run('get_item_info', async () => {
         const payload = await client.getObject(`/api/v1/items/${item_id}`);
@@ -1857,10 +1878,10 @@ export const tools = [
 
   defineTool({
     name: 'get_book_adaptation',
-    title: '小说改编剧与章节映射',
+    title: 'Book adaptations',
     output: outputs.get_book_adaptation,
-    description: '查询小说改编短剧/漫剧及章节与单集映射；matched=false 表示无匹配。',
-    input: z.strictObject({ book_id: id, ...page(20) }),
+    description: 'Map novel chapters to episodes of short dramas or motion comics. No match returns matched=false.',
+    input: z.strictObject({ book_id: id.describe('Source novel ID'), ...page(20) }),
     handler: (args, client: NovelSoundReader) =>
         run(
         'get_book_adaptation',
@@ -1892,20 +1913,19 @@ export const tools = [
 
   defineTool({
     name: 'get_category_results',
-    title: '分类选书与筛选',
+    title: 'Filter category results',
     output: outputs.get_category_results,
-    description:
-      '按 get_categories(mode="selection") 的 selection 令牌（非分类 ID）筛选选书；filters 传 {组id: 选项id}，改筛选须清空 cursor。',
+    description: 'Use a selection token from get_categories, not a category ID. Map filter group IDs to option IDs and clear cursor when filters change.',
     input: z.strictObject({
-      selection: z.string().min(1).max(1024),
+      selection: z.string().min(1).max(1024).describe('Token from get_categories in selection mode, not a category ID'),
       filters: z
         .record(z.string().min(1).max(64), z.string().regex(/^[oi]h?_[A-Za-z0-9_-]{1,30}$/))
         .refine((v) => Object.keys(v).length <= 8)
-        .optional(),
+        .optional().describe('Map group IDs to option IDs; clear cursor after changes'),
       cursor: z
         .string()
         .regex(/^(?:\d{1,6}|1000000)$/)
-        .optional(),
+        .optional().describe('Reuse next_cursor unchanged'),
     }),
     handler: ({ selection, filters, cursor }, client: NovelSoundReader) =>
       run('get_category_results', async () => {
@@ -1930,9 +1950,9 @@ export const tools = [
 
   defineTool({
     name: 'resolve_link',
-    title: '解析番茄书籍链接',
-    description: '解析 fanqienovel.com 书页或 changdunovel.com/t/ 短链为 book_id。',
-    input: z.strictObject({ url: z.string() }),
+    title: 'Resolve a book link',
+    description: 'Extract the book ID from a Fanqie book page or Changdu short link, including links in share text.',
+    input: z.strictObject({ url: z.string().trim().min(1).describe('HTTPS book page, Changdu short link or share text containing one') }),
     output: outputs.resolve_link,
     meta: { wasm: false },
     handler: ({ url }) => run('resolve_link', () => resolveLink(url)),
@@ -1943,9 +1963,10 @@ export const tools = [
 
   defineTool({
     name: 'list_read_apis',
-    title: '查询只读接口目录',
+    annotations: { ...READ_ONLY, openWorldHint: false },
+    title: 'List read APIs',
     output: outputs.list_read_apis,
-    description: '本地查询 call_read_api 可用的补充 GET 模板、参数与限制（默认隐藏别名与已转正路由）。',
+    description: 'Search local GET templates, parameters and restrictions for call_read_api. Aliases and routes with dedicated tools are hidden unless requested.',
     input: z.strictObject(listInput),
     meta: { wasm: false },
     handler: (args) => result('list_read_apis', listReadApis(args)),
@@ -1953,16 +1974,15 @@ export const tools = [
 
   defineTool({
     name: 'call_read_api',
-    title: '通用只读 API 调用（/api/v1/*）',
+    title: 'Call a read API',
     output: outputs.call_read_api,
-    description:
-      '调用 /api/v1/* 只读补充接口（模板先查 list_read_apis）；拦截账号、写入及批量全文，非对象 JSON 置于 data，超长仅返 preview。',
+    description: 'Use list_read_apis to find supplemental GET paths under /api/v1/. No accounts, writes or bulk full text. Non-object JSON appears in data; oversized responses return a preview.',
     input: z.strictObject({
-      path: z.string().min(1).max(512).describe('如 /api/v1/books/123/share'),
+      path: z.string().min(1).max(512).describe('Expanded GET path such as /api/v1/books/123/share'),
       query: z
         .record(z.string().max(64), z.union([z.string().max(2048), z.number(), z.boolean()]))
-        .optional(),
-      allow_codes: z.array(z.int()).max(32).optional().describe('视为成功的业务码，如 [1301008]'),
+        .optional().describe('GET query parameters as string, number or boolean values'),
+      allow_codes: z.array(z.int()).max(32).optional().describe('Business codes to accept as success, e.g. [1301008]'),
     }),
     handler: (args, client: NovelSoundReader) =>
       run('call_read_api', async () => {

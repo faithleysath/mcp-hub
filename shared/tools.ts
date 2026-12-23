@@ -3,8 +3,10 @@ import { freshnessSchema } from "./tomato";
 import { z } from "zod";
 const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]);
 export const digestArgs = z.strictObject({
-  item_id: id,
-  book_id: id.optional().describe("仅作上下文，不参与定位"),
+  item_id: id.describe("Chapter ID from the book directory"),
+  book_id: id
+    .optional()
+    .describe("Book ID for context only; does not select the chapter"),
 });
 const short = (max: number) => z.string().trim().min(1).max(max);
 export const digestTerm = z.strictObject({
@@ -31,9 +33,9 @@ const response = plot.extend({
 });
 export const digestTool = defineGatewayTool({
   name: "get_chapter_digest",
-  title: "章节梗概",
+  title: "Chapter digest",
   description:
-    "AI 提炼单章剧情、事件、人物、设定与悬念（剧透），长章仍按一章计费。异常或直调额度不足降级原文摘录；run_code 额度不足直接抛 BUDGET_EXHAUSTED，不降级。",
+    "AI plot summary with spoilers, events, cast, terms and cliffhanger. Long chapters count once. Errors or direct quota limits may yield excerpts; run_code raises BUDGET_EXHAUSTED on quota exhaustion.",
   input: digestArgs,
   output: response,
 });
@@ -43,14 +45,18 @@ const batchId = z
   .union([z.string().regex(/^\d{6,24}$/), z.int().min(100000)])
   .transform(String);
 export const digestsArgs = z.strictObject({
-  item_ids: z.array(batchId).min(1).max(20),
-  book_id: batchId.optional().describe("仅作上下文"),
+  item_ids: z
+    .array(batchId)
+    .min(1)
+    .max(20)
+    .describe("Chapter IDs in reading order"),
+  book_id: batchId.optional().describe("Book ID for context only"),
   max_generate: z
     .int()
     .min(0)
     .max(5)
     .default(3)
-    .describe("最多新生成章数；0 仅查缓存"),
+    .describe("New digest generation budget; use 0 for cache only"),
 });
 const count = z.int().min(0).max(20);
 export const failedItemSchema = z.strictObject({
@@ -74,9 +80,9 @@ const batchResponse = z.strictObject({
 });
 export const digestsTool = defineGatewayTool({
   name: "get_chapter_digests",
-  title: "批量章节梗概",
+  title: "Batch chapter digests",
   description:
-    "按序去重批量返回 AI 梗概（剧透）；failed_items 不扣生成费，余量见 pending_item_ids。异常或直调额度不足降级原文摘录；run_code 额度不足直接抛 BUDGET_EXHAUSTED，不降级。",
+    "Get deduplicated AI digests in order (spoilers). No generation charge for failed_items. Resume with pending_item_ids. Errors or direct quota limits may yield excerpts; run_code raises BUDGET_EXHAUSTED on quota exhaustion.",
   input: digestsArgs,
   output: batchResponse,
 });
