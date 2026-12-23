@@ -598,3 +598,19 @@ it("prices local netease tools at hit rate and charges 1 credit through the gate
   ).results[0].n;
   expect(used).toBe(1);
 });
+
+it("rejects removed artist albums and podcast episodes actions and floors newsong limit", async () => {
+  expect(
+    await invoke("netease_artist", { artist_id: "6452", action: "albums" }),
+  ).toMatchObject({ isError: true });
+  expect(
+    await invoke("netease_podcast", { podcast_id: "1", action: "episodes" }),
+  ).toMatchObject({ isError: true });
+
+  const f = mock({
+    result: [song(1), song(2), song(3), song(4), song(5)],
+  });
+  const res = await call("recommended_public", { kind: "songs", limit: 2 });
+  expect(new URL(f.mock.calls[0][0]).searchParams.get("limit")).toBe("10");
+  expect(res.results).toHaveLength(2);
+});

@@ -142,7 +142,7 @@ async function fixture(interrupt?: {
         if (r.url === "https://bili-origin.isok.dev/mcp")
           return bili(await r.json());
         if (
-          r.url.includes("/weapi/artist/albums/") ||
+          r.url.includes("/weapi/style-tag/home/song") ||
           r.url.endsWith("/eapi/v2/resource/comments")
         ) {
           const params = new URLSearchParams(await r.text());
@@ -154,8 +154,9 @@ async function fixture(interrupt?: {
             return new Response(null, { status: 400 });
           return Response.json({
             code: 200,
-            hotAlbums: [{ id: 2, name: "专辑" }],
             data: {
+              song: [{ id: 2, name: "歌曲" }],
+              page: { total: 1, more: false },
               comments: [
                 { commentId: 1, content: "公开", likedCount: 0, time: 1 },
               ],
@@ -311,7 +312,7 @@ it("workerd: NetEase encrypted routes, freshness and risk refund", async () => {
         ).json()) as any
       ).result;
     expect(
-      await call("artist", { artist_id: "8", action: "albums" }),
+      await call("style_catalog", { tag_id: "1020", action: "songs" }),
     ).toMatchObject({
       structuredContent: {
         results: [{ id: "2" }],

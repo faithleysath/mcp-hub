@@ -12,7 +12,7 @@ AGPL-3.0-or-later。网关内联运行，直连地址 `https://mcp.isok.dev/mcp/
 | playlist | detail / tracks，按完整曲目 ID 列表翻页 |
 | songs | 1–50 个 song_ids；include_quality 逐首补查音质规格 |
 | lyrics | standard / word_by_word；保留 LRC 或 YRC 时间戳，译文、音译独立分轨 |
-| artist | detail / intro / top50 / songs / albums / mvs / similar |
+| artist | detail / intro / top50 / songs / mvs / similar |
 | album | detail / tracks / dynamic |
 | similar | songs / playlists / artists |
 | comments | song / album / playlist / mv / podcast / video；recommend / hot / latest |
@@ -20,7 +20,7 @@ AGPL-3.0-or-later。网关内联运行，直连地址 `https://mcp.isok.dev/mcp/
 | song_insights | wiki / chorus / red_count / creators |
 | new_releases | songs / featured / albums |
 | style_catalog | list / detail / songs / albums / artists / playlists |
-| podcast | detail / episodes / episode_detail / voice_lyric（官方歌词 JSON 地址） |
+| podcast | detail / episode_detail / voice_lyric（官方歌词 JSON 地址） |
 | discover_podcasts | categories / hot / toplist / program_toplist |
 | mv | detail / stats / similar |
 | discover_mvs | toplist / all / first |

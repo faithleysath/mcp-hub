@@ -108,13 +108,11 @@ export const moreTools = [
   tool(
     "podcast",
     "播客与声音节目",
-    "查播客资料、节目列表、单集详情或官方声音歌词文件。单集和歌词用节目 ID。",
+    "查播客资料、单集详情或官方声音歌词文件。单集和歌词用节目 ID。",
     {
-      action: action("detail", "episodes", "episode_detail", "voice_lyric"),
-      podcast_id: id.optional().describe("播客 ID，用于详情与节目列表"),
+      action: action("detail", "episode_detail", "voice_lyric"),
+      podcast_id: id.optional().describe("播客 ID，用于播客详情"),
       program_id: id.optional().describe("单集节目 ID"),
-      ascending: z.boolean().default(false).describe("按发布时间正序"),
-      ...paging,
     },
     async (a, get) => {
       if (a.action === "voice_lyric") {
@@ -122,15 +120,6 @@ export const moreTools = [
           programId: need(a.program_id),
         });
         return { lyric_url: official(data?.lyricUrl, true) };
-      }
-      if (a.action === "episodes") {
-        const d = await get("dj/program/byradio", {
-          radioId: need(a.podcast_id),
-          limit: a.limit,
-          offset: a.offset,
-          asc: a.ascending,
-        });
-        return remote(d.programs, a.offset, a.limit, d.count, d.more);
       }
       const x =
         a.action === "detail"
@@ -274,7 +263,7 @@ export const moreTools = [
             mvs: "mv",
             programs: "djprogram",
           }[kind],
-        { limit },
+        { limit: kind === "songs" ? Math.max(limit, 10) : limit },
       );
       return { results: ensureArray(result).slice(0, limit).map(brief) };
     },

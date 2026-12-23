@@ -273,18 +273,10 @@ export const tools = [
   tool(
     "artist",
     "网易云歌手",
-    "查歌手资料、介绍、热门五十首、全部歌曲、专辑、MV 或相似歌手。歌曲可按热度或时间翻页。",
+    "查歌手资料、介绍、热门五十首、全部歌曲、MV 或相似歌手。歌曲可按热度或时间翻页。",
     {
       artist_id,
-      action: action(
-        "detail",
-        "intro",
-        "top50",
-        "songs",
-        "albums",
-        "mvs",
-        "similar",
-      ),
+      action: action("detail", "intro", "top50", "songs", "mvs", "similar"),
       order: z.enum(["hot", "time"]).default("hot").describe("歌曲排序"),
       ...paging,
     },
@@ -316,19 +308,17 @@ export const tools = [
           track,
         );
       const d =
-        action === "albums"
-          ? await get("artist/albums/" + id, { offset, limit }, "weapi")
-          : action === "mvs"
-            ? await get("artist/mvs", { artistId: id, offset, limit })
-            : await get("v1/artist/songs", {
-                id,
-                order,
-                offset,
-                limit,
-                work_type: 1,
-              });
+        action === "mvs"
+          ? await get("artist/mvs", { artistId: id, offset, limit })
+          : await get("v1/artist/songs", {
+              id,
+              order,
+              offset,
+              limit,
+              work_type: 1,
+            });
       return remote(
-        d.hotAlbums ?? d.mvs ?? d.songs,
+        d.mvs ?? d.songs,
         offset,
         limit,
         d.total,

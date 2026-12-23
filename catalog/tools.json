@@ -9160,7 +9160,7 @@
     "service": "netease-music",
     "name": "netease_artist",
     "title": "网易云歌手",
-    "description": "查歌手资料、介绍、热门五十首、全部歌曲、专辑、MV 或相似歌手。歌曲可按热度或时间翻页。",
+    "description": "查歌手资料、介绍、热门五十首、全部歌曲、MV 或相似歌手。歌曲可按热度或时间翻页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9185,7 +9185,6 @@
             "intro",
             "top50",
             "songs",
-            "albums",
             "mvs",
             "similar"
           ]
@@ -10070,7 +10069,7 @@
     "service": "netease-music",
     "name": "netease_podcast",
     "title": "播客与声音节目",
-    "description": "查播客资料、节目列表、单集详情或官方声音歌词文件。单集和歌词用节目 ID。",
+    "description": "查播客资料、单集详情或官方声音歌词文件。单集和歌词用节目 ID。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -10087,13 +10086,12 @@
           "type": "string",
           "enum": [
             "detail",
-            "episodes",
             "episode_detail",
             "voice_lyric"
           ]
         },
         "podcast_id": {
-          "description": "播客 ID，用于详情与节目列表",
+          "description": "播客 ID，用于播客详情",
           "type": "string",
           "pattern": "^\\d{1,20}$"
         },
@@ -10101,25 +10099,6 @@
           "description": "单集节目 ID",
           "type": "string",
           "pattern": "^\\d{1,20}$"
-        },
-        "ascending": {
-          "default": false,
-          "description": "按发布时间正序",
-          "type": "boolean"
-        },
-        "offset": {
-          "default": 0,
-          "description": "从零计数的起始位置",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000000
-        },
-        "limit": {
-          "default": 10,
-          "description": "本页条数",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50
         }
       },
       "additionalProperties": false
