@@ -1,4 +1,10 @@
 import { toToolSchema } from "../../shared/mcp";
+import {
+  defaults,
+  NETEASE_LOCAL_TOOLS,
+  originPrice,
+  settings,
+} from "../../shared/policy";
 import { Bill } from "../../gateway/policy/credits";
 import { creditDB } from "./credit-fixture";
 import { it, expect, vi, afterEach } from "vitest";
@@ -543,4 +549,52 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
   } finally {
     await client.close();
   }
+});
+
+it("prices local netease tools at hit rate and charges 1 credit through the gateway", async () => {
+  const cfg = settings.parse({});
+  for (const name of NETEASE_LOCAL_TOOLS) {
+    expect(originPrice(cfg, "netease-music", name)).toBe(1);
+  }
+  expect(originPrice(cfg, "netease-music", "netease_charts")).toBe(5);
+  expect(
+    originPrice(
+      settings.parse({ prices: { ...defaults, hit: 2 } }),
+      "netease-music",
+      "netease_resolve_link",
+    ),
+  ).toBe(2);
+  expect(
+    originPrice(
+      settings.parse({ overrides: { netease_resolve_link: 3 } }),
+      "netease-music",
+      "netease_resolve_link",
+    ),
+  ).toBe(3);
+
+  const db = creditDB();
+  const res = await gateway.fetch(
+    new Request(url, {
+      method: "POST",
+      headers: { "MCP-Protocol-Version": "2025-11-25" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "netease_list_read_apis", arguments: {} },
+      }),
+    }),
+    { ...env, DB: db },
+    ctx,
+  );
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({
+    result: { structuredContent: { results: expect.any(Array) } },
+  });
+  const used = (
+    await db
+      .prepare("SELECT coalesce(sum(used),0) n FROM ip_windows")
+      .all<{ n: number }>()
+  ).results[0].n;
+  expect(used).toBe(1);
 });

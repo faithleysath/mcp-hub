@@ -82,7 +82,7 @@ export function parameters(schema: any) {
 export const metrics: Record<ServiceSlug, string[]> = {
   bilibili: ["媒体 100 GiB/日", "转写并发 1", "香港出口 100 次/分 · 并发 3"],
   "tomato-novel": ["排队 ≤ 8", "超时 27s", "正文请求串行"],
-  "netease-music": ["只读", "上游 ≤ 6s", "输出 ≤ 32 KiB"],
+  "netease-music": ["只读", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
 };
 export function picker() {
   return (

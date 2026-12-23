@@ -1,6 +1,6 @@
 # MCP Hub
 
-[Code Mode](https://mcp.isok.dev/) · [服务市场](https://mcp.isok.dev/servers) · [我的空间](https://mcp.isok.dev/account) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
+[Code Mode](https://mcp.isok.dev/) · [服务市场](https://mcp.isok.dev/servers) · [我的空间](https://mcp.isok.dev/account) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili) · [网易云音乐 MCP](https://mcp.isok.dev/mcp/netease-music)
 
 ## 网页登录
 
@@ -22,7 +22,7 @@ GitHub 自由注册，初始余额为 0。个人接口使用会话，写操作�
 
 `/mcp`、`/mcp/c/<id>` 和三个服务直连入口由 `gateway/mcp/` 统一处理。工具列表来自构建时校验的目录，改工具定义后运行 `npm run catalog`。所有入口只接受单条 JSON-RPC POST。
 
-对外提示词规范（主站与 `scripts/prompt-lint.ts` 白名单服务，当前为 `tomato-novel`）：① 跨工具规则只在 `instructions` 写一次；② 工具 `description` 1–2 句说清选型、独特产出与跨参数约束；③ 参数 `description` 不复读 Schema 已有 `type`/`required`/`default`/`min`/`max`；④ 禁写内部术语（如 `免签`/`WASM`/`本机实测`/`归一化`/`DO SQLite`）与失效引用。`npm run lint` 自动执行硬校验；提交修改 `catalog/*.json` 时，受管钩子 `.githooks/pre-commit` 会跑暂存态 Lint 并要求 `CATALOG_REVIEWED=<8位哈希>` 完成语义自检（禁 `--no-verify`）。
+对外提示词规范（主站与 `scripts/prompt-lint.ts` 白名单服务，当前为 `tomato-novel`、`netease-music`）：① 跨工具规则只在 `instructions` 写一次；② 工具 `description` 1–2 句说清选型、独特产出与跨参数约束；③ 参数 `description` 不复读 Schema 已有 `type`/`required`/`default`/`min`/`max`；④ 禁写内部术语（如 `免签`/`WASM`/`本机实测`/`归一化`/`DO SQLite`）与失效引用。`npm run lint` 自动执行硬校验；提交修改 `catalog/*.json` 时，受管钩子 `.githooks/pre-commit` 会跑暂存态 Lint 并要求 `CATALOG_REVIEWED=<8位哈希>` 完成语义自检（禁 `--no-verify`）。
 
 - [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)：无需握手。每次请求在 `params._meta` 提供 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`（可为空对象），同时发送与正文一致的 `MCP-Protocol-Version`、`Mcp-Method`；调用工具还需 `Mcp-Name`。用 `server/discover` 查询版本和能力。定制或鉴权视图的发现和列表均为 `private`、`ttlMs: 0`。
 - 旧客户端用 `initialize` 协商，支持 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05` 和 SDK 历史兼容版 `2024-10-07`（按 11 月版字段）。未知握手版本回退到 `2025-11-25`。后续请求请带协商后的 `MCP-Protocol-Version`；缺省按 `2025-03-26` 返回，工具输出读 `content`。2025 年 3 月起提供工具注解，6 月起提供标题、输出 Schema 和可用的结构化结果。

@@ -72,11 +72,18 @@ export const settings = z.strictObject({
   services: configSchema.shape.services.default({}),
 });
 export type Config = z.infer<typeof settings>;
+export const NETEASE_LOCAL_TOOLS: readonly string[] = [
+  "netease_list_read_apis",
+  "netease_resolve_link",
+];
 export function originPrice(c: Config, slug: ServiceSlug, tool: string) {
   if (c.overrides[tool] !== undefined) return c.overrides[tool];
   if (slug === "tomato-novel") {
     if (TOMATO_LOCAL_TOOLS.includes(tool)) return c.prices.hit;
     if (TOMATO_PUBLIC_TOOLS.includes(tool)) return c.prices["netease-music"];
+  }
+  if (slug === "netease-music" && NETEASE_LOCAL_TOOLS.includes(tool)) {
+    return c.prices.hit;
   }
   return c.prices[slug];
 }
