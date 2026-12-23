@@ -3,8 +3,8 @@ import { freshnessSchema } from "./tomato";
 import { z } from "zod";
 const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]);
 export const digestArgs = z.strictObject({
-  item_id: id.describe("来自 get_book_directory 的章节 ID，长 ID 请用字符串"),
-  book_id: id.optional().describe("可选作品 ID，仅作上下文，不参与章节定位"),
+  item_id: id,
+  book_id: id.optional().describe("仅作上下文，不参与定位"),
 });
 const short = (max: number) => z.string().trim().min(1).max(max);
 export const plot = z.strictObject({
@@ -28,7 +28,7 @@ export const digestTool = defineGatewayTool({
   name: "get_chapter_digest",
   title: "章节梗概",
   description:
-    "按章节 item_id 高密度提炼核心剧情、关键事件推进、人物与关系变化、伏笔线索与真实章末悬念（含剧透）。约 16,000 字内直出全章 coverage=full，超长章按序分段提炼再合并仍仅按 1 章计费；额度不足或模型异常时返回原文摘录（source=fallback，coverage=excerpt）。",
+    "AI 提炼单章剧情、事件、人物与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
   input: digestArgs,
   output: response,
 });
@@ -38,18 +38,14 @@ const batchId = z
   .union([z.string().regex(/^\d{6,24}$/), z.int().min(100000)])
   .transform(String);
 export const digestsArgs = z.strictObject({
-  item_ids: z
-    .array(batchId)
-    .min(1)
-    .max(20)
-    .describe("1–20 个章节 ID，长 ID 请用字符串"),
-  book_id: batchId.optional().describe("可选作品 ID，仅作上下文"),
+  item_ids: z.array(batchId).min(1).max(20),
+  book_id: batchId.optional().describe("仅作上下文"),
   max_generate: z
     .int()
     .min(0)
     .max(5)
     .default(3)
-    .describe("最多处理几章未缓存正文，0 仅查缓存"),
+    .describe("最多新生成章数；0 仅查缓存"),
 });
 const count = z.int().min(0).max(20);
 export const failedItemSchema = z.strictObject({
@@ -75,7 +71,7 @@ export const digestsTool = defineGatewayTool({
   name: "get_chapter_digests",
   title: "批量章节梗概",
   description:
-    "按输入顺序去重，批量返回章节剧情、关键事件、人物与悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。单章正文读取失败隔离进 failed_items 且不扣生成费；额度不足或模型异常时降级原文摘录；剩余章节可用 pending_item_ids 续查。",
+    "按序去重批量返回章节 AI 梗概（含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
   input: digestsArgs,
   output: batchResponse,
 });
@@ -85,7 +81,7 @@ export const feedbackTool = {
   name: "submit_feedback",
   title: "提交公开反馈",
   description:
-    "Only open or endorse a public GitHub issue with the user's explicit consent. Never include private information, credentials, or links.",
+    "Open/endorse public GitHub issue only with explicit consent; no private data, secrets, or links.",
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -108,29 +104,26 @@ export const feedbackTool = {
     additionalProperties: false,
     required: ["kind", "summary", "detail"],
     properties: {
-      kind: { type: "string", enum: kinds, description: "Feedback category." },
+      kind: { type: "string", enum: kinds },
       summary: {
         type: "string",
         minLength: 1,
         maxLength: 80,
-        description: "One-sentence summary.",
       },
       detail: {
         type: "string",
         minLength: 10,
         maxLength: 600,
         description:
-          "Actual and expected behavior. Use 12–600 characters across all feedback text.",
+          "Actual vs expected; 12–600 chars total across all fields.",
       },
       tool_name: {
         type: "string",
         maxLength: 587,
-        description: "Affected tool name.",
       },
       repro: {
         type: "string",
         maxLength: 587,
-        description: "Steps to reproduce.",
       },
     },
   },
@@ -148,29 +141,22 @@ export const searchArgs = z.strictObject({
   query: z
     .string()
     .optional()
-    .describe(
-      "Keywords in service names, aliases, tags, summaries, or tool definitions.",
-    ),
-  service: z.string().optional().describe("Exact service slug."),
-  tool: z.string().optional().describe("Exact tool name."),
-  limit: z.int().min(1).max(50).optional().describe("Page size (default 20)."),
+    .describe("Matches names, aliases, tags, summaries, or definitions."),
+  service: z.string().optional(),
+  tool: z.string().optional(),
+  limit: z.int().min(1).max(50).optional().describe("Default 20."),
   cursor: z
     .string()
     .regex(/^(0|[1-9][0-9]{0,8})$/)
     .optional()
-    .describe("Use nextCursor with the same filters."),
+    .describe("Previous nextCursor; keep filters."),
   detail: z
     .boolean()
     .optional()
-    .describe(
-      "Include full tool schemas instead of just titles and signatures.",
-    ),
+    .describe("Include full schemas instead of signatures."),
 });
 export const runArgs = z.strictObject({
-  code: z
-    .string()
-    .min(1)
-    .describe("Async JavaScript function body; explicitly return the result."),
+  code: z.string().min(1).describe("Async JS body; return explicitly."),
 });
 export const feedbackServices = (slugs: string[]) => ["hub", ...slugs];
 export const feedbackTargets = [
@@ -178,7 +164,7 @@ export const feedbackTargets = [
   "portal",
 ];
 export const feedbackServiceDescription =
-  "Use hub for search_tools, run_code, protocol, rate limits or custom endpoints; otherwise choose the affected service.";
+  "hub for gateway/meta/limits/endpoints; else affected service.";
 const schema = feedbackTool.inputSchema;
 function inputSchema(args: z.ZodObject) {
   const { $schema, ...schema } = z.toJSONSchema(args, { target: "draft-7" });
@@ -196,7 +182,7 @@ export const tools = [
     title: "发现可用工具",
     annotations: readOnly,
     description:
-      "Find tools by all space-separated terms (case-insensitive, - equals _); use nextCursor to page and detail=true for schemas.",
+      "Space-separated AND search (case-insensitive, - equals _); pass nextCursor to page.",
     inputSchema: inputSchema(searchArgs),
     outputSchema: {
       type: "object",
@@ -231,7 +217,7 @@ export const tools = [
     title: "运行只读工具脚本",
     annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
     description:
-      "Discover with hub.api(), return await hub.<service>.<tool>(args) for unwrapped data, catch ToolError with try/catch, and select images with hub.images.keep(indices); 16 read-only calls, 60 seconds, 32 KiB for {value, logs}, receipts on failure.",
+      "Use hub.api(), await hub.<service>.<tool>(args) (unwrapped), catch ToolError with try/catch, hub.images.keep(indices); max 16 read-only calls, 60s, 32 KiB {value, logs}; receipts on failure.",
     inputSchema: inputSchema(runArgs),
     outputSchema: {
       type: "object",

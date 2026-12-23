@@ -10,8 +10,8 @@ export const listInput = {
     .min(1)
     .max(512)
     .optional()
-    .describe('完整路径模板优先匹配，否则按前缀查找，如 /api/v1/series/'),
-  include_aliases: z.boolean().default(false).describe('包含已有主接口的纯别名'),
+    .describe('完整模板优先，否则按前缀'),
+  include_aliases: z.boolean().default(false).describe('含纯别名与已转正路由'),
   offset: z.int().nonnegative().default(0),
   limit: z.int().min(1).max(50).default(20),
 };

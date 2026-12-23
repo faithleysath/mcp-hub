@@ -130,7 +130,7 @@ export function protocol(e: Endpoint, version: string, privateView: boolean) {
       ? {
           serverInfo: { name: "mcp-hub", version: "3" },
           instructions:
-            "Start with search_tools to discover available tools. Use run_code to combine read-only calls and filter the results. Call submit_feedback only with the user's explicit consent.",
+            "Discover tools with search_tools; batch read-only calls via run_code; call submit_feedback only with explicit consent.",
         }
       : meta[e.slug];
   const capabilities = { tools: {} };

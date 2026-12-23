@@ -3,7 +3,7 @@
     "service": "tomato-novel",
     "name": "search_works",
     "title": "搜索作品（小说/短剧/漫剧/漫画/听书）",
-    "description": "按关键词搜索番茄小说、听书、漫画、短剧或漫剧。默认 all，剧集选 video，正文搜书选 fulltext（命中正文时附带 matches[] 片段）；按 kind 区分类型，用 next_offset 翻页。",
+    "description": "按关键词跨品类搜作品；tab_type=\"fulltext\" 命中正文时附带 matches[]。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -17,11 +17,10 @@
         "query": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100,
-          "description": "搜索关键词，例如“剑来”"
+          "maxLength": 100
         },
         "tab_type": {
-          "description": "all=1，audio=2，book=3，community=4，fulltext=5，user=6，manga=8，video=11，shop=13",
+          "description": "fulltext 按正文搜（附 matches[]）",
           "default": "all",
           "anyOf": [
             {
@@ -56,14 +55,12 @@
         },
         "offset": {
           "default": 0,
-          "description": "结果偏移量（取自上一页 next_offset），默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "count": {
           "default": 10,
-          "description": "每页数量，1–20，默认 10",
           "type": "integer",
           "minimum": 1,
           "maximum": 20
@@ -191,7 +188,7 @@
     "service": "tomato-novel",
     "name": "get_homepage",
     "title": "首页推荐流 / 频道列表",
-    "description": "获取首页频道和推荐作品，默认 book。翻页时将 next_offset 传给 offset，并带回非空的 session_id 和 cell_id。",
+    "description": "获取首页频道表与推荐流。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -203,7 +200,7 @@
       "type": "object",
       "properties": {
         "tab_type": {
-          "description": "book=2，audio=5，drama=8，manga=9，video=16，manju=24",
+          "description": "video 短剧，manju 漫剧，drama 剧场",
           "default": "book",
           "anyOf": [
             {
@@ -232,18 +229,16 @@
         },
         "offset": {
           "default": 0,
-          "description": "翻页偏移，取自上一页 next_offset",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "session_id": {
-          "description": "翻页 session_id（上一页返回，原样带回）",
           "type": "string",
           "maxLength": 1024
         },
         "cell_id": {
-          "description": "两段式频道的 cell_id（上一页返回，原样带回）",
+          "description": "两段式频道续页令牌",
           "anyOf": [
             {
               "type": "string",
@@ -257,13 +252,11 @@
           ]
         },
         "tab_index": {
-          "description": "官方 tab_index（可选，默认不传）",
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
         },
         "last_tab_index": {
-          "description": "官方 last_tab_index（可选，默认不传）",
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
@@ -403,7 +396,7 @@
     "service": "tomato-novel",
     "name": "get_categories",
     "title": "分类页（频道分类 / 短剧分类）",
-    "description": "获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。分类选书传 mode=\"selection\"（原样传 selection 给 get_category_results）；短剧分类枚举传 mode=\"video\"（免签直连）。",
+    "description": "获取书城或短剧分类；mode=\"selection\" 返回可传给 get_category_results 的 selection 令牌（available=false 表示上游无令牌）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -416,6 +409,7 @@
       "properties": {
         "mode": {
           "default": "default",
+          "description": "selection 返回选书令牌；video 返回短剧分类",
           "type": "string",
           "enum": [
             "default",
@@ -425,14 +419,13 @@
         },
         "category_tab": {
           "default": 1,
-          "description": "分类页 tab：1 男生，2 女生，默认 1（mode=\"video\" 时忽略）",
+          "description": "1 男生，2 女生（video 忽略）",
           "type": "integer",
           "minimum": 1,
           "maximum": 10
         },
         "offset": {
           "default": 0,
-          "description": "分类偏移，默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
@@ -573,7 +566,7 @@
     "service": "tomato-novel",
     "name": "get_hot_search",
     "title": "热搜榜 / 热搜词 / 热标签 / 搜索提示词",
-    "description": "获取番茄热搜发现信息：mode=\"rank\"（默认，热搜榜话题）、mode=\"words\"（免签热搜词）、mode=\"tags\"（免签热标签）、mode=\"cues\"（免签搜索框提示词）。",
+    "description": "获取热搜榜、热搜词、热标签或搜索框提示词。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -586,7 +579,7 @@
       "properties": {
         "mode": {
           "default": "rank",
-          "description": "rank=热搜榜（默认），words=热搜词，tags=热标签，cues=搜索提示词",
+          "description": "rank 热搜榜；words 热搜词；tags 热标签；cues 提示词",
           "type": "string",
           "enum": [
             "rank",
@@ -752,7 +745,7 @@
     "service": "tomato-novel",
     "name": "get_rank_catalog",
     "title": "排行榜目录（榜单名 / 分类）",
-    "description": "读取榜单目录：rank_id、可选榜单（推荐榜/完本榜/巅峰榜/新书榜/漫剧榜/短剧榜 等及其 algo_type）、可选分类（category_id + 名称）。用榜单名或 algo_type 调用 get_rank_board 获取榜单内容。",
+    "description": "读取榜单目录（rank_id、algo_type、分类 ID），供 get_rank_board 使用。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -856,7 +849,7 @@
     "service": "tomato-novel",
     "name": "get_rank_board",
     "title": "排行榜榜单内容",
-    "description": "获取指定榜单的一页内容。rank_name 例如“推荐榜”“完本榜”“巅峰榜”“新书榜”“漫剧榜”“短剧榜”；也可直接给 algo_type 或 rank_id。category_id 用 get_rank_catalog 的 categories[].id（0=全部）。返回带 rank 序号的条目和 has_more，有 next_offset 时可续页。",
+    "description": "获取指定榜单分页内容（如推荐榜/完本榜/巅峰榜/新书榜/短剧榜），返回带 rank 序号的条目。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -868,19 +861,19 @@
       "type": "object",
       "properties": {
         "rank_name": {
-          "description": "榜单名称，默认“推荐榜”",
+          "description": "缺省推荐榜；传 algo_type 时忽略",
           "type": "string",
           "minLength": 1,
           "maxLength": 60
         },
         "algo_type": {
-          "description": "榜单 algo_type（可选；给了就忽略 rank_name 匹配）",
+          "description": "指定后覆盖 rank_name",
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
         },
         "rank_id": {
-          "description": "榜单 rank_id（可选；默认自动从首页目录获取）",
+          "description": "缺省自动取自首页目录",
           "anyOf": [
             {
               "type": "string",
@@ -894,7 +887,7 @@
           ]
         },
         "category_id": {
-          "description": "榜单分类 id，0=全部，默认 0",
+          "description": "0 表示全部",
           "anyOf": [
             {
               "type": "string",
@@ -909,7 +902,6 @@
         },
         "offset": {
           "default": 0,
-          "description": "偏移量，取自上一页 next_offset",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
@@ -1029,7 +1021,7 @@
     "service": "tomato-novel",
     "name": "get_book_detail",
     "title": "作品详情（小说/听书/漫画）",
-    "description": "按作品 ID 获取归一化详情：标题、作者、简介、封面、分类/标签、评分、字数、章节数、状态、首末章 item_id、阅读人数等。可选 include_stats=true 补充公开催更统计。book_id 必须来自 search_works / get_homepage / get_rank_board 等返回的 id（纯数字，1–20 位）。",
+    "description": "获取作品详情（标题、作者、简介、标签、评分、字数、首末章 ID 等）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1041,7 +1033,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id），如 search_works 返回的 id",
           "anyOf": [
             {
               "type": "string",
@@ -1056,7 +1047,7 @@
         },
         "include_stats": {
           "default": false,
-          "description": "是否补充公开催更统计（默认 false）",
+          "description": "附加催更统计（失败不影响详情）",
           "type": "boolean"
         }
       },
@@ -1222,7 +1213,7 @@
     "service": "tomato-novel",
     "name": "get_book_directory",
     "title": "作品目录（章节列表 / 卷章大纲 / 精准定位）",
-    "description": "获取作品的分卷/章节目录。支持 view=\"outline\" 查看 L0 分卷骨架、order=\"desc\" 倒序看最新章，或用互斥定位器（index / item_id / title_query）配合 around 返回目标章及其前后邻章与 prev_item_id/next_item_id。",
+    "description": "获取分卷/章节目录；支持 outline 骨架、desc 倒序，或用 index/item_id/title_query 三选一配合 around 定位邻章。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1234,7 +1225,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -1249,7 +1239,7 @@
         },
         "view": {
           "default": "chapters",
-          "description": "chapters=章节列表（默认），outline=分卷大纲骨架",
+          "description": "outline 为分卷骨架",
           "type": "string",
           "enum": [
             "chapters",
@@ -1258,7 +1248,7 @@
         },
         "order": {
           "default": "asc",
-          "description": "排序方向：asc 正序（默认），desc 倒序（最新章在前）",
+          "description": "desc 最新章在前",
           "type": "string",
           "enum": [
             "asc",
@@ -1266,13 +1256,13 @@
           ]
         },
         "index": {
-          "description": "按 1-based 章节序号定位（与 item_id/title_query 互斥）",
+          "description": "1-based 章序（三选一互斥）",
           "type": "integer",
           "minimum": 1,
           "maximum": 1000000
         },
         "item_id": {
-          "description": "按章节 item_id 定位（与 index/title_query 互斥）",
+          "description": "按章 ID 定位（三选一互斥）",
           "anyOf": [
             {
               "type": "string",
@@ -1286,21 +1276,20 @@
           ]
         },
         "title_query": {
-          "description": "按章节标题关键词定位（与 index/item_id 互斥）",
+          "description": "按标题关键词定位（三选一互斥）",
           "type": "string",
           "minLength": 1,
           "maxLength": 100
         },
         "around": {
           "default": 5,
-          "description": "定位模式下前后各返回的邻章数，默认 5",
+          "description": "定位模式下前后邻章数",
           "type": "integer",
           "minimum": 0,
           "maximum": 50
         },
         "offset": {
           "default": 0,
-          "description": "章节/分卷偏移，默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
@@ -1536,7 +1525,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_content",
     "title": "章节正文（含插图 / 锚点精读 / 上下章导航）",
-    "description": "读取一个章节的正文。item_id 是章节目录里的 item_id（不是 book_id）。支持 anchor + occurrence + context_chars 在章内精准定位原文片段，支持配合 book_id 与 with_nav=true 返回上下章导航。max_chars 默认 6000（最大 50000），用 next_offset 续读。",
+    "description": "读取单章正文；传 anchor 可章内定位精读（忽略 offset/max_chars），同时传 book_id 与 with_nav 可附上下章导航。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1548,7 +1537,6 @@
       "type": "object",
       "properties": {
         "item_id": {
-          "description": "章节 item_id（来自 get_book_directory）",
           "anyOf": [
             {
               "type": "string",
@@ -1563,7 +1551,7 @@
         },
         "format": {
           "default": "text",
-          "description": "text=纯文本（默认），html=保留段落与插图标签的原文",
+          "description": "html 保留段落与插图标签",
           "type": "string",
           "enum": [
             "text",
@@ -1578,38 +1566,37 @@
         },
         "max_chars": {
           "default": 6000,
-          "description": "最大返回字符数，默认 6000，最大 50000",
           "type": "integer",
           "minimum": 1,
           "maximum": 50000
         },
         "include_images": {
           "default": true,
-          "description": "text 模式下是否把插图 URL 标成“[插图] url”，默认 true",
+          "description": "text 下是否标出插图 URL",
           "type": "boolean"
         },
         "anchor": {
-          "description": "可选正文锚点词句，开启章内锚点精读（忽略 offset/max_chars）",
+          "description": "章内锚点词句，开启定位精读",
           "type": "string",
           "minLength": 1,
           "maxLength": 200
         },
         "occurrence": {
           "default": 1,
-          "description": "锚点第几次出现（1 开始），默认 1",
+          "description": "锚点第几次出现（1 起）",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
         },
         "context_chars": {
           "default": 600,
-          "description": "锚点前后各保留的上下文字符数，默认 600",
+          "description": "锚点前后保留字符数",
           "type": "integer",
           "minimum": 50,
           "maximum": 4000
         },
         "book_id": {
-          "description": "可选作品 ID，配合 with_nav=true 返回上下章导航",
+          "description": "仅配合 with_nav 返回导航",
           "anyOf": [
             {
               "type": "string",
@@ -1624,7 +1611,7 @@
         },
         "with_nav": {
           "default": false,
-          "description": "是否附带上一章/下一章导航（需同时提供 book_id）",
+          "description": "附上下章导航（需 book_id）",
           "type": "boolean"
         }
       },
@@ -1790,7 +1777,7 @@
     "service": "tomato-novel",
     "name": "search_in_book",
     "title": "书内全文检索（定位章节与原句）",
-    "description": "免签直连检索指定作品正文中的关键词，返回命中章节与上下文高亮片段。view=\"chapters\" 按章聚合，view=\"snippets\" 按命中片段平铺；用返回的 next_offset 翻页。",
+    "description": "在单本书正文内搜关键词，返回命中章节及高亮片段。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1802,7 +1789,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -1818,32 +1804,29 @@
         "query": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100,
-          "description": "书内搜索关键词，如人物名、道具或名台词"
+          "maxLength": 100
         },
         "offset": {
           "default": 0,
-          "description": "命中片段偏移量，取自上一页 next_offset，默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "count": {
           "default": 10,
-          "description": "每页命中片段数，1–50，默认 10",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
         },
         "limit": {
-          "description": "count 的别名；传入时优先使用 limit",
+          "description": "count 别名，传入时优先",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
         },
         "view": {
           "default": "chapters",
-          "description": "chapters=按章聚合（默认），snippets=按片段平铺",
+          "description": "chapters 按章聚合；snippets 平铺片段",
           "type": "string",
           "enum": [
             "chapters",
@@ -2024,7 +2007,7 @@
     "service": "tomato-novel",
     "name": "get_book_quotes",
     "title": "作品热门划线与书摘",
-    "description": "免签直连获取作品的高热度划线名场面（mode=\"highlights\"，默认，可按 item_id 筛选）或书摘列表（mode=\"excerpts\"）。",
+    "description": "获取作品热门划线名场面或书摘。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2036,7 +2019,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -2051,7 +2033,7 @@
         },
         "mode": {
           "default": "highlights",
-          "description": "highlights=热门划线名场面（默认），excerpts=书摘",
+          "description": "highlights 热门划线；excerpts 书摘",
           "type": "string",
           "enum": [
             "highlights",
@@ -2059,7 +2041,7 @@
           ]
         },
         "item_id": {
-          "description": "可选章节 item_id，用于筛选单章划线或书摘",
+          "description": "限定单章",
           "anyOf": [
             {
               "type": "string",
@@ -2074,14 +2056,12 @@
         },
         "offset": {
           "default": 0,
-          "description": "分页偏移，默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "limit": {
           "default": 20,
-          "description": "每页条数，1–50，默认 20",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -2242,7 +2222,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_comments",
     "title": "章评正文与弹幕段评",
-    "description": "免签直连读取章节评论正文与楼中楼回复（mode=\"comments\"，需同时提供 book_id 和 item_id）或弹幕段评（mode=\"bullets\"，仅需 item_id）。",
+    "description": "读取单章评论正文与回复，或弹幕段评；mode=\"comments\" 需同时传 book_id。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2254,7 +2234,6 @@
       "type": "object",
       "properties": {
         "item_id": {
-          "description": "章节 item_id（来自 get_book_directory）",
           "anyOf": [
             {
               "type": "string",
@@ -2268,7 +2247,7 @@
           ]
         },
         "book_id": {
-          "description": "作品 ID（mode=\"comments\" 时必填）",
+          "description": "comments 模式必填",
           "anyOf": [
             {
               "type": "string",
@@ -2283,7 +2262,7 @@
         },
         "mode": {
           "default": "comments",
-          "description": "comments=章评正文（默认），bullets=弹幕段评",
+          "description": "comments 章评正文；bullets 弹幕段评",
           "type": "string",
           "enum": [
             "comments",
@@ -2292,7 +2271,7 @@
         },
         "sort": {
           "default": "hot",
-          "description": "排序：hot 最热（默认），latest 最新（仅 comments 模式）",
+          "description": "仅 comments 生效",
           "type": "string",
           "enum": [
             "hot",
@@ -2301,19 +2280,17 @@
         },
         "include_replies": {
           "default": true,
-          "description": "是否附带楼中楼回复（仅 comments 模式），默认 true",
+          "description": "仅 comments 生效",
           "type": "boolean"
         },
         "offset": {
           "default": 0,
-          "description": "分页偏移，取自上一页 next_offset，默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "count": {
           "default": 10,
-          "description": "每页条数，1–50，默认 10",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -2539,7 +2516,7 @@
     "service": "tomato-novel",
     "name": "get_book_circle",
     "title": "书圈话题与社区讨论",
-    "description": "免签直连读取作品书圈的用户话题（mode=\"topics\"，默认，可设 include_pinned=true 附带运营置顶话题）或社区讨论流（mode=\"comments\"）。",
+    "description": "获取作品书圈用户话题或社区讨论流。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2551,7 +2528,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -2566,7 +2542,7 @@
         },
         "mode": {
           "default": "topics",
-          "description": "topics=书圈话题（默认），comments=社区讨论",
+          "description": "topics 话题；comments 讨论流",
           "type": "string",
           "enum": [
             "topics",
@@ -2575,19 +2551,17 @@
         },
         "include_pinned": {
           "default": false,
-          "description": "是否附带官方/运营置顶话题（仅 topics 模式），默认 false",
+          "description": "附带运营置顶（仅 topics）",
           "type": "boolean"
         },
         "offset": {
           "default": 0,
-          "description": "分页偏移，取自上一页 next_offset，默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "count": {
           "default": 10,
-          "description": "每页条数，1–50，默认 10",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -2847,7 +2821,7 @@
     "service": "tomato-novel",
     "name": "get_book_tones",
     "title": "听书音色列表 / 有声书详情",
-    "description": "获取一本书可用的朗读音色（view=\"tones\"，默认：tts_tones/audio_tones/offline_tts_tones/recommend_tone）或有声书详情视图（view=\"detail\"：时长、听书热度、关联音色等）。",
+    "description": "获取作品朗读音色列表，或有声书详情（时长、热度、关联音色）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2859,7 +2833,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -2874,7 +2847,7 @@
         },
         "view": {
           "default": "tones",
-          "description": "tones=音色列表（默认），detail=有声书详情视图",
+          "description": "detail 为有声书详情",
           "type": "string",
           "enum": [
             "tones",
@@ -3025,7 +2998,7 @@
     "service": "tomato-novel",
     "name": "get_audio_source",
     "title": "听书音频地址（单章）",
-    "description": "获取听书某一章的音频播放信息：主 URL、备用 URL、是否加密、encryption_key、时长、过期时间。book_id 是书籍 ID，item_id 是章节 item_id。tone_id 默认 0（可能对纯 TTS 书报 NO_THIS_TONE）；拿不到时先用 get_book_tones 选一个音色再传，例如 97。URL 是上游签名地址，会过期；重新调用可刷新。",
+    "description": "获取单章听书音频签名 URL（会过期，重调可刷新）；若报 NO_THIS_TONE 请先用 get_book_tones 选音色。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3037,7 +3010,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -3051,7 +3023,6 @@
           ]
         },
         "item_id": {
-          "description": "章节 item_id（目录里的一章）",
           "anyOf": [
             {
               "type": "string",
@@ -3065,7 +3036,7 @@
           ]
         },
         "tone_id": {
-          "description": "默认 0；建议从 get_book_tones 选取有效音色",
+          "description": "可从 get_book_tones 选取",
           "anyOf": [
             {
               "type": "string",
@@ -3165,7 +3136,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_timeline",
     "title": "边听边读字幕轨 / 音频段落时间点",
-    "description": "获取某一章的边听边读字幕轨（view=\"cues\"，默认，返回 cues: [{start_ms, text}]）或音频毫秒与正文段落映射（view=\"timepoints\"，需同时提供 book_id）。没有数据时返回 available=false。",
+    "description": "获取边听边读字幕轨或音频-段落毫秒映射；view=\"timepoints\" 需传 book_id；无数据返 available=false。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3189,7 +3160,6 @@
           "maximum": 200
         },
         "item_id": {
-          "description": "章节 item_id",
           "anyOf": [
             {
               "type": "string",
@@ -3204,7 +3174,7 @@
         },
         "view": {
           "default": "cues",
-          "description": "cues=字幕轨（默认），timepoints=音频段落时间点映射",
+          "description": "cues 字幕轨；timepoints 段落映射",
           "type": "string",
           "enum": [
             "cues",
@@ -3212,7 +3182,7 @@
           ]
         },
         "book_id": {
-          "description": "作品 ID（view=\"timepoints\" 时必填）",
+          "description": "timepoints 模式必填",
           "anyOf": [
             {
               "type": "string",
@@ -3226,7 +3196,7 @@
           ]
         },
         "tone_id": {
-          "description": "默认 0；建议从 get_book_tones 选取有效音色",
+          "description": "可从 get_book_tones 选取",
           "anyOf": [
             {
               "type": "string",
@@ -3241,14 +3211,14 @@
         },
         "genre": {
           "default": 1,
-          "description": "书籍 genre，默认 1（通常小说=1）",
+          "description": "作品类型，小说通常为 1",
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
         },
         "req_type": {
           "default": 3,
-          "description": "timepoints 模式请求类型（1 智能朗读，2 真人，3 段落匹配音频，4 段落匹配文字，5 本地朗读），默认 3",
+          "description": "1 智能 2 真人 3 段落→音频 4 段落→文字 5 本地（仅 timepoints）",
           "type": "integer",
           "minimum": 1,
           "maximum": 5
@@ -3402,7 +3372,7 @@
     "service": "tomato-novel",
     "name": "get_series_detail",
     "title": "短剧 / 漫剧系列详情与关联推荐",
-    "description": "获取短剧或漫剧系列的详情与分页剧集（view=\"detail\"，默认）、相关短剧（view=\"related\"）或视频频道关联同类小说（view=\"related_books\"，免签直连）。series_id 来自 search_works(tab_type=video) 或 get_homepage 条目的 id。",
+    "description": "获取短剧/漫剧详情与剧集、相关短剧，或关联同类小说。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3426,7 +3396,6 @@
           "maximum": 200
         },
         "series_id": {
-          "description": "系列 ID（series_id）",
           "anyOf": [
             {
               "type": "string",
@@ -3441,7 +3410,7 @@
         },
         "view": {
           "default": "detail",
-          "description": "detail=系列详情与剧集（默认），related=相关短剧，related_books=关联同类小说",
+          "description": "related 相关短剧；related_books 同类小说",
           "type": "string",
           "enum": [
             "detail",
@@ -3626,7 +3595,7 @@
     "service": "tomato-novel",
     "name": "get_manga_images",
     "title": "漫画章节图片",
-    "description": "获取漫画某一话的图片 URL 列表（图片是公开 CDN 地址）。item_id 是漫画章节目录里的 item_id（用 get_book_directory 取，传入漫画的 book_id）。book_id 必填：本机实测不传时上游会 500 解析失败。",
+    "description": "获取漫画单话的公开 CDN 图片 URL 列表。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3650,7 +3619,6 @@
           "maximum": 200
         },
         "item_id": {
-          "description": "漫画章节 item_id（来自 get_book_directory）",
           "anyOf": [
             {
               "type": "string",
@@ -3664,7 +3632,6 @@
           ]
         },
         "book_id": {
-          "description": "漫画作品 ID（book_id，必填）",
           "anyOf": [
             {
               "type": "string",
@@ -3775,7 +3742,7 @@
     "service": "tomato-novel",
     "name": "get_book_comments",
     "title": "书评列表（作品评论与热评）",
-    "description": "免签直连获取一本书的书评列表与统计：total_count、score_count、score_context、session_id、highlight_tags 及每条评论正文/评分/点赞/回复数/commenter_id/阅读时长。支持 sort=\"hot\"|\"latest\"、include_hot 与 include_replies；翻页带回 next_offset 与 session_id。",
+    "description": "获取作品书评、评分统计、热评与标签。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3787,7 +3754,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -3802,7 +3768,6 @@
         },
         "sort": {
           "default": "hot",
-          "description": "排序：hot 最热（默认），latest 最新",
           "type": "string",
           "enum": [
             "hot",
@@ -3811,29 +3776,24 @@
         },
         "include_hot": {
           "default": false,
-          "description": "是否请求热评区块，默认 false",
           "type": "boolean"
         },
         "include_replies": {
           "default": false,
-          "description": "是否附带楼中楼回复预览，默认 false",
           "type": "boolean"
         },
         "session_id": {
-          "description": "翻页时可带回上一页返回的 session_id",
           "type": "string",
           "maxLength": 256
         },
         "count": {
           "default": 10,
-          "description": "每页条数，1–50，默认 10",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
         },
         "offset": {
           "default": 0,
-          "description": "偏移量，取自上一页 next_offset 或 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
@@ -4092,7 +4052,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_reviews",
     "title": "章评 / 段评（按段落汇总）",
-    "description": "获取某章的章评/段评汇总（按段落 index 的评论数量与 comment_ids）。默认 comment_source=3 取段评；item_version 可从 get_book_directory 的章节 version 拿到（可选）。返回只看有评论的段落（最多 120 条）。仅返回段落索引与计数等汇总信息，不含评论正文。",
+    "description": "获取章节按段落汇总的评论计数与 comment_ids（不含正文，最多 120 段）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4104,7 +4064,6 @@
       "type": "object",
       "properties": {
         "item_id": {
-          "description": "章节 item_id",
           "anyOf": [
             {
               "type": "string",
@@ -4119,13 +4078,13 @@
         },
         "comment_source": {
           "default": 3,
-          "description": "评论来源，默认 3（段评）",
+          "description": "3 为段评",
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
         },
         "item_version": {
-          "description": "章节 version（来自 get_book_directory，可选）",
+          "description": "取自目录章节 version",
           "type": "string",
           "maxLength": 64
         }
@@ -4219,7 +4178,7 @@
     "service": "tomato-novel",
     "name": "get_related_works",
     "title": "关联作品 / 同类推荐 / 单书上榜",
-    "description": "发现与作品相关的其它书剧：mode=\"related\"（默认，原著小说/改编短剧）、mode=\"reader\"（免签阅读器同类书推荐）、mode=\"rank\"（免签该书所在榜单书籍列表）。",
+    "description": "获取原著/改编关联作品、阅读器同类推荐或该书所在榜单书籍。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4231,7 +4190,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -4246,7 +4204,7 @@
         },
         "mode": {
           "default": "related",
-          "description": "related=关联作品（默认），reader=阅读器同类书推荐，rank=单书所在榜单",
+          "description": "related 关联；reader 同类；rank 所在榜单",
           "type": "string",
           "enum": [
             "related",
@@ -4256,14 +4214,13 @@
         },
         "offset": {
           "default": 0,
-          "description": "分页偏移（reader/rank 模式生效），默认 0",
+          "description": "仅 reader/rank 生效",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "limit": {
           "default": 15,
-          "description": "每页条数，1–30，默认 15",
           "type": "integer",
           "minimum": 1,
           "maximum": 30
@@ -4383,7 +4340,7 @@
     "service": "tomato-novel",
     "name": "search_characters",
     "title": "搜索作品角色卡",
-    "description": "免签直连按角色名（如“齐夏”）搜索角色卡，按所属作品分组返回 book_id、book_name、character_id、讨论热度等。注意：上游接口按角色名全局匹配且不支持按 book_id 过滤；仅当上游返回非空 next_cursor 时才可续页。",
+    "description": "按角色名全局搜索角色卡并按书分组（不支持按 book_id 过滤；仅当返非空 next_cursor 才可续页）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4397,18 +4354,15 @@
         "query": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100,
-          "description": "角色名关键词，例如“齐夏”"
+          "maxLength": 100
         },
         "limit": {
           "default": 10,
-          "description": "期望返回条数，1–30，默认 10",
           "type": "integer",
           "minimum": 1,
           "maximum": 30
         },
         "cursor": {
-          "description": "翻页游标，仅原样传入上一页返回的非空 next_cursor",
           "type": "string",
           "maxLength": 256
         }
@@ -4537,7 +4491,7 @@
     "service": "tomato-novel",
     "name": "get_author_profile",
     "title": "作者主页",
-    "description": "将作者 user_id 传入 author_id，获取作者资料（昵称、头像、简介、粉丝数、作品数、等级）及其作品列表。",
+    "description": "获取作者资料及作品列表。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4561,7 +4515,7 @@
           "maximum": 200
         },
         "author_id": {
-          "description": "作者 user_id（如 book detail 的 author.id / author_id）",
+          "description": "作者 user_id（如详情 author.id）",
           "anyOf": [
             {
               "type": "string",
@@ -4680,7 +4634,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_summaries",
     "title": "批量章节预览与摘要",
-    "description": "按目录中的 item_id 请求上游章节预览/摘要（非 AI 生成，不返回全文）。每次 1–20 章；默认每章紧凑截断至 120 字（可通过 max_chars 放宽至 2000），missing_item_ids 表示暂无预览。",
+    "description": "批量获取上游自带章节预览（非 AI、不含全文）；暂无预览的章列于 missing_item_ids。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4724,7 +4678,7 @@
         },
         "max_chars": {
           "default": 120,
-          "description": "每章预览最大字数，默认 120（可放宽至 2000）",
+          "description": "每章预览截断字数",
           "type": "integer",
           "minimum": 40,
           "maximum": 2000
@@ -4818,7 +4772,7 @@
     "service": "tomato-novel",
     "name": "get_media_comments",
     "title": "有声书 / 漫画评论与音频弹幕",
-    "description": "免签直连获取听书章节评论（kind=\"audio\"）、漫画章节评论（kind=\"comic\"）或有声书音频弹幕（kind=\"audio_danmaku\"）。需提供 book_id 与 item_id。",
+    "description": "获取听书/漫画单章评论或有声书音频弹幕（audio_danmaku 按时间窗返 next_start_time）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4830,7 +4784,6 @@
       "type": "object",
       "properties": {
         "book_id": {
-          "description": "作品 ID（book_id）",
           "anyOf": [
             {
               "type": "string",
@@ -4844,7 +4797,6 @@
           ]
         },
         "item_id": {
-          "description": "章节 item_id",
           "anyOf": [
             {
               "type": "string",
@@ -4859,7 +4811,7 @@
         },
         "kind": {
           "default": "audio",
-          "description": "audio=听书评论（默认），comic=漫画评论，audio_danmaku=音频弹幕",
+          "description": "audio 听书评；comic 漫画评；audio_danmaku 音频弹幕",
           "type": "string",
           "enum": [
             "audio",
@@ -4869,7 +4821,7 @@
         },
         "sort": {
           "default": "hot",
-          "description": "排序：hot 最热，latest 最新（audio/comic 生效）",
+          "description": "仅 audio/comic 生效",
           "type": "string",
           "enum": [
             "hot",
@@ -4878,28 +4830,27 @@
         },
         "offset": {
           "default": 0,
-          "description": "分页偏移（audio/comic 翻页及 audio_danmaku 当前时间窗内续读），默认 0",
+          "description": "audio_danmaku 为当前窗内偏移",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
         },
         "count": {
           "default": 15,
-          "description": "每页条数，1–50，默认 15",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
         },
         "start_time": {
           "default": 0,
-          "description": "音频弹幕起始毫秒（audio_danmaku 生效），默认 0",
+          "description": "起始毫秒（仅 audio_danmaku）",
           "type": "integer",
           "minimum": 0,
           "maximum": 86400000
         },
         "total_time": {
           "default": 300000,
-          "description": "音频弹幕时间窗毫秒（audio_danmaku 生效），默认 300000",
+          "description": "时间窗毫秒（仅 audio_danmaku）",
           "type": "integer",
           "minimum": 1,
           "maximum": 86400000
@@ -5148,7 +5099,7 @@
     "service": "tomato-novel",
     "name": "get_series_comments",
     "title": "短剧 / 漫剧剧评、热评、回复与单集弹幕",
-    "description": "获取短剧/漫剧的剧评列表（mode=\"comments\"，默认）、热评（mode=\"hot\"）、评论回复（mode=\"replies\"，需传 comment_id）或单集弹幕（mode=\"danmaku\"，需传 vid）。若上游未对该剧开放返回 available=false。",
+    "description": "获取短剧/漫剧剧评、热评、回复或单集弹幕；replies 需 comment_id，danmaku 需 vid；未开放返 available=false。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5160,7 +5111,6 @@
       "type": "object",
       "properties": {
         "series_id": {
-          "description": "系列 ID（series_id）",
           "anyOf": [
             {
               "type": "string",
@@ -5175,7 +5125,7 @@
         },
         "mode": {
           "default": "comments",
-          "description": "comments=剧评，hot=热评，replies=评论回复，danmaku=单集弹幕",
+          "description": "comments 剧评；hot 热评；replies 回复；danmaku 弹幕",
           "type": "string",
           "enum": [
             "comments",
@@ -5185,12 +5135,12 @@
           ]
         },
         "vid": {
-          "description": "单集 vid（mode=\"danmaku\" 时必填，mode=\"hot\" 可选）",
+          "description": "danmaku 必填，hot 可选",
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,128}$"
         },
         "comment_id": {
-          "description": "主评论 ID（mode=\"replies\" 时必填）",
+          "description": "replies 必填",
           "anyOf": [
             {
               "type": "string",
@@ -5205,7 +5155,7 @@
         },
         "sort": {
           "default": "hot",
-          "description": "排序：hot 智能热度（默认），latest 最新（仅 comments 模式）",
+          "description": "仅 comments 生效",
           "type": "string",
           "enum": [
             "hot",
@@ -5213,27 +5163,25 @@
           ]
         },
         "cursor": {
-          "description": "翻页游标，取自上一页 next_cursor",
           "type": "string",
           "maxLength": 256
         },
         "count": {
           "default": 10,
-          "description": "每页条数，1–50，默认 10",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
         },
         "start_offset_time": {
           "default": 0,
-          "description": "弹幕起始位置毫秒（danmaku 模式），默认 0",
+          "description": "起始毫秒（仅 danmaku）",
           "type": "integer",
           "minimum": 0,
           "maximum": 86400000
         },
         "playlet_item_duration": {
           "default": 120,
-          "description": "单集时长秒（danmaku 模式），默认 120",
+          "description": "单集秒数（仅 danmaku）",
           "type": "integer",
           "minimum": 0,
           "maximum": 86400
@@ -5523,7 +5471,7 @@
     "service": "tomato-novel",
     "name": "get_item_info",
     "title": "章节反查所属作品",
-    "description": "用章节 item_id 反查作品、标题、字数与首次发布时间戳（publish_time）。book_id 可传 get_book_detail，item_id 可传 get_chapter_content。",
+    "description": "按章节 item_id 反查所属作品、标题、字数与发布时间戳。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5640,7 +5588,7 @@
     "service": "tomato-novel",
     "name": "get_book_adaptation",
     "title": "小说改编剧与章节映射",
-    "description": "查询改编短剧或漫剧。matched=false 表示暂无匹配；series_id 可原样传给 get_series_detail。offset/limit 分页查看章节与单集映射。",
+    "description": "查询小说改编短剧/漫剧及章节与单集映射；matched=false 表示无匹配。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5800,7 +5748,7 @@
     "service": "tomato-novel",
     "name": "get_category_results",
     "title": "分类选书与筛选",
-    "description": "传 get_categories(mode=\"selection\") 的 categories[].selection（不是分类 ID）。filters 为筛选组 id 到 options[].id 的对象；翻页保持筛选条件并原样传 next_cursor，改筛选时清空 cursor。",
+    "description": "按 get_categories(mode=\"selection\") 的 selection 令牌（非分类 ID）筛选选书；filters 传 {组id: 选项id}，改筛选须清空 cursor。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5933,7 +5881,7 @@
     "service": "tomato-novel",
     "name": "resolve_link",
     "title": "解析番茄书籍链接",
-    "description": "本地解析 fanqienovel.com 书页或查询 changdunovel.com/t/ 分享短链，返回可传给 get_book_detail 的字符串 book_id。",
+    "description": "解析 fanqienovel.com 书页或 changdunovel.com/t/ 短链为 book_id。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5945,8 +5893,7 @@
       "type": "object",
       "properties": {
         "url": {
-          "type": "string",
-          "description": "完整 HTTPS 书页链接或分享短链"
+          "type": "string"
         }
       },
       "required": [
@@ -6007,7 +5954,7 @@
     "service": "tomato-novel",
     "name": "list_read_apis",
     "title": "查询只读接口目录",
-    "description": "本地查询 call_read_api 可用的补充 GET 路径、参数与限制。支持分类、关键词或路径模板，默认隐藏纯别名。",
+    "description": "本地查询 call_read_api 可用的补充 GET 模板、参数与限制（默认隐藏别名与已转正路由）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6037,14 +5984,14 @@
           "maxLength": 100
         },
         "path": {
-          "description": "完整路径模板优先匹配，否则按前缀查找，如 /api/v1/series/",
+          "description": "完整模板优先，否则按前缀",
           "type": "string",
           "minLength": 1,
           "maxLength": 512
         },
         "include_aliases": {
           "default": false,
-          "description": "包含已有主接口的纯别名",
+          "description": "含纯别名与已转正路由",
           "type": "boolean"
         },
         "offset": {
@@ -6213,7 +6160,7 @@
     "service": "tomato-novel",
     "name": "call_read_api",
     "title": "通用只读 API 调用（/api/v1/*）",
-    "description": "优先使用具名工具；确需调用 call_read_api 时，先调用 list_read_apis 查清真实路径模板与参数，勿凭空猜测。仅允许 /api/v1/ 开头的路径，不提供账号、写入或批量全文接口，例如 /api/v1/series/{id}/related、/api/v1/videos/{vid}/danmaku 等。path 只接受字母数字和 - _ . /；query 为键值对象。返回原始对象；非对象 JSON 放在 data 中，过长时仅返回 preview。",
+    "description": "调用 /api/v1/* 只读补充接口（模板先查 list_read_apis）；拦截账号、写入及批量全文，非对象 JSON 置于 data，超长仅返 preview。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6228,10 +6175,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
-          "description": "以 /api/v1/ 开头的只读路径，例如 /api/v1/series/123/related"
+          "description": "如 /api/v1/books/123/share"
         },
         "query": {
-          "description": "查询参数对象，例如 {\"count\": 10, \"offset\": 0}",
           "type": "object",
           "propertyNames": {
             "type": "string",
@@ -6253,7 +6199,7 @@
           }
         },
         "allow_codes": {
-          "description": "视为成功的业务 code（可选，例如 [1301008]）",
+          "description": "视为成功的业务码，如 [1301008]",
           "maxItems": 32,
           "type": "array",
           "items": {
@@ -6314,7 +6260,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digest",
     "title": "章节梗概",
-    "description": "按章节 item_id 高密度提炼核心剧情、关键事件推进、人物与关系变化、伏笔线索与真实章末悬念（含剧透）。约 16,000 字内直出全章 coverage=full，超长章按序分段提炼再合并仍仅按 1 章计费；额度不足或模型异常时返回原文摘录（source=fallback，coverage=excerpt）。",
+    "description": "AI 提炼单章剧情、事件、人物与悬念（含剧透）；超长章自动分段合并仍按 1 章计费，异常或额度不足时降级原文摘录（source=fallback，coverage=excerpt）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6336,11 +6282,10 @@
               "minimum": 0,
               "maximum": 9007199254740991
             }
-          ],
-          "description": "来自 get_book_directory 的章节 ID，长 ID 请用字符串"
+          ]
         },
         "book_id": {
-          "description": "可选作品 ID，仅作上下文，不参与章节定位",
+          "description": "仅作上下文，不参与定位",
           "anyOf": [
             {
               "type": "string",
@@ -6470,7 +6415,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digests",
     "title": "批量章节梗概",
-    "description": "按输入顺序去重，批量返回章节剧情、关键事件、人物与悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。单章正文读取失败隔离进 failed_items 且不扣生成费；额度不足或模型异常时降级原文摘录；剩余章节可用 pending_item_ids 续查。",
+    "description": "按序去重批量返回章节 AI 梗概（含剧透）；失败章隔离进 failed_items 不扣生成费，余量见 pending_item_ids，异常降级原文摘录。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6497,11 +6442,10 @@
                 "maximum": 9007199254740991
               }
             ]
-          },
-          "description": "1–20 个章节 ID，长 ID 请用字符串"
+          }
         },
         "book_id": {
-          "description": "可选作品 ID，仅作上下文",
+          "description": "仅作上下文",
           "anyOf": [
             {
               "type": "string",
@@ -6516,7 +6460,7 @@
         },
         "max_generate": {
           "default": 3,
-          "description": "最多处理几章未缓存正文，0 仅查缓存",
+          "description": "最多新生成章数；0 仅查缓存",
           "type": "integer",
           "minimum": 0,
           "maximum": 5
