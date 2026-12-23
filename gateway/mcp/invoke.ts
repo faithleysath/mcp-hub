@@ -64,9 +64,10 @@ export async function invoke(
     signal.throwIfAborted();
     const ordinary = !expensiveTools.includes(tool);
     const price = originPrice(bill.config, e.slug, tool);
-    let hold: Hold | undefined;
+    let pendingHold: Promise<Hold> | undefined;
     const miss = async () => {
-      if (ordinary && !hold) hold = await bill.take(tool, price);
+      signal.throwIfAborted();
+      if (ordinary) await (pendingHold ??= bill.take(tool, price));
       signal.throwIfAborted();
     };
     const data = {
@@ -101,10 +102,16 @@ export async function invoke(
       });
       if (ordinary) {
         const hit = response.headers.get("X-MCP-Cache") === "hit";
-        if (!hold)
-          hold = await bill.take(tool, hit ? bill.config.prices.hit : price);
         const outcome = response.headers.get("X-MCP-Outcome");
+        const musicFailure =
+          e.slug === "netease-music" && (!response.ok || outcome !== "ok");
+        if (!pendingHold && !musicFailure)
+          await (pendingHold = bill.take(
+            tool,
+            hit ? bill.config.prices.hit : price,
+          ));
         let refund =
+          musicFailure ||
           response.status >= 500 ||
           response.status === 429 ||
           outcome === "timeout";
@@ -115,9 +122,7 @@ export async function invoke(
             const failure = JSON.parse(text);
             refund =
               failure.retryable === true ||
-              /^(5\d\d |429 |网易云 (?:HTTP (?:429|5\d\d))|网易云请求(?:超时|失败)|工具调用超过 10 秒)/.test(
-                failure.error,
-              );
+              /^(5\d\d |429 )/.test(failure.error);
           } catch {
             /* Non-JSON validation error. */
           }
@@ -125,7 +130,8 @@ export async function invoke(
         if (!refund) actual = hit ? bill.config.prices.hit : price;
       }
     } finally {
-      if (hold) await bill.finish(hold, actual);
+      // 工具可能在 D1 预扣返回前超时，仍须等到凭据再按实际费用结算。
+      if (pendingHold) await bill.finish(await pendingHold, actual);
     }
     const metered = new Response(response.body, response);
     metered.headers.set("X-Free-Credits", String(bill.free));

@@ -8216,7 +8216,7 @@
     "service": "netease-music",
     "name": "netease_search",
     "title": "搜索网易云音乐",
-    "description": "按关键词搜索歌曲、歌手或歌单，返回对应类型的结果。",
+    "description": "按关键词找歌曲、专辑、歌手、歌单、歌词、MV、播客、声音或用户。封面请另查 netease_covers。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8230,28 +8230,38 @@
         "query": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100
+          "maxLength": 100,
+          "description": "搜索关键词"
         },
         "type": {
           "default": "song",
+          "description": "搜索对象",
           "type": "string",
           "enum": [
             "song",
+            "album",
             "artist",
-            "playlist"
+            "playlist",
+            "lyric",
+            "mv",
+            "podcast",
+            "voice",
+            "user"
           ]
         },
         "offset": {
           "default": 0,
+          "description": "从零计数的起始位置",
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000
         },
         "limit": {
           "default": 10,
+          "description": "本页条数",
           "type": "integer",
           "minimum": 1,
-          "maximum": 20
+          "maximum": 50
         }
       },
       "required": [
@@ -8263,170 +8273,77 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "type": {
-          "type": "string",
-          "enum": [
-            "song",
-            "artist",
-            "playlist"
-          ]
-        },
         "results": {
           "type": "array",
           "items": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^\\d{1,20}$"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "artists": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "pattern": "^\\d{1,20}$"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "album": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "pattern": "^\\d{1,20}$"
-                          },
-                          "name": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "name"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "duration_ms": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "id",
-                  "name",
-                  "artists",
-                  "album",
-                  "duration_ms"
-                ],
-                "additionalProperties": false
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
               },
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^\\d{1,20}$"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "track_count": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "id",
-                  "name",
-                  "track_count"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^\\d{1,20}$"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "additionalProperties": false
+              "name": {
+                "type": "string"
               }
-            ]
+            },
+            "additionalProperties": {}
           }
         },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
+        "type": {
+          "type": "string"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
             },
-            {
-              "type": "null"
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
             }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
       "required": [
-        "type",
         "results",
-        "next_offset"
+        "type",
+        "freshness"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     }
   },
   {
     "service": "netease-music",
-    "name": "netease_charts",
-    "title": "音乐排行榜目录",
-    "description": "分页浏览排行榜目录；将榜单 ID 传给 netease_playlist 查询曲目。",
+    "name": "netease_search_discovery",
+    "title": "热搜与联想",
+    "description": "查看热搜详情、推荐搜索词，或按关键词查询联想和综合匹配。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8437,17 +8354,210 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "action": {
+          "default": "hot_detail",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "hot_detail",
+            "default",
+            "suggest",
+            "multimatch"
+          ]
+        },
+        "query": {
+          "description": "联想和综合匹配使用的关键词",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_resolve_link",
+    "title": "解析网易云分享",
+    "description": "从官方链接、短链或分享文案提取资源类型、ID 与标准页面地址。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "官方链接或含链接的分享文案"
+        }
+      },
+      "required": [
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "url",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_charts",
+    "title": "网易云排行榜",
+    "description": "浏览榜单目录、榜单摘要或歌手榜。榜单曲目用 netease_playlist 查询。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "list",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "list",
+            "summary",
+            "artists"
+          ]
+        },
+        "region": {
+          "default": 1,
+          "description": "歌手榜：1 华语、2 欧美、3 韩国、4 日本",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
         "offset": {
           "default": 0,
+          "description": "从零计数的起始位置",
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000
         },
         "limit": {
           "default": 10,
+          "description": "本页条数",
           "type": "integer",
           "minimum": 1,
-          "maximum": 20
+          "maximum": 50
         }
       },
       "additionalProperties": false
@@ -8462,58 +8572,198 @@
             "type": "object",
             "properties": {
               "id": {
-                "type": "string",
-                "pattern": "^\\d{1,20}$"
+                "type": "string"
               },
               "name": {
                 "type": "string"
-              },
-              "track_count": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               }
             },
-            "required": [
-              "id",
-              "name",
-              "track_count"
-            ],
-            "additionalProperties": false
+            "additionalProperties": {}
           }
         },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
             },
-            {
-              "type": "null"
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
             }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
       "required": [
         "charts",
-        "next_offset"
+        "freshness"
       ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_discover_playlists",
+    "title": "发现歌单",
+    "description": "浏览歌单分类和热门标签，按分类找歌单，或按时间游标浏览精品歌单。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "categories",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "categories",
+            "hot_tags",
+            "by_category",
+            "highquality"
+          ]
+        },
+        "category": {
+          "default": "全部",
+          "description": "歌单标签名",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "order": {
+          "default": "hot",
+          "description": "分类歌单排序",
+          "type": "string",
+          "enum": [
+            "hot",
+            "new"
+          ]
+        },
+        "cursor": {
+          "default": "0",
+          "description": "精品歌单的时间游标",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
     }
   },
   {
     "service": "netease-music",
     "name": "netease_playlist",
-    "title": "歌单或榜单详情",
-    "description": "按曲目顺序分页。partial 表示曲目 ID 不全或本页歌曲有缺失。",
+    "title": "网易云歌单",
+    "description": "查歌单详情或按原顺序分页取曲目。缺失曲目会单列，翻页仍按原始位置推进。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8526,16 +8776,28 @@
       "properties": {
         "playlist_id": {
           "type": "string",
-          "pattern": "^\\d{1,20}$"
+          "pattern": "^\\d{1,20}$",
+          "description": "歌单或榜单 ID"
+        },
+        "action": {
+          "default": "tracks",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "tracks",
+            "detail"
+          ]
         },
         "offset": {
           "default": 0,
+          "description": "从零计数的起始位置",
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000
         },
         "limit": {
-          "default": 20,
+          "default": 10,
+          "description": "本页条数",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -8558,9 +8820,7 @@
           "type": "string"
         },
         "track_count": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
+          "type": "number"
         },
         "songs": {
           "type": "array",
@@ -8568,99 +8828,58 @@
             "type": "object",
             "properties": {
               "id": {
-                "type": "string",
-                "pattern": "^\\d{1,20}$"
+                "type": "string"
               },
               "name": {
                 "type": "string"
-              },
-              "artists": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^\\d{1,20}$"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "name"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "album": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "pattern": "^\\d{1,20}$"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "name"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "duration_ms": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               }
             },
-            "required": [
-              "id",
-              "name",
-              "artists",
-              "album",
-              "duration_ms"
-            ],
-            "additionalProperties": false
+            "additionalProperties": {}
           }
         },
         "missing_ids": {
           "type": "array",
           "items": {
-            "type": "string",
-            "pattern": "^\\d{1,20}$"
+            "type": "string"
           }
         },
-        "partial": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
           "type": "boolean"
         },
         "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -8668,19 +8887,16 @@
         "id",
         "name",
         "track_count",
-        "songs",
-        "missing_ids",
-        "partial",
-        "next_offset"
+        "freshness"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     }
   },
   {
     "service": "netease-music",
     "name": "netease_songs",
     "title": "批量查询歌曲",
-    "description": "按歌曲 ID 批量查询歌手、专辑和时长，按输入顺序返回，缺失 ID 见 missing_ids。",
+    "description": "按输入顺序返回歌曲、费用标记和权限。海外节点可能因地域版权返回 st=-100，音质仅含规格。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8693,12 +8909,19 @@
       "properties": {
         "song_ids": {
           "minItems": 1,
-          "maxItems": 20,
+          "maxItems": 50,
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^\\d{1,20}$"
-          }
+            "pattern": "^\\d{1,20}$",
+            "description": "歌曲 ID"
+          },
+          "description": "歌曲 ID 列表，可重复"
+        },
+        "include_quality": {
+          "default": false,
+          "description": "逐首补查音质规格，耗时较长",
+          "type": "boolean"
         }
       },
       "required": [
@@ -8716,99 +8939,228 @@
             "type": "object",
             "properties": {
               "id": {
-                "type": "string",
-                "pattern": "^\\d{1,20}$"
+                "type": "string"
               },
               "name": {
                 "type": "string"
-              },
-              "artists": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^\\d{1,20}$"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "name"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "album": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "pattern": "^\\d{1,20}$"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "name"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "duration_ms": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               }
             },
-            "required": [
-              "id",
-              "name",
-              "artists",
-              "album",
-              "duration_ms"
-            ],
-            "additionalProperties": false
+            "additionalProperties": {}
           }
         },
         "missing_ids": {
           "type": "array",
           "items": {
-            "type": "string",
-            "pattern": "^\\d{1,20}$"
+            "type": "string"
           }
+        },
+        "omitted_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "songs",
-        "missing_ids"
+        "missing_ids",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_lyrics",
+    "title": "网易云歌词",
+    "description": "查普通或逐字歌词，逐字缺失时回退普通歌词。原文、译文与音译保留各自时间戳，按时间而非行号对应。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "song_id": {
+          "type": "string",
+          "pattern": "^\\d{1,20}$",
+          "description": "歌曲 ID"
+        },
+        "mode": {
+          "default": "standard",
+          "description": "歌词格式偏好",
+          "type": "string",
+          "enum": [
+            "standard",
+            "word_by_word"
+          ]
+        },
+        "include_translation": {
+          "default": true,
+          "description": "附上译文",
+          "type": "boolean"
+        },
+        "include_romanization": {
+          "default": true,
+          "description": "附上音译",
+          "type": "boolean"
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 80,
+          "description": "各轨返回行数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "song_id"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "pure_music",
+            "no_lyric",
+            "uncollected"
+          ]
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "lrc",
+            "yrc"
+          ]
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "translation_lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "romanization_lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "format",
+        "lines",
+        "translation_lines",
+        "romanization_lines",
+        "freshness"
+      ],
+      "additionalProperties": {}
     }
   },
   {
     "service": "netease-music",
     "name": "netease_artist",
-    "title": "歌手资料与热门歌曲",
-    "description": "查询歌手简介和热门歌曲。",
+    "title": "网易云歌手",
+    "description": "查歌手资料、介绍、热门五十首、全部歌曲、专辑、MV 或相似歌手。歌曲可按热度或时间翻页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8821,13 +9173,45 @@
       "properties": {
         "artist_id": {
           "type": "string",
-          "pattern": "^\\d{1,20}$"
+          "pattern": "^\\d{1,20}$",
+          "description": "歌手 ID"
+        },
+        "action": {
+          "default": "detail",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "detail",
+            "intro",
+            "top50",
+            "songs",
+            "albums",
+            "mvs",
+            "similar"
+          ]
+        },
+        "order": {
+          "default": "hot",
+          "description": "歌曲排序",
+          "type": "string",
+          "enum": [
+            "hot",
+            "time"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
         },
         "limit": {
           "default": 10,
+          "description": "本页条数",
           "type": "integer",
           "minimum": 1,
-          "maximum": 20
+          "maximum": 50
         }
       },
       "required": [
@@ -8839,110 +9223,57 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "pattern": "^\\d{1,20}$"
-        },
-        "name": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "hot_songs": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "pattern": "^\\d{1,20}$"
-              },
-              "name": {
-                "type": "string"
-              },
-              "artists": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^\\d{1,20}$"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "name"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "album": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "pattern": "^\\d{1,20}$"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "name"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "duration_ms": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
             },
-            "required": [
-              "id",
-              "name",
-              "artists",
-              "album",
-              "duration_ms"
-            ],
-            "additionalProperties": false
-          }
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "id",
-        "name",
-        "description",
-        "hot_songs"
+        "freshness"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     }
   },
   {
     "service": "netease-music",
     "name": "netease_album",
-    "title": "专辑详情与曲目",
-    "description": "按专辑原序分页查询曲目。",
+    "title": "网易云专辑",
+    "description": "查询专辑介绍、按原顺序分页查看曲目或获取评论与分享统计。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8955,16 +9286,29 @@
       "properties": {
         "album_id": {
           "type": "string",
-          "pattern": "^\\d{1,20}$"
+          "pattern": "^\\d{1,20}$",
+          "description": "专辑 ID"
+        },
+        "action": {
+          "default": "tracks",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "tracks",
+            "detail",
+            "dynamic"
+          ]
         },
         "offset": {
           "default": 0,
+          "description": "从零计数的起始位置",
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000
         },
         "limit": {
-          "default": 20,
+          "default": 10,
+          "description": "本页条数",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -8979,146 +9323,57 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "pattern": "^\\d{1,20}$"
-        },
-        "name": {
-          "type": "string"
-        },
-        "artists": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "pattern": "^\\d{1,20}$"
-              },
-              "name": {
-                "type": "string"
-              }
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
             },
-            "required": [
-              "id",
-              "name"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "track_count": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "songs": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "pattern": "^\\d{1,20}$"
-              },
-              "name": {
-                "type": "string"
-              },
-              "artists": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^\\d{1,20}$"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "name"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "album": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "pattern": "^\\d{1,20}$"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "name"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "duration_ms": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
+            "age_sec": {
+              "type": "number"
             },
-            "required": [
-              "id",
-              "name",
-              "artists",
-              "album",
-              "duration_ms"
-            ],
-            "additionalProperties": false
-          }
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
         },
         "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
       "required": [
-        "id",
-        "name",
-        "artists",
-        "track_count",
-        "songs",
-        "next_offset"
+        "freshness"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     }
   },
   {
     "service": "netease-music",
     "name": "netease_similar",
-    "title": "相似歌曲或歌单",
-    "description": "从一首歌曲发现相似歌曲或相关歌单。",
+    "title": "相似音乐推荐",
+    "description": "从歌曲查相似歌曲或相关歌单；从歌手查相似歌手。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9126,274 +9381,117 @@
       "openWorldHint": true
     },
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "song_id": {
-          "type": "string",
-          "pattern": "^\\d{1,20}$"
-        },
-        "kind": {
-          "default": "songs",
-          "type": "string",
-          "enum": [
-            "songs",
-            "playlists"
-          ]
-        },
-        "limit": {
-          "default": 5,
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10
-        }
-      },
-      "required": [
-        "song_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "kind": {
+          "default": "songs",
+          "description": "推荐对象",
           "type": "string",
           "enum": [
             "songs",
-            "playlists"
+            "playlists",
+            "artists"
           ]
         },
-        "results": {
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^\\d{1,20}$"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "artists": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "pattern": "^\\d{1,20}$"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "album": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "pattern": "^\\d{1,20}$"
-                          },
-                          "name": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "name"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "duration_ms": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "id",
-                  "name",
-                  "artists",
-                  "album",
-                  "duration_ms"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^\\d{1,20}$"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "track_count": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "id",
-                  "name",
-                  "track_count"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
-        }
-      },
-      "required": [
-        "kind",
-        "results"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "service": "netease-music",
-    "name": "netease_lyrics",
-    "title": "分页读取歌词与翻译",
-    "description": "按歌曲 ID 获取歌词和可选翻译，按各自的 LRC 行号分页，时间以各自时间戳为准。",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
         "song_id": {
+          "description": "推荐歌曲或歌单时用",
           "type": "string",
           "pattern": "^\\d{1,20}$"
         },
-        "include_translation": {
-          "default": true,
-          "type": "boolean"
+        "artist_id": {
+          "description": "推荐歌手时用",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
         },
         "offset": {
           "default": 0,
+          "description": "从零计数的起始位置",
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000
         },
         "limit": {
-          "default": 40,
+          "default": 10,
+          "description": "本页条数",
           "type": "integer",
           "minimum": 1,
-          "maximum": 100
+          "maximum": 50
         }
       },
-      "required": [
-        "song_id"
-      ],
       "additionalProperties": false
     },
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "has_lyrics": {
-          "type": "boolean"
-        },
-        "has_translation": {
-          "type": "boolean"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "ok",
-            "unavailable"
-          ]
-        },
-        "total_lines": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "lines": {
+        "results": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
           }
         },
-        "translation_lines": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         },
-        "url": {
-          "type": "string"
+        "truncated": {
+          "type": "boolean"
         },
         "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
       "required": [
-        "has_lyrics",
-        "has_translation",
-        "status",
-        "total_lines",
-        "lines",
-        "translation_lines",
-        "url",
-        "next_offset"
+        "results",
+        "freshness"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     }
   },
   {
     "service": "netease-music",
     "name": "netease_comments",
-    "title": "公开热评或最新评论",
-    "description": "热评仅分页浏览上游公开首批，最新评论按时间分页。每条最多 300 字。",
+    "title": "网易云公开评论",
+    "description": "按推荐、热度或最新浏览公开评论。连续翻页时同时传回上一页的游标与下一页码。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9404,33 +9502,194 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "type": {
+          "default": "song",
+          "description": "评论区类型，播客使用节目 ID",
+          "type": "string",
+          "enum": [
+            "song",
+            "album",
+            "playlist",
+            "mv",
+            "podcast",
+            "video"
+          ]
+        },
+        "resource_id": {
+          "description": "资源 ID，视频可用十六进制 ID",
+          "type": "string",
+          "pattern": "^(?:\\d{1,20}|[\\da-fA-F]{32})$"
+        },
         "song_id": {
+          "description": "歌曲 ID，可替代歌曲资源 ID",
           "type": "string",
           "pattern": "^\\d{1,20}$"
         },
+        "cursor": {
+          "default": "-1",
+          "description": "上页返回的评论游标",
+          "type": "string",
+          "pattern": "^[\\w#:-]{1,160}$"
+        },
+        "limit": {
+          "default": 5,
+          "description": "本页评论数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
         "sort": {
           "default": "hot",
+          "description": "评论排序",
           "type": "string",
           "enum": [
+            "recommend",
             "hot",
             "latest"
           ]
         },
-        "offset": {
-          "default": 0,
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000000
-        },
-        "limit": {
-          "default": 5,
+        "page": {
+          "default": 1,
+          "description": "页码，从一开始",
           "type": "integer",
           "minimum": 1,
-          "maximum": 10
+          "maximum": 1000000
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "next_page": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "song_id"
+        "comments",
+        "next_page",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_comment_replies",
+    "title": "网易云评论回复",
+    "description": "用资源和父评论 ID 读取楼中楼回复，按时间游标继续。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "default": "song",
+          "description": "评论区类型，播客使用节目 ID",
+          "type": "string",
+          "enum": [
+            "song",
+            "album",
+            "playlist",
+            "mv",
+            "podcast",
+            "video"
+          ]
+        },
+        "resource_id": {
+          "description": "资源 ID，视频可用十六进制 ID",
+          "type": "string",
+          "pattern": "^(?:\\d{1,20}|[\\da-fA-F]{32})$"
+        },
+        "song_id": {
+          "description": "歌曲 ID，可替代歌曲资源 ID",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "cursor": {
+          "default": "-1",
+          "description": "上页返回的评论游标",
+          "type": "string",
+          "pattern": "^[\\w#:-]{1,160}$"
+        },
+        "limit": {
+          "default": 5,
+          "description": "本页评论数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "comment_id": {
+          "type": "string",
+          "pattern": "^\\d{1,20}$",
+          "description": "父评论 ID"
+        }
+      },
+      "required": [
+        "comment_id"
       ],
       "additionalProperties": false
     },
@@ -9443,52 +9702,1339 @@
           "items": {
             "type": "object",
             "properties": {
-              "comment_id": {
-                "type": "string",
-                "pattern": "^\\d{1,20}$"
+              "id": {
+                "type": "string"
               },
-              "content": {
-                "type": "string",
-                "maxLength": 600
-              },
-              "likes": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "time": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
+              "name": {
+                "type": "string"
               }
             },
-            "required": [
-              "comment_id",
-              "content",
-              "likes",
-              "time"
-            ],
-            "additionalProperties": false
+            "additionalProperties": {}
           }
         },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
             },
-            {
-              "type": "null"
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
             }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
       "required": [
         "comments",
-        "next_offset"
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_song_insights",
+    "title": "歌曲百科",
+    "description": "查询音乐百科、标记的副歌起止毫秒、红心数或创作者分工。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "song_id": {
+          "type": "string",
+          "pattern": "^\\d{1,20}$",
+          "description": "歌曲 ID"
+        },
+        "action": {
+          "default": "wiki",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "wiki",
+            "chorus",
+            "red_count",
+            "creators"
+          ]
+        }
+      },
+      "required": [
+        "song_id"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_new_releases",
+    "title": "网易云新发行",
+    "description": "按地区浏览新歌速递、新碟上架或全部新碟。新碟上架为全站精选。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "songs",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "songs",
+            "featured",
+            "albums"
+          ]
+        },
+        "area": {
+          "default": "ALL",
+          "description": "地区：全部、华语、欧美、韩国或日本",
+          "type": "string",
+          "enum": [
+            "ALL",
+            "ZH",
+            "EA",
+            "KR",
+            "JP"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_style_catalog",
+    "title": "网易云曲风图谱",
+    "description": "从曲风目录选择标签，查看介绍或分页找歌曲、专辑、歌手和歌单。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "list",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "list",
+            "detail",
+            "songs",
+            "albums",
+            "artists",
+            "playlists"
+          ]
+        },
+        "tag_id": {
+          "description": "除目录外使用曲风标签 ID",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_podcast",
+    "title": "播客与声音节目",
+    "description": "查播客资料、节目列表、单集详情或官方声音歌词文件。单集和歌词用节目 ID。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "detail",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "detail",
+            "episodes",
+            "episode_detail",
+            "voice_lyric"
+          ]
+        },
+        "podcast_id": {
+          "description": "播客 ID，用于详情与节目列表",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "program_id": {
+          "description": "单集节目 ID",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "ascending": {
+          "default": false,
+          "description": "按发布时间正序",
+          "type": "boolean"
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_discover_podcasts",
+    "title": "播客发现与排行",
+    "description": "查播客分类、分类热门播客、播客榜和单集节目榜。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "categories",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "categories",
+            "hot",
+            "toplist",
+            "program_toplist"
+          ]
+        },
+        "category_id": {
+          "default": "3",
+          "description": "热门播客分类 ID",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "rank": {
+          "default": "new",
+          "description": "播客榜类型",
+          "type": "string",
+          "enum": [
+            "new",
+            "hot"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_mv",
+    "title": "音乐视频资料",
+    "description": "查询 MV 详情、互动统计或相似作品，不提供视频播放地址。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "detail",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "detail",
+            "stats",
+            "similar"
+          ]
+        },
+        "mv_id": {
+          "type": "string",
+          "pattern": "^\\d{1,20}$",
+          "description": "MV ID"
+        }
+      },
+      "required": [
+        "mv_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_discover_mvs",
+    "title": "发现音乐视频",
+    "description": "浏览 MV 排行榜、全部作品或最新首发。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "toplist",
+          "description": "要查询的内容",
+          "type": "string",
+          "enum": [
+            "toplist",
+            "all",
+            "first"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_artist_catalog",
+    "title": "分类浏览歌手",
+    "description": "按地区、组合类型和首字母查找歌手。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "area": {
+          "default": "all",
+          "description": "地区：全部、华语、欧美、日本、韩国或其他",
+          "type": "string",
+          "enum": [
+            "all",
+            "zh",
+            "western",
+            "jp",
+            "kr",
+            "other"
+          ]
+        },
+        "type": {
+          "default": "all",
+          "description": "歌手类型",
+          "type": "string",
+          "enum": [
+            "all",
+            "male",
+            "female",
+            "group"
+          ]
+        },
+        "initial": {
+          "description": "英文字母，或用 # 查其他",
+          "type": "string",
+          "pattern": "^[a-zA-Z#]$"
+        },
+        "offset": {
+          "default": 0,
+          "description": "从零计数的起始位置",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_recommended_public",
+    "title": "网易云公共精选",
+    "description": "浏览未登录状态的公共歌单、新歌、MV 或节目精选。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "default": "playlists",
+          "description": "精选类型",
+          "type": "string",
+          "enum": [
+            "playlists",
+            "songs",
+            "mvs",
+            "programs"
+          ]
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_covers",
+    "title": "获取官方封面",
+    "description": "按资源类型和 ID 单独获取官方图片地址；歌曲使用专辑封面。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "song",
+            "album",
+            "artist",
+            "playlist",
+            "mv",
+            "podcast"
+          ],
+          "description": "封面所属资源类型"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,20}$",
+          "description": "资源 ID"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "url": {
+          "type": "string"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "url",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_list_read_apis",
+    "title": "网易云补充查询目录",
+    "description": "列出可用的补充只读模板、用途与参数，选定后用 netease_call_read_api 调用。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "netease-music",
+    "name": "netease_call_read_api",
+    "title": "网易云补充查询",
+    "description": "只按目录中的模板 ID 查询；不接受网址、路径、请求头或自定义参数。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "api_id": {
+          "type": "string",
+          "enum": [
+            "hot_words",
+            "keyword_matches",
+            "quality_tags",
+            "playlist_stats",
+            "top_artists",
+            "artist_directory",
+            "reward_songs",
+            "banners",
+            "radio_categories",
+            "radio_picks",
+            "episode_picks",
+            "radio_sales",
+            "radio_gifts",
+            "host_hourly",
+            "host_new",
+            "host_popular",
+            "mv_picks",
+            "program_picks",
+            "exclusive_titles",
+            "chart_previews"
+          ],
+          "description": "目录中的精确模板 ID"
+        },
+        "id": {
+          "description": "模板指定的资源或分类 ID",
+          "type": "string",
+          "pattern": "^\\d{1,20}$"
+        },
+        "query": {
+          "description": "关键词补全模板的搜索词",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "limit": {
+          "default": 10,
+          "description": "本页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "api_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "number"
+            },
+            "ttl_sec": {
+              "type": "number"
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
+      ],
+      "additionalProperties": {}
     }
   }
 ]

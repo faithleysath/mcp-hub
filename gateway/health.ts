@@ -2,6 +2,7 @@ import { services, type ServiceSlug } from "../shared/services";
 import type { Env } from "./env";
 import { remote } from "./adapters/bilibili";
 import { runtime } from "./policy/runtime";
+import { musicHealth } from "./adapters/netease";
 const probes: Record<
   ServiceSlug,
   (env: Env, signal: AbortSignal) => Promise<Response>
@@ -9,7 +10,7 @@ const probes: Record<
   "tomato-novel": (env, signal) =>
     env.TOMATO_NOVEL.fetch(new Request("https://internal/health", { signal })),
   bilibili: (env, signal) => remote(signal, env.BILIBILI_ORIGIN_KEY),
-  "netease-music": async () => Response.json({ ok: true }),
+  "netease-music": (_, signal) => musicHealth(signal),
 };
 async function probe(env: Env) {
   const config = await runtime(env.DB);
@@ -35,7 +36,8 @@ async function probe(env: Env) {
   );
 }
 let snapshot:
-  { db: D1Database; until: number; rows: ReturnType<typeof probe> } | undefined;
+  | { db: D1Database; until: number; rows: Awaited<ReturnType<typeof probe>> }
+  | undefined;
 export async function health(env: Env, path: string) {
   const live = path === "/health";
   if (
@@ -43,9 +45,11 @@ export async function health(env: Env, path: string) {
     !snapshot ||
     snapshot.db !== env.DB ||
     snapshot.until <= Date.now()
-  )
-    snapshot = { db: env.DB, until: Date.now() + 15000, rows: probe(env) };
-  const services = await snapshot.rows,
+  ) {
+    const rows = await probe(env);
+    snapshot = { db: env.DB, until: Date.now() + 15000, rows };
+  }
+  const services = snapshot.rows,
     ok = services.every((s) => s.ok);
   return Response.json(
     live

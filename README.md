@@ -73,7 +73,7 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 
 ## 番茄阅读：35 个工具（34 个只读 + 意见箱）
 
-直连和 Code Mode（全站 58 个业务工具）共用网关缓存，并统一在成功结果中返回 `freshness: { cached, age_sec, ttl_sec, fetched_at }`。搜索、榜单内容、首页、热搜、分类选书、角色搜索缓存 150 秒；书详、目录、书内全文搜、书评/章评/划线/书圈/多媒体与短剧评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时；Worker 隔离内另缓存整目录（600 秒）与整章正文（3600 秒）。不缓存通用 API、时效音频地址（`get_audio_source`）和本地接口目录。
+直连和 Code Mode（全站 74 个业务工具）共用网关缓存，并统一在成功结果中返回 `freshness: { cached, age_sec, ttl_sec, fetched_at }`。搜索、榜单内容、首页、热搜、分类选书、角色搜索缓存 150 秒；书详、目录、书内全文搜、书评/章评/划线/书圈/多媒体与短剧评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时；Worker 隔离内另缓存整目录（600 秒）与整章正文（3600 秒）。不缓存通用 API、时效音频地址（`get_audio_source`）和本地接口目录。
 
 - 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash（v4 缓存键）高密度提炼剧情推进、人物关系、伏笔线索与真实章末悬念。约 16,000 字内直出全章（`coverage: "full"`）；超长章按正文顺序分 2–3 段提炼再合并（仍只收 1 章 AI Credits）；极端超长/异常时降级采样或首尾摘录（`coverage: "sampled" | "excerpt"`）。AI 成功结果缓存 30 天，基础 5 Credits，每新生成章另计 100，缓存与降级只收基础费。
 
@@ -104,6 +104,12 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 B 站导览命中 5、新算 50；截帧 80、预览图降级 20。官字 15，ASR 缓存 5，新转写 10 + 每分钟 100（按秒折算向上取整）。AI 预占只退不补，先退余额再退同窗免费额；推理失败不收 AI 增量，已发出推理仍计 Neurons。
 
 [工具、参数和部署](servers/bilibili/README.md)。无需登录，不携带 Cookie。使用 `npm run build-bilibili` 构建并离线冒烟，产物在静态站目录之外。
+
+## 网易云音乐
+
+直连 `https://mcp.isok.dev/mcp/netease-music`，提供 25 个只读工具，另有公共意见箱。用 `netease_search` 搜索，或用 `netease_resolve_link` 解析分享文案；再按字符串 ID 查询歌曲、歌单、歌词、评论、曲风、播客和 MV。完整动作和示例见 [工具说明](servers/netease-music/README.md)。
+
+Worker 直连公开接口，只有相似歌手用匿名访客身份。列表不带封面，图片按需查 `netease_covers`。不提供音视频直链或账号操作。成功结果附带新鲜度，按 48 KiB 裁剪；默认命中 1 Credit、未命中 5 Credits，参数错误、风控和上游失败不计费。
 
 ## 治理台
 

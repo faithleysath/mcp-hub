@@ -8,7 +8,7 @@ import { promotedReadApiPaths } from "../servers/tomato-novel/read-apis";
  * Services subject to strict MCP prompt hygiene lint.
  * Append another service slug (e.g., "bilibili", "netease-music") once tuned.
  */
-export const PROMPT_HYGIENE_SERVICES: readonly string[] = ["tomato-novel"];
+export const PROMPT_HYGIENE_SERVICES: readonly string[] = ["tomato-novel","netease-music"];
 
 export const PROMPT_LIMITS = {
   hub: {

@@ -1,118 +1,199 @@
-import { client, Failure } from "./client.ts";
+import { client, Failure } from "./client";
 import { manifest } from "./manifest";
 import { createExecutor, ToolFault } from "../../shared/mcp";
-
+import { createHash } from "node:crypto";
+import { Buffer } from "node:buffer";
+import { clip } from "./normalize";
+import type { Row } from "./public";
 type Store = Pick<Cache, "match" | "put">;
-const content = (value: unknown) => [
-  { type: "text" as const, text: JSON.stringify(value) },
+const content = (data: unknown) => [
+  { type: "text" as const, text: JSON.stringify(data) },
 ];
-function size(value: unknown) {
-  return new TextEncoder().encode(JSON.stringify(value)).length;
+function size(data: Row) {
+  return Buffer.byteLength(
+    JSON.stringify({ structuredContent: data, content: content(data) }),
+  );
 }
-
-function fit(data: Record<string, any>, offset: number) {
-  const result = { structuredContent: data, content: content(data) };
-  // MCP 同时携带文本和结构化数据，按序列化后的实际字节数分页。
-  while (size(result) > 32 * 1024 - 256) {
-    const rows =
-      data.lines ??
-      data.charts ??
-      (data.type ? data.results : null) ??
-      data.comments ??
-      (data.track_count !== undefined && !data.missing_ids?.length
-        ? data.songs
-        : null);
-    if (
-      !rows ||
-      Math.max(rows.length, data.translation_lines?.length ?? 0) <= 1
-    )
-      throw new Failure("结果超过 32 KiB，请缩小查询范围");
-    const n = Math.floor(
-      Math.max(rows.length, data.translation_lines?.length ?? 0) / 2,
+export function fit(data: Row, offset: number) {
+  // 游标只对整页生效；先缩短正文，不丢页内记录。
+  while (size(data) > 48 * 1024 - 256) {
+    data.truncated = true;
+    const k = ["lines", "results", "charts", "songs", "hot_songs"].find((key) =>
+      Array.isArray(data[key]),
     );
-    rows.splice(n);
-    data.translation_lines?.splice(n);
-    data.next_offset = offset + n;
-    result.content = content(data);
+    const keys =
+      k === "lines"
+        ? ["lines", "translation_lines", "romanization_lines"]
+        : k
+          ? [k]
+          : [];
+    const n = Math.max(0, ...keys.map((k) => data[k]?.length ?? 0));
+    if (n > 1 && !data.next_cursor && "next_offset" in data) {
+      const count = Math.floor(n / 2);
+      for (const key of keys) data[key]?.splice(count);
+      data.next_offset = offset + count;
+      continue;
+    }
+    if (k === "songs" && n > 1) {
+      const removed = data.songs.splice(Math.floor(n / 2));
+      data.omitted_ids = [
+        ...removed.map((s: Row) => s.id),
+        ...(data.omitted_ids ?? []),
+      ];
+      continue;
+    }
+    const strings: { row: Row; key: string }[] = [];
+    function collect(row: Row) {
+      for (const [key, v] of Object.entries(row)) {
+        if (
+          key === "freshness" ||
+          key === "next_cursor" ||
+          key === "url" ||
+          key.endsWith("id")
+        )
+          continue;
+        if (typeof v === "string" && v.length > 24) strings.push({ row, key });
+        else if (v && typeof v === "object") collect(v);
+      }
+    }
+    collect(data);
+    if (!strings.length) {
+      if (k && data[k].length) {
+        if (k === "songs")
+          data.omitted_ids = [
+            ...data.songs.map((s: Row) => s.id),
+            ...(data.omitted_ids ?? []),
+          ];
+        data[k] = [];
+        data.notice = "结果过大，请减少每页条数或分批查询";
+        continue;
+      }
+      throw new Failure("单条数据过大，请分批查询", "TOO_LARGE");
+    }
+    for (const { row, key } of strings)
+      row[key] = clip(row[key], Math.floor(row[key].length / 3)) + "…";
   }
   return data;
 }
-
+export function valid(data: Row) {
+  if (
+    !data ||
+    data.name?.startsWith?.("Разные артисты") ||
+    data.error ||
+    data.partial ||
+    data.missing_ids?.length ||
+    data.truncated ||
+    (data.status && data.status !== "ok")
+  )
+    return false;
+  const rows =
+    data.results ?? data.songs ?? data.lines ?? data.comments ?? data.charts;
+  if (rows != null)
+    return (
+      Array.isArray(rows) &&
+      rows.length > 0 &&
+      rows.every(
+        (x) =>
+          x && Object.keys(x).length && !x.name?.startsWith?.("Разные артисты"),
+      )
+    );
+  return Object.entries(data).some(
+    ([k, v]) =>
+      k !== "freshness" &&
+      v != null &&
+      v !== "" &&
+      (!Array.isArray(v) || v.length),
+  );
+}
 function fail(e: unknown) {
   if (e instanceof Error && "retry" in e) throw e;
   return {
     isError: true as const,
     content: content({
       error: e instanceof ToolFault ? e.message : "网易云响应格式无效",
+      code:
+        e instanceof Failure
+          ? e.code
+          : e instanceof ToolFault
+            ? "INVALID_ARGUMENT"
+            : "INVALID_RESPONSE",
+      retryable:
+        e instanceof Failure &&
+        ["TIMEOUT", "UPSTREAM", 429, 500, 502, 503, 504].includes(e.code),
     }),
   };
 }
-function execute(
-  name: string,
-  args: unknown,
-  cache: Store | undefined,
-  signal: AbortSignal,
-  headers?: Headers,
-  beforeOrigin?: () => Promise<void>,
-) {
-  return createExecutor<ReturnType<typeof client>>(manifest.tools, {
-    invalid: "参数无效，请检查十进制字符串 ID、类型和分页范围",
-    fail,
-    async aroundRun(tool, input, run) {
-      const version =
-        name === "netease_album" || name === "netease_lyrics" ? "v2" : "v1";
-      const key =
-        `https://mcp.isok.dev/_cache/netease/${version}/` +
-        name +
-        "?args=" +
-        encodeURIComponent(JSON.stringify(input));
-      const hit = await cache?.match(key).catch(() => undefined);
-      const cached =
-        hit && tool.output.safeParse(await hit.json().catch(() => null));
-      if (!cached?.success) {
-        await beforeOrigin?.();
-        signal.throwIfAborted();
-      }
-      const data = cached?.success ? cached.data : await run();
-      const result = fit(data, "offset" in input ? Number(input.offset) : 0);
-      if (cache && !cached?.success && !signal.aborted)
-        await cache
-          .put(
-            key,
-            Response.json(data, {
-              headers: { "Cache-Control": "public, max-age=" + tool.meta!.ttl },
-            }),
-          )
-          .catch(() => {});
-      if (cache) headers?.set("X-MCP-Cache", cached?.success ? "hit" : "miss");
-      return result;
-    },
-  })(name, args, client(signal));
-}
-
 export async function invoke(
   name: string,
   args: unknown,
   cache?: Store,
   headers?: Headers,
   beforeOrigin?: () => Promise<void>,
+  ctx?: ExecutionContext,
+  parent?: AbortSignal,
 ) {
   const controller = new AbortController();
+  const signal = parent
+    ? AbortSignal.any([controller.signal, parent])
+    : controller.signal;
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Failure("工具调用超过 10 秒"));
+      reject(new Failure("工具调用超过 10 秒", "TIMEOUT"));
       controller.abort();
     }, 10000);
   });
+  const execute = createExecutor<ReturnType<typeof client>>(manifest.tools, {
+    invalid: "参数无效，请检查 ID、类型和分页范围",
+    fail,
+    async aroundRun(tool, input, run) {
+      const canonical = JSON.stringify(input, Object.keys(input).sort());
+      const key =
+        "https://mcp.isok.dev/_cache/netease/v3/" +
+        name +
+        "/" +
+        createHash("sha256").update(Buffer.from(canonical)).digest("hex");
+      const hit = await cache?.match(key).catch(() => undefined);
+      const parsed =
+        hit && tool.output.safeParse(await hit.json().catch(() => null));
+      const ttl = tool.meta!.ttl!;
+      if (parsed?.success && valid(parsed.data)) {
+        const f = parsed.data.freshness as Row;
+        const age = Math.floor((Date.now() - Date.parse(f.fetched_at)) / 1000);
+        if (age >= 0 && age < ttl && f.ttl_sec === ttl) {
+          headers?.set("X-MCP-Cache", "hit");
+          return fit(
+            { ...parsed.data, freshness: { ...f, cached: true, age_sec: age } },
+            input.offset ?? 0,
+          );
+        }
+      }
+      signal.throwIfAborted();
+      await beforeOrigin?.();
+      signal.throwIfAborted();
+      headers?.set("X-MCP-Cache", "miss");
+      const value = fit(await run(), input.offset ?? 0);
+      if (cache && valid(value) && !signal.aborted) {
+        const put = cache
+          .put(
+            key,
+            Response.json(value, {
+              headers: { "Cache-Control": "public, max-age=" + ttl },
+            }),
+          )
+          .catch(() => {});
+        if (ctx) ctx.waitUntil(put);
+        else await put;
+      }
+      return value;
+    },
+  });
   try {
-    return await Promise.race([
-      execute(name, args, cache, controller.signal, headers, beforeOrigin),
-      timeout,
-    ]);
+    return await Promise.race([execute(name, args, client(signal)), timeout]);
   } catch (e) {
     return fail(e);
   } finally {
     clearTimeout(timer!);
+    controller.abort();
   }
 }

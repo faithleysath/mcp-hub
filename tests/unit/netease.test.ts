@@ -1,4 +1,5 @@
 import { toToolSchema } from "../../shared/mcp";
+import { Bill } from "../../gateway/policy/credits";
 import { creditDB } from "./credit-fixture";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
@@ -50,7 +51,9 @@ async function call(key: string, args: object = {}) {
   const data = result.structuredContent;
   expect(result.content[0].text).toBe(JSON.stringify(data));
   expect(JSON.stringify(result)).not.toMatch(/privileges|mp3Url|private/);
-  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(32768);
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(
+    48 * 1024,
+  );
   const validate = ajv.compile(
     schemas.find((t) => t.name === name)!.outputSchema,
   );
@@ -114,7 +117,9 @@ it("reuses embedded tracks, batches only missing IDs and advances past missing s
     partial: false,
     next_offset: 3,
   });
-  expect(new URL(f.mock.calls[2][0]).searchParams.get("ids")).toBe("[2,3]");
+  expect(new URL(f.mock.calls[2][0]).searchParams.get("c")).toBe(
+    '[{"id":2},{"id":3}]',
+  );
   expect(await call("playlist", { ...base, offset: 3 })).toMatchObject({
     songs: [{ id: "5" }],
     track_count: 5,
@@ -190,7 +195,12 @@ it.each([
       tlyric: { lyric: "[00:03]Instrumental" },
     });
     expect(await call("lyrics", { song_id, limit: 1 })).toMatchObject({
-      status: "unavailable",
+      status:
+        song_id === "2"
+          ? "uncollected"
+          : ["1", "3"].includes(song_id)
+            ? "no_lyric"
+            : "pure_music",
       has_lyrics: false,
       has_translation: false,
       total_lines: 0,
@@ -228,7 +238,7 @@ it("pages original and translation independently without guessing why lyrics are
     status: "ok",
   });
   expect(await call("lyrics", args)).toMatchObject({
-    status: "unavailable",
+    status: "no_lyric",
     has_lyrics: false,
     total_lines: 0,
     lines: [],
@@ -248,47 +258,42 @@ it("shortens oversized pages without losing the next LRC line", async () => {
   expect(page.next_offset).toBeLessThan(100);
 });
 
-it("only projects four comment fields and pages the public hot sample locally", async () => {
-  const hotComments = Array.from({ length: 15 }, (_, i) => ({
-    commentId: i,
+it("projects public comment fields and follows opaque cursors for threads and replies", async () => {
+  const row = {
+    commentId: 1,
     content: "评".repeat(999),
     likedCount: 9,
     time: 123,
-    user: {
-      userId: 123456,
-      nickname: "private",
-      avatarUrl: "private",
-      homepage: "private",
-    },
+    user: { nickname: "公开", userId: 123456, avatarUrl: "private" },
     ipLocation: { location: "private" },
-    beReplied: [{ userId: 123456 }],
-  }));
-  mock(
-    { hotComments },
-    { hotComments },
-    { comments: hotComments.slice(1, 2), more: false },
+  };
+  const f = mock(
+    { data: { comments: [row], cursor: "normalHot#1", hasMore: true } },
+    { data: { comments: [row], time: 42, hasMore: true } },
   );
-  const args = { song_id: "1" };
-  const { comments, next_offset } = await call("comments", args);
-  expect(comments).toHaveLength(5);
-  expect(next_offset).toBe(5);
-  expect(comments[0]).toEqual({
-    comment_id: "0",
-    content: "评".repeat(300),
-    likes: 9,
-    time: 123,
-  });
-  expect(JSON.stringify(comments)).not.toMatch(
-    /user|123456|nickname|avatar|homepage|ipLocation|private/i,
-  );
-  const last = await call("comments", { ...args, limit: 10, offset: 5 });
-  expect(last.comments).toHaveLength(10);
-  expect(last.next_offset).toBeNull();
+  const first = await call("comments", { song_id: "1" });
+  expect(first.comments).toEqual([
+    {
+      comment_id: "1",
+      content: "评".repeat(300),
+      likes: 9,
+      time: 123,
+      nickname: "公开",
+    },
+  ]);
+  expect(first.next_cursor).toBe("normalHot#1");
+  expect(first.next_page).toBe(2);
   expect(
-    await call("comments", { ...args, sort: "latest", offset: 1 }),
-  ).toMatchObject({ comments: [{ comment_id: "1" }], next_offset: null });
+    await call("comment_replies", {
+      type: "podcast",
+      resource_id: "9",
+      comment_id: "1",
+    }),
+  ).toMatchObject({ next_cursor: "42" });
+  expect(f.mock.calls[1][0]).toBe(
+    "https://interface.music.163.com/eapi/resource/comment/floor/get",
+  );
 });
-
 it("rejects invalid IDs, extra fields and invalid limits before fetch", async () => {
   const f = mock();
   for (const args of [
@@ -305,7 +310,7 @@ it("rejects invalid IDs, extra fields and invalid limits before fetch", async ()
     expect(result).not.toHaveProperty("structuredContent");
   }
   expect(
-    await invoke("netease_songs", { song_ids: Array(21).fill("1") }),
+    await invoke("netease_songs", { song_ids: Array(51).fill("1") }),
   ).toMatchObject({ isError: true });
   expect(f).not.toHaveBeenCalled();
 });
@@ -355,6 +360,30 @@ it("aborts after 6 seconds and bounds a two-request playlist to 10 seconds", asy
   expect(f).toHaveBeenCalledTimes(3);
 });
 
+it("does not advertise a next page without a cursor", async () => {
+  mock(
+    { playlists: [playlist], more: true },
+    { data: { comments: [], hasMore: true } },
+  );
+  expect(
+    await call("discover_playlists", { action: "highquality" }),
+  ).toMatchObject({ next_cursor: null });
+  expect(await call("comments", { song_id: "1" })).toMatchObject({
+    next_cursor: null,
+    next_page: null,
+  });
+});
+it("projects vis quality metadata without media URLs", async () => {
+  mock(
+    { songs: [song(1)] },
+    { data: { vis: { br: 128000, sr: 44100, url: "private" } } },
+  );
+  const result = await call("songs", {
+    song_ids: ["1"],
+    include_quality: true,
+  });
+  expect(result.songs[0].quality.vis).toEqual({ br: 128000, sr: 44100 });
+});
 const limit = { limit: async () => ({ success: true }) };
 const env = {
   EDGE_IP_GUARD: limit,
@@ -365,6 +394,76 @@ const env = {
 const ctx = { waitUntil: (p: Promise<unknown>) => void p } as ExecutionContext;
 const entry = catalog.find((e) => e.slug === "netease-music")!;
 const url = endpoint(entry);
+it.each(["cache", "take"])(
+  "leaves zero credits after tool timeout during %s",
+  async (stage) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const db = creditDB();
+    let started!: () => void, release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      }),
+      gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    const block = async () => {
+      started();
+      await gate;
+    };
+    const take = Bill.prototype.take;
+    const spy = vi
+      .spyOn(Bill.prototype, "take")
+      .mockImplementation(async function (this: Bill, ...args) {
+        const hold = await take.apply(this, args);
+        if (stage === "take") await block();
+        return hold;
+      });
+    vi.stubGlobal("caches", {
+      default: {
+        match: async () => {
+          if (stage === "cache") await block();
+        },
+      },
+    });
+    const used = async () =>
+      (
+        await db
+          .prepare("SELECT coalesce(sum(used),0) n FROM ip_windows")
+          .all<{ n: number }>()
+      ).results[0].n;
+    try {
+      const pending = gateway.fetch(
+        new Request(url, {
+          method: "POST",
+          headers: { "MCP-Protocol-Version": "2025-11-25" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "netease_charts", arguments: {} },
+          }),
+        }),
+        { ...env, DB: db },
+        ctx,
+      );
+      await ready;
+      expect(await used()).toBe(stage === "take" ? 5 : 0);
+      await vi.advanceTimersByTimeAsync(10001);
+      release();
+      const response = await pending;
+      expect(
+        JSON.parse((await response.json<any>()).result.content[0].text).code,
+      ).toBe("TIMEOUT");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spy).toHaveBeenCalledTimes(stage === "take" ? 1 : 0);
+      expect(await used()).toBe(0);
+    } finally {
+      release();
+      spy.mockRestore();
+    }
+  },
+);
 it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
   const records = new Map<string, Response>();
   const cache = {
@@ -405,7 +504,7 @@ it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
     });
   }
   expect(f).toHaveBeenCalledTimes(2);
-  expect(records.size).toBe(2);
+  expect(records.size).toBe(1);
   for (const [key, v] of records) {
     expect(v.headers.get("Cache-Control")).toContain("max-age=3600");
     expect(key + (await v.text())).not.toMatch(
@@ -426,7 +525,7 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
   try {
     const { tools } = await client.listTools();
     const music = tools.filter((t) => t.name.startsWith("netease_"));
-    expect(music).toHaveLength(9);
+    expect(music).toHaveLength(25);
     for (const t of music) {
       expect(t.title).toMatch(/[一-龥]/);
       expect(t.annotations).toMatchObject({

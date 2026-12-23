@@ -305,6 +305,26 @@ export async function smoke() {
           assert.equal(tool.outputSchema?.type, "object");
         }
         assert.equal(result.tools.length, entry.tools.length + 1);
+        if (entry.slug === "netease-music") {
+          const response = await fetch(base + "/mcp/netease-music", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "MCP-Protocol-Version": "2025-11-25",
+              Accept: "application/json, text/event-stream",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              method: "tools/call",
+              id: 2,
+              params: { name: "netease_charts", arguments: { limit: 1 } },
+            }),
+          });
+          assert.equal(response.status, 200);
+          const { result } = (await response.json()) as any;
+          assert.match(result.structuredContent.charts[0].id, /^\d+$/);
+          assert.ok(result.structuredContent.freshness.ttl_sec > 0);
+        }
         if (entry.slug === "bilibili") {
           const response = await fetch(base + "/mcp/bilibili", {
             method: "POST",

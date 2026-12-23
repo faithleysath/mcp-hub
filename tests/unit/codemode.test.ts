@@ -114,7 +114,12 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
     search({ query: "搜索", detail: true, cursor: page.nextCursor }).tools.map(
       (t) => t.name,
     ),
-  ).toEqual(["bili_search", "netease_search", "bili_hot_search"]);
+  ).toEqual([
+    "bili_search",
+    "netease_search",
+    "bili_hot_search",
+    "netease_search_discovery",
+  ]);
   expect(search({ query: "bilibili" })).toEqual(
     search({ service: "bilibili" }),
   );
@@ -136,7 +141,7 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
       e.tools.map((t) => "hub." + e.slug.replaceAll("-", "_") + "." + t.name),
     ),
   );
-  for (const cursor of ["", "00", "-1", "59", " 1", "2.5", "1e3", 1])
+  for (const cursor of ["", "00", "-1", "75", " 1", "2.5", "1e3", 1])
     expect(() => search({ cursor })).toThrow(/cursor/);
   for (const limit of [0, 51, 1.1, "1"])
     expect(() => search({ limit })).toThrow(/limit/);
@@ -154,14 +159,14 @@ it("discovers compact definitions and limits attachments", () => {
   let cursor: string | undefined;
   do {
     const page = search({ detail: true, limit: 50, cursor });
-    expect(page.total).toBe(58);
+    expect(page.total).toBe(74);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
     expect(page.tools.length).toBeGreaterThan(0);
     found.push(...page.tools);
     cursor = page.nextCursor;
     if (cursor) expect(cursor).toBe(String(found.length));
   } while (cursor);
-  expect(found).toHaveLength(58);
+  expect(found).toHaveLength(74);
   for (const t of found) {
     expect(t.description?.trim()).toBeTruthy();
     expect(t.outputSchema?.type).toBe("object");
@@ -269,7 +274,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   const validate = new Ajv().compile(listed[0].outputSchema!);
   for (const detail of [false, true]) {
     const result = search({ detail });
-    expect(result.total).toBe(58);
+    expect(result.total).toBe(74);
     expect(result.nextCursor).toBe(String(result.tools.length));
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);

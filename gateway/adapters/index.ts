@@ -23,8 +23,8 @@ type Call = {
 
 export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
   {
-    "netease-music": ({ id, tool, data, miss }) =>
-      netease(id, tool, data.params.arguments ?? {}, miss),
+    "netease-music": ({ id, tool, data, miss, ctx, signal }) =>
+      netease(id, tool, data.params.arguments ?? {}, miss, ctx, signal),
     "tomato-novel": ({
       env,
       ctx,

@@ -16,7 +16,11 @@ import { readFileSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const origin = "https://mcp.isok.dev";
-async function fixture() {
+async function fixture(interrupt?: {
+  path: string;
+  started: () => void;
+  release: Promise<void>;
+}) {
   const bundle = await build({
     stdin: {
       contents: `
@@ -75,6 +79,33 @@ async function fixture() {
       },
       bindings: { BILIBILI_ORIGIN_KEY: "fixture" },
       outboundService: async (r) => {
+        if (interrupt && new URL(r.url).pathname === interrupt.path) {
+          const first = interrupt;
+          interrupt = undefined;
+          first.started();
+          await first.release;
+        }
+        if (r.url.endsWith("/weapi/register/anonimous"))
+          return Response.json(
+            { code: 200 },
+            {
+              headers: [
+                ["Set-Cookie", "MUSIC_A=guest; Path=/"],
+                ["Set-Cookie", "NMTID=visitor; Path=/"],
+              ],
+            },
+          );
+        if (r.url.includes("/api/discovery/simiArtist"))
+          return Response.json({
+            code: r.headers.get("cookie")?.includes("MUSIC_A=guest")
+              ? 200
+              : 301,
+            artists: [{ id: 2, name: "乙" }],
+          });
+        if (r.url.endsWith("/api/search/defaultkeyword/get"))
+          return Response.json({ code: 200, data: { showKeyword: "热搜" } });
+        if (r.url === "https://bili-origin.isok.dev/health")
+          return Response.json({ ok: true });
         if (r.url.startsWith("https://api.github.com/"))
           return Response.json(
             r.method === "GET"
@@ -110,12 +141,42 @@ async function fixture() {
           });
         if (r.url === "https://bili-origin.isok.dev/mcp")
           return bili(await r.json());
+        if (
+          r.url.includes("/weapi/artist/albums/") ||
+          r.url.endsWith("/eapi/v2/resource/comments")
+        ) {
+          const params = new URLSearchParams(await r.text());
+          if (
+            !params.get("params") ||
+            (r.url.includes("/weapi/") &&
+              params.get("encSecKey")?.length !== 256)
+          )
+            return new Response(null, { status: 400 });
+          return Response.json({
+            code: 200,
+            hotAlbums: [{ id: 2, name: "专辑" }],
+            data: {
+              comments: [
+                { commentId: 1, content: "公开", likedCount: 0, time: 1 },
+              ],
+              hasMore: false,
+            },
+          });
+        }
+        if (r.url.includes("/api/cloudsearch/pc")) {
+          const code = Number(new URL(r.url).searchParams.get("s"));
+          return [400, 403, 503].includes(code)
+            ? new Response(null, { status: code })
+            : Response.json({ code });
+        }
         if (r.url.startsWith("https://music.163.com/api/"))
           return Response.json({ code: 200, list: [] });
         throw Error("Unexpected origin");
       },
       serviceBindings: {
         TOMATO_NOVEL: async (r) => {
+          if (r.url === "https://internal/health")
+            return Response.json({ ok: true });
           forwarded++;
           for (const h of ["cookie", "authorization", "x-api-key"])
             expect(r.headers.has(h)).toBe(false);
@@ -240,6 +301,104 @@ async function fixture() {
     throw err;
   }
 }
+it("workerd: NetEase encrypted routes, freshness and risk refund", async () => {
+  const { mf, rpc, db } = await fixture();
+  try {
+    const call = async (name: string, args: object) =>
+      (
+        (await (
+          await rpc("/mcp/netease-music", {}, "netease_" + name, args)
+        ).json()) as any
+      ).result;
+    expect(
+      await call("artist", { artist_id: "8", action: "albums" }),
+    ).toMatchObject({
+      structuredContent: {
+        results: [{ id: "2" }],
+        freshness: { cached: false },
+      },
+    });
+    expect(await call("comments", { song_id: "1" })).toMatchObject({
+      structuredContent: { comments: [{ comment_id: "1" }] },
+    });
+    const used = async () =>
+      await db.prepare("SELECT sum(used) n FROM ip_windows").first("n");
+    expect(await used()).toBe(10);
+    for (const code of [400, 403, 503, -460, -462, 301, 406]) {
+      const result = await call("search", { query: String(code) });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0].text).code).toBe(code);
+    }
+    expect(await call("songs", { song_ids: [] })).toMatchObject({
+      isError: true,
+    });
+    expect(await used()).toBe(10);
+  } finally {
+    await mf.dispose();
+  }
+});
+it.each(["/weapi/register/anonimous", "/api/search/defaultkeyword/get"])(
+  "workerd: recovers after disconnect during %s",
+  async (path) => {
+    let started!: () => void, release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      }),
+      gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    const { mf, rpc } = await fixture({ path, started, release: gate });
+    try {
+      const guest = path.startsWith("/weapi/");
+      const controller = new AbortController();
+      const args = { artist_id: "8", action: "similar" };
+      const first = fetch(
+        new URL(guest ? "/mcp/netease-music" : "/api/services", await mf.ready),
+        {
+          signal: controller.signal,
+          ...(guest
+            ? {
+                method: "POST",
+                headers: { "MCP-Protocol-Version": "2025-11-25" },
+                body: JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "tools/call",
+                  params: { name: "netease_artist", arguments: args },
+                }),
+              }
+            : {}),
+        },
+      );
+      await Promise.race([
+        ready,
+        first.then((r) => {
+          throw Error("unexpected response " + r.status);
+        }),
+      ]);
+      controller.abort();
+      await expect(first).rejects.toMatchObject({ name: "AbortError" });
+      if (guest) {
+        const r = await rpc("/mcp/netease-music", {}, "netease_artist", args);
+        expect(await r.json()).toMatchObject({
+          result: { structuredContent: { results: [{ id: "2" }] } },
+        });
+      } else {
+        const services = await mf.dispatchFetch(origin + "/api/services");
+        expect(services.status).toBe(200);
+        expect(await services.json()).toMatchObject({
+          "netease-music": { status: "online" },
+        });
+        const health = await mf.dispatchFetch(origin + "/health");
+        expect(health.status).toBe(200);
+        expect(await health.json()).toMatchObject({ ok: true });
+      }
+    } finally {
+      release();
+      await mf.dispose();
+    }
+  },
+);
 const versions = [
   "2026-07-28",
   "2025-11-25",
@@ -265,7 +424,7 @@ const routes = [
     { url: "https://fanqienovel.com/page/7663395604340411416" },
   ],
   ["/mcp/bilibili", 16, "bili_resolve", { input: "av170001" }],
-  ["/mcp/netease-music", 10, "netease_charts", {}],
+  ["/mcp/netease-music", 26, "netease_charts", {}],
 ] as const;
 it("workerd: hub feedback remains available during full maintenance", async () => {
   const { mf, db } = await fixture();
@@ -486,7 +645,7 @@ it.each(routes)(
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
         if (count === 3) {
-          expect(value.total).toBe(custom ? 1 : 58);
+          expect(value.total).toBe(custom ? 1 : 74);
           expect(value.nextCursor).toBe(
             custom ? undefined : String(value.tools.length),
           );
@@ -833,7 +992,7 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
     expect((await find(custom, { ...auth, ...bearer })).tools).toHaveLength(1);
     for (const headers of [bearer, {}]) {
       const result = await find("/mcp", headers);
-      expect(result.total).toBe(43);
+      expect(result.total).toBe(59);
       expect(result.tools.length).toBeGreaterThan(0);
       expect(result.tools.length).toBeLessThanOrEqual(20);
       expect(result.nextCursor).toBe(String(result.tools.length));
