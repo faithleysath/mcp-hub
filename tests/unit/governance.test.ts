@@ -19,7 +19,7 @@ it("unions services and qualified names, subtracts exclusions before maintenance
     exclude: ["bilibili.bili_frames"],
   };
   expect(scope(f).allowed.size).toBe(15);
-  expect(scope({ exclude: ["bilibili.bili_frames"] }).allowed.size).toBe(50);
+  expect(scope({ exclude: ["bilibili.bili_frames"] }).allowed.size).toBe(57);
   const a = scope(f, {
     bilibili: { enabled: false, maintenanceMessage: "offline" },
   });

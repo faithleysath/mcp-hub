@@ -44,7 +44,10 @@ it("resolves only trusted book links without disclosing share data", async ({
     "https://fanqienovel.com/page/" + book_id,
     "https://fanqienovel.com:443/?book_id=" + book_id,
   ])
-    expect(await call("resolve_link", { url })).toEqual(book);
+    expect(await call("resolve_link", { url })).toMatchObject({
+      ...book,
+      freshness: { cached: false, age_sec: 0, ttl_sec: 21600 },
+    });
   const unsafe = [
     "https://changdunovel.com.evil.test",
     "http://changdunovel.com",
@@ -69,7 +72,10 @@ it("resolves only trusted book links without disclosing share data", async ({
 
   fetcher.mockResolvedValueOnce(redirect(location));
   const success = await resolve(short + "?" + privateQuery);
-  expect(success.structuredContent).toEqual(book);
+  expect(success.structuredContent).toMatchObject({
+    ...book,
+    freshness: { cached: false, age_sec: 0, ttl_sec: 21600 },
+  });
   clean(success);
   expect(fetcher).toHaveBeenCalledExactlyOnceWith(short, {
     redirect: "manual",
@@ -118,23 +124,24 @@ it("filters and pages the static API directory without guest calls", async ({
     call("list_read_apis", args);
   const first = await list();
   expect(first).toMatchObject({
-    total: 22,
-    returned: 20,
-    next_offset: 20,
-    has_more: true,
+    total: 14,
+    returned: 14,
+    next_offset: null,
+    has_more: false,
   });
   expect(first.categories).toContain("series");
-  const tail = await list({ offset: first.next_offset, limit: 2 });
+  const tail = await list({ offset: 12, limit: 2 });
   expect(tail).toMatchObject({
     returned: 2,
     next_offset: null,
     has_more: false,
   });
-  expect([...first.apis, ...tail.apis].some((api) => api.alias_of)).toBe(false);
+  expect([...first.apis, ...tail.apis].some((api) => api.alias_of || api.promoted)).toBe(false);
   expect((await list({ offset: 50 })).apis).toEqual([]);
   const exact = "/api/v1/series/{id}/comments";
-  const detail = await list({ path: exact });
+  const detail = await list({ path: exact, include_aliases: true });
   expect(detail.total).toBe(1);
+  expect(detail.apis[0].preferred_tool).toBe("get_series_comments");
   expect(detail.apis[0].query_params).toContainEqual(
     expect.objectContaining({
       name: "count",
@@ -143,13 +150,13 @@ it("filters and pages the static API directory without guest calls", async ({
       default: 10,
     }),
   );
-  expect((await list({ path: exact + "/" })).apis[0].path).toBe(
+  expect((await list({ path: exact + "/", include_aliases: true })).apis[0].path).toBe(
     exact + "/{comment_id}/replies",
   );
-  expect((await list({ keyword: "PLAYLET_ITEM_DURATION" })).apis[0].path).toBe(
+  expect((await list({ keyword: "PLAYLET_ITEM_DURATION", include_aliases: true })).apis[0].path).toBe(
     "/api/v1/videos/{vid}/danmaku",
   );
-  expect((await list({ keyword: "剧评", category: "comment" })).total).toBe(2);
+  expect((await list({ keyword: "剧评", category: "comment", include_aliases: true })).total).toBe(2);
   expect((await list({ category: "audio", keyword: "/series/" })).total).toBe(
     0,
   );
@@ -236,7 +243,7 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(28);
+  expect(tools).toHaveLength(35);
   expect(tools.every((t) => t.outputSchema?.type === "object")).toBe(true);
   for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
     expect(t.title).toMatch(/[\u4e00-\u9fff]/);
@@ -298,12 +305,16 @@ it("readiness and static API lookup bypass the saturated queue", async ({
     const r = await backend(new Request("https://internal/health"));
     expect(r.status).toBe(200);
     expect(initWasm).toHaveBeenCalled();
-    expect((await call("list_read_apis", {})).total).toBe(22);
+    expect((await call("list_read_apis", {})).total).toBe(14);
     expect(
       await call("resolve_link", {
         url: "https://fanqienovel.com/page/7663395604340411416",
       }),
-    ).toEqual({ kind: "book", book_id: "7663395604340411416" });
+    ).toMatchObject({
+      kind: "book",
+      book_id: "7663395604340411416",
+      freshness: { cached: false, age_sec: 0, ttl_sec: 21600 },
+    });
     expect(wasmCall).not.toHaveBeenCalled();
     const busy = await backend(
       new Request("https://internal/mcp", {

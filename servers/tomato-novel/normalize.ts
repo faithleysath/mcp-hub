@@ -392,12 +392,39 @@ function isSearchMediaNode(cell: JsonObject): boolean {
  * Mirrors `parseSearchTabs` in `lib/models/media_item.dart`: a cell may carry
  * `video_data` / `book_data` arrays, or be a flat media record itself.
  */
-export function collectSearchItems(data: unknown, hint?: MediaKind): MediaSummary[] {
+function stripEmTags(raw: string): string {
+  return raw.replace(/<\/?em>/gi, '').replace(/\s+/g, ' ').trim();
+}
+
+function extractFulltextMatches(cell: JsonObject): JsonObject[] | undefined {
+  const para = asObject(cell.search_para_item);
+  if (!para) return undefined;
+  const hitType = int(para.content_hit_type);
+  const itemId = text(para.item_id);
+  // Only expose matches when upstream confirms a real content hit (content_hit_type === 3 or valid item_id).
+  if (hitType !== 3 && !/^\d{1,24}$/.test(itemId)) return undefined;
+  const hl = asObject(asRecordOrJson(cell.search_high_light)?.content);
+  const snippetRaw = firstText(hl?.text, hl?.rich_text, para.rich_text, para.text);
+  const snippet = snippetRaw ? truncate(stripEmTags(snippetRaw), 260) : '';
+  const entry = compact({
+    item_id: itemId || undefined,
+    chapter_order: int(para.order) ?? undefined,
+    paragraph_id: int(para.paragraph_id) ?? undefined,
+    snippet: snippet || undefined,
+  });
+  return Object.keys(entry).length ? [entry] : undefined;
+}
+
+export function collectSearchItems(data: unknown, hint?: MediaKind, fulltext = false): MediaSummary[] {
   const out: MediaSummary[] = [];
   const seen = new Set<string>();
-  const add = (raw: JsonObject) => {
+  const add = (raw: JsonObject, sourceCell?: JsonObject) => {
     const item = normalizeMediaItem(raw, hint);
     if (!item) return;
+    if (fulltext) {
+      const matches = extractFulltextMatches(sourceCell ?? raw);
+      if (matches) item.matches = matches;
+    }
     const key = `${item.kind}:${item.id}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -414,7 +441,7 @@ export function collectSearchItems(data: unknown, hint?: MediaKind): MediaSummar
         if (!childObj) continue;
         const detail = asObject(childObj.video_detail);
         const merged: JsonObject = { ...cell, ...(detail ?? {}), ...childObj };
-        add(merged);
+        add(merged, cell);
       }
       continue;
     }
@@ -423,11 +450,11 @@ export function collectSearchItems(data: unknown, hint?: MediaKind): MediaSummar
       for (const child of bookData) {
         const childObj = asObject(child);
         if (!childObj) continue;
-        add({ ...cell, ...childObj, book_data: childObj });
+        add({ ...cell, ...childObj, book_data: childObj }, cell);
       }
       continue;
     }
-    if (isSearchMediaNode(cell)) add(cell);
+    if (isSearchMediaNode(cell)) add(cell, cell);
   }
   return out;
 }
@@ -522,7 +549,7 @@ export function normalizeSearchResponse(payload: JsonObject, tabType: number, qu
   if (!selected) throw new ToolError('tab_unavailable', '搜索分类不可用', '改用 all 或 book 分类');
 
   const hint = SEARCH_TAB_KIND[tabType];
-  const items = collectSearchItems(selected.data, hint);
+  const items = collectSearchItems(selected.data, hint, tabType === 5);
   return {
     tab_type: tabType,
     tab_title: text(selected.title) || SEARCH_TAB_TITLE[tabType] || '',
@@ -633,42 +660,215 @@ export interface DirectorySummary {
   chapters: DirectoryChapter[];
 }
 
-export function normalizeDirectory(payload: JsonObject, bookId: string, offset = 0, limit = 25): DirectorySummary {
+export interface DirectoryVolume {
+  volume: string;
+  start_index: number;
+  end_index: number;
+  chapter_count: number;
+  first_item_id: string;
+  first_title: string;
+  last_item_id: string;
+  last_title: string;
+}
+
+export interface DirectoryOptions {
+  offset?: number;
+  limit?: number;
+  view?: 'chapters' | 'outline';
+  order?: 'asc' | 'desc';
+  index?: number;
+  item_id?: string;
+  title_query?: string;
+  around?: number;
+}
+
+function mapDirectoryChapter(entry: unknown, index: number): DirectoryChapter | null {
+  const ch = asObject(entry);
+  if (!ch) return null;
+  return compact({
+    index,
+    item_id: firstText(ch.item_id, ch.itemId, ch.id),
+    title: firstText(ch.title, ch.name),
+    volume: text(ch.volume_name),
+    word_count: int(ch.chapter_word_number) ?? undefined,
+    version: text(ch.version) || undefined,
+  });
+}
+
+function parseAllDirectoryChapters(payload: JsonObject): {
+  bookInfo: JsonObject;
+  all: DirectoryChapter[];
+} {
   const data = asObject(payload.data) ?? {};
   const rawList = asArray(data.item_data_list);
   const bookInfo = asObject(data.book_info) ?? {};
-  const chapters: DirectoryChapter[] = [];
-  const total = rawList.length;
-  const start = Math.max(0, Math.min(offset, total));
-  const end = Math.min(total, start + limit);
-  let index = start;
-  for (const entry of rawList.slice(start, end)) {
-    index++;
-    const ch = asObject(entry);
-    if (!ch) continue;
-    chapters.push(
-      compact({
-        index,
-        item_id: firstText(ch.item_id, ch.itemId, ch.id),
-        title: firstText(ch.title, ch.name),
-        volume: text(ch.volume_name),
-        word_count: int(ch.chapter_word_number) ?? undefined,
-        version: text(ch.version) || undefined,
-      }),
-    );
+  const all: DirectoryChapter[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const mapped = mapDirectoryChapter(rawList[i], i + 1);
+    if (mapped) all.push(mapped);
   }
+  return { bookInfo, all };
+}
 
-  return {
+export function findChapterNav(payload: JsonObject, itemId: string): JsonObject | undefined {
+  const { all } = parseAllDirectoryChapters(payload);
+  const pos = all.findIndex((c) => c.item_id === itemId);
+  if (pos < 0) return undefined;
+  const cur = all[pos];
+  const prev = pos > 0 ? all[pos - 1] : undefined;
+  const next = pos + 1 < all.length ? all[pos + 1] : undefined;
+  return compact({
+    index: cur.index,
+    total_chapters: all.length,
+    volume: cur.volume || undefined,
+    prev_item_id: prev?.item_id || undefined,
+    prev_title: prev?.title || undefined,
+    next_item_id: next?.item_id || undefined,
+    next_title: next?.title || undefined,
+  });
+}
+
+export function normalizeDirectory(
+  payload: JsonObject,
+  bookId: string,
+  offset = 0,
+  limit = 25,
+  options: DirectoryOptions = {},
+): JsonObject {
+  const data = asObject(payload.data) ?? {};
+  const rawList = asArray(data.item_data_list);
+  const bookInfo = asObject(data.book_info) ?? {};
+  const total = rawList.length;
+  const base = {
     book_id: bookId,
     book_title: text(bookInfo.book_name),
     author: text(bookInfo.author),
     cover: firstText(bookInfo.detail_page_thumb_url, bookInfo.thumb_url),
     total_chapters: total,
-    offset: start,
-    returned: chapters.length,
-    has_more: end < total,
-    next_offset: end < total ? end : null,
-    chapters,
+  };
+
+  const view = options.view ?? 'chapters';
+  const order = options.order ?? 'asc';
+
+  // Fast path: standard chapter pagination slices rawList BEFORE reading off-page entries.
+  const hasLocator =
+    options.index !== undefined ||
+    options.item_id !== undefined ||
+    options.title_query !== undefined;
+  if (view === 'chapters' && !hasLocator) {
+    const start = Math.max(0, Math.min(offset, total));
+    const end = Math.min(total, start + limit);
+    const chapters: DirectoryChapter[] = [];
+    if (order === 'desc') {
+      for (let i = start; i < end; i++) {
+        const realPos = total - 1 - i;
+        const mapped = mapDirectoryChapter(rawList[realPos], realPos + 1);
+        if (mapped) chapters.push(mapped);
+      }
+    } else {
+      for (let i = start; i < end; i++) {
+        const mapped = mapDirectoryChapter(rawList[i], i + 1);
+        if (mapped) chapters.push(mapped);
+      }
+    }
+    return {
+      ...base,
+      view: 'chapters',
+      order,
+      offset: start,
+      returned: chapters.length,
+      has_more: end < total,
+      next_offset: end < total ? end : null,
+      chapters,
+    };
+  }
+
+  const { all } = parseAllDirectoryChapters(payload);
+
+  if (view === 'outline') {
+    const volumes: DirectoryVolume[] = [];
+    for (const ch of all) {
+      const volName = ch.volume || '正文';
+      const last = volumes.at(-1);
+      if (last && last.volume === volName) {
+        last.end_index = ch.index;
+        last.chapter_count++;
+        last.last_item_id = ch.item_id;
+        last.last_title = ch.title;
+      } else {
+        volumes.push({
+          volume: volName,
+          start_index: ch.index,
+          end_index: ch.index,
+          chapter_count: 1,
+          first_item_id: ch.item_id,
+          first_title: ch.title,
+          last_item_id: ch.item_id,
+          last_title: ch.title,
+        });
+      }
+    }
+    const orderedVols = order === 'desc' ? [...volumes].reverse() : volumes;
+    const start = Math.max(0, Math.min(offset, orderedVols.length));
+    const slicedVols = orderedVols.slice(start, start + limit);
+    const end = start + slicedVols.length;
+    return {
+      ...base,
+      view: 'outline',
+      order,
+      total_volumes: orderedVols.length,
+      offset: start,
+      returned: slicedVols.length,
+      has_more: end < orderedVols.length,
+      next_offset: end < orderedVols.length ? end : null,
+      volumes: slicedVols,
+      chapters: [],
+    };
+  }
+
+  // Locator mode (index / item_id / title_query)
+  let pos = -1;
+  if (options.index !== undefined) {
+    pos = all.findIndex((c) => c.index === options.index);
+  } else if (options.item_id !== undefined) {
+    pos = all.findIndex((c) => c.item_id === options.item_id);
+  } else if (options.title_query !== undefined) {
+    const q = options.title_query.trim().toLowerCase();
+    pos = all.findIndex((c) => (c.title || '').toLowerCase().includes(q));
+  }
+  if (pos < 0) {
+    return {
+      ...base,
+      view: 'chapters',
+      order,
+      offset: 0,
+      returned: 0,
+      has_more: false,
+      next_offset: null,
+      matched_index: null,
+      prev_item_id: null,
+      next_item_id: null,
+      chapters: [],
+    };
+  }
+  const around = options.around ?? 5;
+  const winStart = Math.max(0, pos - around);
+  const winEnd = Math.min(all.length, pos + around + 1);
+  const slice = all.slice(winStart, winEnd);
+  const ordered = order === 'desc' ? [...slice].reverse() : slice;
+  return {
+    ...base,
+    view: 'chapters',
+    order,
+    offset: winStart,
+    returned: ordered.length,
+    has_more: winEnd < all.length,
+    next_offset: winEnd < all.length ? winEnd : null,
+    matched_index: all[pos].index,
+    matched_item_id: all[pos].item_id,
+    prev_item_id: pos > 0 ? all[pos - 1].item_id : null,
+    next_item_id: pos + 1 < all.length ? all[pos + 1].item_id : null,
+    chapters: ordered,
   };
 }
 
@@ -727,6 +927,66 @@ export function contentPage(full: string, offset: number, limit: number) {
   const more = end < full.length;
   return { content, offset, returned_chars: content.length, total_chars: full.length,
     truncated: more, has_more: more, next_offset: more ? end : null };
+}
+
+export function anchorPage(full: string, anchor: string, occurrence = 1, contextChars = 600) {
+  const needle = anchor.trim();
+  const positions: number[] = [];
+  if (needle) {
+    let from = 0;
+    while (from <= full.length) {
+      const idx = full.indexOf(needle, from);
+      if (idx < 0) break;
+      positions.push(idx);
+      from = idx + Math.max(1, needle.length);
+    }
+    if (!positions.length) {
+      const lowerFull = full.toLowerCase();
+      const lowerNeedle = needle.toLowerCase();
+      let fromCi = 0;
+      while (fromCi <= lowerFull.length) {
+        const idx = lowerFull.indexOf(lowerNeedle, fromCi);
+        if (idx < 0) break;
+        positions.push(idx);
+        fromCi = idx + Math.max(1, lowerNeedle.length);
+      }
+    }
+  }
+  const targetIdx = occurrence - 1;
+  if (!positions.length || targetIdx >= positions.length) {
+    return {
+      content: '',
+      offset: 0,
+      returned_chars: 0,
+      total_chars: full.length,
+      truncated: false,
+      has_more: false,
+      next_offset: null,
+      anchor_matched: false,
+      occurrence,
+      total_occurrences: positions.length,
+      message: positions.length
+        ? `锚点仅出现 ${positions.length} 次，未找到第 ${occurrence} 次匹配。`
+        : '本章正文中未找到指定锚点文本。',
+    };
+  }
+  const matchPos = positions[targetIdx];
+  const start = Math.max(0, matchPos - contextChars);
+  const end = Math.min(full.length, matchPos + needle.length + contextChars);
+  const content = full.slice(start, end);
+  return {
+    content,
+    offset: start,
+    returned_chars: content.length,
+    total_chars: full.length,
+    truncated: start > 0 || end < full.length,
+    has_more: end < full.length,
+    next_offset: end < full.length ? end : null,
+    anchor_matched: true,
+    anchor_offset: matchPos,
+    occurrence,
+    total_occurrences: positions.length,
+  };
 }
 
 export interface SubtitleCue {
@@ -1215,6 +1475,161 @@ export function normalizeRelatedWorks(payload: JsonObject): JsonObject {
   const cellData = asArray(data.cell_data);
   const works = collectMediaFromTree(cellData);
   return { count: works.length, items: works };
+}
+
+/** Normalize `/api/v1/audio/books/{id}` audio book detail payload. */
+export function normalizeAudioBookDetail(payload: JsonObject, bookId: string): JsonObject {
+  const data = resolveDetailData(payload) ?? {};
+  const score = numberValue(data.score);
+  const statusCode = int(data.creation_status);
+  const tones = text(data.tones)
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^\d+$/.test(s));
+  return compact({
+    book_id: firstText(data.book_id, bookId),
+    title: firstText(data.book_name, data.title),
+    author: text(data.author),
+    cover: firstText(data.audio_thumb_url_hd, data.audio_thumb_uri, data.detail_page_thumb_url, data.thumb_url),
+    abstract: truncate(firstText(data.abstract, data.book_abstract_v2), 400),
+    category: text(data.category),
+    categories: categoryNames(data.category_schema),
+    tags: splitTags(data.tags),
+    score: score !== null && score > 0 && score <= 10 ? score : undefined,
+    status: statusCode === null ? '' : BOOK_STATUS[statusCode] ?? '',
+    word_count: firstInt(data.word_number, data.extra_word_number) ?? undefined,
+    chapter_count: firstInt(data.serial_count, data.content_chapter_number) ?? undefined,
+    read_count: text(data.read_count),
+    listen_count: int(data.listen_count) ?? undefined,
+    duration_seconds: int(data.duration) ?? undefined,
+    tone_ids: tones.length ? tones : undefined,
+    first_chapter_title: text(data.first_chapter_title),
+    last_chapter_title: text(data.last_chapter_title),
+    last_update_time: firstInt(data.last_chapter_update_time, data.last_publish_time) ?? undefined,
+  });
+}
+
+/** Normalize `/api/v1/chapters/{id}/timepoints` audio-text alignment points. */
+export function normalizeTimepoints(payload: JsonObject): JsonObject[] {
+  const root = asObject(payload.para_match_data) ?? asObject(asObject(payload.data)?.para_match_data) ?? asObject(payload.data) ?? {};
+  const buckets = asObject(root.text_para_match_data) ?? asObject(root.audio_para_match_data) ?? {};
+  const out: JsonObject[] = [];
+  for (const list of Object.values(buckets)) {
+    for (const raw of asArray(list)) {
+      const p = asObject(raw);
+      if (!p) continue;
+      const startMs = firstInt(p.start_time, p.start_ms, p.time_ms);
+      if (startMs === null) continue;
+      out.push(
+        compact({
+          start_ms: startMs,
+          para_index: firstInt(p.para, p.container_index) ?? undefined,
+          element_index: int(p.element_index) ?? undefined,
+          element_order: int(p.element_order) ?? undefined,
+        }),
+      );
+    }
+  }
+  out.sort((a, b) => Number(a.start_ms) - Number(b.start_ms));
+  return out;
+}
+
+/** Normalize `/api/v1/series/{id}/related` payload. */
+export function normalizeRelatedSeries(payload: JsonObject): MediaSummary[] {
+  return collectMediaFromTree(payload.data, 'video');
+}
+
+/** Normalize WASM series comments, hot comments, replies, and video danmaku. */
+export function normalizeSeriesCommentEntry(raw: unknown): JsonObject | null {
+  const c = asObject(raw);
+  if (!c) return null;
+  const user = asObject(c.user_info) ?? asObject(c.user) ?? {};
+  const body = firstText(c.text, c.content, c.comment_text);
+  if (!body) return null;
+  return compact({
+    id: firstText(c.comment_id, c.reply_id, c.id) || undefined,
+    text: truncate(body, 600),
+    user_name: firstText(user.user_name, user.nickname, user.name, c.user_name) || undefined,
+    commenter_id: firstText(user.user_id, c.user_id) || undefined,
+    digg_count: firstInt(c.digg_count, c.like_count) ?? undefined,
+    reply_count: firstInt(c.reply_count, c.reply_cnt) ?? undefined,
+    created_at: firstInt(c.create_timestamp, c.create_time) ?? undefined,
+  });
+}
+
+export function normalizeSeriesCommentsPayload(
+  payload: JsonObject,
+  mode: 'comments' | 'hot' | 'replies' | 'danmaku',
+): JsonObject {
+  const code = firstInt(payload.code, payload.Code, asObject(payload.BaseResp)?.StatusCode);
+  if (code !== null && code !== 0 && code !== 200) {
+    return {
+      available: false,
+      total_count: 0,
+      returned: 0,
+      has_more: false,
+      next_cursor: null,
+      ...(mode === 'danmaku' ? { danmaku: [] } : mode === 'replies' ? { replies: [] } : { comments: [] }),
+      message: `上游暂未对该剧集开放此评论接口（code ${code}）。`,
+    };
+  }
+  const data = asObject(payload.data) ?? payload;
+  const nextCursor = firstText(data.next_cursor, data.cursor) || null;
+  const hasMore = data.has_more === true || data.has_more === 1;
+
+  if (mode === 'danmaku') {
+    const rawList = asArray(data.danmaku_list ?? data.danmaku ?? data.comments ?? data.list);
+    const danmaku = rawList
+      .map((raw): JsonObject | null => {
+        const d = asObject(raw);
+        if (!d) return null;
+        const body = firstText(d.text, d.content);
+        if (!body) return null;
+        return compact({
+          id: firstText(d.danmaku_id, d.id) || undefined,
+          text: truncate(body, 200),
+          offset_ms: firstInt(d.offset_time, d.start_offset_time, d.time_ms) ?? undefined,
+          digg_count: firstInt(d.digg_count, d.like_count) ?? undefined,
+        });
+      })
+      .filter((x): x is JsonObject => x !== null);
+    return {
+      available: true,
+      total_count: firstInt(data.total, data.count) ?? danmaku.length,
+      returned: danmaku.length,
+      has_more: hasMore && nextCursor !== null,
+      next_cursor: hasMore ? nextCursor : null,
+      danmaku,
+    };
+  }
+
+  if (mode === 'replies') {
+    const rawList = asArray(data.replies ?? data.reply_list ?? data.comments ?? data.list);
+    const replies = rawList
+      .map(normalizeSeriesCommentEntry)
+      .filter((x): x is JsonObject => x !== null);
+    return {
+      available: true,
+      total_count: firstInt(data.total, data.reply_count, data.count) ?? replies.length,
+      returned: replies.length,
+      has_more: hasMore && nextCursor !== null,
+      next_cursor: hasMore ? nextCursor : null,
+      replies,
+    };
+  }
+
+  const rawList = asArray(data.comments ?? data.comment ?? data.hot_comments ?? data.list);
+  const comments = rawList
+    .map(normalizeSeriesCommentEntry)
+    .filter((x): x is JsonObject => x !== null);
+  return {
+    available: true,
+    total_count: firstInt(data.total, data.comment_count, data.comment_cnt, data.count) ?? comments.length,
+    returned: comments.length,
+    has_more: hasMore && nextCursor !== null,
+    next_cursor: hasMore ? nextCursor : null,
+    comments,
+  };
 }
 
 /**

@@ -55,7 +55,7 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 2. 在 `index.ts` 接入：inline 调用 `createExecutor`；service 与 remote 用 `createRpcHandler` 提供 GET /health、POST /mcp。service 配置私有 `wrangler.jsonc` 和网关绑定；remote 另建 `main.ts` 与固定回源配置。
 3. 补齐 `gateway/adapters/index.ts`、`gateway/health.ts`、`shared/policy.ts` 和 `web/components.ts` 的 slug 映射（海报可省略），添加测试。执行 `npm run catalog`、`npm run verify-mcp-hub`，连同两份目录快照提交。
 
-门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（128 KiB）；边缘防洪每 IP 每分钟 1,500 次。D1 为同 IP（IPv6 /64）匿名及登录请求共享 500 Credits / 5 分钟，超出自动扣个人余额。1 Credit = $0.00001。GET /api/pricing 缓存 60 秒，GET /api/me/ledger 返回本人最近 100 笔余额流水。普通工具默认命中 1，网易云、番茄、B 站回源分别 5、10、15；list_read_apis 与 resolve_link 默认 1。上游 5xx、429、超时退款。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
+门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（128 KiB）；边缘防洪每 IP 每分钟 1,500 次。D1 为同 IP（IPv6 /64）匿名及登录请求共享 500 Credits / 5 分钟，超出自动扣个人余额。1 Credit = $0.00001。GET /api/pricing 缓存 60 秒，GET /api/me/ledger 返回本人最近 100 笔余额流水。普通工具默认命中 1，网易云与番茄免签直连回源默认 5，番茄 WASM 串行回源默认 10，B 站回源默认 15；`list_read_apis` 与 `resolve_link` 默认 1。上游 5xx、429、超时退款。tomato-novel-mcp 的免签公开工具纯 TS 直连（6 秒单请求、10 秒总时限、4 MiB）；正文/目录等 WASM 分支单实例串行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB；所有番茄输出按 48 KiB UTF-8 字节裁剪并统一附带 `freshness` 新鲜度元数据。
 
 ## 意见箱与详情页
 
@@ -63,13 +63,15 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 
 网页意见箱使用 Turnstile，MCP 仅在用户明确同意公开反馈时调用。规则过滤凭据、链接、推广和敏感信息，不调用 AI。每 IP 每分钟 2 次，网页与 MCP 共享每 IP 每日 10 次，60 秒内去重。HubLedger 按 UTC 日限制全站合计新建 50 单，建单冷却 15 秒，同 IP 同 Issue 附议间隔 24 小时。
 
-## 番茄阅读：28 个工具（27 个只读 + 意见箱）
+## 番茄阅读：35 个工具（34 个只读 + 意见箱）
 
-直连和 Code Mode（全站 51 个业务工具）共用网关缓存。搜索、榜单内容、首页、热搜、分类选书缓存 150 秒；书详、目录、评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时。不缓存通用 API、音频地址和本地接口目录。
+直连和 Code Mode（全站 58 个业务工具）共用网关缓存，并统一在成功结果中返回 `freshness: { cached, age_sec, ttl_sec, fetched_at }`。搜索、榜单内容、首页、热搜、分类选书、角色搜索缓存 150 秒；书详、目录、书内全文搜、书评/章评/划线/书圈/多媒体与短剧评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时；Worker 隔离内另缓存整目录（600 秒）与整章正文（3600 秒）。不缓存通用 API、时效音频地址（`get_audio_source`）和本地接口目录。
 
-- 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash 提炼剧情、事件、人物和悬念，长章取前 4,500 字与末 1,500 字。较短的 AI 梗概可补入标明出处的章末原文。AI 成功结果缓存 30 天，基础 5 Credits，每新生成章另计 100，缓存与降级只收基础费。安全阀按输入字节上界和 320 输出 token 预扣，失败不退。限额、超时或校验失败时返回首尾原句（fallback），不缓存。
+- 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash（v4 缓存键）高密度提炼剧情推进、人物关系、伏笔线索与真实章末悬念。约 16,000 字内直出全章（`coverage: "full"`）；超长章按正文顺序分 2–3 段提炼再合并（仍只收 1 章 AI Credits）；极端超长/异常时降级采样或首尾摘录（`coverage: "sampled" | "excerpt"`）。AI 成功结果缓存 30 天，基础 5 Credits，每新生成章另计 100，缓存与降级只收基础费。
 
-- 批量章节梗概：`get_chapter_digests({ item_ids, book_id?, max_generate? })` 接受 1–20 个 6–24 位数字 ID，长 ID 请用字符串。按首次出现顺序去重，一次查完缓存，再按顺序处理最多 `max_generate` 个未命中章节（默认 3，范围 0–5，0 仅查缓存，并发 2），与单章共用额度和降级策略。`items` 按输入顺序返回，剩余的 `pending_item_ids` 可用于下次请求。`counts` 分别统计去重请求、命中、新生成 AI 梗概、降级和待处理章数。
+- 批量章节梗概：`get_chapter_digests({ item_ids, book_id?, max_generate? })` 接受 1–20 个 6–24 位数字 ID，长 ID 请用字符串。按首次出现顺序去重，一次查完缓存，再按顺序处理最多 `max_generate` 个未命中章节（默认 3，范围 0–5，0 仅查缓存，并发 2）。单章正文读取失败隔离进 `failed_items` 且不扣生成费；`items` 按输入顺序返回，剩余 `pending_item_ids` 可继续续查。
+
+- 书内定位、速读与真实口碑：`search_in_book` 免签直连书内全文检索；`get_book_directory` 支持 `view: "outline"` 分卷骨架、`order: "desc"` 倒序和互斥定位器（`index`/`item_id`/`title_query` + `around`）；`get_chapter_content` 支持 `anchor` 锚点精读与 `book_id` + `with_nav` 上下章导航；`get_book_quotes`（热门划线/书摘）、`get_chapter_comments`（章评正文/弹幕段评）、`get_book_circle`（书圈话题/社区讨论）、`search_characters`（角色卡）、`get_media_comments`（有声/漫画评论与音频弹幕）、`get_series_comments`（短剧剧评/热评/回复/弹幕）。
 
 - 链接解析：`resolve_link({ url })` 本地解析 `fanqienovel.com` 书页或最多请求 3 次 `changdunovel.com/t/` 短链，不进入 WASM 队列。将返回的字符串 `book_id` 传给 `get_book_detail`。
 
@@ -83,7 +85,7 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 
 优先使用具名工具；确需调用 `call_read_api` 时，先调用 `list_read_apis` 查清真实路径模板与参数，不猜路径。目录完全在内存中查询，不进入 WASM 队列或访问上游。
 
-- 默认隐藏纯别名，按 `category`、`keyword` 或 `path` 筛选，默认每页 20 条。传 `{"include_aliases":true,"limit":50}` 查看全部 27 条（22 条补充接口、5 条别名）。
+- 默认隐藏纯别名与已转正为具名工具的路径，按 `category`、`keyword` 或 `path` 筛选，默认每页 20 条（当前 14 条未转正补充接口）。传 `{"include_aliases":true,"limit":50}` 查看全部 27 条（含已转正的 `preferred_tool` 与 5 条别名，旧路径仍兼容）。
 - 例如传 `{"path":"/api/v1/series/{id}/comments"}` 查剧评参数。用真实系列 ID 替换 `{id}`，再将具体路径和 `query` 交给 `call_read_api`。只有前缀时列出匹配项。
 - 目录依据 PR #648 处理器和本仓库 WASM 离线分发结果维护。能分发不保证上游可用，先读 `caution`。不收录具名主路由、写入、账号、批量全文或 `/v1/*` 接口。
 

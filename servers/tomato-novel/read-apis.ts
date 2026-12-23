@@ -50,6 +50,7 @@ type Api = {
   path_params: (typeof book)[];
   query_params: ReturnType<typeof param>[];
   alias_of?: string;
+  promoted?: boolean;
   preferred_tool?: string;
   caution?: string;
 };
@@ -69,6 +70,8 @@ const routes: Api[] = [
     path: '/api/v1/search/cue',
     category: 'search',
     summary: '书城搜索框轮播提示词',
+    promoted: true,
+    preferred_tool: 'get_hot_search',
     path_params: [],
     query_params: [
       param('cue_type', 'integer', '提示词类型', 0),
@@ -135,6 +138,8 @@ const routes: Api[] = [
     path: '/api/v1/chapters/{id}/timepoints',
     category: 'chapter',
     summary: '音频毫秒与正文段落字符位置的映射',
+    promoted: true,
+    preferred_tool: 'get_chapter_timeline',
     path_params: [chapter],
     query_params: [
       bookId,
@@ -142,7 +147,15 @@ const routes: Api[] = [
       param('req_type', 'integer', '1 智能朗读，2 真人，3 段落匹配音频，4 段落匹配文字，5 本地朗读', 3),
     ],
   },
-  { path: '/api/v1/audio/books/{id}', category: 'audio', summary: '有声书详情', path_params: [book], query_params: [] },
+  {
+    path: '/api/v1/audio/books/{id}',
+    category: 'audio',
+    summary: '有声书详情',
+    promoted: true,
+    preferred_tool: 'get_book_tones',
+    path_params: [book],
+    query_params: [],
+  },
   {
     path: '/api/v1/audio/play',
     category: 'audio',
@@ -168,6 +181,8 @@ const routes: Api[] = [
     path: '/api/v1/series/{id}/related',
     category: 'series',
     summary: '查询相关短剧',
+    promoted: true,
+    preferred_tool: 'get_series_detail',
     path_params: [series],
     query_params: [],
   },
@@ -201,6 +216,8 @@ const routes: Api[] = [
     path: '/api/v1/videos/{vid}/danmaku',
     category: 'comment',
     summary: '读取单集弹幕',
+    promoted: true,
+    preferred_tool: 'get_series_comments',
     path_params: [video],
     query_params: [
       param('series_id', 'string', '所属系列 ID', null, true),
@@ -213,6 +230,8 @@ const routes: Api[] = [
     path: '/api/v1/series/{id}/comments',
     category: 'comment',
     summary: '短剧剧评列表',
+    promoted: true,
+    preferred_tool: 'get_series_comments',
     path_params: [series],
     query_params: [
       cursor,
@@ -227,6 +246,8 @@ const routes: Api[] = [
     path: '/api/v1/series/{id}/comments/{comment_id}/replies',
     category: 'comment',
     summary: '短剧剧评的回复列表',
+    promoted: true,
+    preferred_tool: 'get_series_comments',
     path_params: [series, pathId('评论 ID', 'comment_id')],
     query_params: [
       cursor,
@@ -239,6 +260,8 @@ const routes: Api[] = [
     path: '/api/v1/series/{id}/hot-comments',
     category: 'comment',
     summary: '短剧热评和评论总数',
+    promoted: true,
+    preferred_tool: 'get_series_comments',
     path_params: [series],
     query_params: [
       param('vid', 'string', '单集 vid，不传则使用系列 ID', '路径 id'),
@@ -346,7 +369,7 @@ export function listReadApis(args: z.infer<z.ZodObject<typeof listInput>>) {
   const keyword = args.keyword?.toLowerCase();
   let matches = routes.filter(
     (api) =>
-      (args.include_aliases || !api.alias_of) &&
+      (args.include_aliases || (!api.alias_of && !api.promoted)) &&
       (!args.category || args.category === api.category) &&
       (!keyword ||
         [api.path, api.summary, ...api.path_params.map((p) => p.name), ...api.query_params.map((p) => p.name)].some(

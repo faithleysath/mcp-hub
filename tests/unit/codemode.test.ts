@@ -107,31 +107,36 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
   const page = search({ query: "搜索", detail: true, limit: 3 });
   expect(page.tools.map((t) => t.name)).toEqual([
     "search_works",
-    "bili_search",
-    "netease_search",
+    "get_hot_search",
+    "search_characters",
   ]);
   expect(
     search({ query: "搜索", detail: true, cursor: page.nextCursor }).tools.map(
       (t) => t.name,
     ),
-  ).toEqual(["get_hot_search", "bili_hot_search"]);
+  ).toEqual(["bili_search", "netease_search", "bili_hot_search"]);
   expect(search({ query: "bilibili" })).toEqual(
     search({ service: "bilibili" }),
   );
-  const first = search({ limit: 50 });
-  expect(first.tools.length).toBeLessThan(50);
-  expect(first.tools.length).toBeGreaterThan(0);
-  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(12288);
-  const second = search({ limit: 50, cursor: first.nextCursor });
-  expect(
-    [...first.tools, ...second.tools].map((t) => t.signature.split("(")[0]),
-  ).toEqual(
+  const paged: ReturnType<typeof search>["tools"] = [];
+  let cursor: string | undefined;
+  let pages = 0;
+  do {
+    const page = search({ limit: 50, cursor });
+    expect(page.tools.length).toBeGreaterThan(0);
+    expect(page.tools.length).toBeLessThan(50);
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(12288);
+    paged.push(...page.tools);
+    cursor = page.nextCursor;
+    pages++;
+  } while (cursor);
+  expect(pages).toBeGreaterThanOrEqual(2);
+  expect(paged.map((t) => t.signature.split("(")[0])).toEqual(
     catalog.flatMap((e) =>
       e.tools.map((t) => "hub." + e.slug.replaceAll("-", "_") + "." + t.name),
     ),
   );
-  expect(second).not.toHaveProperty("nextCursor");
-  for (const cursor of ["", "00", "-1", "52", " 1", "2.5", "1e3", 1])
+  for (const cursor of ["", "00", "-1", "59", " 1", "2.5", "1e3", 1])
     expect(() => search({ cursor })).toThrow(/cursor/);
   for (const limit of [0, 51, 1.1, "1"])
     expect(() => search({ limit })).toThrow(/limit/);
@@ -149,14 +154,14 @@ it("discovers compact definitions and limits attachments", () => {
   let cursor: string | undefined;
   do {
     const page = search({ detail: true, limit: 50, cursor });
-    expect(page.total).toBe(51);
+    expect(page.total).toBe(58);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
     expect(page.tools.length).toBeGreaterThan(0);
     found.push(...page.tools);
     cursor = page.nextCursor;
     if (cursor) expect(cursor).toBe(String(found.length));
   } while (cursor);
-  expect(found).toHaveLength(51);
+  expect(found).toHaveLength(58);
   for (const t of found) {
     expect(t.description?.trim()).toBeTruthy();
     expect(t.outputSchema?.type).toBe("object");
@@ -264,7 +269,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   const validate = new Ajv().compile(listed[0].outputSchema!);
   for (const detail of [false, true]) {
     const result = search({ detail });
-    expect(result.total).toBe(51);
+    expect(result.total).toBe(58);
     expect(result.nextCursor).toBe(String(result.tools.length));
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);

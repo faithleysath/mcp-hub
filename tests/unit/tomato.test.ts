@@ -190,17 +190,19 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   );
   const { run, cache, digest, db, fetch } = setup();
   const first = await digest(123);
-  expect(first).toEqual({
+  expect(first).toMatchObject({
     ...plot,
     source: "ai",
+    coverage: "full",
     item_id: "123",
     title: "雨",
     cached: false,
+    freshness: { cached: false, age_sec: 0, ttl_sec: 2592000 },
   });
   expect(run.mock.calls[0][0]).toBe(models.digest);
   expect(run.mock.calls[0][1]).toMatchObject({
     temperature: 0,
-    max_tokens: 320,
+    max_tokens: 420,
     chat_template_kwargs: { enable_thinking: false },
     response_format: { json_schema: { strict: true } },
   });
@@ -211,10 +213,27 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
   expect(
     db.prepare("SELECT n FROM neurons WHERE pool='freeDaily'").get()?.n,
-  ).toBe(Math.ceil((bytes * 5500 + 320 * 36400) / 1e6));
-  expect(await digest("123")).toEqual({ ...first, cached: true });
+  ).toBe(Math.ceil((bytes * 5500 + 420 * 36400) / 1e6));
+  const hit1 = await digest("123");
+  expect(hit1).toMatchObject({
+    ...plot,
+    source: "ai",
+    coverage: "full",
+    item_id: "123",
+    title: "雨",
+    cached: true,
+    freshness: { cached: true, ttl_sec: 2592000 },
+  });
   cache.clear();
-  expect(await digest(123)).toEqual({ ...first, cached: true });
+  const hit2 = await digest(123);
+  expect(hit2).toMatchObject({
+    ...plot,
+    source: "ai",
+    coverage: "full",
+    item_id: "123",
+    cached: true,
+    freshness: { cached: true, ttl_sec: 2592000 },
+  });
   expect(run).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledTimes(1);
 });

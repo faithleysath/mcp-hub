@@ -65,7 +65,7 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
       });
     expect(config.ratelimits[0].simple.limit).toBe(1500);
   }
-  expect(catalog[0].tools).toHaveLength(27);
+  expect(catalog[0].tools).toHaveLength(34);
 });
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {
   expect((await post("[]")).status).toBe(400);

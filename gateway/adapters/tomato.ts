@@ -5,49 +5,30 @@ import {
   digestsTool,
   type Digest,
 } from "../../shared/tools";
+import { makeFreshness, TOMATO_TTL } from "../../shared/tomato";
 import { sha256Hex as digest } from "../../shared/crypto";
 import { Limited, Bill } from "../policy/credits";
 import { Meter, lookup } from "../policy/inference";
 import {
+  CHUNK_SIZE,
+  DIRECT_MAX_CHARS,
+  MAX_CHUNKS,
   fallback,
   version,
   generate,
   estimateDigest,
+  hydrateCached,
+  type ChapterInput,
 } from "../features/digest";
 import type { Env } from "../env";
 
 const ttl = new Map<string, number>();
-for (const name of [
-  "search_works",
-  "get_homepage",
-  "get_hot_search",
-  "get_rank_board",
-  "get_category_results",
-])
-  ttl.set(name, 150);
-for (const name of [
-  "get_categories",
-  "get_rank_catalog",
-  "get_book_detail",
-  "get_book_directory",
-  "get_book_tones",
-  "get_chapter_timeline",
-  "get_series_detail",
-  "get_manga_images",
-  "get_book_comments",
-  "get_chapter_reviews",
-  "get_related_works",
-  "get_author_profile",
-  "get_book_adaptation",
-])
-  ttl.set(name, 900);
-for (const name of [
-  "get_chapter_content",
-  "get_chapter_summaries",
-  "get_item_info",
-  "resolve_link",
-])
-  ttl.set(name, 21600);
+for (const [name, seconds] of Object.entries(TOMATO_TTL)) {
+  if (seconds > 0 && name !== digestTool.name && name !== digestsTool.name) {
+    ttl.set(name, seconds);
+  }
+}
+
 export function canonical(args: unknown) {
   return JSON.stringify(args, (_, v) =>
     v && typeof v === "object" && !Array.isArray(v)
@@ -59,7 +40,7 @@ export function canonical(args: unknown) {
       : v,
   );
 }
-const prefix = "https://mcp.isok.dev/_tomato/v2/";
+const prefix = "https://mcp.isok.dev/_tomato/v3/";
 async function read(key: string) {
   try {
     return await (await caches.default.match(key))?.json<any>();
@@ -85,6 +66,40 @@ function save(
       .catch(() => {}),
   );
 }
+
+const VALID_LIST_KEYS = [
+  "items",
+  "topics",
+  "ranks",
+  "categories",
+  "chapters",
+  "volumes",
+  "tts_tones",
+  "audio_tones",
+  "offline_tts_tones",
+  "cues",
+  "timepoints",
+  "episodes",
+  "images",
+  "comments",
+  "paragraphs",
+  "works",
+  "summaries",
+  "highlights",
+  "excerpts",
+  "discussions",
+  "groups",
+  "bullets",
+  "danmaku",
+  "replies",
+  "matches",
+  "characters",
+  "words",
+  "tags",
+  "related_series",
+  "related_books",
+];
+
 function valid(tool: string, result: any) {
   if (!result || result.isError || result.content?.[0]?.type !== "text")
     return false;
@@ -107,25 +122,47 @@ function valid(tool: string, result: any) {
     case "resolve_link":
       return /^\d+$/.test(v.book_id);
     default:
-      return [
-        "items",
-        "topics",
-        "ranks",
-        "categories",
-        "chapters",
-        "tts_tones",
-        "audio_tones",
-        "offline_tts_tones",
-        "cues",
-        "episodes",
-        "images",
-        "comments",
-        "paragraphs",
-        "works",
-        "summaries",
-      ].some((k) => Array.isArray(v[k]) && v[k].length > 0);
+      return VALID_LIST_KEYS.some(
+        (k) => Array.isArray(v[k]) && v[k].length > 0,
+      );
   }
 }
+
+function stampEdgeHit(result: any, ttlSec: number): object {
+  if (!result || typeof result !== "object") return result;
+  const data =
+    result.structuredContent && typeof result.structuredContent === "object"
+      ? { ...result.structuredContent }
+      : result.content?.[0]?.type === "text"
+        ? (() => {
+            try {
+              return JSON.parse(result.content[0].text);
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+  if (!data || typeof data !== "object") return result;
+  const fetchedAt =
+    typeof data.freshness?.fetched_at === "string"
+      ? data.freshness.fetched_at
+      : new Date().toISOString();
+  data.freshness = makeFreshness(ttlSec, true, fetchedAt);
+  const next: Record<string, unknown> = {
+    ...result,
+    content: [{ type: "text", text: JSON.stringify(data) }],
+  };
+  if (result.structuredContent !== undefined) next.structuredContent = data;
+  return next;
+}
+
+type ReadError = {
+  error: true;
+  code: string;
+  retryable: boolean;
+  message: string;
+};
+
 export async function tomato(
   env: Env,
   ctx: ExecutionContext,
@@ -151,7 +188,7 @@ export async function tomato(
       : "";
     if (key) {
       const hit = await read(key);
-      if (hit) return reply(hit, "hit");
+      if (hit) return reply(stampEdgeHit(hit, seconds!), "hit");
     }
     await miss();
     const res = await sendTomato(env, headers, bytes, signal);
@@ -218,17 +255,18 @@ export async function tomato(
       if (!parsed.success)
         return fail("请提供有效的 item_id，长 ID 请使用字符串。");
       const item = String(parsed.data.item_id);
-      const [cached] = await lookup<Digest>(env, [version + item]);
+      const [cached] = await lookup<Record<string, unknown>>(env, [
+        version + item,
+      ]);
       await prepare(cached ? 0 : 1);
+      const loaded = cached ? null : await readChapter(item);
+      if (loaded && "error" in loaded) return fail(loaded.message);
       const value = cached
-        ? { ...cached.value, cached: true }
-        : await one(await readChapter(item));
-      if (typeof value !== "string")
-        actual =
-          p.digest + (value.source === "ai" && !value.cached ? p.chapter : 0);
-      return typeof value === "string"
-        ? fail(value)
-        : success(value, value.cached);
+        ? hydrateCached(cached.value, cached.expires)
+        : await one(loaded!);
+      actual =
+        p.digest + (value.source === "ai" && !value.cached ? p.chapter : 0);
+      return success(value, value.cached);
     }
     const parsed = digestsArgs.safeParse(args);
     if (!parsed.success)
@@ -237,64 +275,105 @@ export async function tomato(
       );
     const { item_ids, max_generate } = parsed.data;
     const ids = [...new Set(item_ids)];
-    const hits = (
-      await lookup<Digest>(
-        env,
-        ids.map((id) => version + id),
-      )
-    ).map((h) => ({ ...h.value, cached: true }) as Digest);
-    const ready = new Map(hits.map((hit) => [hit.item_id, hit]));
-    const missing = ids.filter((id) => !ready.has(id));
+    const hitRows = await lookup<Record<string, unknown>>(
+      env,
+      ids.map((itemId) => version + itemId),
+    );
+    const hits = hitRows.map((h) => hydrateCached(h.value, h.expires));
+    const ready = new Map<string, Digest>(
+      hits.map((hit) => [hit.item_id, hit]),
+    );
+    const missing = ids.filter((itemId) => !ready.has(itemId));
     const pending_item_ids = missing.slice(max_generate);
     const queue = missing.slice(0, max_generate);
     await prepare(queue.length);
-    async function parallel<T>(
-      items: T[],
-      process: (item: T) => Promise<void>,
-    ) {
+    async function parallel<T>(list: T[], process: (item: T) => Promise<void>) {
       async function worker() {
-        while (items.length) await process(items.shift()!);
+        while (list.length) await process(list.shift()!);
       }
       const tasks = await Promise.allSettled([worker(), worker()]);
       for (const task of tasks)
         if (task.status === "rejected") throw task.reason;
     }
-    const chapters = new Map<string, Awaited<ReturnType<typeof readChapter>>>();
-    await parallel([...queue], async (id) => {
-      chapters.set(id, await readChapter(id));
+    const chapters = new Map<string, ChapterInput | ReadError>();
+    await parallel([...queue], async (itemId) => {
+      chapters.set(itemId, await readChapter(itemId));
     });
-    for (const [id, chapter] of chapters) {
-      if (typeof chapter === "string") return fail(id + "：" + chapter);
+    const failed_items: Array<{
+      item_id: string;
+      code: string;
+      retryable: boolean;
+    }> = [];
+    const runnable: string[] = [];
+    for (const itemId of queue) {
+      const chapter = chapters.get(itemId);
+      if (!chapter || "error" in chapter) {
+        failed_items.push({
+          item_id: itemId,
+          code: chapter && "error" in chapter ? chapter.code : "read_failed",
+          retryable: chapter && "error" in chapter ? chapter.retryable : true,
+        });
+        continue;
+      }
+      runnable.push(itemId);
       if (meter && !fallbackOnly)
-        meter.batchEstimate += estimateDigest(chapter.content);
+        meter.batchEstimate += estimateDigest(chapter);
     }
-    await parallel(queue, async (id) => {
-      const value = await one(chapters.get(id)!);
-      if (typeof value !== "string") ready.set(id, value);
+    await parallel([...runnable], async (itemId) => {
+      const chapter = chapters.get(itemId) as ChapterInput;
+      const value = await one(chapter);
+      ready.set(itemId, value);
     });
-    const items = ids.flatMap((id) => ready.get(id) ?? []);
-    const cached = items.filter((item) => item.cached).length;
+    const items = ids.flatMap((itemId) => ready.get(itemId) ?? []);
+    const cachedCount = items.filter((item) => item.cached).length;
     const fallbackCount = items.filter(
       (item) => item.source === "fallback",
     ).length;
     const counts = {
       requested: ids.length,
-      cached,
-      generated: items.length - cached - fallbackCount,
+      cached: cachedCount,
+      generated: items.length - cachedCount - fallbackCount,
       fallback: fallbackCount,
+      failed: failed_items.length,
       pending: pending_item_ids.length,
     };
+    const allCached =
+      cachedCount === ids.length && failed_items.length === 0 && ids.length > 0;
+    const oldestHitFetched = allCached
+      ? items.map((i) => i.freshness.fetched_at).sort()[0]
+      : undefined;
+    const batchFreshness = makeFreshness(
+      TOMATO_TTL.get_chapter_digests,
+      allCached,
+      oldestHitFetched,
+    );
     const response = success(
-      { items, pending_item_ids, counts },
-      cached === ids.length,
+      {
+        items,
+        pending_item_ids,
+        failed_items,
+        counts,
+        freshness: batchFreshness,
+      },
+      allCached,
     );
     actual = p.digest + counts.generated * p.chapter;
     return response;
 
-    async function readChapter(item_id: string) {
-      async function chapter(offset: number) {
+    async function readChapter(
+      item_id: string,
+    ): Promise<ChapterInput | ReadError> {
+      async function fetchPage(
+        offset: number,
+        maxChars: number,
+      ): Promise<{ page: any } | { err: ReadError }> {
         const name = "get_chapter_content",
-          input = { item_id, include_images: false, max_chars: 6000, offset };
+          input = {
+            item_id,
+            include_images: false,
+            max_chars: maxChars,
+            offset,
+          };
         const bytes = new TextEncoder().encode(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -305,44 +384,155 @@ export async function tomato(
         );
         const res = await call(name, input, bytes);
         if (sandbox && res.status === 429) throw new Limited(60);
-        if (!res.ok) return;
+        if (res.status === 429)
+          return {
+            err: {
+              error: true as const,
+              code: "rate_limited",
+              retryable: true,
+              message: "章节读取触发限流，请稍后重试。",
+            },
+          };
+        if (!res.ok)
+          return {
+            err: {
+              error: true as const,
+              code: "upstream_error",
+              retryable: res.status >= 500,
+              message: "未能读取章节正文，请稍后重试。",
+            },
+          };
         const { result } = await res.json<any>();
+        if (result?.isError) {
+          let code = "chapter_unavailable";
+          let retryable = true;
+          try {
+            const detail = JSON.parse(result.content?.[0]?.text ?? "{}");
+            if (typeof detail.code === "string") code = detail.code;
+            if (typeof detail.retryable === "boolean")
+              retryable = detail.retryable;
+          } catch {
+            /* ignore non-JSON tool error */
+          }
+          return {
+            err: {
+              error: true as const,
+              code,
+              retryable,
+              message: "未能读取章节正文，请核对 item_id 或稍后重试。",
+            },
+          };
+        }
         if (
           valid(name, result) &&
           result.structuredContent?.item_id === item_id
         )
-          return result.structuredContent;
+          return { page: result.structuredContent };
+        return {
+          err: {
+            error: true as const,
+            code: "chapter_unavailable",
+            retryable: true,
+            message: "未能读取章节正文，请核对 item_id 或稍后重试。",
+          },
+        };
       }
-      const head = await chapter(0);
-      if (!head) return "未能读取章节正文，请核对 item_id 或稍后重试。";
-      const tail = head.has_more
-        ? await chapter(head.total_chars - 1500)
-        : head;
-      if (!tail) return "未能读取章末，请稍后重试。";
-      const content: string =
-        head === tail
-          ? head.content
-          : head.content.slice(0, 4500).toWellFormed() +
-            "\n[中间省略]\n" +
-            tail.content.toWellFormed();
+
+      const first = await fetchPage(0, DIRECT_MAX_CHARS);
+      if ("err" in first) return first.err;
+      const head = first.page;
       const title = head.title || undefined;
-      signal.throwIfAborted();
-      // Keep complete sentences on each side of the sampling gap.
+
+      // <= 16,000 chars: full chapter in a single pass.
+      if (!head.has_more) {
+        signal.throwIfAborted();
+        return {
+          item_id,
+          title,
+          content: head.content,
+          excerpt: head.content,
+          chunks: [head.content],
+          coverage: "full",
+        };
+      }
+
+      // > 16,000 chars: collect up to MAX_CHUNKS ordered pages covering the full chapter.
+      const pages: string[] = [head.content];
+      let curOffset: number | null =
+        typeof head.next_offset === "number"
+          ? head.next_offset
+          : head.content.length;
+      let stillMore = true;
+      let readFailed = false;
+      for (
+        let step = 1;
+        step < MAX_CHUNKS && stillMore && curOffset !== null;
+        step++
+      ) {
+        signal.throwIfAborted();
+        const next = await fetchPage(curOffset, CHUNK_SIZE);
+        if ("err" in next) {
+          readFailed = true;
+          break;
+        }
+        pages.push(next.page.content);
+        stillMore = next.page.has_more === true;
+        curOffset =
+          typeof next.page.next_offset === "number"
+            ? next.page.next_offset
+            : null;
+      }
+
+      if (!stillMore && !readFailed) {
+        const fullText = pages.join("\n");
+        const lastPart = pages.at(-1)!;
+        const excerpt =
+          head.content.slice(0, 3000).replace(/[^。！？!?\n]*$/u, "") +
+          "\n" +
+          lastPart.slice(-2000).replace(/^[^。！？!?\n]*[。！？!?\n]/u, "");
+        signal.throwIfAborted();
+        return {
+          item_id,
+          title,
+          content: fullText,
+          excerpt,
+          chunks: pages,
+          coverage: "full",
+        };
+      }
+
+      // Extreme chapter (> ~44k chars) or mid-read failure: gracefully sample head + tail.
+      const totalChars =
+        typeof head.total_chars === "number"
+          ? head.total_chars
+          : head.content.length;
+      const tailOffset = Math.max(0, totalChars - 2500);
+      const tailRes = await fetchPage(tailOffset, 2500);
+      const tailContent =
+        "page" in tailRes ? tailRes.page.content : pages.at(-1)!;
+      const sampled =
+        head.content.slice(0, 6000).toWellFormed() +
+        "\n[中间省略]\n" +
+        tailContent.toWellFormed();
       const excerpt =
-        head === tail
-          ? content
-          : head.content.replace(/[^。！？!?\n]*$/u, "") +
-            "\n" +
-            tail.content.replace(/^[^。！？!?\n]*[。！？!?\n]/u, "");
-      return { item_id, title, content, excerpt };
+        head.content.slice(0, 3000).replace(/[^。！？!?\n]*$/u, "") +
+        "\n" +
+        tailContent.replace(/^[^。！？!?\n]*[。！？!?\n]/u, "");
+      signal.throwIfAborted();
+      return {
+        item_id,
+        title,
+        content: sampled,
+        excerpt,
+        chunks: [sampled],
+        coverage: "sampled",
+      };
     }
-    async function one(
-      chapter: Awaited<ReturnType<typeof readChapter>>,
-    ): Promise<Digest | string> {
-      if (typeof chapter === "string") return chapter;
+
+    async function one(chapter: ChapterInput): Promise<Digest> {
       const ai =
         !fallbackOnly && meter && (await generate(env, meter, chapter, signal));
-      return ai || fallback({ ...chapter, content: chapter.excerpt });
+      return ai || fallback(chapter);
     }
   } finally {
     await (meter as Meter | undefined)?.settle(actual);

@@ -8,6 +8,30 @@ import { Busy, Expired, serialize, metrics } from "./guard";
 export default {
   async fetch(request: Request, env: { TOMATO_NOVEL_CONFIG: KVNamespace }) {
     const stats = metrics();
+    const acquireWasm = async <T>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await serialize(
+          request.signal,
+          async (signal) => {
+            setSignal(signal, stats);
+            setWasmStorage(env.TOMATO_NOVEL_CONFIG);
+            return fn();
+          },
+          27000,
+          stats,
+        );
+      } catch (e) {
+        throw new TransportFault(
+          e instanceof Busy ? 429 : e instanceof Expired ? 504 : 502,
+        );
+      }
+    };
+    const cacheEnabled = typeof env.TOMATO_NOVEL_CONFIG?.get === "function";
+    const client = new WasmNovelClient({
+      signal: request.signal,
+      cacheEnabled,
+      acquireWasm,
+    });
     const handle = createRpcHandler<WasmNovelClient>(manifest, {
       fail,
       async health() {
@@ -23,25 +47,17 @@ export default {
       },
       async aroundCall(tool, run) {
         if (tool.meta?.wasm === false) return run();
-        try {
-          return await serialize(
-            request.signal,
-            async (signal) => {
-              setSignal(signal, stats);
-              setWasmStorage(env.TOMATO_NOVEL_CONFIG);
-              return run();
-            },
-            27000,
-            stats,
-          );
-        } catch (e) {
-          throw new TransportFault(
-            e instanceof Busy ? 429 : e instanceof Expired ? 504 : 502,
-          );
-        }
+        return acquireWasm(async () => {
+          client.locked = true;
+          try {
+            return await run();
+          } finally {
+            client.locked = false;
+          }
+        });
       },
     });
-    const response = await handle(request, new WasmNovelClient());
+    const response = await handle(request, client);
     response.headers.set("X-MCP-Queue-Ms", String(stats.queueMs));
     response.headers.set("X-MCP-Exec-Ms", String(stats.execMs));
     response.headers.set(

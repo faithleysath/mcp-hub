@@ -2,6 +2,7 @@ import { $, all, el, showDialog, button, on } from "./ui.js";
 import { base, connect } from "./connect";
 import { api } from "./account";
 import type { States } from "./ui";
+import { TOMATO_LOCAL_TOOLS, TOMATO_PUBLIC_TOOLS } from "../../shared/tomato";
 export async function market(states: States) {
   const grid = $("#wall"),
     search = $<HTMLInputElement>("input[type=search]"),
@@ -38,13 +39,20 @@ export async function market(states: States) {
           " 每分钟（按秒）",
         submit_feedback: "0",
       };
+      const defaultOrigin =
+        slug === "tomato-novel" && TOMATO_PUBLIC_TOOLS.includes(tool)
+          ? p["netease-music"]
+          : p[slug];
       const label =
         special[tool] ??
         (tool.startsWith("get_chapter_digest")
           ? "基础 " + p.digest + " + 每新生成一章 " + p.chapter
-          : ["list_read_apis", "resolve_link"].includes(tool)
+          : slug === "tomato-novel" && TOMATO_LOCAL_TOOLS.includes(tool)
             ? String(overrides[tool] ?? p.hit)
-            : "命中 " + p.hit + " / 回源 " + (overrides[tool] ?? p[slug]));
+            : "命中 " +
+              p.hit +
+              " / 回源 " +
+              (overrides[tool] ?? defaultOrigin));
       const rate = el("small", label + " Credits", "rate");
       $("summary span", n).append(rate);
     }

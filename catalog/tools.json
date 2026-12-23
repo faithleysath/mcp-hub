@@ -3,7 +3,7 @@
     "service": "tomato-novel",
     "name": "search_works",
     "title": "搜索作品（小说/短剧/漫剧/漫画/听书）",
-    "description": "按关键词搜索番茄小说、听书、漫画、短剧或漫剧。默认 all，剧集选 video；按 kind 区分类型，用 next_offset 翻页。",
+    "description": "按关键词搜索番茄小说、听书、漫画、短剧或漫剧。默认 all，剧集选 video，正文搜书选 fulltext（命中正文时附带 matches[] 片段）；按 kind 区分类型，用 next_offset 翻页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -86,6 +86,9 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
+        "tab_title": {
+          "type": "string"
+        },
         "items": {
           "type": "array",
           "items": {
@@ -99,6 +102,27 @@
               },
               "kind": {
                 "type": "string"
+              },
+              "matches": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "item_id": {
+                      "type": "string"
+                    },
+                    "chapter_order": {
+                      "type": "number"
+                    },
+                    "paragraph_id": {
+                      "type": "number"
+                    },
+                    "snippet": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": {}
+                }
               }
             },
             "required": [
@@ -122,6 +146,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -129,7 +181,8 @@
         "tab_type",
         "items",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -301,6 +354,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -312,7 +393,8 @@
         "cell_id",
         "used_series_feed",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -320,8 +402,8 @@
   {
     "service": "tomato-novel",
     "name": "get_categories",
-    "title": "分类页（频道分类）",
-    "description": "获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。用 offset/limit 分页；分类选书时传 mode=\"selection\"，将返回的 categories[].selection 原样传给 get_category_results；available=false 表示当前频道没有可用令牌。",
+    "title": "分类页（频道分类 / 短剧分类）",
+    "description": "获取书城分类页的分类列表（分类 id、名称、书籍数量、封面等）与热门分类。category_tab 默认 1（男生），2 为女生。分类选书传 mode=\"selection\"（原样传 selection 给 get_category_results）；短剧分类枚举传 mode=\"video\"（免签直连）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -337,12 +419,13 @@
           "type": "string",
           "enum": [
             "default",
-            "selection"
+            "selection",
+            "video"
           ]
         },
         "category_tab": {
           "default": 1,
-          "description": "分类页 tab：1 男生，2 女生，默认 1",
+          "description": "分类页 tab：1 男生，2 女生，默认 1（mode=\"video\" 时忽略）",
           "type": "integer",
           "minimum": 1,
           "maximum": 10
@@ -367,6 +450,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "selection",
+            "video"
+          ]
+        },
         "category_tab": {
           "type": "number"
         },
@@ -435,6 +526,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -444,7 +563,8 @@
         "offset",
         "returned",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -452,8 +572,8 @@
   {
     "service": "tomato-novel",
     "name": "get_hot_search",
-    "title": "热搜榜",
-    "description": "获取番茄热搜榜话题列表（标题、热度描述、推荐语）。可用于发现热门作品或作为搜索建议。",
+    "title": "热搜榜 / 热搜词 / 热标签 / 搜索提示词",
+    "description": "获取番茄热搜发现信息：mode=\"rank\"（默认，热搜榜话题）、mode=\"words\"（免签热搜词）、mode=\"tags\"（免签热标签）、mode=\"cues\"（免签搜索框提示词）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -463,13 +583,34 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
-      "properties": {},
+      "properties": {
+        "mode": {
+          "default": "rank",
+          "description": "rank=热搜榜（默认），words=热搜词，tags=热标签，cues=搜索提示词",
+          "type": "string",
+          "enum": [
+            "rank",
+            "words",
+            "tags",
+            "cues"
+          ]
+        }
+      },
       "additionalProperties": false
     },
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "rank",
+            "words",
+            "tags",
+            "cues"
+          ]
+        },
         "topics": {
           "type": "array",
           "items": {
@@ -490,10 +631,119 @@
             ],
             "additionalProperties": {}
           }
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "is_hot": {
+                "type": "boolean"
+              },
+              "book_id": {
+                "type": "string"
+              },
+              "tag_type": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "is_hot": {
+                "type": "boolean"
+              },
+              "book_id": {
+                "type": "string"
+              },
+              "tag_type": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "cues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "display_text": {
+                "type": "string"
+              },
+              "book_id": {
+                "type": "string"
+              },
+              "word_type": {
+                "type": "number"
+              },
+              "is_default": {
+                "type": "boolean"
+              },
+              "query_types": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
-        "topics"
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -562,13 +812,42 @@
             ],
             "additionalProperties": false
           }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "available",
         "rank_id",
         "ranks",
-        "categories"
+        "categories",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -703,6 +982,34 @@
             "number",
             "null"
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -712,7 +1019,8 @@
         "category_id",
         "offset",
         "count",
-        "has_more"
+        "has_more",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -721,7 +1029,7 @@
     "service": "tomato-novel",
     "name": "get_book_detail",
     "title": "作品详情（小说/听书/漫画）",
-    "description": "按作品 ID 获取归一化详情：标题、作者、简介、封面、分类/标签、评分、字数、章节数、状态、首末章 item_id、阅读人数等。book_id 必须来自 search_works / get_homepage / get_rank_board 等返回的 id（纯数字，1–20 位）。",
+    "description": "按作品 ID 获取归一化详情：标题、作者、简介、封面、分类/标签、评分、字数、章节数、状态、首末章 item_id、阅读人数等。可选 include_stats=true 补充公开催更统计。book_id 必须来自 search_works / get_homepage / get_rank_board 等返回的 id（纯数字，1–20 位）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -745,6 +1053,11 @@
               "maximum": 9007199254740991
             }
           ]
+        },
+        "include_stats": {
+          "default": false,
+          "description": "是否补充公开催更统计（默认 false）",
+          "type": "boolean"
         }
       },
       "required": [
@@ -770,6 +1083,15 @@
             },
             "id": {
               "type": "string"
+            },
+            "avatar": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "can_follow": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -777,11 +1099,121 @@
             "id"
           ],
           "additionalProperties": {}
+        },
+        "abstract": {
+          "type": "string"
+        },
+        "cover": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "score": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string"
+        },
+        "creation_status": {
+          "type": "number"
+        },
+        "word_count": {
+          "type": "number"
+        },
+        "chapter_count": {
+          "type": "number"
+        },
+        "read_count": {
+          "type": "string"
+        },
+        "read_label": {
+          "type": "string"
+        },
+        "listen_count": {
+          "type": "number"
+        },
+        "first_chapter_id": {
+          "type": "string"
+        },
+        "first_chapter_title": {
+          "type": "string"
+        },
+        "last_chapter_id": {
+          "type": "string"
+        },
+        "last_chapter_title": {
+          "type": "string"
+        },
+        "last_update_time": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string"
+        },
+        "author_id": {
+          "type": "string"
+        },
+        "stats": {
+          "type": "object",
+          "properties": {
+            "urge_update_count": {
+              "type": "number"
+            },
+            "urge_update_text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "urge_update_count"
+          ],
+          "additionalProperties": {}
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "id",
-        "author"
+        "author",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -789,8 +1221,8 @@
   {
     "service": "tomato-novel",
     "name": "get_book_directory",
-    "title": "作品目录（章节列表）",
-    "description": "获取作品的分卷/章节目录。返回 chapters[].item_id（读正文/字幕/评论要用）、title、word_count、version（段评需要）。目录可能很长：用 offset/limit 分页，has_more 指示是否还有更多。",
+    "title": "作品目录（章节列表 / 卷章大纲 / 精准定位）",
+    "description": "获取作品的分卷/章节目录。支持 view=\"outline\" 查看 L0 分卷骨架、order=\"desc\" 倒序看最新章，或用互斥定位器（index / item_id / title_query）配合 around 返回目标章及其前后邻章与 prev_item_id/next_item_id。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -815,9 +1247,60 @@
             }
           ]
         },
+        "view": {
+          "default": "chapters",
+          "description": "chapters=章节列表（默认），outline=分卷大纲骨架",
+          "type": "string",
+          "enum": [
+            "chapters",
+            "outline"
+          ]
+        },
+        "order": {
+          "default": "asc",
+          "description": "排序方向：asc 正序（默认），desc 倒序（最新章在前）",
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
+        "index": {
+          "description": "按 1-based 章节序号定位（与 item_id/title_query 互斥）",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "item_id": {
+          "description": "按章节 item_id 定位（与 index/title_query 互斥）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "title_query": {
+          "description": "按章节标题关键词定位（与 index/item_id 互斥）",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "around": {
+          "default": 5,
+          "description": "定位模式下前后各返回的邻章数，默认 5",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
         "offset": {
           "default": 0,
-          "description": "章节偏移，默认 0",
+          "description": "章节/分卷偏移，默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
@@ -841,7 +1324,35 @@
         "book_id": {
           "type": "string"
         },
+        "book_title": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "cover": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "chapters",
+            "outline"
+          ]
+        },
+        "order": {
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
         "total_chapters": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "total_volumes": {
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
@@ -855,6 +1366,82 @@
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
+        },
+        "matched_index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "matched_item_id": {
+          "type": "string"
+        },
+        "prev_item_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "next_item_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "volume": {
+                "type": "string"
+              },
+              "start_index": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "end_index": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "chapter_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "first_item_id": {
+                "type": "string"
+              },
+              "first_title": {
+                "type": "string"
+              },
+              "last_item_id": {
+                "type": "string"
+              },
+              "last_title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "volume",
+              "start_index",
+              "end_index",
+              "chapter_count",
+              "first_item_id",
+              "first_title",
+              "last_item_id",
+              "last_title"
+            ],
+            "additionalProperties": {}
+          }
         },
         "chapters": {
           "type": "array",
@@ -870,6 +1457,15 @@
                 "type": "string"
               },
               "title": {
+                "type": "string"
+              },
+              "volume": {
+                "type": "string"
+              },
+              "word_count": {
+                "type": "number"
+              },
+              "version": {
                 "type": "string"
               }
             },
@@ -893,6 +1489,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -902,7 +1526,8 @@
         "returned",
         "chapters",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -910,8 +1535,8 @@
   {
     "service": "tomato-novel",
     "name": "get_chapter_content",
-    "title": "章节正文（含插图的小说图文正文）",
-    "description": "读取一个章节的正文。item_id 是章节目录里的 item_id（不是 book_id）。默认返回去 HTML 后的纯文本；format=\"html\" 返回带 <p>/<img> 的原文。优先走 /api/v1/chapters/{item_id}/novel 的已解密图文正文，失败时回退旧的纯文字章节接口。max_chars 默认 6000（最大 50000），用 next_offset 续读。",
+    "title": "章节正文（含插图 / 锚点精读 / 上下章导航）",
+    "description": "读取一个章节的正文。item_id 是章节目录里的 item_id（不是 book_id）。支持 anchor + occurrence + context_chars 在章内精准定位原文片段，支持配合 book_id 与 with_nav=true 返回上下章导航。max_chars 默认 6000（最大 50000），用 next_offset 续读。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -962,6 +1587,45 @@
           "default": true,
           "description": "text 模式下是否把插图 URL 标成“[插图] url”，默认 true",
           "type": "boolean"
+        },
+        "anchor": {
+          "description": "可选正文锚点词句，开启章内锚点精读（忽略 offset/max_chars）",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "occurrence": {
+          "default": 1,
+          "description": "锚点第几次出现（1 开始），默认 1",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "context_chars": {
+          "default": 600,
+          "description": "锚点前后各保留的上下文字符数，默认 600",
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 4000
+        },
+        "book_id": {
+          "description": "可选作品 ID，配合 with_nav=true 返回上下章导航",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "with_nav": {
+          "default": false,
+          "description": "是否附带上一章/下一章导航（需同时提供 book_id）",
+          "type": "boolean"
         }
       },
       "required": [
@@ -975,6 +1639,12 @@
       "properties": {
         "item_id": {
           "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "content_decrypted": {
+          "type": "boolean"
         },
         "format": {
           "type": "string",
@@ -1004,6 +1674,59 @@
         "truncated": {
           "type": "boolean"
         },
+        "anchor_matched": {
+          "type": "boolean"
+        },
+        "anchor_offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "total_occurrences": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "nav": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "total_chapters": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "volume": {
+              "type": "string"
+            },
+            "prev_item_id": {
+              "type": "string"
+            },
+            "prev_title": {
+              "type": "string"
+            },
+            "next_item_id": {
+              "type": "string"
+            },
+            "next_title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "total_chapters"
+          ],
+          "additionalProperties": {}
+        },
         "has_more": {
           "type": "boolean"
         },
@@ -1018,6 +1741,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1029,16 +1780,17 @@
         "total_chars",
         "truncated",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
   },
   {
     "service": "tomato-novel",
-    "name": "get_book_tones",
-    "title": "听书音色列表",
-    "description": "获取一本书可用的朗读音色：tts_tones（智能朗读，id/title/description/badge）、audio_tones（真人讲书）、offline_tts_tones、recommend_tone。拿到 tone_id 后可用于 get_audio_source 与 get_chapter_timeline。",
+    "name": "search_in_book",
+    "title": "书内全文检索（定位章节与原句）",
+    "description": "免签直连检索指定作品正文中的关键词，返回命中章节与上下文高亮片段。view=\"chapters\" 按章聚合，view=\"snippets\" 按命中片段平铺；用返回的 next_offset 翻页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1062,6 +1814,277 @@
               "maximum": 9007199254740991
             }
           ]
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "书内搜索关键词，如人物名、道具或名台词"
+        },
+        "offset": {
+          "default": 0,
+          "description": "命中片段偏移量，取自上一页 next_offset，默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "count": {
+          "default": 10,
+          "description": "每页命中片段数，1–50，默认 10",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "limit": {
+          "description": "count 的别名；传入时优先使用 limit",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "view": {
+          "default": "chapters",
+          "description": "chapters=按章聚合（默认），snippets=按片段平铺",
+          "type": "string",
+          "enum": [
+            "chapters",
+            "snippets"
+          ]
+        }
+      },
+      "required": [
+        "book_id",
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "chapters",
+            "snippets"
+          ]
+        },
+        "total_hits": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned_hits": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "chapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "order": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "hit_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "snippets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "item_id",
+              "hit_count",
+              "snippets"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "chapter_title": {
+                "type": "string"
+              },
+              "order": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "paragraph_index": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "item_id",
+              "text"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "book_id",
+        "query",
+        "view",
+        "total_hits",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "tomato-novel",
+    "name": "get_book_quotes",
+    "title": "作品热门划线与书摘",
+    "description": "免签直连获取作品的高热度划线名场面（mode=\"highlights\"，默认，可按 item_id 筛选）或书摘列表（mode=\"excerpts\"）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "description": "作品 ID（book_id）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "mode": {
+          "default": "highlights",
+          "description": "highlights=热门划线名场面（默认），excerpts=书摘",
+          "type": "string",
+          "enum": [
+            "highlights",
+            "excerpts"
+          ]
+        },
+        "item_id": {
+          "description": "可选章节 item_id，用于筛选单章划线或书摘",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "分页偏移，默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "每页条数，1–50，默认 20",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
         }
       },
       "required": [
@@ -1075,6 +2098,808 @@
       "properties": {
         "book_id": {
           "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "highlights",
+            "excerpts"
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "highlights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "comment_count": {
+                "type": "number"
+              },
+              "tag": {
+                "type": "string"
+              },
+              "paragraph_index": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "item_id",
+              "content"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "excerpts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "chapter_title": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "comment_count": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "content"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "book_id",
+        "mode",
+        "total",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "tomato-novel",
+    "name": "get_chapter_comments",
+    "title": "章评正文与弹幕段评",
+    "description": "免签直连读取章节评论正文与楼中楼回复（mode=\"comments\"，需同时提供 book_id 和 item_id）或弹幕段评（mode=\"bullets\"，仅需 item_id）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "description": "章节 item_id（来自 get_book_directory）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "book_id": {
+          "description": "作品 ID（mode=\"comments\" 时必填）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "mode": {
+          "default": "comments",
+          "description": "comments=章评正文（默认），bullets=弹幕段评",
+          "type": "string",
+          "enum": [
+            "comments",
+            "bullets"
+          ]
+        },
+        "sort": {
+          "default": "hot",
+          "description": "排序：hot 最热（默认），latest 最新（仅 comments 模式）",
+          "type": "string",
+          "enum": [
+            "hot",
+            "latest"
+          ]
+        },
+        "include_replies": {
+          "default": true,
+          "description": "是否附带楼中楼回复（仅 comments 模式），默认 true",
+          "type": "boolean"
+        },
+        "offset": {
+          "default": 0,
+          "description": "分页偏移，取自上一页 next_offset，默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "count": {
+          "default": 10,
+          "description": "每页条数，1–50，默认 10",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "item_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "comments",
+            "bullets"
+          ]
+        },
+        "total_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "reply_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "has_author_digg": {
+                "type": "boolean"
+              },
+              "read_duration": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              },
+              "replied": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reply_id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "user_name": {
+                      "type": "string"
+                    },
+                    "commenter_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    },
+                    "digg_count": {
+                      "type": "number"
+                    },
+                    "created_at": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "bullets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "rank": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "is_clock_in": {
+                "type": "boolean"
+              },
+              "clock_in_at": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "item_id",
+        "mode",
+        "total_count",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "tomato-novel",
+    "name": "get_book_circle",
+    "title": "书圈话题与社区讨论",
+    "description": "免签直连读取作品书圈的用户话题（mode=\"topics\"，默认，可设 include_pinned=true 附带运营置顶话题）或社区讨论流（mode=\"comments\"）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "description": "作品 ID（book_id）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "mode": {
+          "default": "topics",
+          "description": "topics=书圈话题（默认），comments=社区讨论",
+          "type": "string",
+          "enum": [
+            "topics",
+            "comments"
+          ]
+        },
+        "include_pinned": {
+          "default": false,
+          "description": "是否附带官方/运营置顶话题（仅 topics 模式），默认 false",
+          "type": "boolean"
+        },
+        "offset": {
+          "default": 0,
+          "description": "分页偏移，取自上一页 next_offset，默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "count": {
+          "default": 10,
+          "description": "每页条数，1–50，默认 10",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "book_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "topics",
+            "comments"
+          ]
+        },
+        "topic_count": {
+          "type": "number"
+        },
+        "total_count": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "topic_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "comment_count": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "visit_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "discussions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "reply_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "has_author_digg": {
+                "type": "boolean"
+              },
+              "read_duration": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              },
+              "replied": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reply_id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "user_name": {
+                      "type": "string"
+                    },
+                    "commenter_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    },
+                    "digg_count": {
+                      "type": "number"
+                    },
+                    "created_at": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "pinned_topics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "topic_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "comment_count": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "visit_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "book_id",
+        "mode",
+        "offset",
+        "returned",
+        "has_more",
+        "next_offset",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "tomato-novel",
+    "name": "get_book_tones",
+    "title": "听书音色列表 / 有声书详情",
+    "description": "获取一本书可用的朗读音色（view=\"tones\"，默认：tts_tones/audio_tones/offline_tts_tones/recommend_tone）或有声书详情视图（view=\"detail\"：时长、听书热度、关联音色等）。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "description": "作品 ID（book_id）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "view": {
+          "default": "tones",
+          "description": "tones=音色列表（默认），detail=有声书详情视图",
+          "type": "string",
+          "enum": [
+            "tones",
+            "detail"
+          ]
+        }
+      },
+      "required": [
+        "book_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "tones",
+            "detail"
+          ]
         },
         "tts_tones": {
           "type": "array",
@@ -1129,13 +2954,69 @@
             ],
             "additionalProperties": {}
           }
+        },
+        "audio_detail": {
+          "type": "object",
+          "properties": {
+            "book_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "duration_seconds": {
+              "type": "number"
+            },
+            "listen_count": {
+              "type": "number"
+            },
+            "tone_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": {}
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "book_id",
         "tts_tones",
         "audio_tones",
-        "offline_tts_tones"
+        "offline_tts_tones",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -1240,13 +3121,42 @@
         },
         "url_valid_seconds": {
           "type": "number"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "book_id",
         "item_id",
         "tone_id",
-        "available"
+        "available",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -1254,8 +3164,8 @@
   {
     "service": "tomato-novel",
     "name": "get_chapter_timeline",
-    "title": "边听边读字幕轨（时间轴）",
-    "description": "获取某一章的边听边读字幕轨，返回 cues: [{start_ms, text}]。默认 genre=1、tone_id=0，建议先用 get_book_tones 选择音色。没有字幕是正常情况，会返回 available=false（对应上游 code 1301008）。",
+    "title": "边听边读字幕轨 / 音频段落时间点",
+    "description": "获取某一章的边听边读字幕轨（view=\"cues\"，默认，返回 cues: [{start_ms, text}]）或音频毫秒与正文段落映射（view=\"timepoints\"，需同时提供 book_id）。没有数据时返回 available=false。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1292,6 +3202,29 @@
             }
           ]
         },
+        "view": {
+          "default": "cues",
+          "description": "cues=字幕轨（默认），timepoints=音频段落时间点映射",
+          "type": "string",
+          "enum": [
+            "cues",
+            "timepoints"
+          ]
+        },
+        "book_id": {
+          "description": "作品 ID（view=\"timepoints\" 时必填）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
         "tone_id": {
           "description": "默认 0；建议从 get_book_tones 选取有效音色",
           "anyOf": [
@@ -1312,6 +3245,13 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
+        },
+        "req_type": {
+          "default": 3,
+          "description": "timepoints 模式请求类型（1 智能朗读，2 真人，3 段落匹配音频，4 段落匹配文字，5 本地朗读），默认 3",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
         }
       },
       "required": [
@@ -1331,6 +3271,13 @@
         },
         "genre": {
           "type": "number"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "cues",
+            "timepoints"
+          ]
         },
         "available": {
           "type": "boolean"
@@ -1357,6 +3304,30 @@
             "additionalProperties": false
           }
         },
+        "timepoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start_ms": {
+                "type": "number"
+              },
+              "para_index": {
+                "type": "number"
+              },
+              "element_index": {
+                "type": "number"
+              },
+              "element_order": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "start_ms"
+            ],
+            "additionalProperties": {}
+          }
+        },
         "total": {
           "type": "number"
         },
@@ -1380,6 +3351,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1393,7 +3392,8 @@
         "offset",
         "returned",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -1401,8 +3401,8 @@
   {
     "service": "tomato-novel",
     "name": "get_series_detail",
-    "title": "短剧 / 漫剧系列详情",
-    "description": "获取短剧或漫剧系列的详情：标题、简介、封面、集数、播放量、演员表 cast、分类、原著书卡 original_book，以及分页剧集 episodes（vid/index/title/duration_seconds）。series_id 来自 search_works(tab_type=video) 或 get_homepage 条目的 id。",
+    "title": "短剧 / 漫剧系列详情与关联推荐",
+    "description": "获取短剧或漫剧系列的详情与分页剧集（view=\"detail\"，默认）、相关短剧（view=\"related\"）或视频频道关联同类小说（view=\"related_books\"，免签直连）。series_id 来自 search_works(tab_type=video) 或 get_homepage 条目的 id。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1438,6 +3438,16 @@
               "maximum": 9007199254740991
             }
           ]
+        },
+        "view": {
+          "default": "detail",
+          "description": "detail=系列详情与剧集（默认），related=相关短剧，related_books=关联同类小说",
+          "type": "string",
+          "enum": [
+            "detail",
+            "related",
+            "related_books"
+          ]
         }
       },
       "required": [
@@ -1451,6 +3461,14 @@
       "properties": {
         "series_id": {
           "type": "string"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "detail",
+            "related",
+            "related_books"
+          ]
         },
         "title": {
           "type": "string"
@@ -1482,6 +3500,62 @@
             "additionalProperties": {}
           }
         },
+        "related_series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "related_books": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": {}
+          }
+        },
         "total": {
           "type": "number"
         },
@@ -1505,6 +3579,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1514,7 +3616,8 @@
         "offset",
         "returned",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -1623,6 +3726,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1634,7 +3765,8 @@
         "offset",
         "returned",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -1642,8 +3774,8 @@
   {
     "service": "tomato-novel",
     "name": "get_book_comments",
-    "title": "书评列表（作品评论）",
-    "description": "获取一本书的书评列表与统计：total_count（评论数）、score_count（打分人数）、score_context（如“982人点评”）、comments（id/text/score/点赞/回复数/作者名/时间）。用 count/offset 分页（next_offset 取自响应）。",
+    "title": "书评列表（作品评论与热评）",
+    "description": "免签直连获取一本书的书评列表与统计：total_count、score_count、score_context、session_id、highlight_tags 及每条评论正文/评分/点赞/回复数/commenter_id/阅读时长。支持 sort=\"hot\"|\"latest\"、include_hot 与 include_replies；翻页带回 next_offset 与 session_id。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1667,6 +3799,30 @@
               "maximum": 9007199254740991
             }
           ]
+        },
+        "sort": {
+          "default": "hot",
+          "description": "排序：hot 最热（默认），latest 最新",
+          "type": "string",
+          "enum": [
+            "hot",
+            "latest"
+          ]
+        },
+        "include_hot": {
+          "default": false,
+          "description": "是否请求热评区块，默认 false",
+          "type": "boolean"
+        },
+        "include_replies": {
+          "default": false,
+          "description": "是否附带楼中楼回复预览，默认 false",
+          "type": "boolean"
+        },
+        "session_id": {
+          "description": "翻页时可带回上一页返回的 session_id",
+          "type": "string",
+          "maxLength": 256
         },
         "count": {
           "default": 10,
@@ -1698,10 +3854,28 @@
         "total_count": {
           "type": "number"
         },
+        "score_count": {
+          "type": "number"
+        },
+        "score_context": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "highlight_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "offset": {
           "type": "number"
         },
         "count": {
+          "type": "number"
+        },
+        "returned": {
           "type": "number"
         },
         "has_more": {
@@ -1721,25 +3895,195 @@
               "id": {
                 "type": "string"
               },
+              "item_id": {
+                "type": "string"
+              },
               "text": {
                 "type": "string"
               },
               "score": {
                 "type": "number"
               },
+              "digg_count": {
+                "type": "number"
+              },
+              "reply_count": {
+                "type": "number"
+              },
               "user_name": {
                 "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "has_author_digg": {
+                "type": "boolean"
+              },
+              "read_duration": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              },
+              "replied": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reply_id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "user_name": {
+                      "type": "string"
+                    },
+                    "commenter_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    },
+                    "digg_count": {
+                      "type": "number"
+                    },
+                    "created_at": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": {}
+                }
               }
             },
             "additionalProperties": {}
           }
+        },
+        "hot_comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "reply_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "has_author_digg": {
+                "type": "boolean"
+              },
+              "read_duration": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              },
+              "replied": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reply_id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "user_name": {
+                      "type": "string"
+                    },
+                    "commenter_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    },
+                    "digg_count": {
+                      "type": "number"
+                    },
+                    "created_at": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "book_id",
         "offset",
         "count",
-        "has_more"
+        "has_more",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -1831,13 +4175,42 @@
             ],
             "additionalProperties": {}
           }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "item_id",
         "comment_source",
         "available",
-        "total"
+        "total",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -1845,8 +4218,8 @@
   {
     "service": "tomato-novel",
     "name": "get_related_works",
-    "title": "关联作品（原著小说 / 改编短剧）",
-    "description": "获取与作品关联的其它作品：原著小说（kind=book）或改编短剧（kind=video）。可能为空。",
+    "title": "关联作品 / 同类推荐 / 单书上榜",
+    "description": "发现与作品相关的其它书剧：mode=\"related\"（默认，原著小说/改编短剧）、mode=\"reader\"（免签阅读器同类书推荐）、mode=\"rank\"（免签该书所在榜单书籍列表）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1870,6 +4243,30 @@
               "maximum": 9007199254740991
             }
           ]
+        },
+        "mode": {
+          "default": "related",
+          "description": "related=关联作品（默认），reader=阅读器同类书推荐，rank=单书所在榜单",
+          "type": "string",
+          "enum": [
+            "related",
+            "reader",
+            "rank"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "分页偏移（reader/rank 模式生效），默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 15,
+          "description": "每页条数，1–30，默认 15",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
         }
       },
       "required": [
@@ -1884,8 +4281,31 @@
         "book_id": {
           "type": "string"
         },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "related",
+            "reader",
+            "rank"
+          ]
+        },
         "count": {
           "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "returned": {
+          "type": "number"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "items": {
           "type": "array",
@@ -1906,6 +4326,12 @@
               },
               "cover": {
                 "type": "string"
+              },
+              "rank": {
+                "type": "number"
+              },
+              "first_item_id": {
+                "type": "string"
               }
             },
             "required": [
@@ -1914,12 +4340,195 @@
             ],
             "additionalProperties": {}
           }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "book_id",
         "count",
-        "items"
+        "items",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "tomato-novel",
+    "name": "search_characters",
+    "title": "搜索作品角色卡",
+    "description": "免签直连按角色名（如“齐夏”）搜索角色卡，按所属作品分组返回 book_id、book_name、character_id、讨论热度等。注意：上游接口按角色名全局匹配且不支持按 book_id 过滤；仅当上游返回非空 next_cursor 时才可续页。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "角色名关键词，例如“齐夏”"
+        },
+        "limit": {
+          "default": 10,
+          "description": "期望返回条数，1–30，默认 10",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "cursor": {
+          "description": "翻页游标，仅原样传入上一页返回的非空 next_cursor",
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "book_id": {
+                "type": "string"
+              },
+              "book_name": {
+                "type": "string"
+              },
+              "characters": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "character_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "matched": {
+                      "type": "boolean"
+                    },
+                    "avatar": {
+                      "type": "string"
+                    },
+                    "discussion_count": {
+                      "type": "number"
+                    },
+                    "forum_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "required": [
+              "characters"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "query",
+        "total",
+        "returned",
+        "has_more",
+        "next_cursor",
+        "groups",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -2025,6 +4634,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2033,7 +4670,8 @@
         "offset",
         "returned",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -2042,7 +4680,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_summaries",
     "title": "批量章节预览与摘要",
-    "description": "按目录中的 item_id 请求上游章节预览/摘要（非 AI 生成，不返回全文）。每次 1–20 章；missing_item_ids 表示暂无预览。",
+    "description": "按目录中的 item_id 请求上游章节预览/摘要（非 AI 生成，不返回全文）。每次 1–20 章；默认每章紧凑截断至 120 字（可通过 max_chars 放宽至 2000），missing_item_ids 表示暂无预览。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2083,6 +4721,13 @@
               }
             ]
           }
+        },
+        "max_chars": {
+          "default": 120,
+          "description": "每章预览最大字数，默认 120（可放宽至 2000）",
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 2000
         }
       },
       "required": [
@@ -2129,13 +4774,747 @@
           "items": {
             "type": "string"
           }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "book_id",
         "summaries",
         "returned",
-        "missing_item_ids"
+        "missing_item_ids",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "tomato-novel",
+    "name": "get_media_comments",
+    "title": "有声书 / 漫画评论与音频弹幕",
+    "description": "免签直连获取听书章节评论（kind=\"audio\"）、漫画章节评论（kind=\"comic\"）或有声书音频弹幕（kind=\"audio_danmaku\"）。需提供 book_id 与 item_id。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "description": "作品 ID（book_id）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "item_id": {
+          "description": "章节 item_id",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "kind": {
+          "default": "audio",
+          "description": "audio=听书评论（默认），comic=漫画评论，audio_danmaku=音频弹幕",
+          "type": "string",
+          "enum": [
+            "audio",
+            "comic",
+            "audio_danmaku"
+          ]
+        },
+        "sort": {
+          "default": "hot",
+          "description": "排序：hot 最热，latest 最新（audio/comic 生效）",
+          "type": "string",
+          "enum": [
+            "hot",
+            "latest"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "分页偏移（audio/comic 生效），默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "count": {
+          "default": 15,
+          "description": "每页条数，1–50，默认 15",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "start_time": {
+          "default": 0,
+          "description": "音频弹幕起始毫秒（audio_danmaku 生效），默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "total_time": {
+          "default": 300000,
+          "description": "音频弹幕时间窗毫秒（audio_danmaku 生效），默认 300000",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400000
+        }
+      },
+      "required": [
+        "book_id",
+        "item_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "audio",
+            "comic",
+            "audio_danmaku"
+          ]
+        },
+        "total_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "start_time": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "cur_end_time": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_start_time": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "reply_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "has_author_digg": {
+                "type": "boolean"
+              },
+              "read_duration": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              },
+              "replied": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reply_id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "user_name": {
+                      "type": "string"
+                    },
+                    "commenter_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    },
+                    "digg_count": {
+                      "type": "number"
+                    },
+                    "created_at": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "danmaku": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "offset_ms": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "book_id",
+        "item_id",
+        "kind",
+        "total_count",
+        "returned",
+        "has_more",
+        "next_offset",
+        "freshness"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "service": "tomato-novel",
+    "name": "get_series_comments",
+    "title": "短剧 / 漫剧剧评、热评、回复与单集弹幕",
+    "description": "获取短剧/漫剧的剧评列表（mode=\"comments\"，默认）、热评（mode=\"hot\"）、评论回复（mode=\"replies\"，需传 comment_id）或单集弹幕（mode=\"danmaku\"，需传 vid）。若上游未对该剧开放返回 available=false。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "description": "系列 ID（series_id）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "mode": {
+          "default": "comments",
+          "description": "comments=剧评，hot=热评，replies=评论回复，danmaku=单集弹幕",
+          "type": "string",
+          "enum": [
+            "comments",
+            "hot",
+            "replies",
+            "danmaku"
+          ]
+        },
+        "vid": {
+          "description": "单集 vid（mode=\"danmaku\" 时必填，mode=\"hot\" 可选）",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "comment_id": {
+          "description": "主评论 ID（mode=\"replies\" 时必填）",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "sort": {
+          "default": "hot",
+          "description": "排序：hot 智能热度（默认），latest 最新（仅 comments 模式）",
+          "type": "string",
+          "enum": [
+            "hot",
+            "latest"
+          ]
+        },
+        "cursor": {
+          "description": "翻页游标，取自上一页 next_cursor",
+          "type": "string",
+          "maxLength": 256
+        },
+        "count": {
+          "default": 10,
+          "description": "每页条数，1–50，默认 10",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "start_offset_time": {
+          "default": 0,
+          "description": "弹幕起始位置毫秒（danmaku 模式），默认 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "playlet_item_duration": {
+          "default": 120,
+          "description": "单集时长秒（danmaku 模式），默认 120",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "series_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "vid": {
+          "type": "string"
+        },
+        "comment_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "comments",
+            "hot",
+            "replies",
+            "danmaku"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "total_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "reply_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "has_author_digg": {
+                "type": "boolean"
+              },
+              "read_duration": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              },
+              "replied": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reply_id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "user_name": {
+                      "type": "string"
+                    },
+                    "commenter_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    },
+                    "digg_count": {
+                      "type": "number"
+                    },
+                    "created_at": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              },
+              "reply_count": {
+                "type": "number"
+              },
+              "user_name": {
+                "type": "string"
+              },
+              "commenter_id": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "has_author_digg": {
+                "type": "boolean"
+              },
+              "read_duration": {
+                "type": "number"
+              },
+              "created_at": {
+                "type": "number"
+              },
+              "replied": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reply_id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "user_name": {
+                      "type": "string"
+                    },
+                    "commenter_id": {
+                      "type": "string"
+                    },
+                    "is_author": {
+                      "type": "boolean"
+                    },
+                    "digg_count": {
+                      "type": "number"
+                    },
+                    "created_at": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "additionalProperties": {}
+          }
+        },
+        "danmaku": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "offset_ms": {
+                "type": "number"
+              },
+              "digg_count": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "series_id",
+        "mode",
+        "available",
+        "total_count",
+        "returned",
+        "has_more",
+        "next_cursor",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -2144,7 +5523,7 @@
     "service": "tomato-novel",
     "name": "get_item_info",
     "title": "章节反查所属作品",
-    "description": "用章节 item_id 反查作品、标题和章节信息。book_id 可传 get_book_detail，item_id 可传 get_chapter_content。",
+    "description": "用章节 item_id 反查作品、标题、字数与首次发布时间戳（publish_time）。book_id 可传 get_book_detail，item_id 可传 get_chapter_content。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2207,6 +5586,40 @@
         },
         "version": {
           "type": "string"
+        },
+        "publish_time": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2217,7 +5630,8 @@
         "title",
         "chapter_number",
         "word_count",
-        "version"
+        "version",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -2336,6 +5750,34 @@
               "type": "null"
             }
           ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2348,7 +5790,8 @@
         "offset",
         "returned",
         "has_more",
-        "next_offset"
+        "next_offset",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -2445,6 +5888,34 @@
         "filters": {
           "type": "array",
           "items": {}
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2452,7 +5923,8 @@
         "returned",
         "next_cursor",
         "has_more",
-        "filters"
+        "filters",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -2493,11 +5965,40 @@
         "book_id": {
           "type": "string",
           "pattern": "^\\d{6,24}$"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "kind",
-        "book_id"
+        "book_id",
+        "freshness"
       ],
       "additionalProperties": false
     }
@@ -2665,6 +6166,34 @@
             ],
             "additionalProperties": {}
           }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2674,7 +6203,8 @@
         "next_offset",
         "categories",
         "usage_tip",
-        "apis"
+        "apis",
+        "freshness"
       ],
       "additionalProperties": {}
     }
@@ -2744,8 +6274,39 @@
       "properties": {
         "data": {},
         "code": {},
-        "preview": {}
+        "preview": {},
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
       },
+      "required": [
+        "freshness"
+      ],
       "additionalProperties": {}
     }
   },
@@ -2753,7 +6314,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digest",
     "title": "章节梗概",
-    "description": "按章节 item_id 提炼约 100–150 字剧情、关键事件、人物与章末悬念（含剧透）。长章采样首尾；额度不足或模型异常时返回原文摘录，source 为 fallback。",
+    "description": "按章节 item_id 高密度提炼核心剧情、关键事件推进、人物与关系变化、伏笔线索与真实章末悬念（含剧透）。约 16,000 字内直出全章 coverage=full，超长章按序分段提炼再合并仍仅按 1 章计费；额度不足或模型异常时返回原文摘录（source=fallback，coverage=excerpt）。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2805,11 +6366,11 @@
         "summary": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 320
+          "maxLength": 360
         },
         "key_events": {
           "minItems": 2,
-          "maxItems": 4,
+          "maxItems": 5,
           "type": "array",
           "items": {
             "type": "string",
@@ -2823,7 +6384,7 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 20
+            "maxLength": 24
           }
         },
         "cliffhanger": {
@@ -2831,7 +6392,7 @@
             {
               "type": "string",
               "minLength": 1,
-              "maxLength": 60
+              "maxLength": 64
             },
             {
               "type": "null"
@@ -2851,8 +6412,44 @@
             "fallback"
           ]
         },
+        "coverage": {
+          "type": "string",
+          "enum": [
+            "full",
+            "sampled",
+            "excerpt"
+          ]
+        },
         "cached": {
           "type": "boolean"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2862,7 +6459,9 @@
         "cliffhanger",
         "item_id",
         "source",
-        "cached"
+        "coverage",
+        "cached",
+        "freshness"
       ],
       "additionalProperties": false
     }
@@ -2871,7 +6470,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digests",
     "title": "批量章节梗概",
-    "description": "按输入顺序去重，批量返回章节剧情、事件、人物和悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。额度不足或模型异常时摘录首尾；剩余章节可用 pending_item_ids 继续请求。",
+    "description": "按输入顺序去重，批量返回章节剧情、关键事件、人物与悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。单章正文读取失败隔离进 failed_items 且不扣生成费；额度不足或模型异常时降级原文摘录；剩余章节可用 pending_item_ids 续查。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2941,11 +6540,11 @@
               "summary": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 320
+                "maxLength": 360
               },
               "key_events": {
                 "minItems": 2,
-                "maxItems": 4,
+                "maxItems": 5,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -2959,7 +6558,7 @@
                 "items": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 20
+                  "maxLength": 24
                 }
               },
               "cliffhanger": {
@@ -2967,7 +6566,7 @@
                   {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 60
+                    "maxLength": 64
                   },
                   {
                     "type": "null"
@@ -2987,8 +6586,44 @@
                   "fallback"
                 ]
               },
+              "coverage": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "sampled",
+                  "excerpt"
+                ]
+              },
               "cached": {
                 "type": "boolean"
+              },
+              "freshness": {
+                "type": "object",
+                "properties": {
+                  "cached": {
+                    "type": "boolean"
+                  },
+                  "age_sec": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ttl_sec": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "fetched_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "cached",
+                  "age_sec",
+                  "ttl_sec",
+                  "fetched_at"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -2998,7 +6633,9 @@
               "cliffhanger",
               "item_id",
               "source",
-              "cached"
+              "coverage",
+              "cached",
+              "freshness"
             ],
             "additionalProperties": false
           }
@@ -3009,6 +6646,31 @@
           "items": {
             "type": "string",
             "pattern": "^\\d{6,24}$"
+          }
+        },
+        "failed_items": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string",
+                "pattern": "^\\d{6,24}$"
+              },
+              "code": {
+                "type": "string"
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "item_id",
+              "code",
+              "retryable"
+            ],
+            "additionalProperties": false
           }
         },
         "counts": {
@@ -3034,6 +6696,11 @@
               "minimum": 0,
               "maximum": 5
             },
+            "failed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
             "pending": {
               "type": "integer",
               "minimum": 0,
@@ -3045,7 +6712,36 @@
             "cached",
             "generated",
             "fallback",
+            "failed",
             "pending"
+          ],
+          "additionalProperties": false
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
           ],
           "additionalProperties": false
         }
@@ -3053,7 +6749,9 @@
       "required": [
         "items",
         "pending_item_ids",
-        "counts"
+        "failed_items",
+        "counts",
+        "freshness"
       ],
       "additionalProperties": false
     }

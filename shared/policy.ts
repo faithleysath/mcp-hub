@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { services, type ServiceSlug } from "./services.ts";
+import { TOMATO_LOCAL_TOOLS, TOMATO_PUBLIC_TOOLS } from "./tomato.ts";
 export const perimeter = { login: 60 };
 export const codeMode = { calls: 16, parallel: 4 };
 export const aiBudget = { free: 9000, paid: 50000 };
@@ -14,7 +15,8 @@ export const mediaSummary = "香港媒体每日 100 GiB，UTC 零点重置。转
 export const protection: Record<ServiceSlug, string> = {
   "netease-music":
     "公开只读，单次上游请求最多 6 秒、4 MiB，工具总时限 10 秒、输出最多 32 KiB。",
-  "tomato-novel": `正文等上游请求单实例串行，最多排队 8 个，含排队 27 秒，上游响应不超过 4 MiB。批量梗概每次最多 20 章，默认生成 3 章，最多 5 章，并发 2；设为 0 仅查缓存。额度不足时摘录首尾。`,
+  "tomato-novel":
+    "免签公开接口直连（单请求 6 秒、工具总时限 10 秒、4 MiB）；正文/目录等 WASM 请求单实例串行，最多排队 8 个，含排队 27 秒；单次输出上限 48 KiB UTF-8。AI 梗概 16,000 字内直出全章，超长章分段合并仍按 1 章计费，批量最多 20 章（默认生成 3 章，上限 5 章，单章失败隔离不扣费）。",
   bilibili:
     "香港出口并发 3，发起间隔至少 350 ms，每分钟最多 100 次，排队上限 16。部分成功结果缓存 30–60 秒，触发风控后冷却 5 分钟。" +
     mediaSummary,
@@ -71,10 +73,10 @@ export const settings = z.strictObject({
 });
 export type Config = z.infer<typeof settings>;
 export function originPrice(c: Config, slug: ServiceSlug, tool: string) {
-  return (
-    c.overrides[tool] ??
-    (["list_read_apis", "resolve_link"].includes(tool)
-      ? c.prices.hit
-      : c.prices[slug])
-  );
+  if (c.overrides[tool] !== undefined) return c.overrides[tool];
+  if (slug === "tomato-novel") {
+    if (TOMATO_LOCAL_TOOLS.includes(tool)) return c.prices.hit;
+    if (TOMATO_PUBLIC_TOOLS.includes(tool)) return c.prices["netease-music"];
+  }
+  return c.prices[slug];
 }

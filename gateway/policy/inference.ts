@@ -204,7 +204,7 @@ export class Meter {
       const request = () =>
         ask<
           Partial<Slot> & {
-            hit?: { value: any };
+            hit?: { value: any; expires?: number };
             denied?: boolean;
             busy?: boolean;
           }

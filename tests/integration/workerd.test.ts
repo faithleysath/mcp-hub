@@ -259,7 +259,7 @@ const routes = [
   [customPath, 3, "search_tools", {}],
   [
     "/mcp/tomato-novel",
-    28,
+    35,
     "resolve_link",
     { url: "https://fanqienovel.com/page/7663395604340411416" },
   ],
@@ -485,8 +485,10 @@ it.each(routes)(
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
         if (count === 3) {
-          expect(value.total).toBe(custom ? 1 : 51);
-          expect(value.nextCursor).toBe(custom ? undefined : "20");
+          expect(value.total).toBe(custom ? 1 : 58);
+          expect(value.nextCursor).toBe(
+            custom ? undefined : String(value.tools.length),
+          );
           expect(value).not.toHaveProperty("limits");
         }
         if (custom) expect(value.tools).toHaveLength(1);
@@ -830,9 +832,10 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
     expect((await find(custom, { ...auth, ...bearer })).tools).toHaveLength(1);
     for (const headers of [bearer, {}]) {
       const result = await find("/mcp", headers);
-      expect(result.total).toBe(36);
-      expect(result.tools).toHaveLength(20);
-      expect(result.nextCursor).toBe("20");
+      expect(result.total).toBe(43);
+      expect(result.tools.length).toBeGreaterThan(0);
+      expect(result.tools.length).toBeLessThanOrEqual(20);
+      expect(result.nextCursor).toBe(String(result.tools.length));
       expect(result.notice).toContain("维护");
       expect(JSON.stringify(result)).not.toContain("bilibili");
     }
@@ -848,8 +851,8 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
         code: "return hub.tomato_novel.get_hot_search({})",
       })
     ).json()) as any;
-    expect(result.result.structuredContent).toEqual({
-      value: { items: [1] },
+    expect(result.result.structuredContent).toMatchObject({
+      value: { items: [1], freshness: { cached: true, ttl_sec: 150 } },
       logs: [],
     });
     const list = async (path: string) =>
@@ -903,9 +906,10 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
     const raw = await call("run_code", {
       code: "console.info(1);console.warn(2);console.error(3);return (await hub.raw.tomato_novel.get_hot_search()).content[0].text",
     });
-    expect(raw.structuredContent).toEqual({
-      value: '{"items":[1]}',
-      logs: ["1", "2", "3"],
+    expect(raw.structuredContent.logs).toEqual(["1", "2", "3"]);
+    expect(JSON.parse(raw.structuredContent.value)).toMatchObject({
+      items: [1],
+      freshness: { cached: true, ttl_sec: 150 },
     });
     for (const [code, reason] of [
       ["try{await hub.raw.tomato_novel.submit_feedback()}catch{}", "forbidden"],

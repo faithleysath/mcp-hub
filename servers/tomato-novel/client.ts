@@ -19,6 +19,8 @@ export interface RequestOptions {
 }
 
 export interface NovelSoundReader {
+  readonly signal?: AbortSignal;
+  readonly cacheEnabled?: boolean;
   get(
     path: string,
     query?: Record<string, QueryValue>,

@@ -1,4 +1,5 @@
 import { defineGatewayTool } from "./mcp";
+import { freshnessSchema } from "./tomato";
 import { z } from "zod";
 const id = z.union([z.string().regex(/^\d{1,20}$/), z.int().nonnegative()]);
 export const digestArgs = z.strictObject({
@@ -7,24 +8,27 @@ export const digestArgs = z.strictObject({
 });
 const short = (max: number) => z.string().trim().min(1).max(max);
 export const plot = z.strictObject({
-  summary: short(150).min(90),
-  key_events: z.array(short(40)).min(2).max(4),
-  characters: z.array(short(20)).max(8),
-  cliffhanger: short(60).nullable(),
+  summary: short(260).min(80),
+  key_events: z.array(short(48)).min(2).max(5),
+  characters: z.array(short(24)).max(8),
+  cliffhanger: short(64).nullable(),
 });
+export const digestCoverage = z.enum(["full", "sampled", "excerpt"]);
 const response = plot.extend({
   item_id: z.string(),
   title: z.string().optional(),
-  summary: short(320),
-  key_events: z.array(short(150)).min(2).max(4),
+  summary: short(360),
+  key_events: z.array(short(150)).min(2).max(5),
   source: z.enum(["ai", "fallback"]),
+  coverage: digestCoverage,
   cached: z.boolean(),
+  freshness: freshnessSchema,
 });
 export const digestTool = defineGatewayTool({
   name: "get_chapter_digest",
   title: "章节梗概",
   description:
-    "按章节 item_id 提炼约 100–150 字剧情、关键事件、人物与章末悬念（含剧透）。长章采样首尾；额度不足或模型异常时返回原文摘录，source 为 fallback。",
+    "按章节 item_id 高密度提炼核心剧情、关键事件推进、人物与关系变化、伏笔线索与真实章末悬念（含剧透）。约 16,000 字内直出全章 coverage=full，超长章按序分段提炼再合并仍仅按 1 章计费；额度不足或模型异常时返回原文摘录（source=fallback，coverage=excerpt）。",
   input: digestArgs,
   output: response,
 });
@@ -48,22 +52,30 @@ export const digestsArgs = z.strictObject({
     .describe("最多处理几章未缓存正文，0 仅查缓存"),
 });
 const count = z.int().min(0).max(20);
+export const failedItemSchema = z.strictObject({
+  item_id: z.string().regex(/^\d{6,24}$/),
+  code: z.string(),
+  retryable: z.boolean(),
+});
 const batchResponse = z.strictObject({
   items: z.array(response).max(20),
   pending_item_ids: z.array(z.string().regex(/^\d{6,24}$/)).max(20),
+  failed_items: z.array(failedItemSchema).max(20),
   counts: z.strictObject({
     requested: count,
     cached: count,
     generated: count.max(5),
     fallback: count.max(5),
+    failed: count.max(5),
     pending: count,
   }),
+  freshness: freshnessSchema,
 });
 export const digestsTool = defineGatewayTool({
   name: "get_chapter_digests",
   title: "批量章节梗概",
   description:
-    "按输入顺序去重，批量返回章节剧情、事件、人物和悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。额度不足或模型异常时摘录首尾；剩余章节可用 pending_item_ids 继续请求。",
+    "按输入顺序去重，批量返回章节剧情、关键事件、人物与悬念（含剧透）。先查全部缓存，默认再处理 3 章，最多 5 章，0 仅查缓存。单章正文读取失败隔离进 failed_items 且不扣生成费；额度不足或模型异常时降级原文摘录；剩余章节可用 pending_item_ids 续查。",
   input: digestsArgs,
   output: batchResponse,
 });
