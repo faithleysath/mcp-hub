@@ -129,9 +129,8 @@ it("ships only external scripts and styles on all pages", async () => {
 it("keeps the guide one click from copy and usage limits outside setup", async () => {
   const files = await pages();
   const guide = files["index.html"].split('<dialog id="help"')[1];
-  expect(guide).toContain(
-    '<code>https://mcp.isok.dev/mcp</code><button class="primary copy">复制接入地址',
-  );
+  expect(guide).toContain('<section class="connect" data-slug="hub">');
+  expect(guide).toContain('<div class="addr address"><code></code></div>');
   expect(guide).not.toMatch(/<h3>|X-API-Key/);
   const detail = files["servers/bilibili.html"];
   expect(detail).toMatch(/<summary>计价规则与物理安全阀<\/summary>.*转写/);

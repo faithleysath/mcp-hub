@@ -1586,13 +1586,11 @@ dialog a:not(.primary) {
 #account .row {
   flex-wrap: wrap;
 }
-.guide-address,
 .command {
   display: grid;
   gap: 10px;
   margin: 18px 0;
 }
-.guide-address code,
 .command > div {
   background: var(--white);
   border: 1px solid var(--line);
@@ -1621,6 +1619,9 @@ dialog a:not(.primary) {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
+}
+.clients:has(button[hidden]) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .fold > summary {
   display: flex;
@@ -1862,6 +1863,9 @@ aside .fold[open] {
   textarea,
   .admin input[type] {
     font-size: 16px;
+  }
+  .connect .auth {
+    flex-shrink: 0;
   }
   .connect .clients button {
     padding: 0 5px;

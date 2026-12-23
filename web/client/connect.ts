@@ -4,11 +4,15 @@ export { copyAddress };
 export const base = "https://mcp.isok.dev/mcp";
 export function connect(
   root: HTMLElement,
-  url: string,
+  endpoint: string,
   privateEndpoint = false,
 ) {
-  let key = false,
-    client = "Claude";
+  const modes = privateEndpoint
+    ? ["OAuth", "带 Key"]
+    : ["匿名", "OAuth", "带 Key"];
+  let auth = modes[0],
+    client = "Claude",
+    url = endpoint;
   const address = $(".address", root),
     cmd = $(".command", root),
     slug = root.dataset.slug!;
@@ -22,14 +26,26 @@ export function connect(
     },
     "plain",
   );
-  wrap($("code", address), url);
+  const link = $("a", root);
   address.append(copy(el("button", "复制", "plain"), () => copyAddress(url)));
   cmd.append(
     expand,
     copy(el("button", "复制命令", "primary"), () => code.textContent),
   );
   function render() {
-    $("a", root).hidden = !key;
+    const key = auth === "带 Key";
+    const oauth = auth === "OAuth";
+    curl.hidden = oauth;
+    if (oauth && client === "curl") return claude.click();
+    url =
+      oauth && !privateEndpoint
+        ? endpoint.replace(base, base + "/oauth")
+        : endpoint;
+    wrap($("code", address), url);
+    link.hidden = !key && (!oauth || privateEndpoint);
+    link.textContent = key
+      ? "管理 API Key ↗"
+      : "手填客户端？去我的空间管理客户端 ↗";
     const header = key ? ' -H "Authorization: Bearer $MCP_HUB_API_KEY"' : "";
     const quoted = JSON.stringify(url);
     const commands: Record<string, string> = {
@@ -68,11 +84,8 @@ export function connect(
     expand.textContent = "展开完整命令";
     expand.setAttribute("aria-expanded", "false");
   }
-  const initial = privateEndpoint ? "OAuth" : "匿名";
-  segment($(".auth", root), [initial, "带 Key"], initial, (v) => {
-    key = v === "带 Key";
-    curl.hidden = privateEndpoint && !key;
-    if (curl.hidden && client === "curl") return claude.click();
+  segment($(".auth", root), modes, auth, (v) => {
+    auth = v;
     render();
   });
   const [claude, , , curl] = segment(
@@ -84,6 +97,5 @@ export function connect(
       render();
     },
   );
-  curl.hidden = privateEndpoint;
   render();
 }

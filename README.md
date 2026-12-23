@@ -1,10 +1,10 @@
 # MCP Hub
 
-[Code Mode](https://mcp.isok.dev/) · [服务市场](https://mcp.isok.dev/servers) · [账号 / Key](https://mcp.isok.dev/account) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
+[Code Mode](https://mcp.isok.dev/) · [服务市场](https://mcp.isok.dev/servers) · [我的空间](https://mcp.isok.dev/account) · [健康检查](https://mcp.isok.dev/health) · [番茄阅读 MCP](https://mcp.isok.dev/mcp/tomato-novel) · [哔哩哔哩 MCP](https://mcp.isok.dev/mcp/bilibili)
 
 ## 网页登录
 
-`/account` 支持 GitHub 登录和退出，回调后返回账号页。首页复制统一地址，登录后在账号页勾选工具并管理定制端点。公开 MCP 端点无需登录。会话使用 D1 `mcp-hub`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
+`/account` 支持 GitHub 登录和退出，回调后返回账号页。首页复制统一地址，登录后在账号页勾选工具并管理自定义端点。公开 MCP 端点无需登录。会话使用 D1 `mcp-hub`。GitHub 回调 `https://mcp.isok.dev/auth/github/callback`，仅需 Worker Secrets `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，来源见 `git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）的 `BITWARDEN.md`。随机会话仅存摘要，不保存 GitHub 令牌。
 
 GitHub 自由注册，初始余额为 0。个人接口使用会话，写操作同时校验站点 Origin 与 `/api/me` 返回的 CSRF 值（`X-CSRF-Token`）。
 
@@ -13,8 +13,8 @@ GitHub 自由注册，初始余额为 0。个人接口使用会话，写操作�
 
 ### OAuth 接入
 
-- `/mcp` 与 `/mcp/<slug>` 保留匿名调用。需要客户端主动弹出登录时，改填 `https://mcp.isok.dev/mcp/oauth` 或 `/mcp/oauth/<slug>`。定制端点直接填原地址。
-- 手填模式（如 Gemini）：在「我的空间 → OAuth 客户端」填写应用给出的完整 HTTPS 回调地址，选择机密并保存一次性显示的 Client Secret，将它与 Client ID 填回应用。仅本人可授权。已授权应用可单独撤销，删除客户端会一并撤销。
+- `/mcp` 与 `/mcp/<slug>` 保留匿名调用。需要客户端主动弹出登录时，改填 `https://mcp.isok.dev/mcp/oauth` 或 `/mcp/oauth/<slug>`。首页「如何接入」和服务详情页「接入服务」中选择 OAuth 即可复制对应地址。自定义端点直接填原地址。
+- 手填模式（如 Gemini）：在「我的空间 → 已授权应用 → 管理客户端」填写应用给出的完整 HTTPS 回调地址，选择机密并保存一次性显示的 Client Secret，将它与 Client ID 填回应用。仅本人可授权。已授权应用可单独撤销，删除客户端会一并撤销。
 - 支持动态注册 `/register`；发现地址 `/.well-known/oauth-authorization-server` 和 `/.well-known/oauth-protected-resource` 后接完整 MCP 路径。使用授权码、S256 和 `mcp:use`；需要续期时另申请 `offline_access`。授权、换码、续期均传同一完整端点 URL 作为唯一 `resource`。访问令牌仅用 Bearer，15 分钟有效；刷新令牌每次轮换，闲置 30 天或授权满 90 天失效，重复使用将撤销整条授权。
 - 发布流水线用独立的 `CLOUDFLARE_D1_TOKEN` 在部署前应用 `gateway/migrations/`。运行配置按 `gateway/policy/runtime.ts` 的顶层字段名逐行存入 `runtime_config`，值为 JSON，实例缓存 20 秒。
 
@@ -47,7 +47,7 @@ Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值�
 
 `GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。市场按目录排序，可搜索服务名、描述、标签或工具。
 
-公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。在服务详情选择 Claude Code、Cursor、Codex 或 curl，复制对应配置。作品版权属于原作者与平台，请遵守上游服务条款。
+公开 MCP 网关。业务工具只读，意见箱经确认后可公开写入 GitHub。在首页或服务详情选择 Claude Code、Cursor 或 Codex，复制对应配置。匿名或带 Key 时也可选 curl。作品版权属于原作者与平台，请遵守上游服务条款。
 
 ```sh
 npm ci --ignore-scripts

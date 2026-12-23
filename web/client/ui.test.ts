@@ -100,7 +100,7 @@ it("requires confirmation after displaying the maintenance warning", () => {
   }
 });
 
-it("switches auth, folds curl visually and copies the full command", async () => {
+it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
   const writeText = vi.fn();
   vi.useFakeTimers();
   vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -130,32 +130,71 @@ it("switches auth, folds curl visually and copies the full command", async () =>
       if (typeof s === "string") this.textContent += s;
     },
   };
-  const link = { hidden: false };
+  const address = { ...code };
+  const link = { hidden: false, textContent: "" };
   const root = {
-    dataset: { slug: "bilibili" },
+    dataset: { slug },
     append: vi.fn(),
     replaceChildren: vi.fn(),
     querySelector: (s: string): unknown =>
-      s === "code" ? code : s === "a" ? link : root,
+      s === ".address"
+        ? { querySelector: () => address, append: vi.fn() }
+        : s === "code"
+          ? code
+          : s === "a"
+            ? link
+            : root,
   };
   const click = (label: string) =>
     buttons
       .find((b) => b.textContent === label)!
       .dispatchEvent(new Event("click"));
   try {
-    connect(
-      root as unknown as HTMLElement,
-      "https://mcp.isok.dev/mcp/bilibili",
+    const suffix = slug === "hub" ? "" : "/bilibili";
+    const url = "https://mcp.isok.dev/mcp" + suffix;
+    const oauth = "https://mcp.isok.dev/mcp/oauth" + suffix;
+    connect(root as unknown as HTMLElement, url);
+    const publicCurl = buttons.find((b) => b.textContent === "curl")!;
+    expect(address.textContent).toBe(url);
+    expect(code.textContent).toBe(
+      `claude mcp add --transport http ${slug} "${url}"`,
     );
     expect(link.hidden).toBe(true);
+    expect(publicCurl.hidden).toBe(false);
+    click("curl");
+    expect(code.textContent).toMatch(/^curl /);
+    click("OAuth");
+    expect(publicCurl.hidden).toBe(true);
+    expect(link.hidden).toBe(false);
+    expect(link.textContent).toContain("我的空间");
+    expect(address.textContent).toBe(oauth);
+    click("复制");
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith(oauth);
+    expect(code.textContent).toBe(
+      `claude mcp add --transport http ${slug} "${oauth}"`,
+    );
+    click("Cursor");
+    expect(JSON.parse(code.textContent)).toEqual({
+      mcpServers: { [slug]: { url: oauth } },
+    });
+    click("Codex");
+    expect(code.textContent).toBe(`codex mcp add ${slug} --url "${oauth}"`);
+    click("匿名");
+    expect(address.textContent).toBe(url);
+    expect(publicCurl.hidden).toBe(false);
+    click("OAuth");
     click("带 Key");
+    expect(address.textContent).toBe(url);
+    expect(publicCurl.hidden).toBe(false);
+    expect(code.textContent).toContain("MCP_HUB_API_KEY");
     click("curl");
     expect(link.hidden).toBe(false);
     expect(folded).toBe(true);
     click("复制命令");
     await Promise.resolve();
     expect(writeText).toHaveBeenCalledWith(
-      expect.stringMatching(/bilibili.*Bearer.*tools\/list/),
+      expect.stringMatching(/mcp.*Bearer.*tools\/list/),
     );
     click("展开完整命令");
     expect(folded).toBe(false);
