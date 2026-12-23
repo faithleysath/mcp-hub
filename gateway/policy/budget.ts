@@ -9,7 +9,6 @@ export class Budget {
   remaining(now = Date.now()) {
     return {
       issues: cap.issues - this.used("issues", now),
-      mcpIssues: cap.mcpIssues - this.used("mcpIssues", now),
     };
   }
   private used(k: string, now: number) {
@@ -34,7 +33,7 @@ export class Budget {
     const limits: [string, number, number, number?][] = [];
     if (action === "submit") {
       limits.push(
-        [s.channel + ":" + s.ip, cap[s.channel], midnight],
+        ["ip:" + s.ip, cap.daily, midnight],
         ["fp:" + s.ip + ":" + s.fingerprint, 1, now + 60000],
       );
     }
@@ -43,8 +42,6 @@ export class Budget {
         ["issues", cap.issues, midnight],
         ["cooldown", 1, now + cap.cooldown * 1000],
       );
-      if (s.channel === "mcp")
-        limits.push(["mcpIssues", cap.mcpIssues, midnight]);
     }
     if (action === "vote")
       limits.push(["vote:" + s.ip + ":" + issue, 1, now + day]);

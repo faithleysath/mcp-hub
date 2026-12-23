@@ -100,7 +100,7 @@ it("rejects unbounded responses and respects the UTC byte ceiling", () => {
   expect(matches(200, "bytes 0-19/40", 0, 19)).toBe(false);
   expect(matches(206, "bytes 0-18/40", 0, 19)).toBe(false);
   expect(matches(206, "bytes 0-19/40", 0, 19)).toBe(true);
-  expect(allowance(media.bytes - 1, 1)).toBe(2 ** 31);
+  expect(allowance(media.bytes - 1, 1)).toBe(100 * 1024 ** 3);
   expect(() => allowance(media.bytes, 1)).toThrow();
   const b = Buffer.alloc(44);
   b.write("sidx", 4);

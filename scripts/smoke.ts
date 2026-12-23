@@ -140,7 +140,7 @@ export async function smoke() {
       ]);
       assert.deepEqual(search.outputSchema.required, ["tools", "total"]);
       assert.match(run.inputSchema.properties.code.description, /return/);
-      assert.match(run.description, /16 KiB/);
+      assert.match(run.description, /16 read-only calls, 60 seconds, 32 KiB/);
       assert.equal(feedback.inputSchema.properties.detail.minLength, 10);
       for (const key of ["tool_name", "repro"])
         assert.equal(feedback.inputSchema.properties[key].maxLength, 587);

@@ -81,7 +81,7 @@ const reasons: Record<string, string> = {
 };
 export const quickjs: CodeSandbox = {
   async run(code, call, signal, allowedMap, local) {
-    if (bytes(code) > 8192) throw new MetaError("Code exceeds 8 KiB");
+    if (bytes(code) > 32768) throw new MetaError("Code exceeds 32 KiB");
     const q = await (engine ??= newQuickJSWASMModuleFromVariant(
       newVariant(variant, { wasmModule }),
     ));
@@ -110,7 +110,7 @@ export const quickjs: CodeSandbox = {
     }
     function append(s: string) {
       size += bytes(JSON.stringify(s)) + 1;
-      if (size > 16384) failed = "Output exceeds 16 KiB";
+      if (size > 32768) failed = "Output exceeds 32 KiB";
       else logs.push(s);
     }
     const timeout = new Promise<never>((_, reject) =>
@@ -121,10 +121,10 @@ export const quickjs: CodeSandbox = {
     // A synchronous result may never need to race an upstream call.
     void timeout.catch(() => {});
     try {
-      rt.setMemoryLimit(8 * 1024 * 1024);
+      rt.setMemoryLimit(16 * 1024 * 1024);
       rt.setMaxStackSize(256 * 1024);
       rt.setInterruptHandler(() => {
-        if (++ticks >= 3500 || signal.aborted) failed = "interrupted";
+        if (++ticks >= 10000 || signal.aborted) failed = "interrupted";
         return !!failed;
       });
       c.newFunction("log", (h) => {
@@ -136,7 +136,7 @@ export const quickjs: CodeSandbox = {
       }).consume((h) => c.setProp(c.global, "deny", h));
       c.newFunction("local", (input, mode) => {
         const keep = c.eq(mode, c.true);
-        if (!keep && ++queries > 12) failed = "hub.api limit: 12 queries";
+        if (!keep && ++queries > 20) failed = "hub.api limit: 20 queries";
         if (failed || !local) return c.undefined;
         try {
           const raw =
@@ -267,8 +267,8 @@ export const quickjs: CodeSandbox = {
             return c.getString(h);
           });
           check();
-          if (size + bytes(json) + 20 > 16384)
-            throw new MetaError("Output exceeds 16 KiB");
+          if (size + bytes(json) + 20 > 32768)
+            throw new MetaError("Output exceeds 32 KiB");
           return { value: JSON.parse(json), logs };
         }
         throw new MetaError("interrupted");

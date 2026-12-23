@@ -155,7 +155,7 @@ async function fixture() {
             return Response.json({
               jsonrpc: "2.0",
               id,
-              result: { content: [{ type: "text", text: "x".repeat(70000) }] },
+              result: { content: [{ type: "text", text: "x".repeat(131071) }] },
             });
           if (params?.arguments?.fixture === "image")
             return Response.json({
@@ -668,12 +668,14 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
     const run = async (code: string) =>
       ((await (await rpc("/mcp", {}, "run_code", { code })).json()) as any)
         .result;
+    const escaped = await run("return 1;//".padEnd(32768, '"'));
+    expect(escaped.structuredContent.value).toBe(1);
     const big = await run(
       "try{await hub.tomato_novel.get_hot_search({fixture:'large'})}catch(e){return [e.name,e.message]}",
     );
     expect(big.structuredContent.value).toEqual([
       "ToolError",
-      expect.stringMatching(/get_hot_search.*RESULT_TOO_LARGE.*64 KiB/),
+      expect.stringMatching(/get_hot_search.*RESULT_TOO_LARGE.*128 KiB/),
     ]);
     const queued = await run(
       "const f=hub.tomato_novel.get_hot_search;return (await Promise.all([f(),f(),f(),f()])).length",
@@ -694,8 +696,8 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
     expect(discarded.structuredContent.value).toBe("1");
     for (const code of [
       "while(true){}",
-      "for(let i=0;i<7;i++)await hub.tomato_novel.get_hot_search()",
-      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled(Array.from({length:7},()=>f()))",
+      "for(let i=0;i<17;i++)await hub.tomato_novel.get_hot_search()",
+      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled(Array.from({length:17},()=>f()))",
     ]) {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
@@ -703,8 +705,8 @@ it("workerd: direct feedback contracts and QuickJS attachment, size and executio
       const { receipt } = JSON.parse(bad.content[0].text);
       if (code.startsWith("for"))
         expect(receipt).toMatchObject({
-          started: 6,
-          succeeded: 6,
+          started: 16,
+          succeeded: 16,
           failed: 0,
           unconfirmed: 0,
         });
@@ -911,7 +913,7 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
 
       ["return )", "SyntaxError"],
       ["return null.x", "TypeError"],
-      ["x".repeat(8193), "Code exceeds 8 KiB"],
+      ["x".repeat(32769), "Code exceeds 32 KiB"],
     ]) {
       const bad = await call("run_code", { code });
       expect(bad.isError).toBe(true);

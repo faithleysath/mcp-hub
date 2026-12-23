@@ -98,6 +98,7 @@ it("uses the deployed edge budgets and static routes", async () => {
     15,
   );
   expect(files["servers/bilibili.html"]).toContain("转写并发 1");
+  expect(files["servers/bilibili.html"]).toContain("100 GiB");
   expect(files["servers/index.html"]).not.toContain("tabs tags");
   expect(files["servers/index.html"]).toContain('type="search"');
   expect(files["404.html"]).toContain("404");
@@ -127,29 +128,28 @@ it("reserves daily limits, cooldown, fingerprints and rolling votes", () => {
   expect(b.reserve("vote", s, 17, start)).toBe(true);
   expect(b.reserve("vote", { ...s, channel: "web" }, 17, day)).toBe(false);
   expect(b.reserve("submit", s, undefined, day)).toBe(false);
-  for (const channel of ["mcp", "web"] as const)
-    for (let i = 0; i <= feedback[channel]; i++)
-      expect(
-        b.reserve(
-          "submit",
-          { ...s, channel, fingerprint: channel + i },
-          undefined,
-          day,
-        ),
-      ).toBe(i < feedback[channel]);
-
-  for (let i = 0; i < 10; i++) {
-    const now = day + i * 60000;
-    if (i === 3) expect(b.reserve("create", s, undefined, now)).toBe(false);
-    const entry: Submission = { ...s, channel: i < 3 ? "mcp" : "web" };
+  for (let i = 0; i <= 10; i++) {
+    const channel = i % 2 ? "web" : "mcp";
+    expect(
+      b.reserve(
+        "submit",
+        { ...s, channel, fingerprint: String(i) },
+        undefined,
+        day,
+      ),
+    ).toBe(i < 10);
+  }
+  for (let i = 0; i < 50; i++) {
+    const now = day + i * 15000;
+    const entry: Submission = { ...s, channel: i % 2 ? "web" : "mcp" };
     expect(b.reserve("create", entry, undefined, now)).toBe(true);
-    expect(b.reserve("create", entry, undefined, now + 59999)).toBe(false);
+    expect(b.reserve("create", entry, undefined, now + 14999)).toBe(false);
   }
   expect(
-    b.reserve("create", { ...s, channel: "web" }, undefined, day + 600000),
+    b.reserve("create", { ...s, channel: "web" }, undefined, day + 750000),
   ).toBe(false);
   expect(b.reserve("vote", s, 17, start + day)).toBe(true);
-  expect(b.remaining(2 * day)).toEqual({ issues: 10, mcpIssues: 3 });
+  expect(b.remaining(2 * day)).toEqual({ issues: 50 });
 });
 it.each(catalog)("short circuits $slug before backend dispatch", async (e) => {
   const limit = { limit: async () => ({ success: true }) };

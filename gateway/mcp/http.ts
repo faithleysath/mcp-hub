@@ -120,7 +120,7 @@ export async function rpc(
       config,
       e.kind === "hub" ? crypto.randomUUID() : undefined,
     );
-    const body = await boundedBody(r, 65536);
+    const body = await boundedBody(r, 131072);
     let data;
     try {
       data = JSON.parse(new TextDecoder().decode(body));
@@ -303,7 +303,7 @@ export async function rpc(
       return finish(error(429, err.message, id, err.retry), true);
     return finish(
       err instanceof TooLarge
-        ? error(413, "64 KiB maximum", id)
+        ? error(413, "128 KiB maximum", id)
         : error(502, "Service unavailable", id),
     );
   }

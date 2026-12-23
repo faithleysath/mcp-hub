@@ -249,7 +249,7 @@ export function strip(result: any, images: Image[], raw = false) {
   const start = images.length;
   const content = result.content.map((b: any) => {
     if (b.type !== "image") return b;
-    const index = images.length < 4 ? images.push(b) - 1 : null;
+    const index = images.length < 8 ? images.push(b) - 1 : null;
     return { kind: "image", mimeType: b.mimeType, index };
   });
   const attachments = content.filter((b: any) => b.kind === "image");
@@ -277,10 +277,10 @@ export function strip(result: any, images: Image[], raw = false) {
           }
         : value,
   );
-  if (encoder.encode(json).length <= 65536) return json;
+  if (encoder.encode(json).length <= 131072) return json;
   images.length = start;
   throw new ToolError(
-    "RESULT_TOO_LARGE: response exceeds 64 KiB; narrow the query or paginate.",
+    "RESULT_TOO_LARGE: response exceeds 128 KiB; narrow the query or paginate.",
   );
 }
 export function success(
@@ -345,13 +345,13 @@ export async function run(
   const calls: Call[] = [];
   const stop = new AbortController();
   const signal = AbortSignal.any([
-    AbortSignal.timeout(25000),
+    AbortSignal.timeout(60000),
     stop.signal,
     ...(parent ? [parent] : []),
   ]);
   try {
-    if (typeof code === "string" && encoder.encode(code).length > 8192)
-      throw new MetaError("Code exceeds 8 KiB");
+    if (typeof code === "string" && encoder.encode(code).length > 32768)
+      throw new MetaError("Code exceeds 32 KiB");
     if (!access.allowed.size)
       throw new MetaError("No tools available in this endpoint");
     if (!ipHash || typeof code !== "string")

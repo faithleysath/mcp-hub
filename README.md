@@ -30,12 +30,12 @@ claude mcp add --transport http hub "https://mcp.isok.dev/mcp"
 ```
 
 - `search_tools({ query?, service?, tool?, detail?, limit?, cursor? })` 返回当前端点的工具签名与命中总数 `total`，不返回额度。默认每页 20 条，最多 50 条；简版按 12 KiB 分页，`detail: true` 附参数和返回定义，按 24 KiB 分页。保持筛选条件不变，把 `nextCursor` 传给 `cursor` 继续查询。
-- `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`，也可用 `hub.call("tomato-novel", "get_hot_search", {})`。默认自动解包，`hub.raw` 保留 MCP result。单工具结果超过 64 KiB 抛出可捕获的 `RESULT_TOO_LARGE`。策略中止不可捕获；脚本失败时从 `content[0].text` 解析 `{ error, receipt }`，查看成功、失败和仍未确认的调用，避免重复执行。
-  - `hub.api()` 同步列出服务，传服务名查看工具列表，传 `"服务名.工具名"` 查看详细签名，也可传与 `search_tools` 相同的筛选对象。每次脚本最多查询 12 次，不占业务调用次数。
-  - 默认附带前 4 张图片（索引从 0 开始，超出为 null）。取图后用 `hub.images.keep([2, 0])` 按指定顺序保留，重复索引只取第一次，`[]` 丢弃全部。
+- `run_code({ code })` 接收异步函数体，如 `return await hub.tomato_novel.get_hot_search({})`，也可用 `hub.call("tomato-novel", "get_hot_search", {})`。默认自动解包，`hub.raw` 保留 MCP result。单工具结果超过 128 KiB 抛出可捕获的 `RESULT_TOO_LARGE`。策略中止不可捕获；脚本失败时从 `content[0].text` 解析 `{ error, receipt }`，查看成功、失败和仍未确认的调用，避免重复执行。
+  - `hub.api()` 同步列出服务，传服务名查看工具列表，传 `"服务名.工具名"` 查看详细签名，也可传与 `search_tools` 相同的筛选对象。每次脚本最多查询 20 次，不占业务调用次数。
+  - 默认附带前 8 张图片（索引从 0 开始，超出为 null）。取图后用 `hub.images.keep([2, 0])` 按指定顺序保留，重复索引只取第一次，`[]` 丢弃全部。
 - `submit_feedback` 需额外指定 service，仅限用户明确同意后独立调用，禁止脚本提交。
 
-Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 8 KiB、堆 8 MiB、栈 256 KiB、25 秒、最多 6 次调用且并发不超过 2；每个工具传入 64 KiB，日志与输出合计 16 KiB。run_code 每次 10 Credits，子调用实时收费；余额不足硬中止，已扣余额合并为一笔流水。控制面、search_tools、hub.api()、submit_feedback 免费。
+Workers Paid 上使用独立 QuickJS 上下文，不提供网络、动态求值、定时器或持久化。代码 32 KiB、堆 16 MiB、栈 256 KiB、60 秒、中断检查上限 10,000 次、最多 16 次调用且并发不超过 4；每个工具传入 128 KiB，日志与输出合计 32 KiB。run_code 每次 10 Credits，子调用实时收费；余额不足硬中止，已扣余额合并为一笔流水。控制面、search_tools、hub.api()、submit_feedback 免费。
 
 `GET /api/usage` 只展示近 7 天成功至少 5 次的业务工具，服务总数按可见工具求和。边缘缓存 10 分钟、全站快照 15 分钟。市场按目录排序，可搜索服务名、描述、标签或工具。
 
@@ -55,13 +55,13 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 2. 在 `index.ts` 接入：inline 调用 `createExecutor`；service 与 remote 用 `createRpcHandler` 提供 GET /health、POST /mcp。service 配置私有 `wrangler.jsonc` 和网关绑定；remote 另建 `main.ts` 与固定回源配置。
 3. 补齐 `gateway/adapters/index.ts`、`gateway/health.ts`、`shared/policy.ts` 和 `web/components.ts` 的 slug 映射（海报可省略），添加测试。执行 `npm run catalog`、`npm run verify-mcp-hub`，连同两份目录快照提交。
 
-门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（64 KiB）；边缘防洪每 IP 每分钟 1,500 次。D1 为同 IP（IPv6 /64）匿名及登录请求共享 150 Credits / 5 分钟，超出自动扣个人余额。1 Credit = $0.00001。GET /api/pricing 缓存 60 秒，GET /api/me/ledger 返回本人最近 100 笔余额流水。普通工具默认命中 1，网易云、番茄、B 站回源分别 5、10、15；list_read_apis 与 resolve_link 默认 1。上游 5xx、429、超时退款。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
+门户四类静态页和后台外链资产由 `web/` 构建，后台 HTML 由 Worker 鉴权后返回。网关只接受单条 JSON-RPC POST（128 KiB）；边缘防洪每 IP 每分钟 1,500 次。D1 为同 IP（IPv6 /64）匿名及登录请求共享 500 Credits / 5 分钟，超出自动扣个人余额。1 Credit = $0.00001。GET /api/pricing 缓存 60 秒，GET /api/me/ledger 返回本人最近 100 笔余额流水。普通工具默认命中 1，网易云、番茄、B 站回源分别 5、10、15；list_read_apis 与 resolve_link 默认 1。上游 5xx、429、超时退款。tomato-novel-mcp 单实例串行运行，最多排队 8 个，含排队总预算 27 秒，上游响应上限 4 MiB。
 
 ## 意见箱与详情页
 
 [番茄小说](https://mcp.isok.dev/servers/tomato-novel)、[哔哩哔哩](https://mcp.isok.dev/servers/bilibili) 和 [网易云音乐](https://mcp.isok.dev/servers/netease-music) 的工具表由 `scripts/build.ts` 读取 `catalog/tools.json` 与 `catalog/index.ts` 生成。直连附带的 `submit_feedback` 参数单列在反馈窗口中。新增独立后端时同步接入其构建期定义。首页和详情均为静态资源，展开意见箱才加载 Turnstile。
 
-网页意见箱使用 Turnstile，MCP 仅在用户明确同意公开反馈时调用。规则过滤凭据、链接、推广和敏感信息，不调用 AI。每 IP 每分钟 2 次，每日网页 5 次、MCP 2 次，60 秒内去重。HubLedger 按 UTC 日限制新建 10 单（MCP 最多 3），建单冷却 60 秒，同 IP 同 Issue 附议间隔 24 小时。
+网页意见箱使用 Turnstile，MCP 仅在用户明确同意公开反馈时调用。规则过滤凭据、链接、推广和敏感信息，不调用 AI。每 IP 每分钟 2 次，网页与 MCP 共享每 IP 每日 10 次，60 秒内去重。HubLedger 按 UTC 日限制全站合计新建 50 单，建单冷却 15 秒，同 IP 同 Issue 附议间隔 24 小时。
 
 ## 番茄阅读：28 个工具（27 个只读 + 意见箱）
 
@@ -88,6 +88,8 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 - 目录依据 PR #648 处理器和本仓库 WASM 离线分发结果维护。能分发不保证上游可用，先读 `caution`。不收录具名主路由、写入、账号、批量全文或 `/v1/*` 接口。
 
 ## 哔哩哔哩：16 个工具（15 个只读 + 意见箱）
+
+香港媒体读取每日上限 100 GiB，UTC 零点重置。
 
 B 站导览命中 5、新算 50；截帧 80、预览图降级 20。官字 15，ASR 缓存 5，新转写 10 + 每分钟 100（按秒折算向上取整）。AI 预占只退不补，先退余额再退同窗免费额；推理失败不收 AI 增量，已发出推理仍计 Neurons。
 

@@ -1,18 +1,16 @@
 import { z } from "zod";
 import { services, type ServiceSlug } from "./services.ts";
 export const perimeter = { login: 60 };
-export const codeMode = { calls: 6, parallel: 2 };
+export const codeMode = { calls: 16, parallel: 4 };
 export const aiBudget = { free: 9000, paid: 50000 };
 export const feedback = {
   minute: 2,
-  web: 5,
-  mcp: 2,
-  issues: 10,
-  mcpIssues: 3,
-  cooldown: 60,
+  daily: 10,
+  issues: 50,
+  cooldown: 15,
 };
-export const media = { bytes: 2 * 1024 ** 3, asr: { perMinute: 50 } };
-export const mediaSummary = "香港媒体每日 2 GiB，UTC 零点重置。转写并发 1。";
+export const media = { bytes: 100 * 1024 ** 3, asr: { perMinute: 50 } };
+export const mediaSummary = "香港媒体每日 100 GiB，UTC 零点重置。转写并发 1。";
 export const protection: Record<ServiceSlug, string> = {
   "netease-music":
     "公开只读，单次上游请求最多 6 秒、4 MiB，工具总时限 10 秒、输出最多 32 KiB。",
@@ -64,7 +62,7 @@ export const configSchema = z.strictObject({
   services: z.partialRecord(z.enum(slugs), service),
 });
 export const settings = z.strictObject({
-  ipLimit: configSchema.shape.ipLimit.default(150),
+  ipLimit: configSchema.shape.ipLimit.default(500),
   prices: configSchema.shape.prices.default(defaults),
   overrides: configSchema.shape.overrides.default({}),
   freeDaily: configSchema.shape.freeDaily.default(aiBudget.free),

@@ -70,8 +70,8 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {
   expect((await post("[]")).status).toBe(400);
   const ping = '{"method":"ping","jsonrpc":"2.0","id":1}';
-  expect((await post(ping.padEnd(65536))).status).toBe(200);
-  expect((await post(ping.padEnd(65537))).status).toBe(413);
+  expect((await post(ping.padEnd(131072))).status).toBe(200);
+  expect((await post(ping.padEnd(131073))).status).toBe(413);
   await expect(boundedBody(new Response("12345"), 4)).rejects.toThrow(TooLarge);
 });
 it("omits invalid ids only for modern errors, including before dispatch", async () => {

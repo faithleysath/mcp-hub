@@ -41,7 +41,7 @@ const ctx = {
   waitUntil: (p: Promise<unknown>) => waits.push(p),
 } as unknown as ExecutionContext;
 const run = (code: string) =>
-  quickjs.run(code, async () => "{}", AbortSignal.timeout(25000), { x: ["y"] });
+  quickjs.run(code, async () => "{}", AbortSignal.timeout(60000), { x: ["y"] });
 it("isolates code, interrupts loops, bounds fanout and output", async () => {
   await expect(run("while(true){}")).rejects.toThrow("interrupted");
   await expect(
@@ -49,8 +49,15 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
       "return [typeof fetch,typeof setTimeout,typeof eval,typeof Function,typeof (async()=>{}).constructor]",
     ),
   ).resolves.toEqual({ value: Array(5).fill("undefined"), logs: [] });
-  await expect(run("print('x'.repeat(17000))")).rejects.toThrow();
-  await expect(run("for(let i=0;i<7;i++)await hub.x.y()")).rejects.toThrow(
+  await expect(run("return 'x'.repeat(32746)")).resolves.toHaveProperty(
+    "value.length",
+    32746,
+  );
+  await expect(run("return 'x'.repeat(32747)")).rejects.toThrow("32 KiB");
+  await expect(
+    run("print('x'.repeat(17000));return 'y'.repeat(17000)"),
+  ).rejects.toThrow("32 KiB");
+  await expect(run("for(let i=0;i<17;i++)await hub.x.y()")).rejects.toThrow(
     "limit",
   );
 
@@ -62,7 +69,7 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
     logs: [],
   });
 });
-it("queues six concurrent requests behind two host slots", async () => {
+it("queues six concurrent requests behind four host slots", async () => {
   let active = 0,
     peak = 0;
   const result = await quickjs.run(
@@ -76,7 +83,7 @@ it("queues six concurrent requests behind two host slots", async () => {
     AbortSignal.timeout(1000),
     { x: ["y"] },
   );
-  expect(peak).toBe(2);
+  expect(peak).toBe(4);
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
 it.each([
@@ -172,7 +179,7 @@ it("discovers compact definitions and limits attachments", () => {
   const json = strip(
     {
       content: [
-        ...Array(6).fill({
+        ...Array(9).fill({
           type: "image",
           mimeType: "image/jpeg",
           data: "SECRET",
@@ -182,10 +189,13 @@ it("discovers compact definitions and limits attachments", () => {
     },
     images,
   );
-  expect(images).toHaveLength(4);
+  expect(images).toHaveLength(8);
   expect(json).toContain("images");
   expect(json).not.toContain("SECRET");
-  expect(Buffer.byteLength(json)).toBeLessThanOrEqual(65536);
+  const payload = (n: number) =>
+    strip({ content: [], structuredContent: "x".repeat(n) }, []);
+  expect(payload(131070)).toHaveLength(131072);
+  expect(() => payload(131071)).toThrow(/RESULT_TOO_LARGE.*128 KiB/);
 });
 it("SDK handshake, shared IP pipeline, images, notification and feedback isolation", async () => {
   const limit = vi.fn(async () => ({ success: true })),
@@ -286,7 +296,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   const invoke = (code: string) =>
     client.callTool({ name: "run_code", arguments: { code } });
   for (const [code, reason] of [
-    ["你".repeat(2800), "Code exceeds 8 KiB"],
+    ["你".repeat(10923), "Code exceeds 32 KiB"],
     ["return )", "SyntaxError"],
     ["return null.x", "TypeError"],
     ["return absent", "ReferenceError"],
@@ -366,18 +376,18 @@ it("discovers only scoped tools synchronously without spending business calls", 
   ]);
   expect(invoke).not.toHaveBeenCalled();
   await script(
-    "for(let i=0;i<12;i++)hub.api();for(let i=0;i<6;i++)await hub.tomato_novel.get_hot_search()",
+    "for(let i=0;i<20;i++)hub.api();for(let i=0;i<16;i++)await hub.tomato_novel.get_hot_search()",
   );
-  expect(invoke).toHaveBeenCalledTimes(6);
+  expect(invoke).toHaveBeenCalledTimes(16);
   await expect(
-    script("try{for(let i=0;i<13;i++)hub.api()}catch{}"),
-  ).rejects.toThrow(/12 queries/);
+    script("try{for(let i=0;i<21;i++)hub.api()}catch{}"),
+  ).rejects.toThrow(/20 queries/);
   await expect(script("hub.api({unknown:1})")).rejects.toThrow(
     /Invalid search/,
   );
 });
 it("keeps chosen image indices in guest order and rejects bad selections", async () => {
-  const content = Array.from({ length: 5 }, (_, i) => ({
+  const content = Array.from({ length: 9 }, (_, i) => ({
     type: "image",
     mimeType: "image/png",
     data: String(i),
@@ -389,7 +399,10 @@ it("keeps chosen image indices in guest order and rejects bad selections", async
       "await hub.tomato_novel.get_hot_search();" + code,
       async () => Response.json({ result: { content } }),
     );
-  expect((await script("")).content.slice(1)).toEqual(content.slice(0, 4));
+  expect((await script("")).content.slice(1)).toEqual(content.slice(0, 8));
+  expect(
+    (await script("hub.images.keep([7,6,5,4,3,2,1,0])")).content.slice(1),
+  ).toEqual(content.slice(0, 8).reverse());
   const kept = await script(
     "hub.images.keep([2,0,2]);return Object.isFrozen(hub.images)",
   );
@@ -403,7 +416,7 @@ it("keeps chosen image indices in guest order and rejects bad selections", async
     "{}",
     "[-1]",
     "[1.5]",
-    "[4]",
+    "[8]",
     "['1']",
     "[null]",
   ])
@@ -459,7 +472,7 @@ it.each([false, true])(
         sandboxEnv,
         "ip",
         `const f=hub.tomato_novel.get_hot_search;
-         const first=f(); f(); f(); f();
+         const first=f(); f(); f(); f(); f(); f();
          ${awaitFirst ? "await first;" : ""}
          throw new Error("stop")`,
         invoke,
@@ -467,19 +480,19 @@ it.each([false, true])(
     ).rejects.toMatchObject({
       message: expect.stringContaining("Script threw"),
       receipt: {
-        started: 2,
+        started: 4,
         succeeded: awaitFirst ? 1 : 0,
         failed: 0,
-        unconfirmed: awaitFirst ? 1 : 2,
+        unconfirmed: awaitFirst ? 3 : 4,
         calls: [
           awaitFirst
             ? { status: "succeeded" }
             : { status: "unconfirmed", code: "INTERRUPTED" },
-          { status: "unconfirmed", code: "INTERRUPTED" },
+          ...Array(3).fill({ status: "unconfirmed", code: "INTERRUPTED" }),
         ],
       },
     });
-    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(4);
     for (const call of invoke.mock.calls) expect(call[3].aborted).toBe(true);
   },
 );
@@ -492,22 +505,22 @@ it("excludes queued calls and marks only in-flight calls unconfirmed on hard sto
     execute(
       sandboxEnv,
       "ip",
-      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled([f(),f(),f()])",
+      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled([f(),f(),f(),f(),f()])",
       invoke,
     ),
   ).rejects.toMatchObject({
     receipt: {
-      started: 2,
+      started: 4,
       succeeded: 0,
       failed: 1,
-      unconfirmed: 1,
+      unconfirmed: 3,
       calls: [
         { status: "failed", code: "MAINTENANCE" },
-        { status: "unconfirmed", code: "INTERRUPTED" },
+        ...Array(3).fill({ status: "unconfirmed", code: "INTERRUPTED" }),
       ],
     },
   });
-  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledTimes(4);
 });
 it("unwraps structured, text and image results, preserves raw and rejects only business failures", async () => {
   const invoke = vi.fn(async (_e: unknown, _name: string, args: any) => {
@@ -649,8 +662,8 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
   });
   for (const js of [
     "while(true){}",
-    "for(let i=0;i<7;i++)await hub.x.y()",
-    "await Promise.allSettled(Array.from({length:7},()=>hub.x.y()))",
+    "for(let i=0;i<17;i++)await hub.x.y()",
+    "await Promise.allSettled(Array.from({length:17},()=>hub.x.y()))",
   ]) {
     await expect(run("try{" + js + "}catch{}return 1")).rejects.toThrow(
       /limit|interrupted/,

@@ -148,7 +148,7 @@ it("validates each runtime row and expires the isolate cache", async () => {
   vi.useFakeTimers();
   try {
     expect(await runtime(db)).toMatchObject({
-      ipLimit: 150,
+      ipLimit: 500,
       paidDaily: 0,
       services: {},
     });
