@@ -79,7 +79,7 @@ for (const [key, args] of Object.entries(cases))
       name,
       key === "resolve" ? { input: "https://b23.tv/abc" } : args,
       async () => {
-        throw new Fault("-352 风控限制");
+        throw new Fault("Rate limited", -352);
       },
     );
     expect(bad).toHaveProperty("isError", true);
@@ -199,6 +199,16 @@ it("queue concurrency, spacing, saturation", async () => {
     .slice(1)
     .forEach((t, i) => expect(t - starts[i]).toBeGreaterThanOrEqual(350));
 });
+it("does not try a fallback after a hot search risk block", async () => {
+  for (const code of [412, -352]) {
+    const fetcher = vi
+      .fn()
+      .mockRejectedValue(new Fault("Rate limited; retry later", code));
+    const result = await invoke("bili_hot_search", {}, fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ code });
+  }
+});
 it("rolling minute and cooldown", async () => {
   vi.useFakeTimers();
   const q = new Queue(),
@@ -213,7 +223,9 @@ it("rolling minute and cooldown", async () => {
   for (const code of [412, -352, 412]) {
     const p = expect(
       q.run(async () => {
-        throw new Fault(code + " blocked");
+        throw code === 412
+          ? new Fault("412 blocked")
+          : new Fault("blocked", code);
       }, signal),
     ).rejects.toThrow("blocked");
     await vi.runAllTimersAsync();

@@ -539,7 +539,7 @@ export function normalizeSearchResponse(payload: JsonObject, args: {
   const selected = tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && int(tab.tab_type) === tabType)
     ?? tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && text(tab.title) === SEARCH_TAB_TITLE[tabType]);
 
-  if (!selected) throw new ToolError('tab_unavailable', '搜索分类不可用', '改用 all 或 book 分类');
+  if (!selected) throw new ToolError('tab_unavailable', 'Search tab unavailable', 'Use the all or book tab');
 
   const hint = SEARCH_TAB_KIND[tabType];
   const page = collectSearchItems(selected.data, hint, tabType === 5);
@@ -979,8 +979,8 @@ export function anchorPage(full: string, anchor: string, occurrence = 1, context
       occurrence,
       total_occurrences: positions.length,
       message: positions.length
-        ? `锚点仅出现 ${positions.length} 次，未找到第 ${occurrence} 次匹配。`
-        : '本章正文中未找到指定锚点文本。',
+        ? `Only ${positions.length} matches. Choose a lower occurrence than ${occurrence}.`
+        : 'Anchor not found in this chapter. Try another phrase.',
     };
   }
   const matchPos = positions[targetIdx];
@@ -1050,7 +1050,7 @@ export function normalizeAudioSource(payload: JsonObject, bookId: string, itemId
   const list = asArray(payload.data);
   const first = asObject(list[0]);
   if (!first) {
-    return { book_id: bookId, item_id: itemId, tone_id: toneId, available: false, message: text(payload.message) || '未获取到音频地址' };
+    return { book_id: bookId, item_id: itemId, tone_id: toneId, available: false, message: text(payload.message) || 'Audio URL unavailable' };
   }
   let duration: number | null = null;
   try {
@@ -1073,7 +1073,7 @@ export function normalizeAudioSource(payload: JsonObject, bookId: string, itemId
     vid: text(first.vid),
     duration_seconds: duration ?? undefined,
     url_valid_seconds: indate ?? undefined,
-    note: '播放地址为上游签名 URL，会过期；重试本工具可刷新。加密音频需要配合 encryption_key 解密。',
+    note: 'The signed URL expires. Call this tool again to refresh it. Use encryption_key for encrypted audio.',
   });
 }
 
@@ -1325,7 +1325,7 @@ function categorySelection(link: string): string | undefined {
 
 export function normalizeCategorySelections(payload: JsonObject, tab: number): JsonObject {
   const data = asObject(payload.data);
-  if (!data) throw new ToolError('invalid_response', '未返回分类数据', '稍后重试', true);
+  if (!data) throw new ToolError('invalid_response', 'Missing category data', 'Retry later', true);
   const channels = asArray(asObject(data.category_tab_config)?.tab_list).map(asObject);
   const tabs = channels.flatMap((row) =>
     row && text(row.tab_name) ? [{ name: text(row.tab_name), value: text(row.category_tab) }] : [],
@@ -1361,7 +1361,7 @@ export function normalizeCategorySelections(payload: JsonObject, tab: number): J
     tabs,
     dims,
     available: categories.length > 0,
-    ...(categories.length ? {} : { message: '当前分类未提供可用选书令牌，请更换频道或稍后重试；不要用分类 ID 代替。' }),
+    ...(categories.length ? {} : { message: 'No selection token available. Switch channels or retry later. Do not substitute a category ID.' }),
   };
 }
 
@@ -1583,7 +1583,7 @@ export function normalizeSeriesCommentsPayload(
       has_more: false,
       next_cursor: null,
       ...(mode === 'danmaku' ? { danmaku: [] } : mode === 'replies' ? { replies: [] } : { comments: [] }),
-      message: `上游暂未对该剧集开放此评论接口（code ${code}）。`,
+      message: `Comments unavailable for this series (code ${code}).`,
     };
   }
   const data = asObject(payload.data) ?? payload;

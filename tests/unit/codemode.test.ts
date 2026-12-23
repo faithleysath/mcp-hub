@@ -430,6 +430,38 @@ it("returns a resumable page for oversized service discovery without stopping th
 });
 it.each([
   ["too_large", "LIMIT_EXCEEDED"],
+  [JSON.stringify({ code: -404, error: "busy" }), "NOT_FOUND"],
+  [
+    JSON.stringify({
+      code: -101,
+      error: "Login required; choose a public resource",
+    }),
+    "REQUEST_FAILED",
+  ],
+  [JSON.stringify({ code: 429, error: "invalid" }), "RATE_LIMITED"],
+  [
+    JSON.stringify({
+      code: "upstream_error",
+      retryable: true,
+      message: "invalid",
+    }),
+    "REQUEST_FAILED",
+  ],
+  [
+    JSON.stringify({
+      code: "invalid_arguments",
+      message: "Missing book_id",
+      next_action: "check item_id",
+    }),
+    "INVALID_ARGUMENTS: check book_id",
+  ],
+  ["NetEase response exceeds 4 MiB", "LIMIT_EXCEEDED"],
+  ["Transcription busy; retry later", "BUSY"],
+  ["AI quota exhausted; retry later", "BUDGET_EXHAUSTED"],
+  ["Media service under maintenance", "MAINTENANCE"],
+  ["Speech not found; try another segment", "NOT_FOUND"],
+  ["Invalid arguments; check video", "INVALID_ARGUMENTS"],
+  ["Chapter read rate limited; retry later", "RATE_LIMITED"],
   ["网易云响应超过 4 MiB", "LIMIT_EXCEEDED"],
   ["数量超过 10 条", "LIMIT_EXCEEDED"],
   ["过大", "LIMIT_EXCEEDED"],
@@ -460,6 +492,13 @@ it.each([
 );
 it.each([
   ["INVALID_ARGUMENT", "missing id", "INVALID_ARGUMENTS: check id"],
+  ["invalid_link", "busy", "INVALID_ARGUMENTS"],
+  ["book_unavailable", "invalid", "NOT_FOUND"],
+  ["too_large", "quota", "LIMIT_EXCEEDED"],
+  ["rate_limited", "busy", "RATE_LIMITED"],
+  ["BUDGET_EXHAUSTED", "invalid", "BUDGET_EXHAUSTED"],
+  ["COOLDOWN", "quota", "BUSY"],
+  ["MAINTENANCE", "invalid", "MAINTENANCE"],
   ["TIMEOUT", "工具调用超过 10 秒", "TIMEOUT"],
   ["invalid_response", "章节正文响应格式异常", "INVALID_RESPONSE"],
   ["INVALID_RESPONSE", "网易云响应格式无效", "INVALID_RESPONSE"],

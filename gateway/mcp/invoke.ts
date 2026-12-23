@@ -120,9 +120,14 @@ export async function invoke(
           const text = msg.result?.content?.[0]?.text;
           try {
             const failure = JSON.parse(text);
+            const status = failure.status ?? failure.code;
             refund =
               failure.retryable === true ||
-              /^(5\d\d |429 )/.test(failure.error);
+              (typeof status === "number" &&
+                (status === 429 || (status >= 500 && status < 600))) ||
+              (failure.retryable == null &&
+                status == null &&
+                /^(5\d\d |429 )/.test(failure.error));
           } catch {
             /* Non-JSON validation error. */
           }

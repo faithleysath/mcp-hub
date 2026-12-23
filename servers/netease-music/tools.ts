@@ -113,7 +113,7 @@ export const tools = [
         action === "suggest"
           ? "search/suggest/web"
           : "search/suggest/multimatch",
-        { s: need(query) },
+        { s: need("query", query) },
       );
       return {
         results: Object.entries(result).flatMap(([type, rows]) =>
@@ -331,7 +331,7 @@ export const tools = [
         const d = await get("artist/head/info/get", { id });
         const artist = d.data?.artist ?? d.artist;
         if (!artist?.name || artist.name.startsWith("Разные артисты"))
-          throw new Failure("歌手资料异常");
+          throw new Failure("Invalid artist data; retry later");
         return {
           ...brief(artist),
           ...pick(artist, "briefDesc mvSize"),
@@ -427,10 +427,10 @@ export const tools = [
     },
     async ({ kind, artist_id, song_id, offset, limit }, get) => {
       if (kind === "artists")
-        return similar(get, need(artist_id), offset, limit);
+        return similar(get, need("artist_id", artist_id), offset, limit);
       const d = await get(
         kind === "songs" ? "discovery/simiSong" : "discovery/simiPlaylist",
-        { songid: need(song_id), offset, limit },
+        { songid: need("song_id", song_id), offset, limit },
       );
       return remote(
         d[kind],

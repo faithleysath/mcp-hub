@@ -8,7 +8,7 @@ import {
 } from "../../shared/mcp";
 import { z } from "zod";
 
-import { api, Fault } from "./upstream";
+import { api, Fault, isRiskBlocked } from "./upstream";
 import { id, bv, video, limit } from "./shared";
 import { mediaOutputs } from "../../shared/media";
 const page = {
@@ -185,7 +185,7 @@ const outputs: Record<keyof typeof inputs, z.ZodObject> = {
   }),
 };
 function invalid(): never {
-  throw new Fault("请核对编号或完整链接，不支持短链");
+  throw new Fault("Invalid ID or URL; use a full link, not a short link");
 }
 export function resolve(input: string) {
   const out: Record<string, string> = {};
@@ -247,7 +247,7 @@ const card = (v: any) => ({
   views: n(v?.stat?.view),
 });
 export function danmaku(xml: string, a: any) {
-  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Fault("不支持的 XML");
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Fault("Invalid upstream XML", "INVALID_RESPONSE");
   const items = [];
   for (const m of xml.matchAll(/<d\s+p="([\d.]+),[^"]*">([^<]*)<\/d>/g)) {
     const time = Number(m[1]);
@@ -362,7 +362,7 @@ export const tools = [
         (err) => {
           if (
             err instanceof TransportFault ||
-            (err instanceof Fault && /^(412|-352) /.test(err.message)) ||
+            isRiskBlocked(err) ||
             signal.aborted
           )
             throw err;
@@ -502,7 +502,7 @@ export const tools = [
     output: outputs.season,
     handler: async (a, fetcher: Api) => {
       const { get, web, slice } = helpers(a, fetcher);
-      if (!!a.ss === !!a.ep) throw new Fault("请仅提供 ss 或 ep");
+      if (!!a.ss === !!a.ep) throw new Fault("Exactly one of ss or ep is required");
       const d = await get(
         "/pgc/view/web/season",
         a.ss ? { season_id: a.ss } : { ep_id: a.ep! },
@@ -573,13 +573,18 @@ export const tools = [
 export function fail(e: unknown) {
   const timeout = e instanceof Error && e.name === "TimeoutError";
   const error = timeout
-    ? "超时，请稍后重试"
+    ? "Timeout; retry later"
     : e instanceof ToolFault
       ? e.message
-      : "未能读取，请核对参数或稍后重试";
+      : "Read failed; check arguments or retry later";
+  const code = timeout ? "TIMEOUT"
+    : e instanceof Fault ? e.code ?? "INVALID_ARGUMENTS"
+    : e instanceof ToolFault ? "INVALID_ARGUMENTS" : "REQUEST_FAILED";
+  const retryable = timeout || (typeof code === "number" &&
+    (code === 429 || (code >= 500 && code < 600)));
   return {
     isError: true as const,
-    content: [{ type: "text" as const, text: JSON.stringify({ error }) }],
+    content: [{ type: "text" as const, text: JSON.stringify({ error, code, retryable }) }],
     ...(timeout ? { outcome: "timeout" as const } : {}),
   };
 }

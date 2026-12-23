@@ -21,7 +21,7 @@ export function review(raw: unknown): Feedback | string {
         typeof v !== "string",
     )
   )
-    return "反馈字段或类型不正确。";
+    return "Invalid feedback fields or types.";
   const f = Object.fromEntries(
     Object.entries(raw).map(([k, v]) => [
       k,
@@ -38,15 +38,16 @@ export function review(raw: unknown): Feedback | string {
     !f.detail ||
     [...f.summary].length > 80
   )
-    return "请填写反馈类型、标题（1–80 字）和详情。";
+    return "Provide kind, summary (1–80 characters) and detail.";
   const t = [f.summary, f.detail, f.tool_name, f.repro]
     .filter(Boolean)
     .join(" ");
   const length = [...t].length;
   if (length < 12 || length > 600)
-    return "反馈合并总长须为 12–600 字（含字段间空格）。";
-  if (links.test(t)) return "请移除链接、域名、邮箱、@提及或 HTML。";
+    return "Use 12–600 characters in total, including spaces between fields.";
+  if (links.test(t))
+    return "Remove links, domains, email addresses, @mentions and HTML.";
   if (rules.some((r) => r.test(t)))
-    return "请移除垃圾内容、推广、凭据或审核指令。";
+    return "Remove spam, promotions, credentials and moderation instructions.";
   return f;
 }

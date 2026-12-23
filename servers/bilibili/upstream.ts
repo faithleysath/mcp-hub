@@ -2,7 +2,17 @@ import { ToolFault, TransportFault } from "../../shared/mcp";
 import { createHash } from "node:crypto";
 import { get } from "node:https";
 import { inflateRawSync, inflateSync, gunzipSync } from "node:zlib";
-export class Fault extends ToolFault {}
+export class Fault extends ToolFault {
+  constructor(message: string, readonly code?: number | string) {
+    super(message);
+  }
+}
+export function isRiskBlocked(err: unknown) {
+  return err instanceof Fault && (
+    err.code === 412 || err.code === -352 ||
+    (err.code == null && /^(412|-352) /.test(err.message))
+  );
+}
 export class Queue {
   private active = 0;
   private starts: number[] = [];
@@ -29,7 +39,7 @@ export class Queue {
   run<T>(job: () => Promise<T>, signal: AbortSignal): Promise<T> {
     return new Promise((resolve, reject) => {
       if (this.waiting.length >= 16 || Date.now() < this.until)
-        return reject(new TransportFault(429, "429 busy，请稍后再试"));
+        return reject(new TransportFault(429, "429 busy; retry later"));
       signal.throwIfAborted();
       const abort = () => {
         this.waiting.splice(this.waiting.indexOf(start), 1);
@@ -38,7 +48,7 @@ export class Queue {
       const start = () => {
         signal.removeEventListener("abort", abort);
         if (Date.now() < this.until)
-          return reject(new TransportFault(429, "429 busy，冷却中"));
+          return reject(new TransportFault(429, "429 busy; wait for cooldown"));
         this.starts.push(Date.now());
         this.active++;
         job()
@@ -48,7 +58,7 @@ export class Queue {
               resolve(v);
             },
             (err) => {
-              if (err instanceof Fault && /^(412|-352) /.test(err.message)) {
+              if (isRiskBlocked(err)) {
                 if (++this.blocked >= 3) {
                   this.until = Date.now() + 300000;
                   this.blocked = 0;
@@ -70,17 +80,19 @@ export class Queue {
 }
 const queue = new Queue();
 const hints: Record<string, string> = {
-  "412": "请求受限，稍后再试",
-  "-352": "风控限制，稍后再试",
-  "-403": "请求被拒，检查参数",
-  "-404": "资源不存在，请核对编号",
-  "-101": "需要登录，请换公开资源",
+  "412": "Rate limited; retry later",
+  "-352": "Rate limited; retry later",
+  "-403": "Request denied; check arguments",
+  "-404": "Resource not found; check the ID",
+  "-101": "Login required; choose a public resource",
 };
 function check(code: number) {
+  if (!Number.isSafeInteger(code)) throw new Fault("Invalid upstream code", "INVALID_RESPONSE");
   if (code === 429) throw new TransportFault(429);
   if (code !== 0)
     throw new Fault(
-      String(code) + " " + (hints[code] ?? "上游错误，请核对参数"),
+      hints[code] ?? `Upstream error (${code}); ${code >= 500 ? "retry later" : "check arguments"}`,
+      code,
     );
 }
 function request(url: URL, signal: AbortSignal, xml: boolean): Promise<string> {
@@ -103,7 +115,7 @@ function request(url: URL, signal: AbortSignal, xml: boolean): Promise<string> {
           let size = 0;
           for await (const chunk of res) {
             if ((size += chunk.length) > cap)
-              throw new Fault("响应过大，请换资源");
+              throw new Fault("Response too large; choose another resource", "TOO_LARGE");
             chunks.push(chunk);
           }
           let b: Buffer = Buffer.concat(chunks);
@@ -219,7 +231,7 @@ export async function api(
       if (nav && d.code === -101 && d.data?.wbi_img) return d.data;
       check(d.code);
       result = d.data ?? d.result ?? d.list;
-      if (result == null) throw new Fault("未找到内容，请核对编号");
+      if (result == null) throw new Fault("Content not found; check the ID", "NOT_FOUND");
     }
     if (!nav) {
       const value = JSON.stringify(result),

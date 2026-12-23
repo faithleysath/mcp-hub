@@ -427,7 +427,7 @@ const outputs = {
 
 function rows(value: unknown): N.JsonObject[] {
   if (!Array.isArray(value) || value.some(row => !N.asObject(row)))
-    throw new N.ToolError('invalid_response', '上游未返回预期列表', '核对参数或稍后重试', true);
+    throw new N.ToolError('invalid_response', 'Expected list missing from upstream response', 'Check arguments or retry later', true);
   return value;
 }
 
@@ -492,20 +492,20 @@ function fit(value: N.JsonObject, start: number, bytes: number) {
         value.returned = list.length;
         value.next_cursor = null;
         value.has_more = true;
-        value.message = '结果超过 48 KiB 已截断，请缩小 count/limit 重新获取当前页以避免跳过条目。';
+        value.message = 'Truncated at 48 KiB. Retry this page with a smaller count or limit to avoid skipping items.';
       }
       continue;
     }
     if (key === 'summaries') {
       value.returned = list.length;
-      value.message = '预览过长，请分批查询。';
+      value.message = 'Preview too long; request smaller batches.';
       continue;
     }
     if (primary || !('has_more' in value)) {
       const more = primary && list.length > 0;
       Object.assign(value, { returned: list.length, has_more: more, next_offset: more ? start + list.length : null });
       if ('next_start_time' in value) value.next_start_time = null;
-      if (primary && !more) value.message = '首条数据过大，请缩小查询范围。';
+      if (primary && !more) value.message = 'First item too large; narrow the query.';
     }
   }
   if (utf8Bytes(JSON.stringify(value)) <= MAX_RESULT_BYTES) return;
@@ -560,17 +560,17 @@ function result(toolName: string, value: unknown, start = 0, raw = false) {
     if (toolName === 'search_works' && obj.truncated && obj.has_more) {
       obj.has_more = false;
       obj.next_offset = null;
-      obj.message = '结果已截断，请减小 count 重查当前页。';
+      obj.message = 'Results truncated. Retry this page with a smaller count.';
     }
     body = JSON.stringify(value);
     size = utf8Bytes(body);
   }
   if (size > MAX_RESULT_BYTES) {
-    if (!raw) throw new N.ToolError('too_large', '结果过大', '请缩小查询范围');
+    if (!raw) throw new N.ToolError('too_large', 'Result too large', 'Narrow the query');
     const preview = safeSlice(body, 6000);
     value = {
       truncated: true,
-      message: '结果过大，仅展示预览，请缩小查询范围。',
+      message: 'Preview only: result too large. Narrow the query.',
       preview,
       freshness: makeFreshness(TOMATO_TTL[toolName] ?? 0, false),
     };
@@ -608,7 +608,7 @@ async function fetchChapterNovelPayload(
     const payload = await client.getObject(`/api/v1/chapters/${encoded}/novel`);
     const data = N.asObject(payload.data) ?? {};
     if (data.content_decrypted !== true || !N.text(data.content)) {
-      primaryError = new Error('图文正文尚未解密（content_decrypted != true）');
+      primaryError = new Error('Illustrated chapter not decrypted (content_decrypted != true)');
     } else {
       const entry = { source: 'novel' as const, payload };
       if (client.cacheEnabled) {
@@ -634,18 +634,22 @@ async function fetchChapterNovelPayload(
   } catch {
     // Report the primary illustrated-content error below.
   }
-  throw primaryError instanceof Error ? primaryError : new Error(String(primaryError ?? '章节正文获取失败'));
+  throw primaryError instanceof Error ? primaryError : new Error(String(primaryError ?? 'Chapter read failed'));
 }
 
 export function fail(error: unknown) {
-  let problem = new N.ToolError('upstream_error','上游暂不可用','稍后重试',true);
-  if (error instanceof ToolFault) problem = new N.ToolError('invalid_arguments',error.message,'按 tools/list 核对工具名、分类、分页和 ID（长 ID 请传字符串）');
+  let problem = new N.ToolError('upstream_error','Upstream unavailable','Retry later',true);
+  if (error instanceof ToolFault) problem = new N.ToolError('invalid_arguments',error.message,'Check tool name, category, pagination and IDs against tools/list. Pass long IDs as strings.');
   else if (error instanceof N.ToolError) problem = error;
   else if (error instanceof UpstreamError) {
-    if (error.status === 413) problem = new N.ToolError('too_large',error.message.startsWith('上游完整目录') ? '上游完整目录超过 4 MiB，非分页参数问题' : '上游响应过大','改查单章或其他作品，调整分页参数无效');
-    else if (error.upstreamCode !== undefined) problem = new N.ToolError('business_' + error.upstreamCode,'上游业务请求失败','核对作品或章节 ID、分类和筛选条件');
-    else if (error.status && error.status < 500 && error.status !== 429)
-      problem = new N.ToolError('invalid_request','上游不支持此请求','核对 ID、分类令牌和参数；翻页失败时去掉游标重试');
+    if (error.code === 'directory_too_large')
+      problem = new N.ToolError('too_large','The full directory exceeds 4 MiB','Request a single chapter or another book. Changing pagination will not help.');
+    else if (error.status === 413) problem = new N.ToolError('too_large','Upstream response too large','Try a smaller resource');
+    else if (error.status === 429) problem = new N.ToolError('rate_limited','Upstream rate limit reached','Retry later',true);
+    else if (error.status === 404) problem = new N.ToolError('not_found','Resource not found','Check the ID');
+    else if (error.upstreamCode !== undefined) problem = new N.ToolError('business_' + error.upstreamCode,'Upstream rejected the request','Check the book or chapter ID, category and filters');
+    else if (error.status && error.status < 500)
+      problem = new N.ToolError('invalid_request','Unsupported upstream request','Check IDs, category tokens and arguments. If pagination fails, retry without the cursor.');
   }
   const {code,message,retryable,next_action} = problem;
   return {isError:true as const, content:[{type:'text' as const, text:JSON.stringify({code,message,retryable,next_action})}]};
@@ -781,7 +785,7 @@ export const tools = [
 
         if (seriesTab && offset > 0 && cellId) {
           // 已经拿到 cell_id：直接续 series-feed（与 App 的续页路径一致）。
-          if (!await applySeriesFeed(cellId)) throw new N.ToolError('feed_failed','推荐续页失败','重试或从首页重新获取游标',true);
+          if (!await applySeriesFeed(cellId)) throw new N.ToolError('feed_failed','Could not load the next recommendations','Retry or get a fresh cursor from the first page',true);
         } else {
           const home = await client.getObject('/api/v1/recommend/homepage', {
             tab_type: tabType,
@@ -800,7 +804,7 @@ export const tools = [
             .map((entry) => N.asObject(entry))
             .find((entry) => entry !== null && N.int(entry.tab_type) === tabType);
           if (!selected) {
-            throw new N.ToolError('tab_unavailable','首页频道不可用','改用 book 频道');
+            throw new N.ToolError('tab_unavailable','Homepage channel unavailable','Use the book channel');
           }
           tabTitle = N.text(selected.title);
           items = N.collectMediaFromTree(selected, hint);
@@ -810,7 +814,7 @@ export const tools = [
           cellId = cellId || deepFindCellId(selected);
 
           if (seriesTab && cellId) {
-            if (!await applySeriesFeed(cellId) && offset > 0) throw new N.ToolError('feed_failed','推荐续页失败','重新获取首页游标',true);
+            if (!await applySeriesFeed(cellId) && offset > 0) throw new N.ToolError('feed_failed','Could not load the next recommendations','Get a fresh homepage cursor',true);
           }
         }
 
@@ -825,7 +829,7 @@ export const tools = [
           cell_id: cellId,
           used_series_feed: usedSeriesFeed,
           next_page_hint: hasMore
-            ? '把 next_offset 作为 offset，并把 session_id / cell_id 原样传入下一次 get_homepage。'
+            ? 'Call get_homepage with next_offset as offset and reuse session_id and cell_id unchanged.'
             : undefined,
         };
       }, args.offset),
@@ -934,13 +938,13 @@ export const tools = [
             const exact = ranks.find((r) => r.name === args.rank_name || r.name === matchedName);
             const fuzzy = exact ?? ranks.find((r) => r.name.includes(args.rank_name ?? matchedName) || args.rank_name?.includes(r.name) === true);
             if (!fuzzy) {
-              throw new N.ToolError('rank_unavailable','榜单不存在','用 get_rank_catalog 查询可用榜单');
+              throw new N.ToolError('rank_unavailable','Ranking not found','Use get_rank_catalog to list rankings');
             }
             algo = N.int(fuzzy.algo_type) ?? undefined;
             matchedName = fuzzy.name;
           } else matchedName = ranks.find(r => r.algo_type === algo)?.name ?? '';
         }
-        if (!rankId) throw new N.ToolError('rank_unavailable','无法获取榜单 ID','用 get_rank_catalog 查询可用榜单');
+        if (!rankId) throw new N.ToolError('rank_unavailable','Ranking ID not found','Use get_rank_catalog to list rankings');
 
         const payload = await client.getObject(`/api/v1/rank/${encodeURIComponent(rankId)}`, {
           algo_type: algo,
@@ -970,7 +974,7 @@ export const tools = [
       run('get_book_detail', async () => {
         const payload = await client.getObject(`/api/v1/books/${encodeURIComponent(args.book_id)}/detail`);
         const detail = N.normalizeBookDetail(payload);
-        if (!detail.id) throw new N.ToolError('book_unavailable','未找到作品','从 search_works 重新选择作品 ID');
+        if (!detail.id) throw new N.ToolError('book_unavailable','Book not found','Select a book ID from search_works');
         if (args.include_stats) {
           try {
             const urge = await withPublicBudget(
@@ -1007,7 +1011,7 @@ export const tools = [
       run('get_book_directory', async () => {
         const locators = [args.index !== undefined, args.item_id !== undefined, args.title_query !== undefined].filter(Boolean).length;
         if (locators > 1) {
-          throw new N.ToolError('invalid_arguments', 'index、item_id、title_query 仅能三选一', '只保留其中一个定位参数重试');
+          throw new N.ToolError('invalid_arguments', 'Only one of index, item_id and title_query is allowed', 'Keep one locator and retry');
         }
         const payload = await fetchDirectoryPayload(client, args.book_id);
         return N.normalizeDirectory(payload, args.book_id, args.offset, args.limit, {
@@ -1069,7 +1073,7 @@ export const tools = [
             content_decrypted: true,
             format: 'text',
             ...slice,
-            note: '图文接口不可用，已回退纯文字接口。',
+            note: 'Illustrated chapter unavailable. Showing text only.',
           };
         }
         if (args.with_nav && args.book_id) {
@@ -1299,7 +1303,7 @@ export const tools = [
             });
           }
           if (!args.book_id) {
-            throw new N.ToolError('invalid_arguments', 'mode="comments" 需同时提供 book_id 与 item_id', '补充 book_id 或改用 mode="bullets"');
+            throw new N.ToolError('invalid_arguments', 'Both book_id and item_id are required for mode="comments"', 'Provide book_id or switch to mode="bullets"');
           }
           const payload = await P.listChapterComments(
             {
@@ -1434,7 +1438,7 @@ export const tools = [
       run('get_chapter_timeline', async () => {
         if (args.view === 'timepoints') {
           if (!args.book_id) {
-            throw new N.ToolError('invalid_arguments', 'view="timepoints" 需要提供 book_id', '补充 book_id 或改用 view="cues"');
+            throw new N.ToolError('invalid_arguments', 'book_id is required for view="timepoints"', 'Provide book_id or switch to view="cues"');
           }
           const payload = await client.getObject(
             `/api/v1/chapters/${encodeURIComponent(args.item_id)}/timepoints`,
@@ -1471,7 +1475,7 @@ export const tools = [
           available: cues.length > 0,
           cue_count: cues.length,
           ...(cues.length === 0
-            ? { message: code === 1301008 ? '该章节没有可用的字幕轨（上游 code 1301008）。' : '未返回字幕数据。' }
+            ? { message: code === 1301008 ? 'No subtitle track available for this chapter (code 1301008).' : 'No subtitle data returned.' }
             : {}),
           ...paginate({cues}, 'cues', args),
         };
@@ -1687,7 +1691,7 @@ export const tools = [
       run('get_author_profile', async () => {
         const payload = await client.getObject(`/api/v1/authors/${encodeURIComponent(args.author_id)}`);
         const author = N.normalizeAuthor(payload);
-        if (!author.user_id && !author.name && !author.works) throw new N.ToolError('author_unavailable','未找到作者','核对作者 ID');
+        if (!author.user_id && !author.name && !author.works) throw new N.ToolError('author_unavailable','Author not found','Check the author ID');
         return paginate(author, 'works', args);
       }, args.offset),
   }),
@@ -1802,7 +1806,7 @@ export const tools = [
         const allowCodes = [110001, 103001, 1301008];
         if (args.mode === 'danmaku') {
           if (!args.vid) {
-            throw new N.ToolError('invalid_arguments', 'mode="danmaku" 需要提供单集 vid', '从 get_series_detail 的 episodes[].vid 获取后重试');
+            throw new N.ToolError('invalid_arguments', 'Episode vid is required for mode="danmaku"', 'Use episodes[].vid from get_series_detail');
           }
           const payload = await client.getObject(
             `/api/v1/videos/${encodeURIComponent(args.vid)}/danmaku`,
@@ -1818,7 +1822,7 @@ export const tools = [
         }
         if (args.mode === 'replies') {
           if (!args.comment_id) {
-            throw new N.ToolError('invalid_arguments', 'mode="replies" 需要提供 comment_id', '从 mode="comments" 结果中获取 comment_id 后重试');
+            throw new N.ToolError('invalid_arguments', 'comment_id is required for mode="replies"', 'Use comment_id from mode="comments"');
           }
           const payload = await client.getObject(
             `/api/v1/series/${sid}/comments/${encodeURIComponent(args.comment_id)}/replies`,
@@ -1861,7 +1865,7 @@ export const tools = [
         const item = rows(payload.data).find((row) => N.text(row.item_id_str ?? row.item_id ?? item_id) === item_id);
         const book_id = N.text(item?.book_id_str ?? item?.book_id);
         if (!item || !/^\d{1,20}$/.test(book_id))
-          throw new N.ToolError('item_unavailable', '未找到所属作品', '从 get_book_directory 核对章节 item_id');
+          throw new N.ToolError('item_unavailable', 'Parent book not found', 'Check item_id with get_book_directory');
         return {
           item_id,
           book_id,
@@ -1888,7 +1892,7 @@ export const tools = [
         async () => {
           const data = await client.getObject(`/v1/books/${args.book_id}/adaptation`);
           if (data.seriesId !== '' && !/^\d{1,20}$/.test(N.text(data.seriesId)))
-            throw new N.ToolError('invalid_response', '改编结果缺少有效系列 ID', '核对作品 ID 或稍后重试', true);
+            throw new N.ToolError('invalid_response', 'Missing series ID in adaptation data', 'Check the book ID or retry later', true);
           const series_id = N.text(data.seriesId) || null;
           const chapters = rows(data.chapters).map((row) => ({
             item_id: N.text(row.chapterId),
@@ -1988,11 +1992,11 @@ export const tools = [
       run('call_read_api', async () => {
         const path = args.path.trim();
         if (!/^\/api\/v1\/[A-Za-z0-9_\-/.]+$/.test(path) || path.includes('..') || path.includes('//')) {
-          throw new N.ToolError('invalid_path','只允许 /api/v1/ 只读路径','移除 ..、双斜线与特殊字符');
+          throw new N.ToolError('invalid_path','Only read-only /api/v1/ paths are allowed','Remove .., double slashes and special characters');
         }
         if (/^\/api\/v1\/(?:account|auth|chapters\/(?:batch|full))(?:\/|$)/.test(path)
           || /\/(?:add|digg|reply)\/?$/.test(path)) {
-          throw new N.ToolError('invalid_path','不提供账号、写入或批量全文接口','请使用具名只读工具');
+          throw new N.ToolError('invalid_path','Account, write and bulk text APIs are unavailable','Use a named read-only tool');
         }
         const payload = await client.get(path, args.query, { allowCodes: args.allow_codes });
         return N.asObject(payload) ?? { data: payload };

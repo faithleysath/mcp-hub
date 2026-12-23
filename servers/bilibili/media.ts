@@ -166,9 +166,9 @@ async function overview(r: Reader, p: Page, a: any) {
       {
         type: "text",
         text:
-          "视觉导览：橙线为变化，蓝线为边缘密度。代表帧（秒）：" +
-          chosen.map((x) => x.time).join("、") +
-          (complete ? "" : "；下一段从 " + times[i] + " 秒继续"),
+          "Overview: orange shows changes, blue shows edge density. Representative frames (seconds): " +
+          chosen.map((x) => x.time).join(", ") +
+          (complete ? "" : "; resume at " + times[i] + " seconds"),
       },
       ...(jpeg ? [jpeg] : []),
     ],
@@ -236,9 +236,9 @@ async function frames(r: Reader, p: Page, a: any) {
       {
         type: "text",
         text:
-          (source === "dash" ? "局部解码" : "预览图降级") +
-          "，时间（秒）：" +
-          list.map((x) => x.actual).join("、"),
+          (source === "dash" ? "Partial decode" : "Preview fallback") +
+          "; timestamps (seconds): " +
+          list.map((x) => x.actual).join(", "),
       },
       ...list.map((x) => image(x.bytes)),
     ],

@@ -137,7 +137,7 @@ export async function rpc(
     const config = await runtime(env.DB);
     const state = e.kind === "hub" ? undefined : config.services[e.slug];
     if (state?.enabled === false)
-      return finish(error(503, state.maintenanceMessage || "服务维护中", id));
+      return finish(error(503, "Service under maintenance; retry later", id));
     const access = scope(filter, config.services);
     const ipHash = await hashIP(ip, env.IP_SALT);
     const bill = new Bill(

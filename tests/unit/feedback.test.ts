@@ -52,9 +52,9 @@ it("distinguishes MCP rejections while keeping the web response in Chinese", asy
     ).json<any>();
   for (const [detail, reason] of [
     ["反馈".repeat(300), "12–600"],
-    ["contact me@example.org", "邮箱"],
-    ["details example.com", "域名"],
-    ["加群领取每日限时优惠奖励", "垃圾内容"],
+    ["contact me@example.org", "email"],
+    ["details example.com", "domains"],
+    ["加群领取每日限时优惠奖励", "spam"],
   ]) {
     expect(await reject(detail)).toMatchObject({
       decision: "reject",
@@ -260,7 +260,10 @@ it("rejects missing or foreign Turnstile hostname", async () => {
       env,
       {} as ExecutionContext,
     );
-    expect((await r.json<any>()).decision).toBe("error");
+    expect(await r.json()).toMatchObject({
+      decision: "error",
+      message: token ? "人机验证失败，请重试。" : "请检查服务和人机验证。",
+    });
   }
   expect(get).not.toHaveBeenCalled();
 });

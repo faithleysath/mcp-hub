@@ -255,10 +255,10 @@ export async function tomato(
     ) => {
       const next_action =
         code === "invalid_arguments"
-          ? "按 tools/list 核对参数和章节 ID"
+          ? "Check arguments and chapter IDs against tools/list"
           : retryable
-            ? "稍后重试"
-            : "核对章节 ID 或改查其他章节";
+            ? "Retry later"
+            : "Check the chapter ID or try another chapter";
       const text = JSON.stringify({ code, message, retryable, next_action });
       return Response.json(
         {
@@ -280,7 +280,7 @@ export async function tomato(
     if (tool === digestTool.name) {
       const parsed = digestArgs.safeParse(args);
       if (!parsed.success)
-        return fail("请提供有效的 item_id，长 ID 请使用字符串。");
+        return fail("Invalid item_id; pass long IDs as strings.");
       const item = String(parsed.data.item_id);
       const [cached] = await lookup<Record<string, unknown>>(env, [
         version + item,
@@ -299,7 +299,7 @@ export async function tomato(
     const parsed = digestsArgs.safeParse(args);
     if (!parsed.success)
       return fail(
-        "item_ids 须为 1–20 个章节 ID；章节和可选 book_id 须为 6–24 位数字，长 ID 请用字符串；max_generate 须为 0–5 的整数。",
+        "Invalid arguments: provide 1–20 item_ids. Chapter IDs and optional book_id must be 6–24 digits; pass long IDs as strings. Use an integer from 0 to 5 for max_generate.",
       );
     const { item_ids, max_generate } = parsed.data;
     const ids = [...new Set(item_ids)];
@@ -420,7 +420,7 @@ export async function tomato(
               error: true as const,
               code: "upstream_error",
               retryable: true,
-              message: "未能读取章节正文，请稍后重试。",
+              message: "Chapter read failed; retry later.",
             },
           };
         }
@@ -431,7 +431,7 @@ export async function tomato(
               error: true as const,
               code: "rate_limited",
               retryable: true,
-              message: "章节读取触发限流，请稍后重试。",
+              message: "Chapter read rate limited; retry later.",
             },
           };
         if (!res.ok)
@@ -440,7 +440,7 @@ export async function tomato(
               error: true as const,
               code: "upstream_error",
               retryable: res.status >= 500,
-              message: "未能读取章节正文，请稍后重试。",
+              message: "Chapter read failed; retry later.",
             },
           };
         let result: any;
@@ -452,7 +452,7 @@ export async function tomato(
               error: true as const,
               code: "invalid_response",
               retryable: true,
-              message: "章节正文响应格式异常，请稍后重试。",
+              message: "Invalid chapter response; retry later.",
             },
           };
         }
@@ -478,7 +478,7 @@ export async function tomato(
               error: true as const,
               code,
               retryable,
-              message: "未能读取章节正文，请核对 item_id 或稍后重试。",
+              message: "Chapter read failed; check item_id or retry later.",
             },
           };
         }
@@ -492,7 +492,7 @@ export async function tomato(
             error: true as const,
             code: "chapter_unavailable",
             retryable: true,
-            message: "未能读取章节正文，请核对 item_id 或稍后重试。",
+            message: "Chapter read failed; check item_id or retry later.",
           },
         };
       }

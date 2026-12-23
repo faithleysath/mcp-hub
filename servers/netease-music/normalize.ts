@@ -49,6 +49,6 @@ export function lines(value?: string) {
   return value.trimEnd().split(/\r?\n/);
 }
 export function ensureArray(value: any): any[] {
-  if (!Array.isArray(value)) throw new Failure("网易云响应缺少列表");
+  if (!Array.isArray(value)) throw new Failure("Missing list in NetEase response; retry later");
   return value;
 }

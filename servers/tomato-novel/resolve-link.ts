@@ -36,12 +36,12 @@ export async function resolveLink(input: string) {
       url = new URL(location, url);
     }
   } catch {
-    if(fetching)throw new ToolError("upstream_error","短链暂不可用","稍后重试",true);
+    if(fetching)throw new ToolError("upstream_error","Short link temporarily unavailable","Retry later",true);
     // URL and fetch exceptions can include the entire private share URL.
   }
   throw new ToolError(
     "invalid_link",
-    "无法解析书籍链接",
-    "请提供番茄 HTTPS 书页或有效分享短链",
+    "Invalid book link",
+    "Provide a Fanqie HTTPS book page or a valid short share link",
   );
 }

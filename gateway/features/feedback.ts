@@ -33,13 +33,22 @@ export function template({ service, channel, feedback: f }: Submission) {
   };
 }
 
+function unavailable(mcp: boolean) {
+  return failure(mcp ? "Feedback unavailable; retry later." : undefined);
+}
+
 async function processFeedback(env: Env, s: Submission) {
+  const mcp = s.channel === "mcp";
   const reserve = (action: string, issue?: number) =>
     ask<boolean>(env, "feedback", { s, action, issue });
   if (!env.FEEDBACK_GITHUB_TOKEN || !feedbackTargets.includes(s.service))
-    return failure();
+    return unavailable(mcp);
   if (!(await reserve("submit")))
-    return failure("请勿重复提交，或今日反馈额度已用完。");
+    return failure(
+      mcp
+        ? "Duplicate submission or daily feedback quota reached."
+        : "请勿重复提交，或今日反馈额度已用完。",
+    );
   async function github(path: string, data?: object) {
     const r = await fetch(
       "https://api.github.com/repos/" + repo + "/issues" + path,
@@ -70,7 +79,7 @@ async function processFeedback(env: Env, s: Submission) {
   );
   if (duplicate) {
     const n = duplicate.number;
-    if (!Number.isSafeInteger(n) || n < 1) return failure();
+    if (!Number.isSafeInteger(n) || n < 1) return unavailable(mcp);
     if (await reserve("vote", n))
       await github("/" + n + "/comments", {
         body: "+1 · MCP Hub 收到一条相同反馈。",
@@ -79,18 +88,23 @@ async function processFeedback(env: Env, s: Submission) {
       decision: "duplicate",
       number: n,
       url: base + n,
-      message: "已有相同反馈 #" + n,
+      message:
+        (mcp ? "Feedback already tracked in issue #" : "已有相同反馈 #") + n,
     });
   }
   if (!(await reserve("create")))
-    return failure("新建额度已用完或仍在冷却，请稍后再试。");
+    return failure(
+      mcp
+        ? "Issue creation quota or cooldown active; retry later."
+        : "新建额度已用完或仍在冷却，请稍后再试。",
+    );
   const { number } = await github("", data);
-  if (!Number.isSafeInteger(number) || number < 1) return failure();
+  if (!Number.isSafeInteger(number) || number < 1) return unavailable(mcp);
   return Response.json({
     decision: "create",
     number,
     url: base + number,
-    message: "已创建反馈 #" + number,
+    message: (mcp ? "Created feedback issue #" : "已创建反馈 #") + number,
   });
 }
 
@@ -105,11 +119,16 @@ export async function submit(
   args: unknown,
   token?: string,
 ) {
+  const mcp = token === undefined;
   try {
     const ip = network(r.headers.get("CF-Connecting-IP") || "127.0.0.1");
     if (!env.IP_SALT || !(await env.FEEDBACK_MINUTE.limit({ key: ip })).success)
-      return failure("提交过于频繁，请一分钟后再试。");
-    if (token === undefined) {
+      return failure(
+        mcp
+          ? "Rate limited; retry in one minute."
+          : "提交过于频繁，请一分钟后再试。",
+      );
+    if (mcp) {
       const input = args as Record<string, unknown>;
       if (
         !input ||
@@ -135,17 +154,16 @@ export async function submit(
         return Response.json({
           decision: "reject",
           message:
-            "标题须为 1–80 字，详情须为 10–600 字，合并总长须为 12–600 字。",
+            "Use 1–80 characters for summary, 10–600 for detail and 12–600 in total.",
         });
     }
     const feedback = review(args);
     if (typeof feedback === "string")
       return Response.json({
         decision: "reject",
-        message:
-          token === undefined
-            ? feedback
-            : "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
+        message: mcp
+          ? feedback
+          : "请填写 12–600 字的具体反馈，不含凭据、链接、推广或审核指令。",
       });
     if (token !== undefined) {
       if (!token || token.length > 2048 || !env.TURNSTILE_SECRET)
@@ -173,14 +191,14 @@ export async function submit(
     return await processFeedback(env, {
       service,
       feedback,
-      channel: token === undefined ? "mcp" : "web",
+      channel: mcp ? "mcp" : "web",
       ip: await digest(env.IP_SALT + "|feedback|" + ip),
       fingerprint: await digest(
         JSON.stringify([service, feedback.summary, feedback.detail]),
       ),
     });
   } catch {
-    return failure();
+    return unavailable(mcp);
   }
 }
 export async function web(r: Request, env: Env) {

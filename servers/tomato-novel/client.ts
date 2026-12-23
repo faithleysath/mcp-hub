@@ -2,12 +2,14 @@ export type QueryValue = string | number | boolean | null | undefined | Array<st
 
 export class UpstreamError extends Error {
   readonly status?: number;
+  readonly code?: "directory_too_large";
   readonly upstreamCode?: number;
 
-  constructor(message: string, options: { status?: number; upstreamCode?: number } = {}) {
+  constructor(message: string, options: { status?: number; upstreamCode?: number; code?: "directory_too_large" } = {}) {
     super(message);
     this.name = 'UpstreamError';
     this.status = options.status;
+    this.code = options.code;
     this.upstreamCode = options.upstreamCode;
   }
 }

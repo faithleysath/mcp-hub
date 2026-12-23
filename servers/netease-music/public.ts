@@ -13,12 +13,12 @@ import {
 } from "./normalize";
 
 export type Row = Record<string, any>;
-export function need(value?: string) {
-  if (!value) throw new ToolFault("当前操作缺少资源 ID 或关键词");
+export function need(field: string, value?: string) {
+  if (!value) throw new ToolFault(`Missing required parameter: ${field}`);
   return value;
 }
 export function pick(row: Row, fields: string) {
-  if (!row) throw new Failure("网易云缺少数据");
+  if (!row) throw new Failure("Missing NetEase data; retry later");
   return Object.fromEntries(
     fields.split(" ").flatMap<[string, string | number | boolean]>((k) => {
       const v = row[k];
@@ -216,7 +216,7 @@ export async function playlist(
   });
   const ids = ensureArray(p.trackIds).map((x) => id.parse(String(x.id)));
   if (ids.length !== p.trackCount)
-    throw new Failure("歌单曲目被截断", "TRUNCATED");
+    throw new Failure("Playlist tracks truncated; try a smaller playlist", "TRUNCATED");
   if (action === "detail")
     return {
       ...list(p),
@@ -280,12 +280,13 @@ export async function comments(get: Get, a: Row) {
     video: "R_VI_62_",
   };
   if (a.song_id && (a.type !== "song" || a.resource_id))
-    throw new ToolFault("只传一个匹配类型的资源 ID");
+    throw new ToolFault("Invalid resource ID: use resource_id or, for songs only, song_id, not both");
   const key = need(
+    a.type === "song" ? "resource_id or song_id" : "resource_id",
     a.resource_id ?? (a.type === "song" ? a.song_id : undefined),
   );
   if (a.type !== "video" && !id.safeParse(key).success)
-    throw new ToolFault("资源 ID 无效");
+    throw new ToolFault("Invalid resource_id; use a numeric ID");
   const threadId = prefix[a.type] + key;
   const floor = !!a.comment_id;
   const { data } = floor

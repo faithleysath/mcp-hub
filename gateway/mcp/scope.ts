@@ -36,9 +36,9 @@ export function scope(filter: Selection = {}, states: Config["services"] = {}) {
     allowed,
     map,
     notice: maintenance
-      ? "部分工具维护中"
+      ? "Some tools are under maintenance"
       : !allowed.size
-        ? "此端点暂无可用工具"
+        ? "No tools available on this endpoint"
         : "",
   };
 }

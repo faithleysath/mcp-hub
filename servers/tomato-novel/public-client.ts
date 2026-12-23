@@ -85,7 +85,7 @@ export async function withPublicBudget<T>(
     return await fn(signal);
   } catch (err) {
     if (budget.aborted) {
-      throw new ToolError('timeout', '工具调用超过 10 秒', '缩小查询范围或稍后重试', true);
+      throw new ToolError('timeout', 'Tool timeout after 10 seconds', 'Narrow the query or retry later', true);
     }
     throw err;
   }
@@ -120,16 +120,16 @@ export async function publicRequest(
     });
   } catch (err) {
     if (reqTimeout.aborted) {
-      throw new ToolError('timeout', '上游公开接口请求超时（6 秒）', '稍后重试或缩小分页', true);
+      throw new ToolError('timeout', 'Public API timeout after 6 seconds', 'Retry later or reduce page size', true);
     }
     if (options.signal?.aborted) {
-      throw new ToolError('timeout', '工具调用超过 10 秒', '稍后重试', true);
+      throw new ToolError('timeout', 'Tool timeout after 10 seconds', 'Retry later', true);
     }
-    throw new UpstreamError('上游公开接口网络请求失败', { status: 502 });
+    throw new UpstreamError('Public API request failed', { status: 502 });
   }
 
   if (res.status < 200 || res.status >= 300) {
-    throw new UpstreamError(`上游返回 HTTP ${res.status}`, { status: res.status });
+    throw new UpstreamError(`Upstream HTTP ${res.status}`, { status: res.status });
   }
 
   let bytes: Uint8Array;
@@ -137,13 +137,13 @@ export async function publicRequest(
     bytes = await boundedBody(res, MAX_BODY_BYTES);
   } catch (err) {
     if (err instanceof TooLarge) {
-      throw new UpstreamError('上游响应超过 4 MiB', { status: 413 });
+      throw new UpstreamError('Upstream response exceeds 4 MiB', { status: 413 });
     }
-    throw new UpstreamError('读取上游响应失败', { status: 502 });
+    throw new UpstreamError('Could not read upstream response', { status: 502 });
   }
 
   if (!bytes.length) {
-    throw new UpstreamError('上游返回空响应', { status: 502 });
+    throw new UpstreamError('Empty upstream response', { status: 502 });
   }
 
   const rawText = new TextDecoder().decode(bytes);
@@ -151,11 +151,11 @@ export async function publicRequest(
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new UpstreamError('上游响应非有效 JSON', { status: 502 });
+    throw new UpstreamError('Invalid upstream JSON', { status: 502 });
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new UpstreamError('上游响应结构异常', { status: 502 });
+    throw new UpstreamError('Invalid upstream response structure', { status: 502 });
   }
 
   const obj = parsed as JsonObject;
@@ -163,10 +163,10 @@ export async function publicRequest(
   if (rawCode !== undefined && rawCode !== null) {
     const code = typeof rawCode === 'number' ? rawCode : Number(rawCode);
     if (!Number.isSafeInteger(code)) {
-      throw new UpstreamError('无效业务码', { status: 502 });
+      throw new UpstreamError('Invalid API code', { status: 502 });
     }
     if (code !== 0 && code !== 200 && !options.allowCodes?.includes(code)) {
-      throw new UpstreamError('上游业务失败', { upstreamCode: code });
+      throw new UpstreamError('Upstream API error', { upstreamCode: code });
     }
   }
 

@@ -396,39 +396,93 @@ export function success(
     ],
   };
 }
+const errorKinds = new Map(
+  Object.entries({
+    budget: ["BUDGET_EXHAUSTED"],
+    busy: ["BUSY", "COOLDOWN"],
+    rate: ["RATE_LIMITED", "429", "412", "-352"],
+    maintenance: ["MAINTENANCE", "503"],
+    timeout: ["TIMEOUT"],
+    response: ["INVALID_RESPONSE"],
+    request: ["REQUEST_FAILED", "-101"],
+    missing: [
+      "NOT_FOUND",
+      "404",
+      "-404",
+      "BOOK_UNAVAILABLE",
+      "RANK_UNAVAILABLE",
+      "AUTHOR_UNAVAILABLE",
+      "ITEM_UNAVAILABLE",
+      "CHAPTER_UNAVAILABLE",
+    ],
+    limit: ["LIMIT_EXCEEDED", "TOO_LARGE", "TRUNCATED", "413"],
+    arguments: [
+      "INVALID_ARGUMENT",
+      "INVALID_ARGUMENTS",
+      "INVALID_REQUEST",
+      "INVALID_LINK",
+      "INVALID_PATH",
+      "TAB_UNAVAILABLE",
+      "400",
+      "422",
+      "-403",
+    ],
+  }).flatMap(([kind, codes]) => codes.map((code) => [code, kind] as const)),
+);
+
 // Summarize by allowlisted categories, never forward arbitrary upstream text.
 function failure(
   status: number,
   text: string,
   schema?: { properties?: object },
+  detail?: { code?: unknown; status?: number; retryable?: boolean },
 ): never {
-  if (/budget|quota|额度|流量已用完|预算/i.test(text))
+  const code = String(detail?.code ?? "").toUpperCase();
+  // Prefer known codes to incidental words in the message or recovery hint.
+  const kind = errorKinds.get(code) ?? errorKinds.get(String(detail?.status));
+  const hint = kind ? "" : text;
+  if (kind === "budget" || /budget|quota|额度|流量已用完|预算/i.test(hint))
     throw new MetaError("BUDGET_EXHAUSTED: check quota before retrying");
-  if (/busy|cooldown|繁忙|占用|正在使用中/i.test(text))
+  if (kind === "busy" || /busy|cooldown|繁忙|占用|正在使用中/i.test(hint))
     throw new MetaError("BUSY: retry later");
-  if (status === 429 || /\b429\b|rate.?limit|限流|频繁/i.test(text))
+  if (
+    kind === "rate" ||
+    status === 429 ||
+    /\b429\b|rate.?limit|限流|频繁/i.test(hint)
+  )
     throw new MetaError("RATE_LIMITED (429): retry later");
-  if (status === 503 || /maintenance|维护|媒体服务暂不可用/i.test(text))
+  if (
+    kind === "maintenance" ||
+    status === 503 ||
+    /maintenance|维护|媒体服务暂不可用/i.test(hint)
+  )
     throw new MetaError("MAINTENANCE: service unavailable");
   if ([401, 403].includes(status))
     throw new MetaError("TOOL_NOT_ALLOWED: Tool not allowed in this endpoint");
   if (status >= 500) throw new MetaError("Tool unavailable");
-  if (/\btimeout\b|超时|超过\s*\d+\s*秒/i.test(text))
+  if (kind === "timeout" || /\btimeout\b|超时|超过\s*\d+\s*秒/i.test(hint))
     throw new ToolError("TIMEOUT: tool timed out; retry later.");
-  if (/\binvalid_response\b/i.test(text))
+  if (kind === "response" || /\binvalid_response\b/i.test(hint))
     throw new ToolError("INVALID_RESPONSE: tool returned an invalid response.");
-  if (status === 404 || /not found|不存在|未找到|找不到/i.test(text))
+  if (
+    kind === "missing" ||
+    status === 404 ||
+    /not found|不存在|未找到|找不到/i.test(hint)
+  )
     throw new ToolError("NOT_FOUND: item not found; check the identifier.");
   if (
+    kind === "limit" ||
     status === 413 ||
     /too[ _](many|large|long)|超过\s*\d+(?:\.\d+)?\s*(?:[kmgt]?i?b\b|字节|字符|条|项|个|页|章)|过大|超限|上限|exceed/i.test(
-      text,
+      hint,
     )
   )
     throw new ToolError("LIMIT_EXCEEDED: request fewer items or paginate.");
   if (
+    kind === "arguments" ||
     [400, 422, -32602].includes(status) ||
-    /invalid|missing|required|需同时提供|参数|必填|格式|请输入/i.test(text)
+    (!detail?.retryable &&
+      /invalid|missing|required|需同时提供|参数|必填|格式|请输入/i.test(hint))
   ) {
     const fields = new Set(text.split(/[^a-zA-Z0-9_]+/));
     const matches = Object.keys(schema?.properties ?? {}).filter((key) =>
@@ -439,6 +493,7 @@ function failure(
       `INVALID_ARGUMENTS: check ${field ?? "required fields and types"} with search_tools detail=true.`,
     );
   }
+  if (detail?.retryable) throw new ToolError("REQUEST_FAILED: retry later.");
   throw new ToolError("REQUEST_FAILED: check the input or try another item.");
 }
 export async function run(
@@ -508,21 +563,30 @@ export async function run(
             failure(response.status, text, target.inputSchema);
           }
           const msg = await response.json<any>();
-          if (msg.result?.isError || msg.error)
+          if (msg.result?.isError || msg.error) {
+            const blocks = msg.result?.content;
+            const text = Array.isArray(blocks)
+              ? blocks
+                  .filter((b) => b?.type === "text")
+                  .map((b) => b.text)
+                  .join(" ")
+              : "";
+            let detail = msg.error ?? msg.result?.structuredContent;
+            if (!detail && text.startsWith("{")) {
+              try {
+                detail = JSON.parse(text);
+              } catch {
+                /* Legacy plain text. */
+              }
+            }
+            const message = detail?.message ?? detail?.error;
             failure(
               msg.error?.code,
-              msg.error?.message ??
-                [
-                  msg.result?.structuredContent?.code,
-                  msg.result?.structuredContent?.message,
-                  ...(Array.isArray(msg.result?.content)
-                    ? msg.result.content.map((block: any) =>
-                        block?.type === "text" ? block.text : "",
-                      )
-                    : []),
-                ].join(" "),
+              typeof message === "string" ? message : text,
               target.inputSchema,
+              detail,
             );
+          }
           if (!Array.isArray(msg.result?.content))
             throw new MetaError("Invalid tool response");
           const result = strip(msg.result, images, raw);

@@ -1,5 +1,5 @@
 import { ToolFault } from "../../shared/mcp";
-const invalid = () => new ToolFault("请提供网易云音乐官方分享链接");
+const invalid = () => new ToolFault("Invalid input; provide an official NetEase Music share link");
 function checked(raw: string, base?: URL) {
   let url: URL;
   try {

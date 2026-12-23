@@ -138,12 +138,15 @@ export function listTemplates() {
   };
 }
 export async function callTemplate(get: Get, a: Row) {
-  if (!Object.hasOwn(templates, a.api_id)) throw new ToolFault("无效模板");
+  if (!Object.hasOwn(templates, a.api_id)) throw new ToolFault("Invalid api_id; use netease_list_read_apis");
   const t: Template = templates[a.api_id as keyof typeof templates];
-  if ((a.id && (!t.param || t.param === "s")) || (a.query && t.param !== "s"))
-    throw new ToolFault("模板参数不匹配");
+  const field = t.param === "s" ? "query" : "id";
   const params: Record<string, string | number> = { limit: a.limit, offset: 0 };
-  if (t.param) params[t.param] = need(t.param === "s" ? a.query : a.id);
+  if (t.param) params[t.param] = need(field, a[field]);
+  if (a.id && (!t.param || field !== "id"))
+    throw new ToolFault("Remove id for this api_id");
+  if (a.query && (!t.param || field !== "query"))
+    throw new ToolFault("Remove query for this api_id");
   if (a.api_id === "hot_words") params.type = 1111;
   const d = await get(t.path, params);
   return {

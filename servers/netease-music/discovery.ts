@@ -84,7 +84,7 @@ export const moreTools = [
           ...brief(x),
           children: x.childrenTags?.map(brief),
         }));
-      const tagId = need(tag_id);
+      const tagId = need("tag_id", tag_id);
       if (action === "detail") {
         const { data } = await get("style-tag/home/head", { tagId }, "weapi");
         return {
@@ -130,15 +130,15 @@ export const moreTools = [
     async (a, get) => {
       if (a.action === "voice_lyric") {
         const { data } = await get("voice/lyric/get", {
-          programId: need(a.program_id),
+          programId: need("program_id", a.program_id),
         });
         return { lyric_url: official(data?.lyricUrl, true) };
       }
       const x =
         a.action === "detail"
-          ? (await get("djradio/v2/get", { id: need(a.podcast_id) }, "post"))
+          ? (await get("djradio/v2/get", { id: need("podcast_id", a.podcast_id) }, "post"))
               .data
-          : (await get("dj/program/detail", { id: need(a.program_id) }, "post"))
+          : (await get("dj/program/detail", { id: need("program_id", a.program_id) }, "post"))
               .program;
       return {
         ...brief(x),
@@ -321,7 +321,7 @@ export const moreTools = [
         case "song":
           x = (await get("v3/song/detail", { c: '[{"id":' + id + "}]" }))
             .songs?.[0]?.al;
-          if (!x) throw new Failure("无有效官方封面");
+          if (!x) throw new Failure("No official cover found; check the resource ID", "NOT_FOUND");
           break;
         case "album":
           x = (await get("v1/album/" + id)).album;
@@ -341,7 +341,7 @@ export const moreTools = [
       }
       const url = official(x.coverImgUrl ?? x.cover ?? x.picUrl);
       if (!url || x.name?.startsWith("Разные артисты"))
-        throw new Failure("无有效官方封面");
+        throw new Failure("No official cover found; check the resource ID", "NOT_FOUND");
       return { type, id, name: x.name, url };
     },
     3600,

@@ -65,10 +65,10 @@ export function fit(data: Row, offset: number) {
             ...(data.omitted_ids ?? []),
           ];
         data[k] = [];
-        data.notice = "结果过大，请减少每页条数或分批查询";
+        data.notice = "Result too large; reduce the page size or split the request";
         continue;
       }
-      throw new Failure("单条数据过大，请分批查询", "TOO_LARGE");
+      throw new Failure("Item too large; request smaller batches", "TOO_LARGE");
     }
     for (const { row, key } of strings)
       row[key] = clip(row[key], Math.floor(row[key].length / 3)) + "…";
@@ -110,7 +110,7 @@ function fail(e: unknown) {
   return {
     isError: true as const,
     content: content({
-      error: e instanceof ToolFault ? e.message : "网易云响应格式无效",
+      error: e instanceof ToolFault ? e.message : "Invalid NetEase response; retry later",
       code:
         e instanceof Failure
           ? e.code
@@ -139,12 +139,12 @@ export async function invoke(
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Failure("工具调用超过 10 秒", "TIMEOUT"));
+      reject(new Failure("Tool timeout after 10 seconds; retry later", "TIMEOUT"));
       controller.abort();
     }, 10000);
   });
   const execute = createExecutor<ReturnType<typeof client>>(manifest.tools, {
-    invalid: "参数无效，请检查 ID、类型和分页范围",
+    invalid: "Invalid arguments; check IDs, types and pagination",
     fail,
     async aroundRun(tool, input, run) {
       const canonical = JSON.stringify(input, Object.keys(input).sort());

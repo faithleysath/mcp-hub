@@ -18,7 +18,7 @@ async function request(
   mode: Mode,
   cookie = "",
 ) {
-  if (!/^[\w-]+(?:\/[\w-]+)*$/.test(path)) throw new Failure("无效路由");
+  if (!/^[\w-]+(?:\/[\w-]+)*$/.test(path)) throw new Failure("Invalid route");
   const url = new URL(
     mode === "eapi"
       ? "https://interface.music.163.com/eapi/" + path
@@ -58,7 +58,7 @@ async function request(
       };
     if (!get) init.body = form.toString();
     const r = await fetch(url.toString(), init);
-    if (!r.ok) throw new Failure("网易云 HTTP " + r.status, r.status);
+    if (!r.ok) throw new Failure(`NetEase HTTP ${r.status}; ${r.status === 429 || r.status >= 500 ? "retry later" : "check the request"}`, r.status);
     const bytes = await boundedBody(r, 4 * 1024 * 1024);
     let raw = new TextDecoder().decode(bytes);
     if (mode === "eapi" && !raw.trimStart().startsWith("{"))
@@ -73,17 +73,17 @@ async function request(
     );
     if (data?.code !== 200 || data.success === false)
       throw new Failure(
-        "网易云业务错误：" +
-          (Number.isInteger(data?.code) ? data.code : "无效响应"),
+        "NetEase API error: " +
+          (Number.isInteger(data?.code) ? data.code : "invalid response") + "; check the request or retry later",
         Number.isInteger(data?.code) ? data.code : undefined,
       );
     return { data, headers: r.headers };
   } catch (e) {
     if (e instanceof Failure) throw e;
-    if (e instanceof TooLarge) throw new Failure("网易云响应超过 4 MiB");
+    if (e instanceof TooLarge) throw new Failure("NetEase response exceeds 4 MiB; request fewer items", "TOO_LARGE");
     throw controller.signal.aborted
-      ? new Failure("网易云请求超时", "TIMEOUT")
-      : new Failure("网易云请求失败或响应无效", "UPSTREAM");
+      ? new Failure("NetEase request timeout; retry later", "TIMEOUT")
+      : new Failure("NetEase request failed or returned an invalid response; retry later", "UPSTREAM");
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
@@ -106,7 +106,7 @@ async function register(signal: AbortSignal) {
     headers.getSetCookie?.().join(", ") ?? headers.get("set-cookie") ?? "";
   const token = cookies.match(/(?:^|,\s*)MUSIC_A=([^;,\s]+)/)?.[1];
   nmtid = cookies.match(/(?:^|,\s*)NMTID=([^;,\s]+)/)?.[1] ?? nmtid;
-  if (!token || !nmtid) throw new Failure("匿名服务不可用");
+  if (!token || !nmtid) throw new Failure("Anonymous access unavailable; retry later");
   expires = Date.now() + 30 * 60_000;
   return (guest =
     "MUSIC_A=" +
@@ -122,7 +122,7 @@ export function client(signal: AbortSignal) {
     if (path !== "discovery/simiArtist")
       return (await request(signal, path, args, mode)).data;
     if (cooldown > Date.now())
-      throw new Failure("相似歌手暂不可用", "COOLDOWN");
+      throw new Failure("Similar artists on cooldown; retry later", "COOLDOWN");
     try {
       const cookie = expires > Date.now() ? guest : await register(signal);
       return (await request(signal, path, args, mode, cookie)).data;

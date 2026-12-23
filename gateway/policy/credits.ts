@@ -20,7 +20,7 @@ export function hashIP(ip: string, salt: string) {
 }
 export class Limited extends Error {
   constructor(public retry: number) {
-    super("BUDGET_EXHAUSTED: Credits 不足");
+    super("BUDGET_EXHAUSTED: Insufficient credits");
   }
 }
 const windowMs = 300000;

@@ -169,13 +169,22 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
     ).toBe("feed_failed");
   }
   mock.mockRejectedValueOnce(
-    new UpstreamError("上游完整目录超过 4 MiB，非分页参数问题", {
+    new UpstreamError("opaque", {
+      code: "directory_too_large",
       status: 413,
     }),
   );
-  expect(
-    (await call("get_book_directory", { book_id: 1 }, true)).message,
-  ).toContain("非分页");
+  expect(await call("get_book_directory", { book_id: 1 }, true)).toMatchObject({
+    code: "too_large",
+    message: expect.stringContaining("4 MiB"),
+    next_action: expect.stringContaining("Changing pagination will not help"),
+  });
+  mock.mockRejectedValueOnce(
+    new UpstreamError("上游完整目录", { status: 413 }),
+  );
+  expect((await call("get_book_directory", { book_id: 1 }, true)).message).toBe(
+    "Upstream response too large",
+  );
   for (const args of [
     { book_id: "abc" },
     { book_id: 1, limit: 201 },

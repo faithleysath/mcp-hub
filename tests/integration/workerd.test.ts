@@ -468,7 +468,11 @@ it("workerd: hub feedback remains available during full maintenance", async () =
       expect(result.isError).toBe(service !== "hub");
       if (result.isError)
         expect(result).not.toHaveProperty("structuredContent");
-      else expect(result.structuredContent.decision).toBe("create");
+      else
+        expect(result.structuredContent).toMatchObject({
+          decision: "create",
+          message: "Created feedback issue #7",
+        });
     }
   } finally {
     await mf.dispose();
@@ -666,6 +670,10 @@ it.each(routes)(
         });
         expect(feedback.isError, JSON.stringify(feedback.content)).toBe(false);
         expect(!!feedback.structuredContent).toBe(structured);
+        expect(JSON.parse(feedback.content[0].text)).toMatchObject({
+          decision: "duplicate",
+          message: "Feedback already tracked in issue #7",
+        });
         if (count === 3) {
           const script = await call("tools/call", {
             name: "run_code",
@@ -997,10 +1005,14 @@ it("workerd: migration, sessions, API keys, custom endpoints, credits and shared
       expect(result.tools.length).toBeGreaterThan(0);
       expect(result.tools.length).toBeLessThanOrEqual(20);
       expect(result.nextCursor).toBe(String(result.tools.length));
-      expect(result.notice).toContain("维护");
+      expect(result.notice).toContain("maintenance");
       expect(JSON.stringify(result)).not.toContain("bilibili");
     }
-    expect((await rpc("/mcp/bilibili")).status).toBe(503);
+    const offline = await rpc("/mcp/bilibili");
+    expect(offline.status).toBe(503);
+    expect(await offline.json()).toMatchObject({
+      error: { message: "Service under maintenance; retry later" },
+    });
     const path = "/mcp/tomato-novel",
       tool = "get_hot_search";
     const first = await rpc(path, { ...auth, Cookie: "ignore" }, tool);

@@ -29,10 +29,10 @@ async function origin(
     void r.body?.cancel();
     throw new Notice(
       r.status === 400
-        ? "请核对视频、分 P、时间和参数范围"
+        ? "Invalid arguments; check video, part, time and ranges"
         : r.status === 429
-          ? "媒体服务繁忙或流量已用完"
-          : "媒体暂时不可用，请稍后再试",
+          ? "Media service busy; retry later"
+          : "Media service under maintenance or unavailable; retry later",
     );
   }
   if (audio && r.headers.get("Content-Type") !== "audio/mpeg") throw Error();
@@ -66,8 +66,8 @@ async function infer(
 ) {
   const slot = await meter.start(key, media.asr.perMinute, true);
   if (slot?.hit) return { segments: slot.hit.value as Segment[], seconds: 0 };
-  if (slot?.busy) throw new Notice("转写正在使用中，请稍后再试");
-  if (!slot?.token) throw new Notice("AI 额度不足，请稍后再试");
+  if (slot?.busy) throw new Notice("Transcription busy; retry later");
+  if (!slot?.token) throw new Notice("AI quota exhausted; retry later");
   let sent = false,
     value: Segment[] | undefined;
   try {
@@ -194,7 +194,8 @@ export async function mediaCall(
           cached: !chargedMinutes,
           chargedMinutes,
         };
-        if (!data.segments.length) throw new Notice("未识别到有效语音");
+        if (!data.segments.length)
+          throw new Notice("Speech not found; try another segment");
         price = seconds
           ? p.asrBase + Math.ceil((seconds * p.minute) / 60)
           : p.asrHit;
@@ -234,7 +235,10 @@ export async function mediaCall(
           content: [
             {
               type: "text",
-              text: e instanceof Notice ? e.message : "媒体服务暂不可用",
+              text:
+                e instanceof Notice
+                  ? e.message
+                  : "Media service under maintenance or unavailable; retry later",
             },
           ],
         },

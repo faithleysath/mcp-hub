@@ -97,7 +97,7 @@ it("bounds comment pages and handles missing covers and playlist counts", async 
   mock({ songs: [] }, { songs: [null] });
   for (const id of ["1", "2"]) {
     const error = await invoke("netease_covers", { type: "song", id });
-    expect(error.content[0].text).toContain("无有效官方封面");
+    expect(error.content[0].text).toContain("No official cover found");
   }
   const schema = schemas.find(
     (t) => t.name === "netease_playlist",
@@ -399,7 +399,7 @@ it("aborts after 6 seconds and bounds a two-request playlist to 10 seconds", asy
   );
   const second = invoke("netease_playlist", { playlist_id: "10" });
   await vi.advanceTimersByTimeAsync(10000);
-  expect((await second).content[0].text).toContain("10 秒");
+  expect((await second).content[0].text).toContain("10 seconds");
   expect(f).toHaveBeenCalledTimes(3);
 });
 
@@ -426,6 +426,20 @@ it("projects vis quality metadata without media URLs", async () => {
     include_quality: true,
   });
   expect(result.songs[0].quality.vis).toEqual({ br: 128000, sr: 44100 });
+});
+it.each([
+  ["search_discovery", { action: "suggest" }, "query"],
+  ["similar", { kind: "artists" }, "artist_id"],
+  ["comments", { type: "album" }, "resource_id"],
+  ["call_read_api", { api_id: "keyword_matches" }, "query"],
+  ["call_read_api", { api_id: "playlist_stats" }, "id"],
+  ["call_read_api", { api_id: "playlist_stats", query: "test" }, "id"],
+] as const)("names missing fields for %s %j", async (name, args, field) => {
+  const result = await invoke("netease_" + name, args);
+  expect(JSON.parse(result.content[0].text)).toMatchObject({
+    code: "INVALID_ARGUMENT",
+    error: "Missing required parameter: " + field,
+  });
 });
 const limit = { limit: async () => ({ success: true }) };
 const env = {

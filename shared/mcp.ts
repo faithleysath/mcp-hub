@@ -87,7 +87,9 @@ export function createExecutor<C>(
       const tool = tools.find((t) => t.name === name);
       const parsed = tool?.inputSchemaObj.safeParse(args);
       if (!tool?.handler || !parsed?.success)
-        throw new ToolFault(options.invalid ?? "工具或参数无效");
+        throw new ToolFault(
+          options.invalid ?? "Invalid tool or arguments; check tools/list",
+        );
       const run = async () =>
         tool.output.parse(await tool.handler!(parsed.data, context));
       const data = options.aroundRun
@@ -97,7 +99,10 @@ export function createExecutor<C>(
     } catch (e) {
       if (e instanceof TransportFault) throw e;
       if (options.fail) return options.fail(e);
-      const error = e instanceof ToolFault ? e.message : "工具执行失败";
+      const error =
+        e instanceof ToolFault
+          ? e.message
+          : "Tool execution failed; retry later";
       return { isError: true, content: content({ error }) };
     }
   };

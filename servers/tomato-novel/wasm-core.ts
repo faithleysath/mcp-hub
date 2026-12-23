@@ -336,13 +336,11 @@ export async function wasmCall(
   if (stats.oversized > previous) {
     if (hi && len) novelFree!(hi, len);
     throw new UpstreamError(
-      path.endsWith("/directory")
-        ? "上游完整目录超过 4 MiB，非分页参数问题"
-        : "上游响应超过 4 MiB",
-      { status: 413 },
+      "Upstream response exceeds 4 MiB",
+      { status: 413, code: path.endsWith("/directory") ? "directory_too_large" : undefined },
     );
   }
-  if (!hi || !len) throw new UpstreamError(`wasm guest 返回空响应（${path}）`);
+  if (!hi || !len) throw new UpstreamError(`Empty WASM response for ${path}`);
   const frame = u8(hi, len).slice();
   novelFree!(hi, len);
 
@@ -352,7 +350,7 @@ export async function wasmCall(
   try {
     json = JSON.parse(jsonText);
   } catch {
-    throw new UpstreamError("上游响应格式异常");
+    throw new UpstreamError("Invalid upstream response");
   }
   return { status, json };
 }
