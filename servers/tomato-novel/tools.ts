@@ -192,11 +192,13 @@ const outputs = {
   search_works: z.looseObject({
     query: z.string(), tab_type: z.int(), tab_title: str.optional(),
     items: z.array(named.extend({
-      kind: z.string(),
+      kind: z.string(), cover: str.optional(), word_count: num.optional(), score: num.optional(),
       matches: z.array(z.looseObject({
         item_id: str.optional(), chapter_order: num.optional(), paragraph_id: num.optional(), snippet: str.optional(),
       })).optional(),
     })),
+    tabs: z.array(z.object({ tab_type: z.int(), title: str })).optional(),
+    unfiltered_next_offset: z.int().optional(),
     ...cursor, ...fresh,
   }),
   get_book_detail: z.looseObject({
@@ -522,6 +524,12 @@ function result(toolName: string, value: unknown, start = 0, raw = false) {
     const obj = value as N.JsonObject;
     const effectiveStart = typeof obj?.offset === 'number' ? obj.offset : start;
     fit(obj, effectiveStart, size);
+    // Search cards may expand or be filtered, so returned count cannot advance the source offset.
+    if (toolName === 'search_works' && obj.truncated && obj.has_more) {
+      obj.has_more = false;
+      obj.next_offset = null;
+      obj.message = '结果已截断，请减小 count 重查当前页。';
+    }
     body = JSON.stringify(value);
     size = utf8Bytes(body);
   }
@@ -667,12 +675,16 @@ export const tools = [
     name: 'search_works',
     title: '搜索作品（小说/短剧/漫剧/漫画/听书）',
     description:
-      '按关键词跨品类搜作品；tab_type="fulltext" 命中正文时附带 matches[]。',
+      '跨品类搜作品。字数与评分只筛当前页，缺对应字段的作品不入选；整页被滤空时可用 unfiltered_next_offset 继续查下一原始页。',
     input: z.strictObject({
       query: z.string().trim().min(1).max(100),
       tab_type: tab(tabCodes.search, 'all', 'fulltext 按正文搜（附 matches[]）'),
       offset,
       count: z.number().int().min(1).max(20).optional().default(10),
+      include_cover: z.boolean().default(false),
+      include_tabs: z.boolean().default(false).describe('附可用分类编号和名称'),
+      min_word_count: z.int().positive().optional(),
+      min_score: z.number().positive().max(10).optional(),
     }),
     output: outputs.search_works,
     handler: (args, client: NovelSoundReader) =>
@@ -683,7 +695,7 @@ export const tools = [
           offset: args.offset,
           count: args.count,
         });
-        return N.normalizeSearchResponse(payload, args.tab_type, args.query);
+        return N.normalizeSearchResponse(payload, args);
       }, args.offset),
   }),
 

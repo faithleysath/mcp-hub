@@ -11,6 +11,87 @@ import { it, expect, vi } from "vitest";
 import { catalog } from "../../catalog";
 
 import { mock, reply, connect } from "./novel-fixture";
+it("stops on empty search tabs and filters just one upstream page", async ({
+  onTestFinished,
+}) => {
+  const { client, call } = await connect();
+  onTestFinished(() => client.close());
+  const args = { query: "死亡搁浅", tab_type: "book" };
+  for (const tab_type of [1, 2, 3, 4, 5, 6, 8, 11, 13]) {
+    reply({
+      search_tabs: [{ tab_type, data: [], has_more: true, next_offset: 10 }],
+    });
+    const page = await call("search_works", {
+      ...args,
+      tab_type: tab_type === 4 ? "community" : tab_type,
+    });
+    expect(page).toMatchObject({
+      items: [],
+      has_more: false,
+      next_offset: null,
+    });
+    expect(page).not.toHaveProperty("unfiltered_next_offset");
+  }
+
+  const book = {
+    book_id: 1,
+    book_name: "长篇",
+    word_number: 100000,
+    score: 8,
+    cover: "url",
+  };
+  const page = {
+    tab_type: 3,
+    title: "书籍",
+    has_more: true,
+    next_offset: 30,
+    data: [
+      book,
+      { ...book, book_id: 2, word_number: 500 },
+      { ...book, book_id: 3, score: 7 },
+      { book_id: 4, book_name: "未知" },
+    ],
+  };
+  const search = (options = {}) => {
+    reply({ search_tabs: [page] });
+    return call("search_works", { ...args, ...options });
+  };
+  const lean = await search();
+  expect(lean.items).toHaveLength(4);
+  expect(lean.items[0]).not.toHaveProperty("cover");
+  expect(lean).not.toHaveProperty("tabs");
+  expect(
+    await search({
+      include_cover: true,
+      include_tabs: true,
+      min_word_count: 100000,
+      min_score: 8,
+    }),
+  ).toMatchObject({
+    items: [{ id: "1", cover: "url" }],
+    tabs: [{ tab_type: 3, title: "书籍" }],
+    has_more: true,
+    next_offset: 30,
+  });
+  expect(await search({ min_score: 9 })).toMatchObject({
+    items: [],
+    has_more: false,
+    next_offset: null,
+    unfiltered_next_offset: 30,
+  });
+  expect(await search({ offset: 30 })).toMatchObject({
+    has_more: false,
+    next_offset: null,
+  });
+  page.data[1].book_name = "x".repeat(60000);
+  expect(await search({ min_score: 8 })).toMatchObject({
+    truncated: true,
+    items: [{ id: "1" }],
+    has_more: false,
+    next_offset: null,
+  });
+});
+
 it("checks business codes, continuation failures, semantic tabs and bounded raw output", async ({
   onTestFinished,
 }) => {

@@ -86,7 +86,7 @@ export const feedbackTool = {
   name: "submit_feedback",
   title: "提交公开反馈",
   description:
-    "Open/endorse public GitHub issue only with explicit consent; no private data, secrets, or links.",
+    "仅反馈工具 Bug、契约异常（如空页仍标有后续、字段矛盾）或明显设计障碍、功能缺口。用户明确要求，或你确认问题并征得用户同意后，才可创建或附议公开 GitHub Issue。附工具名、复现参数、预期与实际差异；勿含隐私、凭据或链接，偶发网络波动勿报。",
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,

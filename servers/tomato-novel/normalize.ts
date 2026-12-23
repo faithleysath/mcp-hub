@@ -524,24 +524,17 @@ export interface SearchSummary {
   items: MediaSummary[];
   has_more: boolean;
   next_offset: number | null;
-  tabs: { tab_type: number; title: string; has_more: boolean; next_offset: number | null }[];
+  tabs?: { tab_type: number; title: string }[];
+  unfiltered_next_offset?: number;
 }
 
-/**
- * Normalize the `/api/v1/search` response. `tabType` selects which
- * `search_tabs[]` bucket to return; the other tabs are listed in `tabs`.
- */
-export function normalizeSearchResponse(payload: JsonObject, tabType: number, query: string): SearchSummary {
+export function normalizeSearchResponse(payload: JsonObject, args: {
+  tab_type: number; query: string; offset: number;
+  include_cover: boolean; include_tabs: boolean;
+  min_word_count?: number; min_score?: number;
+}): SearchSummary {
+  const { tab_type: tabType, query } = args;
   const tabsRaw = asArray(payload.search_tabs);
-  const tabs = tabsRaw.map((entry) => {
-    const tab = asObject(entry) ?? {};
-    return {
-      tab_type: int(tab.tab_type) ?? 0,
-      title: text(tab.title),
-      has_more: tab.has_more === true,
-      next_offset: int(tab.next_offset),
-    };
-  });
 
   const selected = tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && int(tab.tab_type) === tabType)
     ?? tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && text(tab.title) === SEARCH_TAB_TITLE[tabType]);
@@ -549,15 +542,28 @@ export function normalizeSearchResponse(payload: JsonObject, tabType: number, qu
   if (!selected) throw new ToolError('tab_unavailable', '搜索分类不可用', '改用 all 或 book 分类');
 
   const hint = SEARCH_TAB_KIND[tabType];
-  const items = collectSearchItems(selected.data, hint, tabType === 5);
+  const page = collectSearchItems(selected.data, hint, tabType === 5);
+  const items = page.filter(item =>
+    (args.min_word_count === undefined || (item.word_count ?? 0) >= args.min_word_count) &&
+    (args.min_score === undefined || (item.score ?? 0) >= args.min_score));
+  if (!args.include_cover) for (const item of items) delete item.cover;
+
+  const next = int(selected.next_offset);
+  const canAdvance = selected.has_more === true && page.length > 0 &&
+    next !== null && next > args.offset && next <= 10_000_000;
+  const more = canAdvance && items.length > 0;
   return {
     tab_type: tabType,
     tab_title: text(selected.title) || SEARCH_TAB_TITLE[tabType] || '',
     query,
     items,
-    has_more: selected.has_more === true,
-    next_offset: int(selected.next_offset),
-    tabs,
+    has_more: more,
+    next_offset: more ? next : null,
+    ...(canAdvance && !more ? { unfiltered_next_offset: next } : {}),
+    ...(args.include_tabs ? { tabs: tabsRaw.map(entry => {
+      const tab = asObject(entry) ?? {};
+      return { tab_type: int(tab.tab_type) ?? 0, title: text(tab.title) };
+    }) } : {}),
   };
 }
 
