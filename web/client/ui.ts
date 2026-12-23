@@ -149,6 +149,14 @@ export function segment(
   }
   root.replaceChildren(...buttons);
   paint(selected);
+  return buttons;
+}
+export function wrap(target: HTMLElement, text: string) {
+  target.replaceChildren();
+  text.split(/(?<=\/)(?!\/)/).forEach((part, i) => {
+    if (i) target.append(el("wbr"));
+    target.append(part);
+  });
 }
 export function copy(b: HTMLElement, get: () => string | null) {
   const label = [...b.childNodes];

@@ -108,6 +108,9 @@ it("switches auth, folds curl visually and copies the full command", async () =>
   vi.stubGlobal("document", {
     createElement(tag: string) {
       const n = Object.assign(new EventTarget(), {
+        click(this: EventTarget) {
+          this.dispatchEvent(new Event("click"));
+        },
         setAttribute: vi.fn(),
         childNodes: [],
         classList: { add: vi.fn() },
@@ -165,9 +168,16 @@ it("switches auth, folds curl visually and copies the full command", async () =>
       true,
     );
     expect(code.textContent).not.toContain("Authorization");
+    const curl = buttons.find((b) => b.textContent === "curl")!;
+    expect(curl.hidden).toBe(true);
     click("带 Key");
+    expect(curl.hidden).toBe(false);
     expect(code.textContent).toContain("Authorization");
+    click("curl");
+    expect(code.textContent).toMatch(/^curl /);
     click("OAuth");
+    expect(curl.hidden).toBe(true);
+    expect(code.textContent).toMatch(/^claude /);
     expect(code.textContent).not.toContain("Bearer");
     expect(link.hidden).toBe(true);
   } finally {

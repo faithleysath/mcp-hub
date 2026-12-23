@@ -1,9 +1,12 @@
-import { $, all } from "./ui";
+import { $, all, wrap } from "./ui";
 const nonce = $("[data-nonce]").dataset.nonce;
 if (nonce) {
   $("#invalid").hidden = true;
-  for (const item of all("[data-value]"))
-    item.textContent = decodeURIComponent(item.dataset.value!);
+  for (const item of all("[data-value]")) {
+    const value = decodeURIComponent(item.dataset.value!);
+    if (item.tagName === "CODE") wrap(item, value);
+    else item.textContent = value;
+  }
   $("#approve").hidden = false;
   const actions = Array.from(document.querySelectorAll("button"));
   for (const button of actions)

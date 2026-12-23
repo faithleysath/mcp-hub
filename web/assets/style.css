@@ -1886,7 +1886,7 @@ aside .fold[open] {
 .wallet strong{font-size:1.35rem}
 .wallet progress{width:100%;accent-color:#28755a}
 .rate{display:block;font-size:14px;line-height:1.55;color:#365c46;margin:6px 0;white-space:normal}
-#account .tabs{flex-wrap:wrap}
+#account .tabs { gap: min(4vw, 26px); white-space: nowrap }
 .permission {
   width: min(540px, 100% - 32px);
   margin: clamp(16px, 6vh, 72px) auto;

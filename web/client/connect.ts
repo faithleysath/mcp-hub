@@ -1,4 +1,4 @@
-import { $, el, button, copy, segment } from "./ui.js";
+import { $, el, button, copy, segment, wrap } from "./ui.js";
 import { copyAddress } from "./address";
 export { copyAddress };
 export const base = "https://mcp.isok.dev/mcp";
@@ -22,13 +22,6 @@ export function connect(
     },
     "plain",
   );
-  function wrap(target: HTMLElement, text: string) {
-    target.replaceChildren();
-    text.split(/(?<=\/)(?!\/)/).forEach((part, i) => {
-      if (i) target.append(el("wbr"));
-      target.append(part);
-    });
-  }
   wrap($("code", address), url);
   address.append(copy(el("button", "复制", "plain"), () => copyAddress(url)));
   cmd.append(
@@ -78,9 +71,11 @@ export function connect(
   const initial = privateEndpoint ? "OAuth" : "匿名";
   segment($(".auth", root), [initial, "带 Key"], initial, (v) => {
     key = v === "带 Key";
+    curl.hidden = privateEndpoint && !key;
+    if (curl.hidden && client === "curl") return claude.click();
     render();
   });
-  segment(
+  const [claude, , , curl] = segment(
     $(".clients", root),
     ["Claude", "Cursor", "Codex", "curl"],
     client,
@@ -89,5 +84,6 @@ export function connect(
       render();
     },
   );
+  curl.hidden = privateEndpoint;
   render();
 }

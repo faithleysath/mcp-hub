@@ -143,16 +143,25 @@ export async function account(root: HTMLElement, states: States) {
   const amount = el("strong"),
     total = el("strong");
   free.append(el("small", "当前 IP · 5 分钟免费池"), amount, progress, time);
+  const details = button("查看明细", (b) => {
+    ledger.hidden = !ledger.hidden;
+    b.textContent = ledger.hidden ? "查看明细" : "收起明细";
+    b.setAttribute("aria-expanded", String(!ledger.hidden));
+    if (!ledger.hidden) return loadLedger();
+  });
+  details.setAttribute("aria-expanded", "false");
   balance.append(
     el("small", "个人余额"),
-    total,
+    row(total, details),
     el(
       "small",
       "免费额度用完后自动扣余额。公共 AI 池不足时，新推理可全额从余额支付。",
     ),
   );
   wallet.append(free, balance);
-  root.append(wallet);
+  const ledger = el("section");
+  ledger.hidden = true;
+  root.append(wallet, ledger);
   async function tick() {
     if (!me || !root.isConnected) return;
     if (Date.now() >= me.resetsAt) me = await api("/api/me");
@@ -170,8 +179,6 @@ export async function account(root: HTMLElement, states: States) {
     setTimeout(() => tick().catch(problem), 1000);
   }
   await tick();
-  const ledger = el("section");
-  ledger.hidden = true;
   async function loadLedger() {
     const rows = await api("/api/me/ledger");
     ledger.replaceChildren(
@@ -195,19 +202,15 @@ export async function account(root: HTMLElement, states: States) {
   const clients = el("section", "", "oauth-list"),
     grants = el("section", "", "oauth-list");
   clients.hidden = grants.hidden = true;
-  root.append(
-    tabs,
-    safe,
-    secrets,
-    keyPanel,
-    endpointPanel,
-    clients,
-    grants,
-    ledger,
-  );
+  root.append(tabs, safe, secrets, keyPanel, endpointPanel, clients, grants);
   async function applications() {
     const list = await api("/api/me/grants");
     grants.replaceChildren(
+      button("管理客户端", () => {
+        grants.hidden = true;
+        clients.hidden = false;
+        return registrations();
+      }),
       el(
         "p",
         list.length
@@ -270,16 +273,18 @@ export async function account(root: HTMLElement, states: States) {
     form.append(
       field("应用名称", name),
       field("回调地址（Redirect URI）", uri),
-      mode,
+      row(mode, el("small", "应用需要 Client Secret 时选机密")),
       add,
     );
-    clients.replaceChildren(
-      el(
-        "p",
-        "仅限本人授权。将应用提供的回调地址填在这里。需要 Client Secret 时选「机密」，否则选「公开」。",
-      ),
-      form,
-    );
+    form.hidden = true;
+    const toggle = button("＋ 新建客户端", (b) => {
+      form.hidden = !form.hidden;
+      b.textContent = form.hidden ? "＋ 新建客户端" : "收起";
+      b.setAttribute("aria-expanded", String(!form.hidden));
+      if (!form.hidden) name.focus();
+    });
+    toggle.setAttribute("aria-expanded", "false");
+    clients.replaceChildren(toggle, form);
     for (const c of list) {
       const item = row(
         row(
@@ -306,21 +311,13 @@ export async function account(root: HTMLElement, states: States) {
       clients.append(item);
     }
   }
-  segment(
-    tabs,
-    ["API Key", "自定义端点", "OAuth 客户端", "已授权应用", "余额流水"],
-    "API Key",
-    (v) => {
-      clients.hidden = v !== "OAuth 客户端";
-      grants.hidden = v !== "已授权应用";
-      if (!clients.hidden) registrations().catch(problem);
-      if (!grants.hidden) applications().catch(problem);
-      keyPanel.hidden = v !== "API Key";
-      endpointPanel.hidden = v !== "自定义端点";
-      ledger.hidden = v !== "余额流水";
-      if (!ledger.hidden) loadLedger().catch(problem);
-    },
-  );
+  segment(tabs, ["API Key", "自定义端点", "已授权应用"], "API Key", (v) => {
+    clients.hidden = true;
+    grants.hidden = v !== "已授权应用";
+    if (!grants.hidden) applications().catch(problem);
+    keyPanel.hidden = v !== "API Key";
+    endpointPanel.hidden = v !== "自定义端点";
+  });
   endpointPanel.hidden = true;
   async function showKeys() {
     const items = (await api(keys)).filter(
