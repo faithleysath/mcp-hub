@@ -654,7 +654,7 @@ export function normalizeMediaItemComments(
 
 export function normalizeAudioDanmaku(
   payload: JsonObject,
-  args: { book_id: string; item_id: string; start_time: number; limit: number },
+  args: { book_id: string; item_id: string; start_time: number; offset: number; limit: number },
 ): JsonObject {
   const data = asObject(payload.data) ?? {};
   const all = asArray(data.comments)
@@ -675,9 +675,13 @@ export function normalizeAudioDanmaku(
       });
     })
     .filter((x): x is JsonObject => x !== null);
-  const danmaku = all.slice(0, args.limit);
-  const hasMore = asBool(data.has_more) || all.length > danmaku.length;
+  const start = Math.max(0, Math.min(args.offset, all.length));
+  const danmaku = all.slice(start, start + args.limit);
+  const end = start + danmaku.length;
+  const moreInWindow = end < all.length;
+  const upstreamMore = asBool(data.has_more);
   const nextStart = int(data.next_start_time);
+  const nextWindowStart = !moreInWindow && upstreamMore && nextStart !== null ? nextStart : null;
   return {
     book_id: args.book_id,
     item_id: args.item_id,
@@ -685,10 +689,11 @@ export function normalizeAudioDanmaku(
     total_count: all.length,
     start_time: args.start_time,
     cur_end_time: int(data.cur_end_time),
-    next_start_time: hasMore && nextStart !== null ? nextStart : null,
+    next_start_time: nextWindowStart,
+    offset: start,
     returned: danmaku.length,
-    has_more: hasMore,
-    next_offset: null,
+    has_more: moreInWindow || nextWindowStart !== null,
+    next_offset: moreInWindow ? end : null,
     danmaku,
   };
 }

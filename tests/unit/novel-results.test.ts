@@ -359,9 +359,11 @@ it("carries selection and filter tokens from category tiles to cursor pages", as
     filters: '{"order":"o_2"}',
   });
   expect(clipped).toMatchObject({
-    next_cursor: "80",
+    returned: 0,
+    next_cursor: null,
     truncated: true,
     has_more: true,
+    message: expect.any(String),
   });
   expect(clipped).not.toHaveProperty("next_offset");
   reply({ items: [], nextCursor: null });

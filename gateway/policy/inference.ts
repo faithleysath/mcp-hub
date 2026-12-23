@@ -10,6 +10,7 @@ type RequestSlot = {
   paid: boolean;
   batchEstimate?: number;
   batch?: boolean;
+  leaseMs?: number;
   config: Config;
 };
 type Slot = { token: string; pool: Pool };
@@ -72,7 +73,16 @@ export class Inference {
       }));
   }
   start(
-    { key, asr, n, paid, batchEstimate, batch, config: c }: RequestSlot,
+    {
+      key,
+      asr,
+      n,
+      paid,
+      batchEstimate,
+      batch,
+      leaseMs,
+      config: c,
+    }: RequestSlot,
     now = Date.now(),
   ) {
     return this.store.transactionSync(() => {
@@ -96,6 +106,8 @@ export class Inference {
       if (n < 1 || used + Math.max(n, batchEstimate ?? 0) > c[pool])
         return { denied: true };
       const token = crypto.randomUUID();
+      const baseLease = asr ? 75000 : batch ? 180000 : 30000;
+      const lease = Math.min(180000, Math.max(baseLease, leaseMs ?? 0));
       sql.exec(
         "INSERT OR REPLACE INTO neurons VALUES(?,?,?)",
         pool,
@@ -110,7 +122,7 @@ export class Inference {
         pool,
         n,
         now,
-        now + (asr ? 75000 : batch ? 180000 : 30000),
+        now + lease,
       );
       return { token, pool };
     });
@@ -118,10 +130,12 @@ export class Inference {
   finish({
     token,
     sent,
+    used,
     value,
   }: {
     token: string;
     sent: boolean;
+    used?: number;
     value?: unknown;
   }) {
     return this.store.transactionSync(() => {
@@ -137,14 +151,21 @@ export class Inference {
         }>("DELETE FROM jobs WHERE token=? RETURNING *", token)
         .toArray()[0];
       if (!row) return false;
-      if (!sent) {
+      const kept = !sent
+        ? 0
+        : typeof used === "number" && Number.isFinite(used)
+          ? Math.max(0, Math.min(row.n, Math.ceil(used)))
+          : row.n;
+      const refund = row.n - kept;
+      if (refund > 0) {
         sql.exec(
-          "UPDATE neurons SET n=n-? WHERE pool=? AND expires=?",
-          row.n,
+          "UPDATE neurons SET n=MAX(0, n-?) WHERE pool=? AND expires=?",
+          refund,
           row.pool,
           midnight(row.started),
         );
-      } else if (value) {
+      }
+      if (sent && value) {
         const table = row.asr ? "transcript_cache" : "digest_cache";
         sql.exec(
           "DELETE FROM " +
@@ -183,9 +204,10 @@ export class Meter {
   private hold?: Hold;
   private attempted = false;
   batchEstimate = 0;
-  private staged: { token: string; value: object }[] = [];
-  stage(token: string, value: object) {
-    this.staged.push({ token, value });
+  private staged: { token: string; value: object; used?: number }[] = [];
+  finishResults: { token: string; ok: boolean }[] = [];
+  stage(token: string, value: object, used?: number) {
+    this.staged.push({ token, value, used });
   }
   private queue = Promise.resolve();
   constructor(
@@ -197,7 +219,7 @@ export class Meter {
   async reserve() {
     this.hold = await this.bill.take(this.tool, this.max, true);
   }
-  async start(key: string, n: number, asr = false) {
+  async start(key: string, n: number, asr = false, leaseMs?: number) {
     // Serialize slot admission, not inference: never switch funding after dispatch.
     const task = this.queue.then(async () => {
       if (!this.hold) return;
@@ -212,6 +234,7 @@ export class Meter {
           key,
           n,
           asr,
+          leaseMs,
           config: this.bill.config,
           batchEstimate: this.attempted ? 0 : this.batchEstimate,
           batch: !!this.batchEstimate,
@@ -241,15 +264,27 @@ export class Meter {
       await this.bill.finish(this.hold, actual);
       publish = actual > 0 && !!this.hold.settled;
     } finally {
-      await Promise.allSettled(
-        this.staged.map(({ token, value }) =>
-          ask(this.env, "finish", {
+      const staged = this.staged;
+      this.staged = [];
+      const results = await Promise.allSettled(
+        staged.map(async ({ token, value, used }) => {
+          const ok = await ask<boolean>(this.env, "finish", {
             token,
             sent: true,
+            used,
             value: publish ? value : undefined,
-          }),
-        ),
+          });
+          return { token, ok: ok === true };
+        }),
       );
+      for (let i = 0; i < results.length; i++) {
+        const r = results[i];
+        this.finishResults.push(
+          r.status === "fulfilled"
+            ? r.value
+            : { token: staged[i].token, ok: false },
+        );
+      }
     }
   }
 }

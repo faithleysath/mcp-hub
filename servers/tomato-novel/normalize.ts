@@ -856,14 +856,21 @@ export function normalizeDirectory(
   const winEnd = Math.min(all.length, pos + around + 1);
   const slice = all.slice(winStart, winEnd);
   const ordered = order === 'desc' ? [...slice].reverse() : slice;
+  const curOffset = order === 'desc' ? all.length - winEnd : winStart;
+  const hasMore = order === 'desc' ? winStart > 0 : winEnd < all.length;
+  const nextOffset = hasMore
+    ? order === 'desc'
+      ? all.length - winStart
+      : winEnd
+    : null;
   return {
     ...base,
     view: 'chapters',
     order,
-    offset: winStart,
+    offset: curOffset,
     returned: ordered.length,
-    has_more: winEnd < all.length,
-    next_offset: winEnd < all.length ? winEnd : null,
+    has_more: hasMore,
+    next_offset: nextOffset,
     matched_index: all[pos].index,
     matched_item_id: all[pos].item_id,
     prev_item_id: pos > 0 ? all[pos - 1].item_id : null,

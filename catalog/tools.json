@@ -4878,7 +4878,7 @@
         },
         "offset": {
           "default": 0,
-          "description": "分页偏移（audio/comic 生效），默认 0",
+          "description": "分页偏移（audio/comic 翻页及 audio_danmaku 当前时间窗内续读），默认 0",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000

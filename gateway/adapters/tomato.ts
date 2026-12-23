@@ -118,6 +118,21 @@ function valid(tool: string, result: any) {
       return !!v.content?.trim() && v.content_decrypted === true;
     case "get_book_detail":
       return !!v.id && !!v.title?.trim();
+    case "get_book_tones":
+      if (v.view === "detail") {
+        const d = v.audio_detail;
+        return (
+          !!d &&
+          typeof d === "object" &&
+          (!!d.title?.trim() ||
+            !!d.author?.trim() ||
+            typeof d.duration_seconds === "number" ||
+            (Array.isArray(d.tone_ids) && d.tone_ids.length > 0))
+        );
+      }
+      return ["tts_tones", "audio_tones", "offline_tts_tones"].some(
+        (k) => Array.isArray(v[k]) && v[k].length > 0,
+      );
     case "get_item_info":
     case "resolve_link":
       return /^\d+$/.test(v.book_id);
@@ -382,7 +397,20 @@ export async function tomato(
             params: { name, arguments: input },
           }),
         );
-        const res = await call(name, input, bytes);
+        let res: Response;
+        try {
+          res = await call(name, input, bytes);
+        } catch (err) {
+          if (err instanceof Limited || signal.aborted) throw err;
+          return {
+            err: {
+              error: true as const,
+              code: "upstream_error",
+              retryable: true,
+              message: "未能读取章节正文，请稍后重试。",
+            },
+          };
+        }
         if (sandbox && res.status === 429) throw new Limited(60);
         if (res.status === 429)
           return {
@@ -402,7 +430,19 @@ export async function tomato(
               message: "未能读取章节正文，请稍后重试。",
             },
           };
-        const { result } = await res.json<any>();
+        let result: any;
+        try {
+          ({ result } = await res.json<any>());
+        } catch {
+          return {
+            err: {
+              error: true as const,
+              code: "invalid_response",
+              retryable: true,
+              message: "章节正文响应格式异常，请稍后重试。",
+            },
+          };
+        }
         if (result?.isError) {
           let code = "chapter_unavailable";
           let retryable = true;
@@ -463,7 +503,6 @@ export async function tomato(
           ? head.next_offset
           : head.content.length;
       let stillMore = true;
-      let readFailed = false;
       for (
         let step = 1;
         step < MAX_CHUNKS && stillMore && curOffset !== null;
@@ -471,10 +510,8 @@ export async function tomato(
       ) {
         signal.throwIfAborted();
         const next = await fetchPage(curOffset, CHUNK_SIZE);
-        if ("err" in next) {
-          readFailed = true;
-          break;
-        }
+        // Never downgrade a mid-chapter upstream read failure into sampled generation.
+        if ("err" in next) return next.err;
         pages.push(next.page.content);
         stillMore = next.page.has_more === true;
         curOffset =
@@ -483,7 +520,7 @@ export async function tomato(
             : null;
       }
 
-      if (!stillMore && !readFailed) {
+      if (!stillMore) {
         const fullText = pages.join("\n");
         const lastPart = pages.at(-1)!;
         const excerpt =
@@ -501,15 +538,15 @@ export async function tomato(
         };
       }
 
-      // Extreme chapter (> ~44k chars) or mid-read failure: gracefully sample head + tail.
+      // Genuinely extreme chapter (> ~44k chars): proactively sample head + tail.
       const totalChars =
         typeof head.total_chars === "number"
           ? head.total_chars
           : head.content.length;
       const tailOffset = Math.max(0, totalChars - 2500);
       const tailRes = await fetchPage(tailOffset, 2500);
-      const tailContent =
-        "page" in tailRes ? tailRes.page.content : pages.at(-1)!;
+      if ("err" in tailRes) return tailRes.err;
+      const tailContent = tailRes.page.content;
       const sampled =
         head.content.slice(0, 6000).toWellFormed() +
         "\n[中间省略]\n" +

@@ -429,6 +429,8 @@ const PRIMARY_LIST_KEYS = new Set([
   'matches',
   'characters',
   'timepoints',
+  'related_series',
+  'related_books',
 ]);
 
 function fit(value: N.JsonObject, start: number, bytes: number) {
@@ -440,11 +442,22 @@ function fit(value: N.JsonObject, start: number, bytes: number) {
   let excess = bytes - MAX_RESULT_BYTES + 256;
   for (const { key, list } of arrays) {
     if (excess <= 0) break;
-    while (list.length && excess > 0) excess -= utf8Bytes(JSON.stringify(list.pop())) + 1;
+    let dropped = 0;
+    while (list.length && excess > 0) {
+      excess -= utf8Bytes(JSON.stringify(list.pop())) + 1;
+      dropped++;
+    }
+    if (!dropped) continue;
     value.truncated = true;
-    // Guest cursors identify upstream pages, not offsets into the clipped array.
+    const primary = PRIMARY_LIST_KEYS.has(key) || (key === 'categories' && 'category_tab' in value);
+    // Opaque upstream cursors identify the next page, so never emit one that would skip dropped entries.
     if ('next_cursor' in value) {
-      if (key === 'items') value.returned = list.length;
+      if (primary) {
+        value.returned = list.length;
+        value.next_cursor = null;
+        value.has_more = true;
+        value.message = '结果超过 48 KiB 已截断，请缩小 count/limit 重新获取当前页以避免跳过条目。';
+      }
       continue;
     }
     if (key === 'summaries') {
@@ -452,10 +465,10 @@ function fit(value: N.JsonObject, start: number, bytes: number) {
       value.message = '预览过长，请分批查询。';
       continue;
     }
-    const primary = PRIMARY_LIST_KEYS.has(key) || (key === 'categories' && 'category_tab' in value);
     if (primary || !('has_more' in value)) {
       const more = primary && list.length > 0;
       Object.assign(value, { returned: list.length, has_more: more, next_offset: more ? start + list.length : null });
+      if ('next_start_time' in value) value.next_start_time = null;
       if (primary && !more) value.message = '首条数据过大，请缩小查询范围。';
     }
   }
@@ -504,7 +517,9 @@ function result(toolName: string, value: unknown, start = 0, raw = false) {
   let body = JSON.stringify(value ?? null);
   let size = utf8Bytes(body);
   if (size > MAX_RESULT_BYTES && !raw) {
-    fit(value as N.JsonObject, start, size);
+    const obj = value as N.JsonObject;
+    const effectiveStart = typeof obj?.offset === 'number' ? obj.offset : start;
+    fit(obj, effectiveStart, size);
     body = JSON.stringify(value);
     size = utf8Bytes(body);
   }
@@ -1598,7 +1613,7 @@ export const tools = [
       item_id: id.describe('章节 item_id'),
       kind: z.enum(['audio', 'comic', 'audio_danmaku']).optional().default('audio').describe('audio=听书评论（默认），comic=漫画评论，audio_danmaku=音频弹幕'),
       sort: z.enum(['hot', 'latest']).optional().default('hot').describe('排序：hot 最热，latest 最新（audio/comic 生效）'),
-      offset: offset.describe('分页偏移（audio/comic 生效），默认 0'),
+      offset: offset.describe('分页偏移（audio/comic 翻页及 audio_danmaku 当前时间窗内续读），默认 0'),
       count: z.int().min(1).max(50).optional().default(15).describe('每页条数，1–50，默认 15'),
       start_time: z.int().min(0).max(86_400_000).optional().default(0).describe('音频弹幕起始毫秒（audio_danmaku 生效），默认 0'),
       total_time: z.int().min(1).max(86_400_000).optional().default(300_000).describe('音频弹幕时间窗毫秒（audio_danmaku 生效），默认 300000'),
@@ -1616,6 +1631,7 @@ export const tools = [
               book_id: args.book_id,
               item_id: args.item_id,
               start_time: args.start_time,
+              offset: args.offset,
               limit: args.count,
             });
           }
