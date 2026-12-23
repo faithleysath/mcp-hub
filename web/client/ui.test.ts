@@ -158,6 +158,17 @@ it("switches auth, folds curl visually and copies the full command", async () =>
     expect(folded).toBe(false);
     click("匿名");
     expect(code.textContent).not.toContain("Bearer");
+    buttons.length = 0;
+    connect(
+      root as unknown as HTMLElement,
+      "https://mcp.isok.dev/mcp/c/example",
+      true,
+    );
+    expect(code.textContent).not.toContain("Authorization");
+    click("带 Key");
+    expect(code.textContent).toContain("Authorization");
+    click("OAuth");
+    expect(code.textContent).not.toContain("Bearer");
     expect(link.hidden).toBe(true);
   } finally {
     vi.useRealTimers();

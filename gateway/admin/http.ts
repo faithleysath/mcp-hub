@@ -45,7 +45,7 @@ export async function authorized(r: Request, env: AdminEnv) {
 // blob4 保留原始分类，旧 error 数据不追溯拆分。
 export function queryFor(days: number, auth = "all") {
   if (![1, 7, 30].includes(days)) throw Error("range");
-  return `SELECT toStartOf${days === 1 ? "Hour" : "Day"}(timestamp) AS bucket, blob1 AS slug, blob3 AS tool, blob4 AS outcome, COUNT(*) AS calls FROM events.analyticsEngine.mcp_hub WHERE timestamp >= NOW() - INTERVAL '${days}' DAY ${auth === "key" ? "AND blob8 = 'key'" : auth === "anon" ? "AND blob8 = 'anon'" : ""} GROUP BY bucket, slug, tool, outcome`;
+  return `SELECT toStartOf${days === 1 ? "Hour" : "Day"}(timestamp) AS bucket, blob1 AS slug, blob3 AS tool, blob4 AS outcome, COUNT(*) AS calls FROM events.analyticsEngine.mcp_hub WHERE timestamp >= NOW() - INTERVAL '${days}' DAY ${auth === "key" ? "AND blob8 = 'key'" : auth === "oauth" ? "AND blob8 = 'oauth'" : auth === "anon" ? "AND blob8 = 'anon'" : ""} GROUP BY bucket, slug, tool, outcome`;
 }
 const headers = {
   "Cache-Control": "private, no-store",
@@ -77,7 +77,7 @@ export async function admin(r: Request, env: Env) {
         .enum(["24h", "7d", "30d"])
         .parse(url.searchParams.get("window") ?? "24h");
       const auth = z
-        .enum(["all", "key", "anon"])
+        .enum(["all", "key", "anon", "oauth"])
         .parse(url.searchParams.get("auth") ?? "all");
       const days = { "24h": 1, "7d": 7, "30d": 30 }[window];
       if (![1, 7, 30].includes(days)) return fail(400);

@@ -7,6 +7,8 @@ import { MetaError } from "../codemode/errors";
 import { hub, run, search, success } from "../codemode";
 
 import { submit } from "../features/feedback";
+import { bearer } from "../oauth/tokens";
+import { origin as issuer } from "../account/identity";
 import { authenticate } from "../account/keys";
 import { runtime } from "../policy/runtime";
 import { Bill, hashIP, Limited } from "../policy/credits";
@@ -45,7 +47,7 @@ export async function rpc(
     cors.set("Access-Control-Allow-Origin", origin);
     cors.set(
       "Access-Control-Expose-Headers",
-      "Allow, Retry-After, MCP-Session-Id",
+      "Allow, Retry-After, MCP-Session-Id, WWW-Authenticate",
     );
   }
   if (r.method === "OPTIONS") {
@@ -58,12 +60,16 @@ export async function rpc(
   }
   const url = new URL(r.url),
     custom = url.pathname.startsWith("/mcp/c/"),
+    required =
+      custom ||
+      url.pathname === "/mcp/oauth" ||
+      url.pathname.startsWith("/mcp/oauth/"),
     hasQuery = r.url.includes("?");
   const hubSlug = custom ? "hub:custom" : "hub";
   cors.set("Cache-Control", "private, no-store");
   if (
     r.method !== "POST" &&
-    !custom &&
+    !required &&
     !r.headers.has("Authorization") &&
     !r.headers.has("X-API-Key")
   ) {
@@ -89,17 +95,37 @@ export async function rpc(
   try {
     if (!(await env.EDGE_IP_GUARD.limit({ key: ip })).success)
       return finish(error(429, "Rate limited", id, 60), true);
-    const user = await authenticate(r.headers, env.DB, ctx);
-    if (user === false || (custom && !user))
-      return finish(error(401, "Invalid API key", id));
-    if (user) auth = "key";
+    const principal = /^Bearer mcp_oat_/i.test(
+      r.headers.get("Authorization") ?? "",
+    )
+      ? url.origin === issuer && (await bearer(env.DB, r.headers, url.pathname))
+      : await authenticate(r.headers, env.DB, ctx);
+    if (principal === false || (required && !principal)) {
+      const response = error(401, "Authentication required", id);
+      const path = /^\/mcp\/[\w/-]+$/.test(url.pathname)
+        ? url.pathname
+        : "/mcp";
+      response.headers.set(
+        "WWW-Authenticate",
+        `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource${path}", scope="mcp:use"`,
+      );
+      return finish(response);
+    }
+    const grant = principal && typeof principal === "object" ? principal : null;
+    const user = typeof principal === "string" ? principal : grant?.userId;
+    if (user) auth = grant ? "oauth" : "key";
     let filter: Selection = {};
     if (custom) {
       if (hasQuery) return finish(error(400, "Query not allowed", id));
       const row = await env.DB.prepare(
-        "SELECT config_json FROM code_endpoints WHERE id=? AND user_id=?",
+        "SELECT config_json FROM code_endpoints WHERE id=? AND user_id=? AND (? IS NULL OR EXISTS(SELECT 1 FROM oauth_grants WHERE id=?))",
       )
-        .bind(url.pathname.slice(7), user)
+        .bind(
+          url.pathname.slice(7),
+          user,
+          grant?.grantId ?? null,
+          grant?.grantId ?? null,
+        )
         .first<{ config_json: string }>();
       if (!row) return finish(error(404, "Not found", id));
       filter = selection.parse(JSON.parse(row.config_json));

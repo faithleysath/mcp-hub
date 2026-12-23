@@ -1,3 +1,4 @@
+import "./jitless";
 import { $, all, copy, problem, on, showDialog } from "./ui.js";
 import "./feedback";
 import { account, session, api } from "./account";

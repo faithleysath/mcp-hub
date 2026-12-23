@@ -10,13 +10,22 @@ import { usage } from "./features/usage";
 import { web } from "./features/feedback";
 
 import type { Env } from "./env";
+import { oauth, cleanup } from "./oauth/http";
 import { rpc } from "./mcp/http";
 import { health } from "./health";
 export { HubLedger } from "./policy/ledger";
 export type { Env } from "./env";
 export default {
+  async scheduled(_event: ScheduledController, env: Env) {
+    await cleanup(env.DB);
+  },
   async fetch(r: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(r.url).pathname;
+    if (
+      ["/authorize", "/token", "/register", "/revoke"].includes(path) ||
+      path.startsWith("/.well-known/")
+    )
+      return oauth(r, env);
     if (
       [
         "/health",
@@ -57,7 +66,11 @@ export default {
       return platform(r, env);
     }
     if (path === "/api/usage") return usage(r, env, ctx);
-    if (path === "/mcp" || /^\/mcp\/c\/[^/]+$/.test(path))
+    if (
+      path === "/mcp" ||
+      path === "/mcp/oauth" ||
+      /^\/mcp\/c\/[^/]+$/.test(path)
+    )
       return rpc(r, env, ctx, hub);
     if (path === "/api/feedback" || path === "/api/feedback/quota")
       return web(r, env);
@@ -65,7 +78,9 @@ export default {
       return health(env, path);
     if (path.startsWith("/admin") || path.startsWith("/api/admin"))
       return admin(r, env);
-    const entry = catalog.find((e) => path === "/mcp/" + e.slug);
+    const entry = catalog.find(
+      (e) => path === "/mcp/" + e.slug || path === "/mcp/oauth/" + e.slug,
+    );
     return entry
       ? rpc(r, env, ctx, entry)
       : new Response(null, {

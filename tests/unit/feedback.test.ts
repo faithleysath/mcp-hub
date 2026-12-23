@@ -75,6 +75,7 @@ it("uses the deployed edge budgets and static routes", async () => {
     ["EDGE_IP_GUARD", 1500, 60],
     ["FEEDBACK_MINUTE", feedback.minute, 60],
     ["LOGIN_MINUTE", perimeter.login, 60],
+    ["DCR_MINUTE", 10, 60],
   ]);
   expect(config.kv_namespaces).toBeUndefined();
   expect(config.assets.run_worker_first).not.toContain("/servers/*");

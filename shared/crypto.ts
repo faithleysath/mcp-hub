@@ -23,6 +23,16 @@ export async function boundedBody(r: Request | Response, max: number) {
   return out;
 }
 
+export async function s256(value: string) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
 export async function sha256Hex(value: string) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",

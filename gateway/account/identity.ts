@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { sha256Hex as digest } from "../../shared/crypto";
+import { sha256Hex as digest, s256 } from "../../shared/crypto";
 
 export const origin = "https://mcp.isok.dev";
 const callback = origin + "/auth/github/callback",
@@ -28,22 +28,16 @@ export function redirect(url: string, headers = new Headers()) {
   headers.set("Location", url);
   return new Response(null, { status: 303, headers });
 }
-export async function login(env: Env) {
+export async function login(env: Env, pending?: string) {
   const verifier = random();
   const state = await digest(verifier);
-  const challenge = btoa(
-    String.fromCharCode(
-      ...new Uint8Array(
-        await crypto.subtle.digest(
-          "SHA-256",
-          new TextEncoder().encode(verifier),
-        ),
-      ),
-    ),
-  )
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
+  const challenge = await s256(verifier);
+  if (pending)
+    await env.DB.prepare(
+      "INSERT INTO oauth_requests(hash,payload,expires_at) VALUES(?,?,?)",
+    )
+      .bind(await digest(state), pending, Date.now() + 600000)
+      .run();
   const params = new URLSearchParams({
     client_id: env.GITHUB_CLIENT_ID,
     redirect_uri: callback,
@@ -54,7 +48,11 @@ export async function login(env: Env) {
   return redirect(
     "https://github.com/login/oauth/authorize?" + params,
     new Headers({
-      "Set-Cookie": cookie(loginName, verifier, 600),
+      "Set-Cookie": cookie(
+        loginName,
+        verifier + (pending ? ".oauth" : ""),
+        600,
+      ),
     }),
   );
 }
@@ -68,6 +66,15 @@ export async function github(r: Request, env: Env) {
     q.get("state") !== (await digest(verifier))
   )
     return deny();
+  const resume = read(r, loginName).endsWith(".oauth");
+  const pending = resume
+    ? await env.DB.prepare(
+        "DELETE FROM oauth_requests WHERE hash=? AND session_hash IS NULL AND expires_at>? RETURNING payload",
+      )
+        .bind(await digest(q.get("state")!), Date.now())
+        .first<{ payload: string }>()
+    : null;
+  if (resume && !pending) return deny();
   const options = {
     // Workers rejects "error" without fetch_redirect_error. Both !ok checks reject 3xx.
     redirect: "manual" as const,
@@ -121,7 +128,10 @@ export async function github(r: Request, env: Env) {
   const headers = new Headers();
   headers.append("Set-Cookie", cookie(loginName, "", 0));
   headers.append("Set-Cookie", cookie(sessionName, sid, ttl));
-  return redirect("/account", headers);
+  return redirect(
+    pending ? "/authorize?" + pending.payload : "/account",
+    headers,
+  );
 }
 export async function session(r: Request, env: Env) {
   const sid = read(r, sessionName);

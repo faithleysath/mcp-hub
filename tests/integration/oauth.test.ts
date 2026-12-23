@@ -1,0 +1,431 @@
+import { it, expect, beforeAll, afterAll, vi } from "vitest";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { readFileSync } from "node:fs";
+import { compatibility } from "./harness";
+import gateway, { type Env } from "../../gateway/router";
+import { origin } from "../../gateway/account/identity";
+import { sha256Hex, s256 } from "../../shared/crypto";
+import { cleanup } from "../../gateway/oauth/http";
+
+const sid = "a".repeat(64),
+  cookie = "__Host-hub=" + sid,
+  other = "__Host-hub=" + "b".repeat(64);
+const redirect_uri = "http://127.0.0.1:52221/connect",
+  code_verifier = "x".repeat(64);
+const resource = origin + "/mcp/oauth",
+  guard = { limit: async () => ({ success: true }) };
+const dcr = vi.fn(guard.limit);
+let mf: Miniflare, env: Env, db: D1Database, csrf: string;
+beforeAll(async () => {
+  mf = new Miniflare(
+    convertV4MiniflareOptions({
+      ...compatibility,
+      modules: [
+        {
+          type: "ESModule",
+          path: "oauth.mjs",
+          contents: "export default {fetch(){return new Response()}}",
+        },
+      ],
+      d1Databases: ["DB"],
+    }),
+  );
+  db = (await mf.getD1Database("DB")) as unknown as D1Database;
+  for (const f of ["0001_init", "0002_credits", "0003_oauth"])
+    await db.exec(
+      readFileSync("gateway/migrations/" + f + ".sql", "utf8").replaceAll(
+        "\n",
+        " ",
+      ),
+    );
+  await db.exec(
+    "INSERT INTO users VALUES('a',1,'alice','active',1,0),('b',2,'bob','active',1,0)",
+  );
+  for (const id of ["a", "b"])
+    await db
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?)")
+      .bind(await sha256Hex(id.repeat(64)), id, Date.now() + 600000)
+      .run();
+  csrf = await sha256Hex("csrf:" + sid);
+  env = {
+    DB: db,
+    DCR_MINUTE: { limit: dcr },
+    LOGIN_MINUTE: guard,
+    EDGE_IP_GUARD: guard,
+    IP_SALT: "test",
+    EVENTS: { writeDataPoint() {} },
+    GITHUB_CLIENT_ID: "local",
+    GITHUB_CLIENT_SECRET: "fixture",
+  } as unknown as Env;
+});
+afterAll(async () => {
+  await mf.dispose();
+});
+function send(path: string, init: RequestInit = {}, bindings = env) {
+  return gateway.fetch(new Request(origin + path, init), bindings, {
+    waitUntil() {},
+  } as unknown as ExecutionContext);
+}
+const account = (path: string, method = "GET", body?: unknown) =>
+  send("/api/me/" + path, {
+    method,
+    headers: { cookie, origin, "X-CSRF-Token": csrf },
+    body: JSON.stringify(body),
+  });
+const registration = (method = "none") => ({
+  client_name: "示例",
+  redirect_uris: [
+    "http://127.0.0.1/connect",
+    ...Array.from({ length: 12 }, (_, i) => "https://app.example/" + i),
+  ],
+  token_endpoint_auth_method: method,
+});
+const register = (data: unknown = registration()) =>
+  send("/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+const json = async (r: Response) => {
+  expect(r.ok, r.status + "").toBe(true);
+  return r.json<any>();
+};
+const create = async () => (await json(await register())).client_id as string;
+async function authorize(
+  client_id: string,
+  extra: Record<string, string> = {},
+  session = cookie,
+  suffix = "",
+) {
+  return send(
+    "/authorize?" +
+      new URLSearchParams({
+        client_id,
+        redirect_uri,
+        resource,
+        scope: "mcp:use offline_access",
+        response_type: "code",
+        state: "abc",
+        code_challenge_method: "S256",
+        code_challenge: await s256(code_verifier),
+        ...extra,
+      }) +
+      suffix,
+    { headers: { cookie: session } },
+  );
+}
+async function consent(client_id: string, extra: Record<string, string> = {}) {
+  const res = await authorize(client_id, extra);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Content-Security-Policy")).toContain(
+    "frame-ancestors 'none'",
+  );
+  expect(res.headers.get("Content-Security-Policy")).not.toContain(
+    "unsafe-inline",
+  );
+  const html = await res.text();
+  expect(html).not.toMatch(/<style|<script(?![^>]*src=)|\s(?:style|on\w+)=/i);
+  return html.match(/data-nonce="([\w-]+)"/)![1];
+}
+const decide = (nonce: string, decision = "allow", session = cookie) =>
+  send("/authorize", {
+    method: "POST",
+    headers: { cookie: session, origin },
+    body: new URLSearchParams({ nonce, decision }),
+  });
+async function issue(client_id: string, extra: Record<string, string> = {}) {
+  const n = await consent(client_id, extra);
+  const dest = new URL((await json(await decide(n))).redirectUrl);
+  expect(dest.searchParams.get("iss")).toBe(origin);
+  expect(dest.searchParams.get("state")).toBe("abc");
+  return {
+    client_id,
+    redirect_uri,
+    resource: extra.resource ?? resource,
+    code_verifier,
+    code: dest.searchParams.get("code")!,
+    grant_type: "authorization_code",
+  };
+}
+async function token(data: Record<string, string>, auth?: string, suffix = "") {
+  const r = await send("/token", {
+    method: "POST",
+    headers: auth
+      ? {
+          Authorization: auth,
+          "Content-Type": "application/x-www-form-urlencoded",
+        }
+      : { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(data) + suffix,
+  });
+  expect(r.headers.get("Cache-Control")).toContain("no-store");
+  return r;
+}
+const ping = (
+  value: string,
+  path = "/mcp/oauth",
+  headers: Record<string, string> = {},
+) =>
+  send(path, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + value, ...headers },
+    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "ping" }),
+  });
+it("discovers AS and custom PRM without D1, challenges even GET before 405", async () => {
+  const empty = {} as Env;
+  const preflight = await send(
+    "/.well-known/oauth-protected-resource/mcp",
+    {
+      method: "OPTIONS",
+      headers: {
+        "Access-Control-Request-Headers": "MCP-Protocol-Version",
+        Origin: origin,
+      },
+    },
+    empty,
+  );
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain(
+    "MCP-Protocol-Version",
+  );
+  expect(
+    await json(
+      await send("/.well-known/oauth-authorization-server", {}, empty),
+    ),
+  ).toMatchObject({
+    issuer: origin,
+    code_challenge_methods_supported: ["S256"],
+    scopes_supported: ["mcp:use", "offline_access"],
+  });
+  for (const path of [
+    "/mcp/oauth",
+    "/mcp/oauth/bilibili",
+    "/mcp/c/pf_abcdefghijkl",
+  ]) {
+    const prm = "/.well-known/oauth-protected-resource" + path;
+    expect(await json(await send(prm, {}, empty))).toMatchObject({
+      resource: origin + path,
+      scopes_supported: ["mcp:use"],
+    });
+    for (const method of ["GET", "POST", "OPTIONS"]) {
+      const res = await send(path, { method, headers: { Origin: origin } });
+      if (method === "OPTIONS") {
+        expect(res.status).toBe(204);
+        continue;
+      }
+      expect(res.status).toBe(401);
+      expect(res.headers.get("WWW-Authenticate")).toBe(
+        'Bearer resource_metadata="' + origin + prm + '", scope="mcp:use"',
+      );
+      expect(res.headers.get("Access-Control-Expose-Headers")).toContain(
+        "WWW-Authenticate",
+      );
+    }
+  }
+  for (const path of ["/mcp", "/mcp/bilibili"])
+    expect(
+      (
+        await send(path, {
+          method: "POST",
+          body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "ping" }),
+        })
+      ).status,
+    ).toBe(200);
+});
+it("limits only registration, rejects untrusted callbacks and requires S256", async () => {
+  dcr.mockResolvedValueOnce({ success: false });
+  expect((await register()).status).toBe(429);
+  expect(
+    (await register({ redirect_uris: ["http://127.0.0.1.example"] })).status,
+  ).toBe(400);
+  const id = await create();
+  for (const res of [
+    await authorize("unknown"),
+    await authorize(id, { redirect_uri: "https://wrong.example" }),
+    await authorize(id, {}, cookie, "&resource=more"),
+  ]) {
+    expect(res.status).toBe(400);
+    expect(res.headers.has("Location")).toBe(false);
+  }
+  for (const extra of [
+    { code_challenge_method: "plain" },
+    { code_challenge: "" },
+    { resource: origin + "/mcp?x" },
+    { scope: "all" },
+  ] as Record<string, string>[]) {
+    const result = await authorize(id, extra);
+    const url = new URL(result.headers.get("location")!);
+    expect(url.searchParams.get("iss")).toBe(origin);
+    expect(url.searchParams.has("error")).toBe(true);
+  }
+  const nonce = await consent(id);
+  expect((await decide(nonce, "allow", other)).status).toBe(403);
+  const denial = await json(await decide(nonce, "deny"));
+  expect(denial.redirectUrl).toContain("error=access_denied");
+  expect(new URL(denial.redirectUrl).searchParams.get("iss")).toBe(origin);
+  expect((await decide(nonce)).status).toBe(403);
+});
+it("resumes exactly once through GitHub and cannot forward return_to", async () => {
+  const id = await create();
+  const start = await authorize(id, { return_to: "https://wrong.example" }, "");
+  const state = new URL(start.headers.get("Location")!).searchParams.get(
+    "state",
+  );
+  const loginCookie = start.headers.get("Set-Cookie")!.split(";")[0];
+  const cb = () =>
+    send("/auth/github/callback?code=local&state=" + state, {
+      headers: { cookie: loginCookie },
+    });
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ access_token: "discard" }))
+      .mockResolvedValueOnce(Response.json({ id: 1, login: "alice" })),
+  );
+  try {
+    const done = await cb();
+    const path = done.headers.get("Location")!;
+    expect(path).toMatch(/^\/authorize\?/);
+    expect(path).not.toContain("return_to");
+    expect((await cb()).status).toBe(403);
+    const session = done.headers
+      .getSetCookie()
+      .find((x) => x.startsWith("__Host-hub="))!
+      .split(";")[0];
+    const resumed = await send(path, { headers: { cookie: session } });
+    expect(await resumed.text()).toContain("允许应用使用工具");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("atomically consumes codes, rotates refresh and revokes on replay", async () => {
+  const client_id = await create(),
+    params = await issue(client_id);
+  for (const wrong of [
+    { code_verifier: "z".repeat(64) },
+    { redirect_uri: redirect_uri + "z" },
+    { resource: origin + "/mcp" },
+    { client_id: await create() },
+  ])
+    expect((await token({ ...params, ...wrong })).status).toBe(400);
+  expect((await token(params, undefined, "&resource=x")).status).toBe(400);
+  const both = await Promise.all([token(params), token(params)]);
+  expect(both.map((r) => r.status).sort()).toEqual([200, 400]);
+  const t = await json(both.find((r) => r.ok)!);
+  expect(t.expires_in).toBe(900);
+  expect(t.access_token).toMatch(/^mcp_oat_/);
+  expect(t.refresh_token).toMatch(/^mcp_ort_/);
+  expect((await ping(t.access_token)).status).toBe(200);
+  for (const path of ["/mcp", "/mcp/oauth/bilibili", "/mcp/c/pf_abcdefghijkl"])
+    expect((await ping(t.access_token, path)).status).toBe(401);
+  expect(
+    (await ping(t.access_token, "/mcp/oauth", { "X-API-Key": "mcp_live_x" }))
+      .status,
+  ).toBe(401);
+  expect(
+    (await send("/mcp", { headers: { "X-API-Key": t.access_token } })).status,
+  ).toBe(401);
+  for (const value of [t.refresh_token, params.code])
+    expect((await ping(value)).status).toBe(401);
+  const refresh = {
+    client_id,
+    grant_type: "refresh_token",
+    refresh_token: t.refresh_token,
+    resource,
+  };
+  expect((await token({ ...refresh, scope: "mcp:use admin" })).status).toBe(
+    400,
+  );
+  const rotated = await json(
+    await token({ ...refresh, scope: "offline_access mcp:use" }),
+  );
+  expect(rotated.refresh_token).not.toBe(t.refresh_token);
+  expect((await ping(rotated.access_token)).status).toBe(200);
+  expect((await token(refresh)).status).toBe(400);
+  expect((await ping(rotated.access_token)).status).toBe(401);
+  expect(
+    (await token({ ...refresh, refresh_token: rotated.refresh_token })).status,
+  ).toBe(400);
+});
+it("concurrent refresh issues once and revokes the winner on replay", async () => {
+  const client_id = await create();
+  const t = await json(await token(await issue(client_id)));
+  const params = {
+    client_id,
+    grant_type: "refresh_token",
+    refresh_token: t.refresh_token,
+    resource,
+  };
+  const results = await Promise.all([token(params), token(params)]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+  const rotated = await json(results.find((r) => r.ok)!);
+  expect((await ping(rotated.access_token)).status).toBe(401);
+});
+it.each(["client_secret_basic", "client_secret_post"])(
+  "manual %s is owner-only with a write-only secret",
+  async (method) => {
+    const { client_id, client_secret } = await json(
+      await account("clients", "POST", registration(method)),
+    );
+    expect(client_secret).toBeTruthy();
+    expect(await (await account("clients")).text()).not.toContain(
+      client_secret,
+    );
+    expect((await authorize(client_id, {}, other)).status).toBe(400);
+    const params = await issue(client_id, {
+      scope: "mcp:use",
+      resource: origin + "/mcp",
+    });
+    expect((await token(params)).status).toBe(401);
+    const res =
+      method === "client_secret_basic"
+        ? await token(params, "Basic " + btoa(client_id + ":" + client_secret))
+        : await token({ ...params, client_secret });
+    const t = await json(res);
+    expect(t.refresh_token).toBeUndefined();
+    expect((await ping(t.access_token, "/mcp")).status).toBe(200);
+    expect((await account("clients/" + client_id, "DELETE")).status).toBe(204);
+    expect((await ping(t.access_token, "/mcp")).status).toBe(401);
+  },
+);
+it("revokes on endpoint expansion, not rename; blocks pending stale approvals", async () => {
+  const data = { name: "mine", config: { services: ["bilibili"] } };
+  const endpoint = await json(await account("endpoints", "POST", data));
+  const path = "/mcp/c/" + endpoint.id,
+    client_id = await create(),
+    extra = { resource: origin + path };
+  const t = await json(await token(await issue(client_id, extra)));
+  const nonce = await consent(client_id, extra);
+  const change = (config: object) =>
+    account("endpoints/" + endpoint.id, "PUT", { name: "edited", config });
+  expect((await change(data.config)).status).toBe(200);
+  expect((await ping(t.access_token, path)).status).toBe(200);
+  expect((await change({})).status).toBe(200);
+  expect((await decide(nonce)).status).toBe(409);
+  expect((await ping(t.access_token, path)).status).toBe(401);
+});
+it("revokes via account or RFC 7009 and cleans expired requests", async () => {
+  const client_id = await create();
+  for (const mode of ["account", "revoke"]) {
+    const t = await json(await token(await issue(client_id)));
+    if (mode === "account") {
+      const grants = await json(await account("grants"));
+      expect((await account("grants/" + grants[0].id, "DELETE")).status).toBe(
+        204,
+      );
+    } else
+      expect(
+        (
+          await send("/revoke", {
+            method: "POST",
+            body: new URLSearchParams({ client_id, token: t.refresh_token }),
+          })
+        ).status,
+      ).toBe(200);
+    expect((await ping(t.access_token)).status).toBe(401);
+  }
+  await db.exec("UPDATE oauth_requests SET expires_at=0");
+  await cleanup(db);
+  expect(await db.prepare("SELECT * FROM oauth_requests").first()).toBeNull();
+});

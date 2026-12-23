@@ -9,7 +9,13 @@
 GitHub 自由注册，初始余额为 0。个人接口使用会话，写操作同时校验站点 Origin 与 `/api/me` 返回的 CSRF 值（`X-CSRF-Token`）。
 
 - 用 `/api/me/keys` 管理最多 5 把有效 Key（创建用 `{label}`，明文仅返回一次）；客户端选择 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`。不带头时匿名，错误凭据不会回退匿名。
-- `POST /api/me/endpoints` 提交 `{name,config}`，最多 10 个。配置可选 `services`、`tools`、`exclude` 字符串数组；`/mcp/c/<id>` 只接受本人 Key，不接受查询参数。
+- `POST /api/me/endpoints` 提交 `{name,config}`，最多 10 个。配置可选 `services`、`tools`、`exclude` 字符串数组；`/mcp/c/<id>` 接受本人 Key 或该地址的 OAuth 授权，不接受查询参数。扩大工具集会撤销旧授权。
+
+### OAuth 接入
+
+- `/mcp` 与 `/mcp/<slug>` 保留匿名调用。需要客户端主动弹出登录时，改填 `https://mcp.isok.dev/mcp/oauth` 或 `/mcp/oauth/<slug>`。定制端点直接填原地址。
+- 手填模式（如 Gemini）：在「我的空间 → OAuth 客户端」填写应用给出的完整 HTTPS 回调地址，选择机密并保存一次性显示的 Client Secret，将它与 Client ID 填回应用。仅本人可授权。已授权应用可单独撤销，删除客户端会一并撤销。
+- 支持动态注册 `/register`；发现地址 `/.well-known/oauth-authorization-server` 和 `/.well-known/oauth-protected-resource` 后接完整 MCP 路径。使用授权码、S256 和 `mcp:use`；需要续期时另申请 `offline_access`。授权、换码、续期均传同一完整端点 URL 作为唯一 `resource`。访问令牌仅用 Bearer，15 分钟有效；刷新令牌每次轮换，闲置 30 天或授权满 90 天失效，重复使用将撤销整条授权。
 - 发布流水线用独立的 `CLOUDFLARE_D1_TOKEN` 在部署前应用 `gateway/migrations/`。运行配置按 `gateway/policy/runtime.ts` 的顶层字段名逐行存入 `runtime_config`，值为 JSON，实例缓存 20 秒。
 
 ## MCP 协议版本

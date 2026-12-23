@@ -209,6 +209,7 @@ async function fixture() {
       );
     const before = await snapshot();
     await migrate("0002_credits");
+    await migrate("0003_oauth");
     expect(await snapshot()).toEqual([
       [{ ...before[0][0], status: "active", balance: 0 }],
       ...before.slice(1),

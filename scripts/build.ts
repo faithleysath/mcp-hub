@@ -17,6 +17,7 @@ import { panel } from "../web/pages/admin";
 import { home } from "../web/pages/home";
 import { servers } from "../web/pages/servers";
 import { detail } from "../web/pages/detail";
+import { consent } from "../web/pages/consent";
 import { account } from "../web/pages/account";
 export async function assets() {
   const files = new Map<string, Uint8Array>();
@@ -46,7 +47,11 @@ export async function assets() {
     );
   }
   const result = await bundle({
-    entryPoints: ["web/client/main.ts", "web/client/admin.ts"],
+    entryPoints: [
+      "web/client/main.ts",
+      "web/client/admin.ts",
+      "web/client/consent.ts",
+    ],
     bundle: true,
     format: "esm",
     outdir: "dist",
@@ -132,16 +137,20 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   );
   return files;
 }
-export async function adminHtml(html: string) {
+export async function adminHtml(html: string, authorize: string) {
   await mkdir("build", { recursive: true });
   await writeFile(
     "build/admin-html.ts",
-    "export const panel=" + JSON.stringify(html) + ";\n",
+    "export const panel=" +
+      JSON.stringify(html) +
+      ";\nexport const consent=" +
+      JSON.stringify(authorize) +
+      ";\n",
   );
 }
 if (import.meta.main) {
   const build = await assets();
-  await adminHtml(build.render(panel));
+  await adminHtml(build.render(panel), build.render(consent));
   if (!process.argv.includes("--admin")) {
     const files = await pages(build);
     await rm("dist", { recursive: true, force: true });

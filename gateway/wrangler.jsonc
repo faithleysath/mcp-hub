@@ -2,6 +2,7 @@
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": false,
+  "triggers": { "crons": ["17 * * * *"] },
   "preview_urls": false,
   "observability": {
     "enabled": false
@@ -22,6 +23,11 @@
       "/mcp",
       "/mcp/*",
       "/auth/*",
+      "/.well-known/*",
+      "/authorize",
+      "/token",
+      "/register",
+      "/revoke",
       "/api/*",
       "/health",
       "/admin",
@@ -105,6 +111,11 @@
         "limit": 60,
         "period": 60
       }
+    },
+    {
+      "name": "DCR_MINUTE",
+      "namespace_id": "160008",
+      "simple": { "limit": 10, "period": 60 }
     }
   ]
 }

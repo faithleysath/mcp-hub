@@ -8,6 +8,7 @@ import { aiBudget, expensiveTools } from "../shared/policy";
 import { services, type Service } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
+import { consent } from "../web/pages/consent";
 import { panel } from "../web/pages/admin";
 import { assets, pages } from "./build";
 import { lintAllPrompts } from "./prompt-lint";
@@ -268,6 +269,7 @@ if (import.meta.main) {
   const build = await assets();
   for (const [p, src] of Object.entries(await pages(build)))
     check(p, artifact("dist/" + p, src));
+  check("consent", artifact("consent.html", build.render(consent)));
   check("panel", artifact("admin-html.ts", build.render(panel)));
   check("_headers", artifact("_headers", headers));
   for (const p of [

@@ -76,7 +76,7 @@ export function telemetry(
     });
     if (entry.kind === "remote") headers.set("X-MCP-Outcome", outcome);
     cors.forEach((v, k) => headers.set(k, v));
-    for (const k of ["Retry-After", "Allow", "X-MCP-Cache"])
+    for (const k of ["Retry-After", "Allow", "X-MCP-Cache", "WWW-Authenticate"])
       if (res.headers.has(k)) headers.set(k, res.headers.get(k)!);
     return new Response(bytes.byteLength ? bytes : null, {
       status: res.status,

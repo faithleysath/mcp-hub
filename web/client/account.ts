@@ -90,9 +90,11 @@ export async function api(path: string, method = "GET", body?: unknown) {
   if (!res.ok)
     throw Error(
       res.status === 409
-        ? "已达数量上限"
+        ? method === "PUT" && path.startsWith("/api/me/endpoints/")
+          ? "端点已被修改，请刷新后重试"
+          : "已达数量上限"
         : res.status === 400
-          ? "请检查名称或工具选择"
+          ? "请检查名称、回调地址或工具选择"
           : "操作未完成，请刷新后检查登录状态",
     );
   return res.status === 204 ? null : res.json();
@@ -187,15 +189,138 @@ export async function account(root: HTMLElement, states: States) {
   }
   const keyPanel = el("section"),
     endpointPanel = el("section"),
-    safe = el("div");
+    safe = el("div"),
+    secrets = el("div");
   const tabs = el("div", "", "tabs");
-  root.append(tabs, safe, keyPanel, endpointPanel, ledger);
-  segment(tabs, ["API Key", "自定义端点", "余额流水"], "API Key", (v) => {
-    keyPanel.hidden = v !== "API Key";
-    endpointPanel.hidden = v !== "自定义端点";
-    ledger.hidden = v !== "余额流水";
-    if (!ledger.hidden) loadLedger().catch(problem);
-  });
+  const clients = el("section", "", "oauth-list"),
+    grants = el("section", "", "oauth-list");
+  clients.hidden = grants.hidden = true;
+  root.append(
+    tabs,
+    safe,
+    secrets,
+    keyPanel,
+    endpointPanel,
+    clients,
+    grants,
+    ledger,
+  );
+  async function applications() {
+    const list = await api("/api/me/grants");
+    grants.replaceChildren(
+      el(
+        "p",
+        list.length
+          ? "撤销后，应用需要重新获得你的允许才能连接。"
+          : "还没有授权应用。连接时，你可以先核对应用和返回域名。",
+      ),
+    );
+    for (const app of list) {
+      const item = row(
+        el("bdi", app.name),
+        el("strong", new URL(app.redirect_uri).host),
+        el("code", app.resource),
+        button(
+          "撤销授权",
+          async () => {
+            await api("/api/me/grants/" + app.id, "DELETE");
+            await applications();
+          },
+          "danger",
+        ),
+      );
+      item.classList.add("item");
+      grants.append(item);
+    }
+  }
+  async function registrations() {
+    const list = await api("/api/me/clients");
+    const name = input("应用名称"),
+      uri = input("回调地址", "", 2048),
+      mode = el("div", "", "segments");
+    let method = "client_secret_basic";
+    segment(mode, ["机密", "公开"], "机密", (v) => {
+      method = v === "公开" ? "none" : "client_secret_basic";
+    });
+    const add = button(
+      "新建客户端",
+      async () => {
+        const result = await api("/api/me/clients", "POST", {
+          client_name: name.value,
+          redirect_uris: [uri.value.trim()],
+          token_endpoint_auth_method: method,
+        });
+        secrets.replaceChildren();
+        if (result.client_secret) {
+          const secret = vault(result.client_secret);
+          $("strong", secret).textContent = "Client Secret · 仅显示一次";
+          secrets.append(secret);
+        }
+        await registrations();
+      },
+      "primary",
+    );
+    add.disabled = list.length >= 20;
+    const form = el("div", "", "oauth-form");
+    const field = (text: string, node: HTMLElement) => {
+      const label = el("label", text);
+      label.append(node);
+      return label;
+    };
+    form.append(
+      field("应用名称", name),
+      field("回调地址（Redirect URI）", uri),
+      mode,
+      add,
+    );
+    clients.replaceChildren(
+      el(
+        "p",
+        "仅限本人授权。将应用提供的回调地址填在这里。需要 Client Secret 时选「机密」，否则选「公开」。",
+      ),
+      form,
+    );
+    for (const c of list) {
+      const item = row(
+        row(
+          el("bdi", c.name),
+          el("small", c.method === "none" ? "公开" : "机密"),
+          el("code", JSON.parse(c.redirects).join("、")),
+        ),
+        row(
+          el("small", "Client ID"),
+          el("code", c.id),
+          copy(el("button", "复制 ID"), () => c.id),
+        ),
+        confirmButton(
+          "删除",
+          async () => {
+            await api("/api/me/clients/" + c.id, "DELETE");
+            secrets.replaceChildren();
+            await registrations();
+          },
+          "删除并撤销授权？",
+        ),
+      );
+      item.classList.add("item", "registration");
+      clients.append(item);
+    }
+  }
+  segment(
+    tabs,
+    ["API Key", "自定义端点", "OAuth 客户端", "已授权应用", "余额流水"],
+    "API Key",
+    (v) => {
+      clients.hidden = v !== "OAuth 客户端";
+      grants.hidden = v !== "已授权应用";
+      if (!clients.hidden) registrations().catch(problem);
+      if (!grants.hidden) applications().catch(problem);
+      keyPanel.hidden = v !== "API Key";
+      endpointPanel.hidden = v !== "自定义端点";
+      ledger.hidden = v !== "余额流水";
+      if (!ledger.hidden) loadLedger().catch(problem);
+    },
+  );
   endpointPanel.hidden = true;
   async function showKeys() {
     const items = (await api(keys)).filter(
@@ -267,10 +392,10 @@ export async function account(root: HTMLElement, states: States) {
     add.disabled = items.length >= 10;
     const instructions = el("details", "", "fold");
     instructions.append(
-      el("summary", "Code Mode · 仅限本人的 API Key"),
+      el("summary", "仅限本人连接"),
       el(
         "p",
-        "使用 X-API-Key 请求头传入本人的 API Key，使用共享免费额度及个人余额。",
+        "使用 OAuth 登录或填写本人的 API Key。新增工具后，已连接的应用需要重新授权。",
       ),
     );
     endpointPanel.replaceChildren(

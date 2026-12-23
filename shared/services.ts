@@ -43,6 +43,8 @@ export const services = [
     kind: "inline",
   },
 ] as const satisfies readonly Registration[];
+if (services.some(({ slug }: Registration) => slug === "oauth"))
+  throw Error("Reserved MCP service: oauth");
 export type ServiceSlug = (typeof services)[number]["slug"];
 export type Service = Registration & { slug: ServiceSlug };
 export const endpoint = (entry: Service) =>

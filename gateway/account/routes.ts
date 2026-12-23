@@ -6,7 +6,8 @@ import { sha256Hex as digest } from "../../shared/crypto";
 import { randomId } from "./keys";
 import { wallet, hashIP } from "../policy/credits";
 import { runtime } from "../policy/runtime";
-import { selection } from "../mcp/scope";
+import { manage } from "../oauth/clients";
+import { selection, scope } from "../mcp/scope";
 
 const name = z.string().trim().min(1).max(64);
 const keyBody = z.strictObject({ label: name });
@@ -29,7 +30,8 @@ async function route(r: Request, env: Env) {
   if (!(await env.LOGIN_MINUTE.limit({ key })).success) return deny(429);
   if (p === "/auth/github" && method === "GET") return login(env);
   if (p === "/auth/github/callback" && method === "GET") return github(r, env);
-  const resource = /^\/api\/me\/(keys|endpoints)(?:\/([\w-]+))?$/.exec(p);
+  const resource =
+    /^\/api\/me\/(keys|endpoints|clients|grants)(?:\/([\w-]+))?$/.exec(p);
   if (
     !resource &&
     p !== "/api/me" &&
@@ -86,6 +88,8 @@ async function route(r: Request, env: Env) {
     );
   if (!resource) return deny(405);
   if (user.status !== "active") return deny();
+  if (resource[1] === "clients" || resource[1] === "grants")
+    return manage(db, uid, resource[1], resource[2], method, body);
   const keys = resource[1] === "keys",
     id = resource[2],
     table = keys ? "api_keys" : "code_endpoints",
@@ -125,6 +129,15 @@ async function route(r: Request, env: Env) {
               " AND id=? RETURNING id",
           )
           .bind(uid, uid, id);
+    if (!keys) {
+      const [removed] = await db.batch([
+        stmt,
+        db
+          .prepare("DELETE FROM oauth_grants WHERE user_id=? AND resource=?")
+          .bind(uid, origin + "/mcp/c/" + id),
+      ]);
+      return deny(removed.results.length ? 204 : 404);
+    }
     return deny((await stmt.first()) ? 204 : 404);
   }
   if (method !== (id ? (keys ? "PATCH" : "PUT") : "POST")) return deny(405);
@@ -171,15 +184,24 @@ async function route(r: Request, env: Env) {
   const data = endpointBody.safeParse(input);
   if (!data.success) return deny(400);
   const config = JSON.stringify(data.data.config);
+  const old = id
+    ? await db
+        .prepare(
+          "SELECT config_json FROM code_endpoints WHERE id=? AND user_id=?",
+        )
+        .bind(id, uid)
+        .first<{ config_json: string }>()
+    : null;
+  if (id && !old) return deny(404);
   const stmt = id
     ? db
         .prepare(
           "UPDATE code_endpoints SET name=?,config_json=?,updated_at=? WHERE " +
             owner +
-            " AND id=? RETURNING " +
+            " AND id=? AND config_json=? RETURNING " +
             fields,
         )
-        .bind(data.data.name, config, now, uid, uid, id)
+        .bind(data.data.name, config, now, uid, uid, id, old!.config_json)
     : db
         .prepare(
           `INSERT INTO code_endpoints SELECT ?,id,?,?,?,? FROM users WHERE id=? AND status='active'
@@ -187,10 +209,27 @@ async function route(r: Request, env: Env) {
             fields,
         )
         .bind("pf_" + randomId(12), data.data.name, config, now, now, uid, uid);
+  if (old) {
+    const prior = scope(JSON.parse(old.config_json)).allowed;
+    const expands = [...scope(data.data.config).allowed].some(
+      (x) => !prior.has(x),
+    );
+    const statements = [stmt];
+    if (expands)
+      statements.push(
+        db
+          .prepare(
+            "DELETE FROM oauth_grants WHERE user_id=? AND resource=? AND changes()=1",
+          )
+          .bind(uid, origin + "/mcp/c/" + id),
+      );
+    const [updated] = await db.batch<Record<string, unknown>>(statements);
+    return updated.results[0]
+      ? Response.json(present(updated.results[0]))
+      : deny(409);
+  }
   const row = await stmt.first();
-  return row
-    ? Response.json(present(row), { status: id ? 200 : 201 })
-    : deny(id ? 404 : 409);
+  return row ? Response.json(present(row), { status: 201 }) : deny(409);
 }
 export async function platform(r: Request, env: Env) {
   let res;

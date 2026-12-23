@@ -7,6 +7,7 @@ export interface AdminEnv {
 export interface Env extends AdminEnv {
   DB: D1Database;
   LOGIN_MINUTE: RateLimit;
+  DCR_MINUTE: RateLimit;
   GITHUB_CLIENT_ID: string;
   GITHUB_CLIENT_SECRET: string;
   LEDGER: DurableObjectNamespace;

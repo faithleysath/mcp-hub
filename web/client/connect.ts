@@ -7,7 +7,7 @@ export function connect(
   url: string,
   privateEndpoint = false,
 ) {
-  let key = privateEndpoint,
+  let key = false,
     client = "Claude";
   const address = $(".address", root),
     cmd = $(".command", root),
@@ -75,12 +75,11 @@ export function connect(
     expand.textContent = "展开完整命令";
     expand.setAttribute("aria-expanded", "false");
   }
-  if (privateEndpoint) $(".auth", root).textContent = "仅本人 Key";
-  else
-    segment($(".auth", root), ["匿名", "带 Key"], "匿名", (v) => {
-      key = v === "带 Key";
-      render();
-    });
+  const initial = privateEndpoint ? "OAuth" : "匿名";
+  segment($(".auth", root), [initial, "带 Key"], initial, (v) => {
+    key = v === "带 Key";
+    render();
+  });
   segment(
     $(".clients", root),
     ["Claude", "Cursor", "Codex", "curl"],

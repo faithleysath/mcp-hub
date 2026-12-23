@@ -130,8 +130,8 @@ export async function overview(root: HTMLElement) {
     period = v;
     return load();
   });
-  segment(filters, ["全部", "匿名", "登录"], "全部", (v) => {
-    auth = { 全部: "all", 匿名: "anon", 登录: "key" }[v]!;
+  segment(filters, ["全部", "匿名", "API Key", "OAuth"], "全部", (v) => {
+    auth = { 全部: "all", 匿名: "anon", "API Key": "key", OAuth: "oauth" }[v]!;
     return load();
   });
 

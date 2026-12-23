@@ -1887,6 +1887,30 @@ aside .fold[open] {
 .wallet progress{width:100%;accent-color:#28755a}
 .rate{display:block;font-size:14px;line-height:1.55;color:#365c46;margin:6px 0;white-space:normal}
 #account .tabs{flex-wrap:wrap}
+.permission {
+  width: min(540px, 100% - 32px);
+  margin: clamp(16px, 6vh, 72px) auto;
+  overflow-wrap: anywhere;
+}
+.permission [data-nonce]:not([data-nonce=""]) #invalid { display: none }
+.permission > a { font-size: 20px; font-weight: 800; margin-bottom: 16px }
+.permission .panel { padding: clamp(18px, 4vw, 32px) }
+.permission h1 { font-size: clamp(24px, 5vw, 32px); margin: 0 0 18px }
+.permission dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 18px }
+.permission dt { color: var(--dim); font-size: 14px; max-width: 7em }
+.permission dd { margin: 0 }
+.permission code { display: block; font-size: 14px; white-space: normal }
+.permission .cost { background: #fff8d9; color: var(--ink); border-radius: 14px; padding: 14px }
+.permission button { flex: 1; min-height: 46px }
+.permission [role=alert]:empty { display: none }
+.oauth-form { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 16px 0 24px }
+.oauth-form label { flex: 1 1 220px; font-size: 14px }
+#account .oauth-form input { display: block; width: 100%; margin-top: 6px }
+.oauth-list .item, .oauth-list code { overflow-wrap: anywhere; white-space: normal }
+.registration > .row:first-child { flex-basis: 100% }
+.registration > .row { max-width: 100%; flex-wrap: wrap }
+.oauth-list bdi { font-weight: 700 }
+#account .oauth-list button, #account .tabs button { min-height: 44px }
 .price-group{border-bottom:1px solid #ddd;padding:20px 0}
 .price-grid label{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .price-grid input{width:105px;min-width:0}
