@@ -1,3 +1,4 @@
+import { Fault } from "../upstream/failure";
 import { ordinary, rows } from "./ordinary";
 import { filter } from "../contracts";
 import { pages, snapshot } from "../pagination";
@@ -24,6 +25,8 @@ export const pgcTools = [
       const ss = a.md
         ? (await get("/pgc/review/user", { media_id: a.md })).media.season_id
         : a.ss;
+      if (a.md && Number(ss) === 0)
+        throw new Fault("No season found for this media ID", "NOT_FOUND");
       const d = await get(
         "/pgc/view/web/season",
         ss ? { season_id: ss } : { ep_id: a.ep! },

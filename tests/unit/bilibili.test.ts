@@ -229,6 +229,12 @@ it.each([
     }
   },
 );
+it("stops on a zero season mapping instead of requesting an undefined episode", async () => {
+  const load = vi.fn(async () => ({ media: { season_id: 0 } }));
+  const result = await invoke("get_season", { md: "1" }, load);
+  expect(JSON.parse(result.content[0].text).code).toBe("NOT_FOUND");
+  expect(load).toHaveBeenCalledOnce();
+});
 it("decodes explicit per-route envelopes and private folders", () => {
   expect(
     decode('{"code":0,"data":null}', "/x/v3/fav/folder/created/list-all"),
@@ -335,12 +341,16 @@ it("does not try a fallback after a hot search risk block", async () => {
 it("single-flights independent anonymous session bootstraps and clears rejected WBI seeds", async () => {
   const first = new AbortController(),
     second = new AbortController();
-  const spi = vi.fn(async () => ({ b_3: "test3", b_4: "test4" }));
+  const shape = (lengths: number[]) =>
+    lengths.map((n) => "a".repeat(n)).join("-");
+  const b_3 = shape([8, 4, 4, 4, 22]),
+    b_4 = shape([8, 4, 4, 4, 17, 9, 22]) + "==";
+  const spi = vi.fn(async () => ({ b_3, b_4 }));
   const a = cookie(spi, first.signal),
     b = cookie(spi, second.signal);
   first.abort();
   await expect(a).rejects.toThrow();
-  await expect(b).resolves.toBe("buvid3=test3; buvid4=test4");
+  await expect(b).resolves.toBe("buvid3=" + b_3 + "; buvid4=" + b_4);
   expect(spi).toHaveBeenCalledOnce();
   const url = new URL("https://api.bilibili.com/x");
   await expect(
@@ -353,6 +363,15 @@ it("single-flights independent anonymous session bootstraps and clears rejected 
     second.signal,
   );
   expect(url.searchParams.get("w_rid")).toMatch(/^[a-f0-9]{32}$/);
+});
+it("rejects separators and interior padding in SPI identifiers", async () => {
+  vi.useFakeTimers();
+  for (const b_4 of ["x; other=x", "a=b", "x\r\nHeader: x", "x".repeat(129)]) {
+    vi.advanceTimersByTime(21600001);
+    await expect(
+      cookie(async () => ({ b_3: "a", b_4 }), new AbortController().signal),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  }
 });
 it("rolling minute and cooldown", async () => {
   vi.useFakeTimers();

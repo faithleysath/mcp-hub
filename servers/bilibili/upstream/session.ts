@@ -44,9 +44,15 @@ export const cookie = single(
   "/x/frontend/finger/spi",
   21600000,
   (d) => {
-    for (const k of ["b_3", "b_4"])
-      if (typeof d[k] !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(d[k]))
-        throw malformed();
+    // SPI appends a padded Base64 suffix to buvid4.
+    if (
+      typeof d.b_3 !== "string" ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(d.b_3) ||
+      typeof d.b_4 !== "string" ||
+      d.b_4.length > 128 ||
+      !/^[a-zA-Z0-9_+/-]+={0,2}$/.test(d.b_4)
+    )
+      throw malformed();
     return "buvid3=" + d.b_3 + "; buvid4=" + d.b_4;
   },
   60000,
