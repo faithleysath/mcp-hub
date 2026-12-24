@@ -1,0 +1,219 @@
+import { it, expect, vi } from "vitest";
+import { fixture } from "./db";
+import { adapters } from "../../gateway/adapters";
+import gateway, { type Env } from "../../gateway/router";
+import { cleanFiles, complete, reserve } from "../../gateway/policy/files";
+import { runtime, settings, save } from "../../gateway/policy/runtime";
+import { validateR2 } from "../../servers/bilibili/stream";
+import { MediaVault } from "../../gateway/codemode/vault";
+it("preserves disabled services and upstreams when stored model settings are invalid", async () => {
+  const { DB } = fixture();
+  const services = { files: { enabled: false }, bilibili: { enabled: false } };
+  await save(DB, "settings", {
+    services,
+    upstreams: { r2: false },
+    file_ttl_sec: 300,
+    models: { digest: "retired" },
+  });
+  expect(await runtime(DB)).toEqual({
+    services,
+    upstreams: { r2: false },
+    file_ttl_sec: 300,
+    models: settings.parse({}).models,
+  });
+});
+it("aligns short PUT windows and rejects extensions past the absolute lifetime", async () => {
+  const { call, db } = setup();
+  const upload = await call("create_upload", {
+    name: "test.txt",
+    size_bytes: 3,
+    mime_type: "text/plain",
+    ttl_sec: 60,
+  });
+  expect(new URL(upload.upload_url).searchParams.get("X-Amz-Expires")).toBe(
+    "60",
+  );
+  expect(db.prepare("SELECT expires_at,upload_until FROM files").get()).toEqual(
+    { expires_at: upload.expires_at, upload_until: upload.expires_at },
+  );
+  db.exec("UPDATE files SET upload_until=1");
+  expect(
+    (await call("complete_upload", { file_id: upload.file_id })).code,
+  ).toBe("NOT_FOUND");
+  const { file } = await call("put_file", { name: "text.txt", content: "abc" });
+  db.exec("UPDATE files SET created_at=created_at-86400000");
+  const extend = (ttl_sec: number) =>
+    call("extend_file", { file_id: file.file_id, ttl_sec });
+  expect((await extend(2592000)).code).toBe("LIMIT_EXCEEDED");
+  expect((await extend(60)).file.file_id).toBe(file.file_id);
+});
+function setup() {
+  const { DB, db } = fixture();
+  const objects = new Map<string, Uint8Array<ArrayBuffer>>();
+  const env = {
+    DB,
+    FILES: {
+      put: async (k: string, b: Uint8Array<ArrayBuffer>) => objects.set(k, b),
+      delete: async (k: string) => objects.delete(k),
+      head: async (k: string) =>
+        objects.has(k)
+          ? { size: objects.get(k)!.length, etag: "fixture" }
+          : null,
+      get: async (k: string, { range }: any) => {
+        const b = objects.get(k)!;
+        return new Response(
+          range ? b.slice(range.offset, range.offset + range.length) : b,
+        );
+      },
+    },
+    AUTH_PERIMETER: { limit: async () => ({ success: true }) },
+    ASSETS: { fetch: vi.fn(async () => new Response("portal")) },
+    R2_ACCOUNT_ID: "a".repeat(32),
+    R2_ACCESS_KEY_ID: "fixture",
+    R2_SECRET_ACCESS_KEY: "fixture",
+  } as unknown as Env;
+  async function call(tool: string, args: object) {
+    const res = await adapters.files({
+      env,
+      id: 1,
+      tool,
+      data: { params: { arguments: args } },
+    } as any);
+    const { result } = await res.json<any>();
+    return result.structuredContent ?? JSON.parse(result.content[0].text);
+  }
+  const request = (url: string, init?: RequestInit) =>
+    gateway.fetch(new Request(url, init), env, {} as ExecutionContext);
+  return { env, db, call, objects, request };
+}
+it("isolates downloads from assets, streams ranges, hashes links and rechecks revocation", async () => {
+  const { env, db, call, request, objects } = setup();
+  for (const path of [
+    "/",
+    "/assets/app.js",
+    "/servers",
+    "/mcp",
+    "/api/me",
+    "/auth/github",
+  ])
+    expect((await request("https://dl.isok.dev" + path)).status).toBe(404);
+  expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+  expect(await (await request("https://mcp.isok.dev/")).text()).toBe("portal");
+  const { file, link } = await call("put_file", {
+    name: "示例.html",
+    mime_type: "text/html",
+    content: "abcdef",
+    create_link: true,
+    ttl_sec: 60,
+  });
+  expect(file.size_bytes).toBe(6);
+  expect(link.expires_at).toBe(file.expires_at);
+  expect(link.url).toMatch(/^https:\/\/dl\.isok\.dev\/d\/[\w-]{43}$/);
+  expect(
+    JSON.stringify(db.prepare("SELECT * FROM file_links").get()),
+  ).not.toContain(link.url.split("/").pop());
+  const a = { file_id: file.file_id };
+  expect(
+    await call("get_file", { ...a, mode: "text", offset: 1, max_chars: 2 }),
+  ).toMatchObject({ text: "bc", next_offset: 3 });
+  expect(JSON.stringify(await call("get_file", a))).not.toContain(link.url);
+  expect((await call("list_files", {})).items).toEqual([file]);
+  const res = await request(link.url, {
+    headers: { Range: "bytes=-2", Cookie: "test=ignored" },
+  });
+  expect(res.status).toBe(206);
+  expect(await res.text()).toBe("ef");
+  expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+  expect(res.headers.has("Set-Cookie")).toBe(false);
+  expect(res.headers.get("Content-Security-Policy")).toContain("sandbox");
+  expect(
+    (await request(link.url, { headers: { Range: "bytes=2-4,5-6" } })).status,
+  ).toBe(416);
+  expect((await request(link.url, { method: "HEAD" })).status).toBe(200);
+  await call("revoke_link", { link_id: link.link_id });
+  expect((await request(link.url, { method: "HEAD" })).status).toBe(404);
+  await call("delete_file", a);
+  expect(objects.size).toBe(0);
+  expect(db.prepare("SELECT * FROM file_links").all()).toHaveLength(0);
+  expect(
+    db
+      .prepare("SELECT units FROM usage_daily WHERE model_or_op='write_bytes'")
+      .get()?.units,
+  ).toBe(6);
+});
+it("signs exact upload headers, refuses bad heads and never resurrects a deleting file", async ({
+  onTestFinished,
+}) => {
+  const { env, db, call, objects } = setup();
+  const upload = await call("create_upload", {
+    name: "test.bin",
+    size_bytes: 3,
+    mime_type: "application/octet-stream",
+  });
+  const url = new URL(upload.upload_url);
+  expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(
+    "content-length;content-type;host;if-none-match",
+  );
+  expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
+  vi.stubEnv("R2_BUCKET_NAME", "mcp-hub-files");
+  vi.stubEnv("R2_UPLOAD_ORIGIN", url.origin);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  expect(validateR2(url.href).href).toBe(url.href);
+  for (const raw of [
+    url.href.replace("https:", "http:"),
+    url.href.replace(url.host, "example.org"),
+    url.href.replace("/f/", "/f/../"),
+    url.href.replace(url.host, url.host + ":443"),
+  ])
+    expect(() => validateR2(raw)).toThrow();
+  const key = db.prepare("SELECT object_key FROM files").get()
+    ?.object_key as string;
+  objects.set(key, new Uint8Array(4));
+  await expect(complete(env, upload.file_id)).rejects.toThrow();
+  objects.set(key, new Uint8Array(3));
+  expect((await complete(env, upload.file_id)).changed).toBe(true);
+  expect((await complete(env, upload.file_id)).changed).toBe(false);
+  await call("delete_file", { file_id: upload.file_id });
+  await expect(complete(env, upload.file_id)).rejects.toThrow();
+  db.exec("UPDATE files SET upload_until=0");
+  await save(env.DB, "settings", { services: { files: { enabled: false } } });
+  await cleanFiles(env);
+  expect(db.prepare("SELECT * FROM files").all()).toHaveLength(0);
+});
+it("counts pending and deleting reservations and checks dependencies before writing", async () => {
+  const { env, db, call } = setup();
+  const input = { name: "x", mime_type: "text/plain", size_bytes: 104857600 };
+  for (const name of ["x/y", "x\\y", "a\u202eb", "a\n", "界".repeat(61)])
+    expect((await call("put_file", { name, content: "x" })).code).toBe(
+      "INVALID_ARGUMENTS",
+    );
+  await save(env.DB, "settings", { upstreams: { r2: false } });
+  expect((await call("put_file", { name: "x", content: "test" })).code).toBe(
+    "MAINTENANCE",
+  );
+  expect(db.prepare("SELECT * FROM files").all()).toHaveLength(0);
+  const results = await Promise.allSettled(
+    Array.from({ length: 104 }, () => reserve(env, input, "files", true)),
+  );
+  expect(results.filter((v) => v.status === "fulfilled")).toHaveLength(102);
+  db.exec("UPDATE files SET state='deleting'");
+  await expect(reserve(env, input, "files", true)).rejects.toMatchObject({
+    code: "LIMIT_EXCEEDED",
+  });
+});
+it("enforces vault collection, depth, ownership and export byte limits", () => {
+  const v = new MediaVault(),
+    img = { type: "image" as const, mimeType: "image/png", data: "YQ==" };
+  const h = v.add(img);
+  expect(() => new MediaVault().export(h)).toThrow();
+  expect(() =>
+    v.export(Array.from({ length: 33 }).reduce((a) => [a], h as unknown)),
+  ).toThrow();
+  for (let i = 1; i < 16; i++) v.add(img);
+  expect(() => v.add(img)).toThrow();
+  const other = new MediaVault(),
+    large = other.add({ ...img, data: btoa("x".repeat(2097153)) });
+  expect(() => other.export(large)).toThrow();
+});

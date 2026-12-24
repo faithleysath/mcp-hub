@@ -519,9 +519,9 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
     for (const t of music) {
       expect(t.title).toMatch(/^[ -~]+$/);
       expect(t.annotations).toMatchObject({
-        readOnlyHint: true,
+        readOnlyHint: t.name !== "get_covers",
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: t.name !== "get_covers",
         openWorldHint: t.name !== "list_read_apis",
       });
       expect(t.inputSchema.properties).toBeDefined();

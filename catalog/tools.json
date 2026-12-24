@@ -5262,504 +5262,6 @@
     }
   },
   {
-    "id": "tomato-novel.get_chapter_digest",
-    "service": "tomato-novel",
-    "name": "get_chapter_digest",
-    "title": "Chapter digest",
-    "description": "AI plot summary with spoilers, events, cast, terms and cliffhanger. AI errors may yield excerpts.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "item_id": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ],
-          "description": "Chapter ID from the book directory"
-        },
-        "book_id": {
-          "description": "Book ID for context only; does not select the chapter",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        }
-      },
-      "required": [
-        "item_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "summary": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 360
-        },
-        "key_events": {
-          "minItems": 2,
-          "maxItems": 5,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 150
-          }
-        },
-        "characters": {
-          "maxItems": 8,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 24
-          }
-        },
-        "terms": {
-          "maxItems": 6,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 24
-              },
-              "note": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 24
-              }
-            },
-            "required": [
-              "name",
-              "note"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "cliffhanger": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "item_id": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string",
-          "enum": [
-            "ai",
-            "fallback"
-          ]
-        },
-        "coverage": {
-          "type": "string",
-          "enum": [
-            "full",
-            "sampled",
-            "excerpt"
-          ]
-        },
-        "cached": {
-          "type": "boolean"
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "summary",
-        "key_events",
-        "characters",
-        "terms",
-        "cliffhanger",
-        "item_id",
-        "source",
-        "coverage",
-        "cached",
-        "freshness"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "tomato-novel.get_chapter_digests",
-    "service": "tomato-novel",
-    "name": "get_chapter_digests",
-    "title": "Batch chapter digests",
-    "description": "Get deduplicated AI digests in order (spoilers). Resume with pending_item_ids. AI errors may yield excerpts.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "item_ids": {
-          "minItems": 1,
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^\\d{6,24}$"
-              },
-              {
-                "type": "integer",
-                "minimum": 100000,
-                "maximum": 9007199254740991
-              }
-            ]
-          },
-          "description": "Chapter IDs in reading order"
-        },
-        "book_id": {
-          "description": "Book ID for context only",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{6,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 100000,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "max_generate": {
-          "default": 3,
-          "description": "New digest generation budget; use 0 for cache only",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 5
-        }
-      },
-      "required": [
-        "item_ids"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "items": {
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "summary": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 360
-              },
-              "key_events": {
-                "minItems": 2,
-                "maxItems": 5,
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 150
-                }
-              },
-              "characters": {
-                "maxItems": 8,
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 24
-                }
-              },
-              "terms": {
-                "maxItems": 6,
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 24
-                    },
-                    "note": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 24
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "note"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "cliffhanger": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "item_id": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "source": {
-                "type": "string",
-                "enum": [
-                  "ai",
-                  "fallback"
-                ]
-              },
-              "coverage": {
-                "type": "string",
-                "enum": [
-                  "full",
-                  "sampled",
-                  "excerpt"
-                ]
-              },
-              "cached": {
-                "type": "boolean"
-              },
-              "freshness": {
-                "type": "object",
-                "properties": {
-                  "cached": {
-                    "type": "boolean"
-                  },
-                  "age_sec": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "ttl_sec": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "fetched_at": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "cached",
-                  "age_sec",
-                  "ttl_sec",
-                  "fetched_at"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "summary",
-              "key_events",
-              "characters",
-              "terms",
-              "cliffhanger",
-              "item_id",
-              "source",
-              "coverage",
-              "cached",
-              "freshness"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "pending_item_ids": {
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^\\d{6,24}$"
-          }
-        },
-        "failed_items": {
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "item_id": {
-                "type": "string",
-                "pattern": "^\\d{6,24}$"
-              },
-              "code": {
-                "type": "string"
-              },
-              "retryable": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "item_id",
-              "code",
-              "retryable"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "counts": {
-          "type": "object",
-          "properties": {
-            "requested": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 20
-            },
-            "cached": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 20
-            },
-            "generated": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 5
-            },
-            "fallback": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 5
-            },
-            "failed": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 5
-            },
-            "pending": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 20
-            }
-          },
-          "required": [
-            "requested",
-            "cached",
-            "generated",
-            "fallback",
-            "failed",
-            "pending"
-          ],
-          "additionalProperties": false
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "items",
-        "pending_item_ids",
-        "failed_items",
-        "counts",
-        "freshness"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "bilibili.resolve_link",
     "service": "bilibili",
     "name": "resolve_link",
@@ -5872,15 +5374,15 @@
     }
   },
   {
-    "id": "bilibili.get_overview",
+    "id": "bilibili.get_audio_clip",
     "service": "bilibili",
-    "name": "get_overview",
-    "title": "Visual video overview",
-    "description": "For parts up to two hours, segment video by scene changes and return time coverage, peaks and keyframes. Set include_images=false to skip the contact sheet.",
+    "name": "get_audio_clip",
+    "title": "Audio clip",
+    "description": "Save an MP3 and issue a short link. Transcription requires at most 60 seconds.",
     "annotations": {
-      "readOnlyHint": true,
+      "readOnlyHint": false,
       "destructiveHint": false,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": true
     },
     "inputSchema": {
@@ -5898,6 +5400,584 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 10000
+        },
+        "start_sec": {
+          "default": 0,
+          "description": "Start in seconds",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3599
+        },
+        "duration_sec": {
+          "default": 60,
+          "description": "Clip length in seconds",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 300
+        },
+        "delivery": {
+          "description": "Retention and optional transcription settings",
+          "type": "object",
+          "properties": {
+            "file_ttl_sec": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2592000,
+              "description": "File retention in seconds, normally 72 hours"
+            },
+            "transcribe": {
+              "type": "boolean"
+            },
+            "language": {
+              "type": "string",
+              "pattern": "^(auto|[a-z]{2,3})$"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "video"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "file_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "image",
+                "audio",
+                "video",
+                "text",
+                "binary"
+              ]
+            },
+            "source_service": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "file_id",
+            "name",
+            "mime_type",
+            "kind",
+            "source_service",
+            "size_bytes",
+            "created_at",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "link": {
+          "type": "object",
+          "properties": {
+            "link_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "filename": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "link_id",
+            "filename",
+            "created_at",
+            "expires_at",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "processing_error": {
+          "type": "string"
+        },
+        "transcription": {
+          "type": "object",
+          "properties": {
+            "segments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "type": "number"
+                  },
+                  "end": {
+                    "type": "number"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "next_offset_sec": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "segments",
+            "next_offset_sec"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "file",
+        "link",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_video_clip",
+    "service": "bilibili",
+    "name": "get_video_clip",
+    "title": "Video clip",
+    "description": "Save an MP4 and issue a short link. Optional overview and frames use clip-relative times.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "video": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "BV, AV, official video URL or b23.tv share"
+        },
+        "part": {
+          "description": "One-based part, inherited from the video link when omitted",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "start_sec": {
+          "default": 0,
+          "description": "Start in seconds",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3599
+        },
+        "duration_sec": {
+          "default": 60,
+          "description": "Clip length in seconds",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 300
+        },
+        "delivery": {
+          "description": "Retention, sampling and optional image analysis",
+          "type": "object",
+          "properties": {
+            "file_ttl_sec": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2592000,
+              "description": "File retention in seconds, normally 72 hours"
+            },
+            "describe_image": {
+              "type": "boolean"
+            },
+            "describe_prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "include_overview": {
+              "type": "boolean"
+            },
+            "frame_timestamps": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 86400
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "video"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "file_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "image",
+                "audio",
+                "video",
+                "text",
+                "binary"
+              ]
+            },
+            "source_service": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "file_id",
+            "name",
+            "mime_type",
+            "kind",
+            "source_service",
+            "size_bytes",
+            "created_at",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "link": {
+          "type": "object",
+          "properties": {
+            "link_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "filename": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "link_id",
+            "filename",
+            "created_at",
+            "expires_at",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "processing_error": {
+          "type": "string"
+        },
+        "overview": {
+          "type": "object",
+          "properties": {
+            "segments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "type": "number"
+                  },
+                  "end": {
+                    "type": "number"
+                  },
+                  "layout": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end",
+                  "layout"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "peaks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "time": {
+                    "type": "number"
+                  },
+                  "pixel": {
+                    "type": "number"
+                  },
+                  "hist": {
+                    "type": "number"
+                  },
+                  "score": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "time",
+                  "pixel",
+                  "hist",
+                  "score"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "timestamps": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "required": [
+            "segments",
+            "peaks",
+            "timestamps"
+          ],
+          "additionalProperties": false
+        },
+        "timestamps": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "descriptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "file",
+        "link",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_overview",
+    "service": "bilibili",
+    "name": "get_overview",
+    "title": "Visual video overview",
+    "description": "For parts up to two hours, segment video by scene changes and return time coverage, peaks and keyframes. Set include_images=false to skip the contact sheet.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "video": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "BV, AV, official video URL or b23.tv share"
+        },
+        "part": {
+          "description": "One-based part, inherited from the video link when omitted",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "delivery": {
+          "description": "Save to private storage or describe returned images",
+          "type": "object",
+          "properties": {
+            "file_ttl_sec": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2592000,
+              "description": "File retention in seconds, normally 72 hours"
+            },
+            "describe_image": {
+              "type": "boolean"
+            },
+            "describe_prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "save_to_files": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         "start": {
           "default": 0,
@@ -5935,6 +6015,80 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "saved_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "description": "Private resource identifier"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Filename without paths, up to 180 UTF-8 bytes"
+              },
+              "mime_type": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                "description": "Lowercase media type without parameters"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "text",
+                  "binary"
+                ]
+              },
+              "source_service": {
+                "type": "string"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 104857600,
+                "description": "Exact byte length"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "mime_type",
+              "kind",
+              "source_service",
+              "size_bytes",
+              "created_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "descriptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "processing_error": {
+          "type": "string"
+        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -6102,11 +6256,11 @@
     }
   },
   {
-    "id": "bilibili.get_transcript",
+    "id": "bilibili.get_subtitles",
     "service": "bilibili",
-    "name": "get_transcript",
-    "title": "Subtitles and transcription",
-    "description": "For parts up to one hour, prefer human over AI captions. Auto uses speech recognition only without usable captions, not for silent windows.",
+    "name": "get_subtitles",
+    "title": "Public subtitles",
+    "description": "Read public captions only. Missing tracks return NOT_FOUND.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6143,19 +6297,9 @@
           "minimum": 5,
           "maximum": 60
         },
-        "source": {
-          "default": "auto",
-          "description": "Caption or speech recognition strategy",
-          "type": "string",
-          "enum": [
-            "auto",
-            "subtitle",
-            "asr"
-          ]
-        },
         "language": {
           "default": "auto",
-          "description": "ISO 639-1; auto selects Chinese subtitles and detects speech language",
+          "description": "ISO 639-1; auto selects Chinese subtitles",
           "type": "string",
           "pattern": "^(auto|a[abefkmnrsvyz]|b[aegimnors]|c[aehorsuvy]|d[aevz]|e[elnostu]|f[afijory]|g[adlnuv]|h[aeiortuyz]|i[adegikostu]|j[av]|k[agijklmnorsuvwy]|l[abginotuv]|m[ghiklnrsty]|n[abdeglnorvy]|o[cjmrs]|p[ailst]|qu|r[mnouw]|s[acdegiklmnoqrstuvw]|t[aeghiklnorstwy]|u[gkrz]|v[eio]|w[ao]|xh|y[io]|z[ahu])$"
         }
@@ -6199,10 +6343,7 @@
         },
         "source": {
           "type": "string",
-          "enum": [
-            "asr",
-            "subtitle"
-          ]
+          "const": "subtitle"
         },
         "language": {
           "type": "string"
@@ -6262,9 +6403,9 @@
     "title": "Video frames",
     "description": "Capture up to four frames within 60 seconds from parts up to one hour. Preview images may replace failed decodes; actual gives capture time.",
     "annotations": {
-      "readOnlyHint": true,
+      "readOnlyHint": false,
       "destructiveHint": false,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": true
     },
     "inputSchema": {
@@ -6282,6 +6423,30 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 10000
+        },
+        "delivery": {
+          "description": "Save to private storage or describe returned images",
+          "type": "object",
+          "properties": {
+            "file_ttl_sec": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2592000,
+              "description": "File retention in seconds, normally 72 hours"
+            },
+            "describe_image": {
+              "type": "boolean"
+            },
+            "describe_prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "save_to_files": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         "timestamps": {
           "minItems": 1,
@@ -6314,6 +6479,80 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "saved_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "description": "Private resource identifier"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Filename without paths, up to 180 UTF-8 bytes"
+              },
+              "mime_type": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                "description": "Lowercase media type without parameters"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "text",
+                  "binary"
+                ]
+              },
+              "source_service": {
+                "type": "string"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 104857600,
+                "description": "Exact byte length"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "mime_type",
+              "kind",
+              "source_service",
+              "size_bytes",
+              "created_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "descriptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "processing_error": {
+          "type": "string"
+        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -16480,17 +16719,41 @@
     "service": "netease-music",
     "name": "get_covers",
     "title": "Official cover art",
-    "description": "Get the official image URL for a resource. Songs use album artwork.",
+    "description": "Get official artwork as an inline image. Songs use album artwork.",
     "annotations": {
-      "readOnlyHint": true,
+      "readOnlyHint": false,
       "destructiveHint": false,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": true
     },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "delivery": {
+          "description": "Save to private storage or describe returned images",
+          "type": "object",
+          "properties": {
+            "file_ttl_sec": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2592000,
+              "description": "File retention in seconds, normally 72 hours"
+            },
+            "describe_image": {
+              "type": "boolean"
+            },
+            "describe_prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "save_to_files": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
         "type": {
           "type": "string",
           "enum": [
@@ -16519,6 +16782,80 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "saved_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "description": "Private resource identifier"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Filename without paths, up to 180 UTF-8 bytes"
+              },
+              "mime_type": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                "description": "Lowercase media type without parameters"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "text",
+                  "binary"
+                ]
+              },
+              "source_service": {
+                "type": "string"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 104857600,
+                "description": "Exact byte length"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "mime_type",
+              "kind",
+              "source_service",
+              "size_bytes",
+              "created_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "descriptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "processing_error": {
+          "type": "string"
+        },
         "type": {
           "type": "string"
         },
@@ -16925,6 +17262,2364 @@
         "items",
         "limit",
         "returned"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.put_file",
+    "service": "files",
+    "name": "put_file",
+    "title": "put file",
+    "description": "Store UTF-8 (48 KiB), base64 binary (32 KiB), or one run_code image handle. Default retention 72 hours.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Filename without paths, up to 180 UTF-8 bytes"
+        },
+        "mime_type": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+          "description": "Lowercase media type without parameters"
+        },
+        "content": {
+          "description": "Text or base64 payload instead of a handle",
+          "type": "string"
+        },
+        "encoding": {
+          "default": "utf8",
+          "description": "Encoding of supplied content",
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        },
+        "media_handle": {
+          "type": "object",
+          "properties": {
+            "$media": {
+              "type": "string",
+              "pattern": "^mh_[a-f0-9]{32}$"
+            },
+            "kind": {
+              "type": "string",
+              "const": "image"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "content_index": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "$media",
+            "kind",
+            "mime_type",
+            "size_bytes"
+          ],
+          "additionalProperties": false,
+          "description": "Opaque image handle from this run only"
+        },
+        "ttl_sec": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 2592000,
+          "description": "File retention in seconds, normally 72 hours"
+        },
+        "create_link": {
+          "default": false,
+          "description": "Also issue a temporary link",
+          "type": "boolean"
+        },
+        "link_ttl_sec": {
+          "default": 900,
+          "description": "Link lifetime in seconds",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "file_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "image",
+                "audio",
+                "video",
+                "text",
+                "binary"
+              ]
+            },
+            "source_service": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "file_id",
+            "name",
+            "mime_type",
+            "kind",
+            "source_service",
+            "size_bytes",
+            "created_at",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "link": {
+          "type": "object",
+          "properties": {
+            "link_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "filename": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "link_id",
+            "filename",
+            "created_at",
+            "expires_at",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "file",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.create_upload",
+    "service": "files",
+    "name": "create_upload",
+    "title": "create upload",
+    "description": "Reserve capacity and sign a five-minute PUT. Send the exact length and MIME type with If-None-Match: *.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Filename without paths, up to 180 UTF-8 bytes"
+        },
+        "mime_type": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+          "description": "Lowercase media type without parameters"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 104857600,
+          "description": "Exact byte length"
+        },
+        "ttl_sec": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 2592000,
+          "description": "File retention in seconds, normally 72 hours"
+        }
+      },
+      "required": [
+        "name",
+        "mime_type",
+        "size_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "upload_url": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "file_id",
+        "upload_url",
+        "expires_at",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.complete_upload",
+    "service": "files",
+    "name": "complete_upload",
+    "title": "complete upload",
+    "description": "Verify a pending upload. Repeated completion does not issue another link.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "create_link": {
+          "default": false,
+          "description": "Also issue a temporary link",
+          "type": "boolean"
+        },
+        "link_ttl_sec": {
+          "default": 900,
+          "description": "Link lifetime in seconds",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "file_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "image",
+                "audio",
+                "video",
+                "text",
+                "binary"
+              ]
+            },
+            "source_service": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "file_id",
+            "name",
+            "mime_type",
+            "kind",
+            "source_service",
+            "size_bytes",
+            "created_at",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "link": {
+          "type": "object",
+          "properties": {
+            "link_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "filename": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "link_id",
+            "filename",
+            "created_at",
+            "expires_at",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "file",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.list_files",
+    "service": "files",
+    "name": "list_files",
+    "title": "list files",
+    "description": "Page through unexpired private files.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Filter by media kind",
+          "type": "string",
+          "enum": [
+            "image",
+            "audio",
+            "video",
+            "text",
+            "binary"
+          ]
+        },
+        "source_service": {
+          "description": "Service that saved the file",
+          "type": "string",
+          "maxLength": 64
+        },
+        "query": {
+          "description": "Filename substring",
+          "type": "string",
+          "maxLength": 180
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^\\d{13}:[a-f0-9-]{36}$",
+          "description": "Cursor returned by the previous page"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Page size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "description": "Private resource identifier"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Filename without paths, up to 180 UTF-8 bytes"
+              },
+              "mime_type": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                "description": "Lowercase media type without parameters"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "text",
+                  "binary"
+                ]
+              },
+              "source_service": {
+                "type": "string"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 104857600,
+                "description": "Exact byte length"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "mime_type",
+              "kind",
+              "source_service",
+              "size_bytes",
+              "created_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.get_file",
+    "service": "files",
+    "name": "get_file",
+    "title": "get file",
+    "description": "Read metadata and active link summaries, or preview text or a small image.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "mode": {
+          "default": "meta",
+          "description": "Preview mode",
+          "type": "string",
+          "enum": [
+            "meta",
+            "text",
+            "image"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "First text character",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "max_chars": {
+          "default": 48000,
+          "description": "Text preview length in characters",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 48000
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "file_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "image",
+                "audio",
+                "video",
+                "text",
+                "binary"
+              ]
+            },
+            "source_service": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "file_id",
+            "name",
+            "mime_type",
+            "kind",
+            "source_service",
+            "size_bytes",
+            "created_at",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "link_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "description": "Private resource identifier"
+              },
+              "filename": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Filename without paths, up to 180 UTF-8 bytes"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "link_id",
+              "filename",
+              "created_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "text": {
+          "type": "string"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "file",
+        "links",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.extend_file",
+    "service": "files",
+    "name": "extend_file",
+    "title": "extend file",
+    "description": "Reset expiration from now. Requests beyond 30 days from creation fail.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "ttl_sec": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 2592000,
+          "description": "File retention in seconds, normally 72 hours"
+        }
+      },
+      "required": [
+        "file_id",
+        "ttl_sec"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "file_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "image",
+                "audio",
+                "video",
+                "text",
+                "binary"
+              ]
+            },
+            "source_service": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "file_id",
+            "name",
+            "mime_type",
+            "kind",
+            "source_service",
+            "size_bytes",
+            "created_at",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "file",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.delete_file",
+    "service": "files",
+    "name": "delete_file",
+    "title": "delete file",
+    "description": "Delete a private file and invalidate all links.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "deleted",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.create_link",
+    "service": "files",
+    "name": "create_link",
+    "title": "create link",
+    "description": "Issue a revocable download URL shown only once.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "ttl_sec": {
+          "default": 900,
+          "description": "Link lifetime in seconds",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Filename without paths, up to 180 UTF-8 bytes"
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "link": {
+          "type": "object",
+          "properties": {
+            "link_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Private resource identifier"
+            },
+            "filename": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Filename without paths, up to 180 UTF-8 bytes"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "link_id",
+            "filename",
+            "created_at",
+            "expires_at",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "link",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "files.revoke_link",
+    "service": "files",
+    "name": "revoke_link",
+    "title": "revoke link",
+    "description": "Revoke one link or every link for a file.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "link_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "revoked": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "revoked",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.list_models",
+    "service": "ai",
+    "name": "list_models",
+    "title": "list models",
+    "description": "List enabled capabilities and configured models.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "string",
+                "minLength": 1
+              },
+              "provider": {
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "task",
+              "provider",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "models",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.summarize_text",
+    "service": "ai",
+    "name": "summarize_text",
+    "title": "summarize text",
+    "description": "Summarize text (48 KiB) or a text file (120000 characters). Narrative mode extracts plot details.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "Source text instead of a file",
+          "type": "string",
+          "minLength": 1
+        },
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "mode": {
+          "default": "concise",
+          "description": "Summary format",
+          "type": "string",
+          "enum": [
+            "concise",
+            "structured",
+            "narrative"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key_events": {
+          "minItems": 2,
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          }
+        },
+        "characters": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24
+          }
+        },
+        "terms": {
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              }
+            },
+            "required": [
+              "name",
+              "note"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "cliffhanger": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "summary",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.describe_image",
+    "service": "ai",
+    "name": "describe_image",
+    "title": "describe image",
+    "description": "Describe a private JPEG, PNG or WebP (4 MiB) or a run_code image handle.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "media_handle": {
+          "type": "object",
+          "properties": {
+            "$media": {
+              "type": "string",
+              "pattern": "^mh_[a-f0-9]{32}$"
+            },
+            "kind": {
+              "type": "string",
+              "const": "image"
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+              "description": "Lowercase media type without parameters"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104857600,
+              "description": "Exact byte length"
+            },
+            "content_index": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "$media",
+            "kind",
+            "mime_type",
+            "size_bytes"
+          ],
+          "additionalProperties": false,
+          "description": "Opaque image handle from this run only"
+        },
+        "prompt": {
+          "description": "Question about the image",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "description",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.transcribe_audio",
+    "service": "ai",
+    "name": "transcribe_audio",
+    "title": "transcribe audio",
+    "description": "Transcribe up to 60 seconds of private audio and resume with next_offset_sec.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "start_sec": {
+          "default": 0,
+          "description": "Start time in seconds",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "duration_sec": {
+          "default": 60,
+          "description": "Window length in seconds",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "language": {
+          "default": "auto",
+          "description": "Language code or auto",
+          "type": "string",
+          "pattern": "^(auto|[a-z]{2,3})$"
+        },
+        "keyterms": {
+          "default": [],
+          "description": "Vocabulary hints",
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          }
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_offset_sec": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "segments",
+        "next_offset_sec",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.extract_frames",
+    "service": "ai",
+    "name": "extract_frames",
+    "title": "extract frames",
+    "description": "Extract frames at the requested times in seconds.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "delivery": {
+          "description": "Save to private storage or describe returned images",
+          "type": "object",
+          "properties": {
+            "file_ttl_sec": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2592000,
+              "description": "File retention in seconds, normally 72 hours"
+            },
+            "describe_image": {
+              "type": "boolean"
+            },
+            "describe_prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "save_to_files": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "timestamps": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "description": "Frame times in seconds"
+        }
+      },
+      "required": [
+        "file_id",
+        "timestamps"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "timestamps": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 86400
+          }
+        },
+        "saved_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "description": "Private resource identifier"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Filename without paths, up to 180 UTF-8 bytes"
+              },
+              "mime_type": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                "description": "Lowercase media type without parameters"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "text",
+                  "binary"
+                ]
+              },
+              "source_service": {
+                "type": "string"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 104857600,
+                "description": "Exact byte length"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "mime_type",
+              "kind",
+              "source_service",
+              "size_bytes",
+              "created_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "descriptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "processing_error": {
+          "type": "string"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "timestamps",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.inspect_video",
+    "service": "ai",
+    "name": "inspect_video",
+    "title": "inspect video",
+    "description": "Sample private video and return scene changes and a contact sheet.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Private resource identifier"
+        },
+        "delivery": {
+          "description": "Save to private storage or describe returned images",
+          "type": "object",
+          "properties": {
+            "file_ttl_sec": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2592000,
+              "description": "File retention in seconds, normally 72 hours"
+            },
+            "describe_image": {
+              "type": "boolean"
+            },
+            "describe_prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "save_to_files": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "frames": {
+          "default": 8,
+          "description": "Target number of representative frames",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        }
+      },
+      "required": [
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number"
+              },
+              "layout": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "layout"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "peaks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time": {
+                "type": "number"
+              },
+              "pixel": {
+                "type": "number"
+              },
+              "hist": {
+                "type": "number"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "time",
+              "pixel",
+              "hist",
+              "score"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "timestamps": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "saved_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "description": "Private resource identifier"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Filename without paths, up to 180 UTF-8 bytes"
+              },
+              "mime_type": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                "description": "Lowercase media type without parameters"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "text",
+                  "binary"
+                ]
+              },
+              "source_service": {
+                "type": "string"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 104857600,
+                "description": "Exact byte length"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "mime_type",
+              "kind",
+              "source_service",
+              "size_bytes",
+              "created_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "descriptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "processing_error": {
+          "type": "string"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "segments",
+        "peaks",
+        "timestamps",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.embed_texts",
+    "service": "ai",
+    "name": "embed_texts",
+    "title": "embed texts",
+    "description": "Embed up to 32 texts.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "texts": {
+          "minItems": 1,
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Texts in input order"
+        }
+      },
+      "required": [
+        "texts"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "vectors": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "vectors",
+        "freshness"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "ai.rerank_texts",
+    "service": "ai",
+    "name": "rerank_texts",
+    "title": "rerank texts",
+    "description": "Rank up to 50 documents by relevance to a query.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relevance query"
+        },
+        "documents": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Candidates to rank"
+        }
+      },
+      "required": [
+        "query",
+        "documents"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "index",
+              "score"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "results",
+        "freshness"
       ],
       "additionalProperties": false
     }

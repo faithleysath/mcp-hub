@@ -17,39 +17,6 @@ export class Notice extends Error {
 export type Segment = { start: number; end: number; text: string };
 export const model = "scribe_v3";
 
-export function keyterms(titles: string[], names: string[]) {
-  const terms = new Map<string, string>();
-  function add(raw: string) {
-    const term = raw.normalize("NFKC").trim();
-    if (
-      terms.size >= 30 ||
-      term.length < 2 ||
-      term.length > 50 ||
-      term.split(/\s+/).length > 5 ||
-      /[<>{}\[\]\\\p{C}]/u.test(term) ||
-      !/[\p{L}]/u.test(term) ||
-      /(?:https?:|www\.|@|点击|关注|一键三连|完整版|视频|教程|^part\d+$)/i.test(
-        term,
-      ) ||
-      (/\p{Script=Han}/u.test(term) && term.length > 16)
-    )
-      return;
-    const id = term.toLowerCase();
-    if (!terms.has(id)) terms.set(id, term);
-  }
-  for (const name of names) add(name);
-  for (const title of titles) {
-    const clean = title
-      .normalize("NFKC")
-      .replace(/(?:https?:\/\/|www\.)\S+/gi, "");
-    for (const match of clean.matchAll(
-      /[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*(?:\+\+|#)?|[\p{Script=Han}]{2,}/gu,
-    ))
-      add(match[0]);
-  }
-  return [...terms.values()];
-}
-
 const response = z.object({
   text: z.string(),
   words: z.array(

@@ -1,3 +1,5 @@
+import catalog from "../catalog/tools.json" with { type: "json" };
+const tools = catalog.filter((t) => t.service === "bilibili");
 import { statSync } from "node:fs";
 import { build } from "esbuild";
 import { spawn } from "node:child_process";
@@ -53,14 +55,15 @@ for (const media of ["0", "1"]) {
       const { result } = (await res.json()) as any;
       if (method === "initialize")
         assert.equal(result.protocolVersion, "2025-11-25");
-      if (method === "tools/list") assert.equal(result.tools.length, 32);
+      if (method === "tools/list")
+        assert.equal(result.tools.length, tools.length);
       if (method === "tools/call")
         assert.equal(
           JSON.parse(result.content[0].text).code,
           "INVALID_ARGUMENTS",
         );
     }
-    console.log("bundle offline smoke OK: 32 tools, argument validation");
+    console.log("bundle offline smoke OK: tools, argument validation");
   } finally {
     app.kill();
   }

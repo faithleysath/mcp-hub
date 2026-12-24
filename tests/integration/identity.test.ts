@@ -10,7 +10,13 @@ afterEach(() => {
 const origin = "https://mcp.isok.dev";
 function setup(owner = "88") {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync("gateway/migrations/0001_init.sql", "utf8"));
+  db.exec(
+    ["0001_init", "0002_phase3"]
+      .map((name) =>
+        readFileSync("gateway/migrations/" + name + ".sql", "utf8"),
+      )
+      .join("\n"),
+  );
   const ok = { limit: async () => ({ success: true }) };
   const env = {
     DB: {

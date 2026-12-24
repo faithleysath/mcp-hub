@@ -149,11 +149,7 @@ it("does not retry run_code if its deadline expires after speech submission", as
   onTestFinished,
 }) => {
   const { db, DB } = fixture();
-  const env = {
-    DB,
-    ELEVENLABS_API_KEY: "fixture",
-    BILIBILI_ORIGIN_KEY: "fixture",
-  } as Env;
+  const env = (await import("./private-audio")).audioFixture(DB);
   const deadline = new AbortController(),
     timeout = AbortSignal.timeout;
   const timer = vi
@@ -168,22 +164,8 @@ it("does not retry run_code if its deadline expires after speech submission", as
     throw deadline.signal.reason;
   });
   vi.stubGlobal("fetch", async (url: string) => {
-    if (url.endsWith("/audio"))
-      return new Response(new Uint8Array([1]), {
-        headers: { "Content-Type": "audio/mpeg" },
-      });
     if (url.endsWith("/speech-to-text")) return speech();
-    return Response.json({
-      source: "asr",
-      language: "auto",
-      start: 63,
-      end: 105,
-      video: "BV1xx411c7mD",
-      cid: "9",
-      duration: 120,
-      title: "",
-      part: 1,
-    });
+    return Response.json({ duration: 120, data: "YQ==" });
   });
   const waits: Promise<unknown>[] = [];
   const res = await gateway.fetch(
@@ -197,7 +179,7 @@ it("does not retry run_code if its deadline expires after speech submission", as
         params: {
           name: "run_code",
           arguments: {
-            code: "return await hub.bilibili.get_transcript({video:'BV1xx411c7mD',start:63,duration:42})",
+            code: `return await hub.ai.transcribe_audio({file_id:'${env.file_id}',start_sec:63,duration_sec:42})`,
           },
         },
       }),
@@ -224,7 +206,7 @@ it("does not retry run_code if its deadline expires after speech submission", as
       unconfirmed: 1,
       calls: [
         {
-          tool: "bilibili.get_transcript",
+          tool: "ai.transcribe_audio",
           status: "unconfirmed",
           code: "TIMEOUT",
         },

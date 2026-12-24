@@ -68,6 +68,7 @@ it.each([
     "signal",
   ],
   ["gateway/x.ts", "new Headers(r.headers)", "new Headers()", "headers"],
+  ["gateway/x.ts", "env.FILES.get(key)", "getObject(env,row)", "files"],
   ["gateway/x.ts", "env.AI.run()", "runAI()", "ai"],
   ["gateway/x.ts", "caches.default", "edgeCache()", "cache"],
 ])("%s rejects %s", (p, bad, good, rule) => {
@@ -98,7 +99,13 @@ it.each([
   }
 });
 const w = JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"));
-it.each(["workers_dev", "preview_urls", "d1_databases"])("guards %s", (k) => {
+it.each([
+  "workers_dev",
+  "preview_urls",
+  "d1_databases",
+  "assets",
+  "r2_buckets",
+])("guards %s", (k) => {
   expect(configErrors(w)).toEqual([]);
   expect(configErrors({ ...w, [k]: undefined })).not.toEqual([]);
 });
@@ -199,7 +206,7 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
   ])
     expect(check({ tools: [{ ...t, ...patch }] })).toThrow("catalog-schema");
 });
-it("prompt-lint passes the live hub and all three services", () => {
+it("prompt-lint passes the live hub and all registered services", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
   for (const service of Object.values(meta))
     expect(service.instructions).not.toMatch(/\p{Script=Han}/u);

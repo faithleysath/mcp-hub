@@ -2,7 +2,17 @@ import { createServer } from "node:http";
 import { z } from "zod";
 import { mediaTools } from "./tools";
 import { resolve } from "./resolve";
-import { Busy, Invalid, MiB, Reader, dash, type Page } from "./stream";
+import {
+  Busy,
+  Invalid,
+  MiB,
+  Reader,
+  dash,
+  type Page,
+  transfer,
+  ffmpeg,
+  validateR2,
+} from "./stream";
 import {
   timeline,
   resize,
@@ -259,11 +269,11 @@ async function frames(r: Reader, p: Page, a: any) {
     },
   };
 }
-export async function transcript(r: Reader, p: Page, a: any) {
-  const { start, source } = a,
+export async function subtitles(r: Reader, p: Page, a: any) {
+  const { start } = a,
     language = a.language === "auto" ? "zh" : a.language,
     end = Math.min(start + a.duration, p.duration);
-  if (source !== "asr") {
+  {
     const info = await r.api("player/wbi/v2", query(p));
     const subs = info.subtitle;
     if (
@@ -330,41 +340,168 @@ export async function transcript(r: Reader, p: Page, a: any) {
         }
       }
     }
-    if (source === "subtitle") return { code: "NOT_FOUND" };
   }
-  if (Date.now() + 1500 >= r.deadline) throw new Busy();
-  return {
-    source: "asr",
-    video: p.bvid,
-    part: p.part,
-    cid: p.cid,
-    title: p.title,
-    duration: p.duration,
-    language: a.language,
-    start,
-    end,
-  };
+  return { code: "NOT_FOUND" };
 }
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { spawnSync } from "node:child_process";
+import { size } from "../../shared/files";
+import { stamps } from "../../shared/media";
+const url = z.string().max(2048);
+const input = { url, size_bytes: size };
 export const schemas = {
   overview: mediaTools.overview.inputSchemaObj,
   frames: mediaTools.frames.inputSchemaObj,
-  transcript: mediaTools.transcript.inputSchemaObj,
-  audio: z.strictObject({
-    video: z.string().regex(/^(BV[0-9A-Za-z]{10}|av[1-9]\d{0,23})$/),
-    part: mediaTools.transcript.inputSchemaObj.shape.part.unwrap(),
-    start: z.int().min(0).max(3599).multipleOf(60),
+  subtitles: mediaTools.subtitles.inputSchemaObj,
+  audio_clip: mediaTools.audio_clip.inputSchemaObj.safeExtend({ url }),
+  video_clip: mediaTools.video_clip.inputSchemaObj.extend({ url }),
+  video_frames: z.strictObject({ ...input, timestamps: stamps }),
+  video_overview: z.strictObject({ ...input, frames: z.int().min(1).max(12) }),
+  audio_window: z.strictObject({
+    ...input,
+    start_sec: z.int().min(0),
+    duration_sec: z.int().min(1).max(60),
   }),
 };
-async function processTask(tool: keyof typeof schemas, a: any) {
-  const r = new Reader(Date.now() + (tool === "overview" ? 14000 : 20000));
-  const p = await page(r, a);
-  if (p.duration > (tool === "overview" ? 7200 : 3600) || a.start >= p.duration)
-    throw new Invalid();
-  if (tool === "audio") {
-    r.remaining = 4 * MiB;
-    return dash(r, p, [a.start]);
+async function processFile(r: Reader, tool: string, a: any) {
+  const res = await transfer(r, a.url, a.size_bytes);
+  const dir = await mkdtemp(join(tmpdir(), "media-"));
+  try {
+    const path = join(dir, "input");
+    await pipeline(res.body!, createWriteStream(path, { mode: 0o600 }));
+    if ((await stat(path)).size !== a.size_bytes) throw new Invalid();
+    const args = [
+      "-protocol_whitelist",
+      "file",
+      "-format_whitelist",
+      "mov,matroska,webm,mp3,wav,flac,ogg,aac",
+    ];
+    const probe = spawnSync(
+      "/usr/bin/ffprobe",
+      [
+        "-v",
+        "error",
+        ...args,
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+        path,
+      ],
+      { timeout: 5000, maxBuffer: 4096, killSignal: "SIGKILL" },
+    );
+    const duration = Number(probe.stdout?.toString());
+    if (!Number.isFinite(duration) || duration <= 0) throw new Invalid();
+    if (tool === "audio_window") {
+      if (a.start_sec >= duration) throw new Invalid();
+      const bytes = ffmpeg(
+        r,
+        [
+          ...args,
+          "-ss",
+          String(a.start_sec),
+          "-i",
+          path,
+          "-t",
+          String(a.duration_sec),
+          "-vn",
+          "-ac",
+          "1",
+          "-ar",
+          "16000",
+          "-b:a",
+          "64k",
+          "-f",
+          "mp3",
+          "pipe:1",
+        ],
+        MiB,
+      );
+      return { duration, data: bytes.toString("base64") };
+    }
+    const overview = tool === "video_overview",
+      count = Math.max(2, Math.min(48, Math.ceil(duration)));
+    const timestamps: number[] = overview
+      ? Array.from({ length: count }, (_, i) => (i * duration) / count)
+      : a.timestamps;
+    const content = [],
+      frames: Frame[] = [];
+    for (const time of timestamps) {
+      if (time >= duration) throw new Invalid();
+      const b = ffmpeg(
+        r,
+        [
+          ...args,
+          "-ss",
+          String(time),
+          "-i",
+          path,
+          "-frames:v",
+          "1",
+          "-vf",
+          overview
+            ? "scale=192:108"
+            : "scale=640:360:force_original_aspect_ratio=decrease",
+          "-c:v",
+          "mjpeg",
+          "-threads",
+          "1",
+          "-f",
+          "image2pipe",
+          "pipe:1",
+        ],
+        256 * 1024,
+      );
+      if (overview) frames.push(feature(await unpack(b), time));
+      else content.push(image(b));
+    }
+    if (!overview) return { structuredContent: { timestamps }, content };
+    const { chosen, segments, peaks } = analyse(frames, a.frames);
+    segments.at(-1)!.end = duration;
+    return {
+      structuredContent: {
+        segments,
+        peaks,
+        timestamps: chosen.map((x) => x.time),
+      },
+      content: [image(await pack(sheet(frames, chosen, 208), 65))],
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
-  if (tool === "transcript") return transcript(r, p, a);
+}
+async function processTask(tool: keyof typeof schemas, a: any) {
+  const r = new Reader(Date.now() + (a.url ? 30000 : 20000));
+  if (a.url) validateR2(a.url);
+  if (a.size_bytes) return processFile(r, tool, a);
+  const p = await page(r, a);
+  if (
+    p.duration > (tool === "overview" ? 7200 : 3600) ||
+    (a.start ?? a.start_sec) >= p.duration
+  )
+    throw new Invalid();
+  if (tool === "audio_clip" || tool === "video_clip") {
+    const video = tool === "video_clip";
+    r.remaining = 100 * MiB;
+    const data = await dash(r, p, [a.start_sec], video ? "360p" : undefined, {
+      duration: a.duration_sec,
+      video,
+    });
+    if (Array.isArray(data)) throw new Invalid();
+    await transfer(
+      r,
+      a.url,
+      data.length,
+      data,
+      video ? "video/mp4" : "audio/mpeg",
+    );
+    return { size_bytes: data.length };
+  }
+  if (tool === "subtitles") return subtitles(r, p, a);
   if (tool === "frames") return frames(r, p, a);
   const key = JSON.stringify([p.cid, a.start, a.duration, a.frames]);
   const cached = (cache.get(key)?.until ?? 0) > Date.now();
@@ -385,14 +522,14 @@ export function mediaServer() {
   return createServer(async (req, res) => {
     try {
       await ready;
-      if ((req.url === "/health" || req.url === "/internal/health") && req.method === "GET")
-        return res.end('{"ok":true}');
       if (
-        req.method !== "POST" ||
-        !["/internal/audio", "/internal/media"].includes(req.url ?? "")
+        (req.url === "/health" || req.url === "/internal/health") &&
+        req.method === "GET"
       )
+        return res.end('{"ok":true}');
+      if (req.method !== "POST" || req.url !== "/internal/media")
         return res.writeHead(404).end();
-      const audio = req.url === "/internal/audio";
+
       let size = 0;
       const chunks: Buffer[] = [];
       for await (const c of req) {
@@ -400,12 +537,10 @@ export function mediaServer() {
         chunks.push(c);
       }
       const body = JSON.parse(Buffer.concat(chunks).toString());
-      const tool = audio ? "audio" : body.tool;
-      if (!audio && !["overview", "frames", "transcript"].includes(tool))
+      const tool = body.tool;
+      if (typeof tool !== "string" || !Object.hasOwn(schemas, tool))
         throw new Invalid();
-      const parsed = schemas[tool as keyof typeof schemas].safeParse(
-        audio ? body : body.args,
-      );
+      const parsed = schemas[tool as keyof typeof schemas].safeParse(body.args);
       if (!parsed.success) throw new Invalid();
       const key = JSON.stringify([tool, parsed.data]);
       let job = jobs.get(key);
@@ -415,7 +550,7 @@ export function mediaServer() {
         job = tail
           .then(() => {
             if (Date.now() >= expires) throw new Busy();
-            return processTask(tool, parsed.data);
+            return processTask(tool as keyof typeof schemas, parsed.data);
           })
           .finally(() => jobs.delete(key));
         jobs.set(key, job);
@@ -426,8 +561,8 @@ export function mediaServer() {
       }
       const result = await job;
       res.setHeader("Cache-Control", "no-store");
-      res.setHeader("Content-Type", audio ? "audio/mpeg" : "application/json");
-      res.end(audio ? result : JSON.stringify(result));
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(result));
     } catch (e) {
       res
         .writeHead(e instanceof Busy ? 429 : e instanceof Invalid ? 400 : 502)

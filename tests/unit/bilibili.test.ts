@@ -18,9 +18,9 @@ import { remote } from "../../gateway/adapters/bilibili";
 const schemas = tools.map(toToolSchema);
 import { decode, nonemptyPage } from "../../servers/bilibili/upstream/client";
 import { ttl, inputs } from "../../servers/bilibili/contracts";
-it("exposes exactly the 32 named typed contracts", () => {
+it("exposes exactly the 34 named typed contracts", () => {
   expect(schemas.map((t) => t.name).sort()).toEqual(Object.keys(ttl).sort());
-  expect(schemas).toHaveLength(32);
+  expect(schemas).toHaveLength(34);
   for (const s of schemas) {
     expect(s.inputSchema.additionalProperties).toBe(false);
     expect(s.outputSchema.additionalProperties).toBe(false);
@@ -554,7 +554,7 @@ it("local IDs and bounded short links without credentials", async () => {
   ).toBe("tool_error");
   expect(origin).toHaveBeenCalledTimes(2);
 });
-import { cachedVideo } from "../../gateway/adapters/bilibili";
+
 const view = {
   aid: 1,
   bvid: "BV1xx411c7mD",
@@ -617,15 +617,7 @@ it("normalizes defaults and preserves remaining HK lifetime", async () => {
     );
   }
   expect(origin).toHaveBeenCalledOnce();
-  expect(await cachedVideo("av1", 2, "4")).toEqual({
-    title: "Test",
-    part: "Second",
-    author: "Author",
-    tags: ["test"],
-  });
-  expect(await cachedVideo("av1", 2, "3")).toBeUndefined();
-  expect(await cachedVideo("av2", 2, "4")).toBeUndefined();
-  expect(origin).toHaveBeenCalledOnce();
+
   expect([...map.keys()][0]).toContain("/__bili/v5/get_video/");
   expect([...map.values()][0].headers.get("Cache-Control")).toBe(
     "public, max-age=70",

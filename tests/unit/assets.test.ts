@@ -43,16 +43,16 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(html["index.html"]).toContain("服务状态待核对");
   expect(html["account.html"]).toContain('id="peek"');
   expect(html["account.html"]).toContain('class="space-shell"');
-  expect(market.match(/class="tag status">待核对/g)).toHaveLength(3);
+  expect(market.match(/class="tag status">待核对/g)).toHaveLength(5);
   const detail = html["servers/bilibili.html"];
   expect(detail).toContain('id="connect" disabled');
-  expect(detail.match(/class="tool"/g)).toHaveLength(32);
+  expect(detail.match(/class="tool"/g)).toHaveLength(34);
   expect(html["servers/tomato-novel.html"].match(/class="tool"/g)).toHaveLength(
-    26,
+    24,
   );
   for (const page of [...Object.values(html), consent])
     expect(page).not.toMatch(
-      /<style\b|<script\b(?![^>]*\ssrc=)|\s(?:style|on\w+)=|\/servers\/(?:files|ai)\b|submit_feedback/i,
+      /<style\b|<script\b(?![^>]*\ssrc=)|\s(?:style|on\w+)=|submit_feedback/i,
     );
   expect(html["account.html"]).toContain("上游用量与成本");
   expect(consent).toContain('id="invalid" hidden');

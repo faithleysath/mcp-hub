@@ -11,12 +11,12 @@ async function init() {
   if ($("#guide")) {
     connect($("#help .connect"), base);
     on($("#guide"), (trigger) => showDialog($("#help"), trigger));
-    const flowers = all(".flower");
+    const live = $<HTMLElement>(".live").dataset;
     $(".live").replaceChildren(
       el("i"),
-      flowers.length + " 个服务",
+      live.count + " 个服务",
       el("em", "/"),
-      flowers.reduce((n, a) => n + Number(a.dataset.count), 0) + " 个工具",
+      live.total + " 个工具",
     );
   }
   if ($("#wall,.detail")) market();

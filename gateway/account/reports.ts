@@ -44,7 +44,7 @@ export async function calls(db: D1Database, q: URLSearchParams) {
   }
   const { results } = await db
     .prepare(
-      "SELECT * FROM call_logs " +
+      "SELECT *, (SELECT count(*) FROM call_logs child WHERE child.parent_id=call_logs.id) child_count FROM call_logs " +
         (conditions.length ? " WHERE " + conditions.join(" AND ") : "") +
         " ORDER BY created_at DESC,id DESC LIMIT ?",
     )
@@ -71,7 +71,7 @@ export async function usage(db: D1Database, q: URLSearchParams) {
   );
   return Response.json({ daily, totals, from });
 }
-let snapshot: { time: number; services: unknown } | undefined;
+let snapshot: { time: number; services: Record<string, unknown> } | undefined;
 export async function debug(env: Env, url: URL) {
   const db = env.DB,
     p = url.pathname,
@@ -86,11 +86,13 @@ export async function debug(env: Env, url: URL) {
     )
       snapshot = {
         time: Date.now(),
-        services: await (await health(env)).json(),
+        services: await (await health(env)).json<Record<string, unknown>>(),
       };
     return Response.json({
       d1: true,
       ...snapshot,
+      storage: snapshot.services.storage,
+      upstreams: config.upstreams,
       models: config.models,
       enabled: Object.fromEntries(
         services.map(({ slug }) => [

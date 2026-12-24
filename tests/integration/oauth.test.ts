@@ -31,7 +31,7 @@ beforeAll(async () => {
     }),
   );
   db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  for (const f of ["0001_init"])
+  for (const f of ["0001_init", "0002_phase3"])
     await db.exec(
       readFileSync("gateway/migrations/" + f + ".sql", "utf8").replaceAll(
         "\n",
@@ -480,7 +480,7 @@ it("revokes via account or RFC 7009 and cleans expired requests", async () => {
 });
 
 it("D1 grants one lease and reaps expired results", async () => {
-  const { acquire, lookup } = await import("../../gateway/policy/cache");
+  const { acquire } = await import("../../gateway/policy/cache");
   const results = await Promise.allSettled([
     acquire(db, "asr", 60000),
     acquire(db, "asr", 60000),
@@ -489,15 +489,9 @@ it("D1 grants one lease and reaps expired results", async () => {
     "fulfilled",
     "rejected",
   ]);
-  const winner = results.find((r) => r.status === "fulfilled")!;
-  await winner.value.put("block", "transcript", []);
-  expect(await lookup(db, ["block"])).toMatchObject([
-    { key: "block", value: [] },
-  ]);
   await db.exec(
-    "UPDATE leases SET expires_at=0;UPDATE ai_cache SET expires_at=0",
+    "UPDATE leases SET expires_at=0; INSERT INTO ai_cache VALUES('block','transcript','[]',0,0)",
   );
-  expect(await lookup(db, ["block"])).toEqual([]);
   await cleanup(db);
   for (const table of ["leases", "ai_cache"])
     expect(await db.prepare("SELECT * FROM " + table).first()).toBeNull();
@@ -520,10 +514,9 @@ it("serves owner-only reports and health without exposing bindings", async () =>
   try {
     await account("config", "PUT", {
       services: Object.fromEntries(
-        ["tomato-novel", "netease-music", "bilibili"].map((s) => [
-          s,
-          { enabled: false },
-        ]),
+        ["tomato-novel", "netease-music", "bilibili", "files", "ai"].map(
+          (s) => [s, { enabled: false }],
+        ),
       ),
     });
     const data = await json(
@@ -531,7 +524,20 @@ it("serves owner-only reports and health without exposing bindings", async () =>
     );
     expect(data.d1).toBe(true);
     expect(JSON.stringify(data)).not.toContain("fixture");
-    expect(Object.keys(await json(await account("services")))).toHaveLength(4);
+    expect(Object.keys(await json(await account("services"))).sort()).toEqual(
+      [
+        "tomato-novel",
+        "netease-music",
+        "bilibili",
+        "files",
+        "ai",
+        "storage",
+        "r2",
+        "workers_ai",
+        "elevenlabs",
+        "hk_media",
+      ].sort(),
+    );
   } finally {
     await account("config", "PUT", original);
   }

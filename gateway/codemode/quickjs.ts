@@ -22,7 +22,7 @@ export interface CodeSandbox {
     call: Dispatch,
     signal: AbortSignal,
     allowedMap: Record<string, string[]>,
-    local?: (input: unknown, keep: boolean) => unknown,
+    local?: (input: unknown) => unknown,
   ): Promise<{ value: unknown; logs: string[] }>;
 }
 let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
@@ -52,8 +52,7 @@ const setup = (allowedMap: Record<string, string[]>) => `
    }
    if(!raw){
      hub.raw=bindings(true)
-     hub.api=input=>decode(local(encode(input),false))
-     hub.images=Object.freeze({keep:indices=>{local(encode(indices),true)}})
+     hub.api=input=>decode(local(encode(input)))
    }
    return guard(hub)
  }
@@ -143,9 +142,8 @@ export const quickjs: CodeSandbox = {
       c.newFunction("deny", (s, k) => {
         fatal ??= denied(c.getString(s), c.getString(k));
       }).consume((h) => c.setProp(c.global, "deny", h));
-      c.newFunction("local", (input, mode) => {
-        const keep = c.eq(mode, c.true);
-        if (!keep && ++queries > 20) failed = "hub.api limit: 20 queries";
+      c.newFunction("local", (input) => {
+        if (++queries > 20) failed = "hub.api limit: 20 queries";
         if (fatal || failed || !local) return c.undefined;
         try {
           const raw =
@@ -153,7 +151,7 @@ export const quickjs: CodeSandbox = {
           if (raw && bytes(raw) > 8192)
             throw new MetaError("Local arguments exceed 8 KiB");
           const result = JSON.stringify(
-            local(raw ? JSON.parse(raw) : undefined, keep),
+            local(raw ? JSON.parse(raw) : undefined),
           );
           if (bytes(result) > 32768)
             throw new MetaError("hub.api result exceeds 32 KiB");

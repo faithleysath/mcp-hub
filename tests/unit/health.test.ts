@@ -10,8 +10,12 @@ it("skips maintenance and reports degraded probes", async () => {
   const env = {
     DB: {
       prepare: () => ({
+        bind: () => ({ all: async () => ({ results: [] }) }),
         first: async () =>
-          JSON.stringify({ services: { bilibili: { enabled: false } } }),
+          JSON.stringify({
+            services: { bilibili: { enabled: false } },
+            upstreams: { hk_media: false },
+          }),
       }),
     },
     TOMATO_NOVEL: { fetch: probe },

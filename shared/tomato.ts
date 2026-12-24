@@ -28,7 +28,4 @@ export const TOMATO_TTL: Record<string, number> = {
   get_chapter_summaries: 21600,
   get_item_info: 21600,
   resolve_link: 21600,
-  // 2592000s (30d): D1 shared AI digest cache
-  get_chapter_digest: 2592000,
-  get_chapter_digests: 2592000,
 };

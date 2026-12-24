@@ -30,13 +30,11 @@ export function error(
   );
 }
 type Trusted = {
-  model: string;
   env: Env;
   ctx: ExecutionContext;
   signal: AbortSignal;
   headers: Headers;
   id: string | number;
-  modern?: boolean;
   direct?: (result: Record<string, unknown>) => object;
 };
 export async function invoke(
@@ -64,14 +62,6 @@ export async function invoke(
       tool,
       data,
       body,
-      sandbox: !direct,
-      model: trusted.model,
-      fail: (status, message) =>
-        error(
-          status,
-          message,
-          status === 400 ? (trusted.modern ? undefined : null) : id,
-        ),
     });
     if (direct && response.status === 200) {
       const msg = await response.json<any>();

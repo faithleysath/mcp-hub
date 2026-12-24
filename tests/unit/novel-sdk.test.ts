@@ -159,7 +159,7 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(26);
+  expect(tools).toHaveLength(24);
   expect(tools.every((t) => t.outputSchema?.type === "object")).toBe(true);
   for (const t of tools) {
     expect(t.title).toMatch(/^[ -~]+$/);

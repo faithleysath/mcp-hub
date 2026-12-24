@@ -6,9 +6,13 @@ import { manifest as tomato } from "../servers/tomato-novel/manifest";
 import { manifest as bilibili } from "../servers/bilibili/manifest";
 import { manifest as music } from "../servers/netease-music/manifest";
 
+import { manifest as files } from "../servers/files/manifest";
+import { manifest as ai } from "../servers/ai/manifest";
 export const manifests: Record<ServiceSlug, ServiceManifest> = {
   "tomato-novel": tomato,
   bilibili,
+  files,
+  ai,
   "netease-music": music,
 };
 
@@ -30,7 +34,7 @@ function checkBusinessSchema(node: unknown, label: string, output: boolean) {
   }
   for (const key of Object.keys(schema.properties ?? {})) {
     assert.ok(
-      /^[a-z][a-z0-9_]*$/.test(key) &&
+      (key === "$media" || /^[a-z][a-z0-9_]*$/.test(key)) &&
         !["alias_of", "promoted", "include_aliases"].includes(key),
       "catalog-schema: " + label + "." + key,
     );
@@ -57,8 +61,23 @@ export function buildCatalog(registry = manifests) {
     registry[slug].tools.map((tool) => {
       const t = toToolSchema(tool);
       const a = t.annotations;
+      if (slug === "files")
+        assert.ok(
+          !/"url":/.test(JSON.stringify(t.inputSchema)),
+          "catalog-schema: URL input",
+        );
+      if (
+        /^(put|create|complete|extend|delete|revoke)_/.test(t.name) ||
+        Object.hasOwn(t.inputSchema.properties ?? {}, "delivery")
+      )
+        assert.ok(
+          !a.readOnlyHint &&
+            (!Object.hasOwn(t.inputSchema.properties ?? {}, "delivery") ||
+              !a.idempotentHint),
+          "catalog-schema: writable tool",
+        );
       assert.ok(
-        /^(get|list|resolve|search|find|discover|call)(_[a-z0-9]+)*$/.test(
+        /^(get|list|resolve|search|find|discover|call|put|create|complete|extend|delete|revoke|summarize|describe|transcribe|extract|inspect|embed|rerank)(_[a-z0-9]+)*$/.test(
           t.name,
         ) &&
           !names.has(slug + "." + t.name) &&

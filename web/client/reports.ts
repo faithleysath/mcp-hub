@@ -9,6 +9,7 @@ type Call = {
   id: string;
   trace_id: string;
   parent_id: string | null;
+  child_count: number;
   service: string;
   tool: string;
   duration_ms: number;
@@ -38,7 +39,15 @@ function record(c: Call) {
     tool = el("span", "", "toolname");
   tool.append(
     el("b", c.tool),
-    el("small", names()[c.service] + (c.parent_id ? " · 子调用" : "")),
+    el(
+      "small",
+      names()[c.service] +
+        (c.parent_id
+          ? " · 子调用"
+          : c.child_count
+            ? " · " + c.child_count + " 个子调用"
+            : ""),
+    ),
   );
   grid.append(
     el("time", new Date(c.created_at).toLocaleTimeString("zh-CN")),
@@ -246,9 +255,17 @@ export async function usage(root: HTMLElement, count = 7) {
     );
     title.classList.add("spread", "group-title");
     table.replaceChildren(title);
-    for (const item of (day
+    for (const [name, price] of [
+      ["ElevenLabs", "$0.40/小时 · 关键词 +25%"],
+      ["Workers AI", "按模型计价 · 实际 Token"],
+      ["Cloudflare R2", "A $4.50 / B $0.36 每百万次"],
+      ["香港媒体", "$0.012/GiB · 请求与响应"],
+    ])
+      table.append(row(el("b", name), el("small", price)));
+    const records: Usage[] = day
       ? daily.filter((r: Usage) => r.day === day)
-      : totals) as Usage[]) {
+      : totals;
+    for (const item of records) {
       const line = el("div", "", "usage-row"),
         provider = el("div", item.provider),
         amount = el("div", (item.units ?? "未知") + " " + item.unit_type);
@@ -257,8 +274,7 @@ export async function usage(root: HTMLElement, count = 7) {
       line.append(provider, amount, el("strong", usd(item.estimated_usd)));
       table.append(line);
     }
-    if (table.childElementCount === 1)
-      table.append(el("p", "暂无记录", "empty"));
+    if (!records.length) table.append(el("p", "暂无记录", "empty"));
   }
   for (const [i, r] of rows.entries()) {
     const b = button("", () => show(selected === r.day ? "" : r.day));

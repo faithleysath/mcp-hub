@@ -41,30 +41,7 @@ async function edgeKey(name: string, args: object) {
     (await sha256Hex(JSON.stringify(args, sorted)))
   );
 }
-export async function cachedVideo(video: string, part: number, cid: string) {
-  if (typeof caches === "undefined") return;
-  const args = schemas.get("get_video")!.parse({ video, part });
-  const key = await edgeKey("get_video", args);
-  const cached = await caches.default.match(key);
-  if (!cached) return;
-  const data = await cached.json<any>();
-  const f = data?.freshness;
-  if (
-    !valid(data) ||
-    !outputSchemas.get("get_video")!.safeParse(data).success ||
-    data.selected_part.cid !== cid ||
-    !f
-  )
-    return;
-  const age = Date.now() - Date.parse(f.fetched_at);
-  if (age >= 0 && age < 1000 * Math.min(lifetime("get_video", args), f.ttl_sec))
-    return {
-      title: data.title as string,
-      part: data.selected_part.title as string,
-      author: data.author as string,
-      tags: data.tags as string[],
-    };
-}
+
 class ShortLinkFailure extends Error {}
 async function expand(url: string, signal: AbortSignal) {
   for (let i = 0; i < 3; i++) {

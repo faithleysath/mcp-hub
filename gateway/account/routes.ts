@@ -1,3 +1,4 @@
+import { fileRoute } from "../features/files";
 import { authenticate } from "./keys";
 import { calls, usage, debug } from "./reports";
 import { z } from "zod";
@@ -42,6 +43,7 @@ async function route(r: Request, env: Env, ctx: ExecutionContext) {
   const resource = /^\/api\/me\/(keys|clients|grants)(?:\/([\w-]+))?$/.exec(p);
   if (
     !resource &&
+    !/^\/api\/me\/(files|file-links)(\/|$)/.test(p) &&
     ![
       "/api/me",
       "/api/me/config",
@@ -90,6 +92,8 @@ async function route(r: Request, env: Env, ctx: ExecutionContext) {
     }
   }
 
+  if (/^\/api\/me\/(files|file-links)(\/|$)/.test(p))
+    return fileRoute(r, env, url, body);
   if (method === "PUT" && p === "/api/me/pairing") {
     const input = z.strictObject({ open: z.boolean() }).safeParse(await body());
     if (!input.success) return deny(400);

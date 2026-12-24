@@ -1498,6 +1498,52 @@ input:is([type="checkbox"], [type="radio"]) {
   min-height: 44px;
   white-space: nowrap;
 }
+.poster3 {
+  background: #e8e1fa;
+}
+.poster4 {
+  background: #fce4df;
+}
+.locker,
+.model-grid {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin-block: 20px;
+}
+.model-grid label {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 10px;
+}
+.model-grid select,
+.model-grid input,
+.locker input {
+  max-width: 100%;
+  min-width: 0;
+}
+.locker .row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.locker summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.locker details {
+  padding: 14px 0;
+  border-bottom: 1px solid #0002;
+}
+.locker progress {
+  width: 100%;
+  accent-color: #435aee;
+}
+@media (max-width: 600px) {
+  .model-grid label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .poster0 {
   background: #ffb7cb;
 }
@@ -2366,10 +2412,9 @@ select:hover {
   display: grid;
   align-items: center;
   gap: 12px;
-  grid-template-columns: 90px minmax(
-      220px,
-      2.25fr
-    ) minmax(112px, auto) 0.72fr 0.72fr 1.05fr 20px;
+  grid-template-columns:
+    90px minmax(220px, 2.25fr)
+    minmax(112px, auto) 0.72fr 0.72fr 1.05fr 20px;
   width: 100%;
   font-size: 15px;
   color: var(--ink);
@@ -2692,7 +2737,10 @@ select:hover {
 }
 @media (max-width: 960px) {
   .loggrid {
-    grid-template-columns: 74px minmax(180px, 2fr) minmax(108px, auto) 0.65fr 0.65fr 0.95fr 19px;
+    grid-template-columns: 74px minmax(180px, 2fr) minmax(
+        108px,
+        auto
+      ) 0.65fr 0.65fr 0.95fr 19px;
     gap: 8px;
   }
   .filters {
@@ -2825,7 +2873,12 @@ select:hover {
   .usage-row small {
     margin: 0;
   }
-  .usage-row > :first-child small,
+  .usage-row > :first-child small {
+    display: block;
+    margin-top: 4px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
   .usage-row.labels {
     display: none;
   }
@@ -3033,10 +3086,18 @@ select:hover {
   .permission dt {
     margin-top: 8px;
   }
-  #account .credentials > section:first-of-type > .row:first-child input[type="text"] {
+  #account
+    .credentials
+    > section:first-of-type
+    > .row:first-child
+    input[type="text"] {
     flex: 1 1 calc(100% - 60px);
   }
-  #account .credentials > section:first-of-type > .row:first-child button.primary {
+  #account
+    .credentials
+    > section:first-of-type
+    > .row:first-child
+    button.primary {
     margin-left: auto;
   }
   footer .wrap {

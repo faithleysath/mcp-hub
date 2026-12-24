@@ -1,6 +1,13 @@
 export interface Env {
+  media?: import("./codemode/vault").Media;
   trace?: { trace_id: string; call_id: string; onUnknownSpeech?: () => void };
   DB: D1Database;
+  ASSETS: Fetcher;
+  FILES: R2Bucket;
+  DOWNLOAD_ORIGIN?: string;
+  R2_ACCOUNT_ID?: string;
+  R2_ACCESS_KEY_ID?: string;
+  R2_SECRET_ACCESS_KEY?: string;
   AUTH_PERIMETER: RateLimit;
   OWNER_GITHUB_ID: string;
   GITHUB_CLIENT_ID: string;

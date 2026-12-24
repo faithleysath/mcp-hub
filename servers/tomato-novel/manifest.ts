@@ -1,4 +1,3 @@
-import { digestTool, digestsTool } from "../../shared/tools";
 import { API_GUIDE, tools } from "./tools";
 export const slug = "tomato-novel";
 export const serverInfo = { name: "tomato-novel", version: "1.0.0" };
@@ -11,5 +10,5 @@ export const manifest = {
   slug,
   serverInfo,
   instructions,
-  tools: [...tools, digestTool, digestsTool],
+  tools,
 } as const;

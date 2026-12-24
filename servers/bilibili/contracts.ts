@@ -34,14 +34,15 @@ export const ttl = {
   get_live_room: 15,
   get_overview: 21600,
   get_frames: 0,
-  get_transcript: 1800,
+  get_subtitles: 1800,
+  get_audio_clip: 0,
+  get_video_clip: 0,
 };
 export const mediaIdTTL = 86400;
 export function lifetime(name: string, a: Record<string, any>) {
   if (name === "resolve_link" && !short.test(link(a.input))) return 0;
   if (name === "search" && a.type === "live_room") return 30;
   if (name === "get_weekly_videos" && !a.issue) return 1800;
-  if (name === "get_transcript" && a.source === "asr") return 86400;
   return Object.hasOwn(ttl, name) ? ttl[name as keyof typeof ttl] : 0;
 }
 export const str = z.string(),

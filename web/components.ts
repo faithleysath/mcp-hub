@@ -13,6 +13,16 @@ const cards: Record<
   ServiceSlug,
   { order: number; description: string; title?: string; poster?: number }
 > = {
+  files: {
+    order: 3,
+    poster: 3,
+    description: "暂存文件、预览内容，随时撤销下载短链。",
+  },
+  ai: {
+    order: 4,
+    poster: 4,
+    description: "读图、转写、生成摘要，提取视频画面。",
+  },
   bilibili: {
     order: 0,
     poster: 0,
@@ -42,7 +52,7 @@ export function address(value: string) {
 }
 export const search = (hint: string) =>
   `<div class="search">${I("search")}<input type="search" aria-label="${hint}" placeholder="${hint}" aria-keyshortcuts="/"><button class="clear-search icon" type="button" aria-label="清空搜索" hidden>${I("x", 16)}</button></div>`;
-export function parameters(schema: any) {
+export function parameters(schema: any, prefix = ""): string {
   const rows = Object.entries<any>(schema.properties ?? {}).map(([key, p]) => {
     const info = [
       p.description,
@@ -62,16 +72,19 @@ export function parameters(schema: any) {
       return v.anyOf ? v.anyOf.flatMap(types) : [v.type ?? "见定义"];
     }
     const type = [...new Set(types(p))].join(" / ");
-    return `<tr><th scope="row"><code>${escape(key)}</code></th><td><span class="type">${escape(type)}</span> ${schema.required?.includes(key) ? '<span class="required">必填</span>' : ""}</td><td>${escape(info || "—")}</td></tr>`;
+    return `<tr><th scope="row"><code>${escape(prefix + key)}</code></th><td><span class="type">${escape(type)}</span> ${schema.required?.includes(key) ? '<span class="required">必填</span>' : ""}</td><td>${escape(info || "—")}</td></tr>${p.properties ? parameters(p, prefix + key + ".") : ""}`;
   });
+  if (prefix) return rows.join("");
   return rows.length
     ? `<table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody>${rows.join("")}</tbody></table>`
     : "无需参数";
 }
 export const metrics: Record<ServiceSlug, string[]> = {
+  files: ["单文件 ≤ 100 MiB", "容量 10 GiB", "最多 2000 个"],
+  ai: ["图片 ≤ 4 MiB", "转写 ≤ 60s", "转写并发 1"],
   bilibili: ["媒体 100 GiB/日", "转写并发 1", "香港出口 100 次/分 · 并发 3"],
   "tomato-novel": ["排队 ≤ 8", "超时 27s", "正文请求串行"],
-  "netease-music": ["只读", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
+  "netease-music": ["封面可保存", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
 };
 export function setup(slug = "hub") {
   return `<section class="connect" data-slug="${slug}"><div class="row spread"><small>Streamable HTTP</small><div class="segments auth"></div></div><div class="addr address"><code></code></div><div class="clients"></div><div class="command"><div><code></code></div></div><a href="/account#keys" hidden>管理 API Key ↗</a></section>`;

@@ -23,8 +23,26 @@ export const toolTitles: Record<string, string> = {
   "tomato-novel.resolve_link": "解析书链",
   "tomato-novel.list_read_apis": "模板目录",
   "tomato-novel.call_read_api": "补充查询",
-  "tomato-novel.get_chapter_digest": "章节梗概",
-  "tomato-novel.get_chapter_digests": "批量梗概",
+  "files.put_file": "暂存文件",
+  "files.create_upload": "创建上传",
+  "files.complete_upload": "确认上传",
+  "files.list_files": "文件列表",
+  "files.get_file": "查看文件",
+  "files.extend_file": "文件续期",
+  "files.delete_file": "删除文件",
+  "files.create_link": "创建短链",
+  "files.revoke_link": "撤销分享",
+  "ai.list_models": "可用模型",
+  "ai.summarize_text": "文本摘要",
+  "ai.describe_image": "图片理解",
+  "ai.transcribe_audio": "语音转写",
+  "ai.extract_frames": "视频抽帧",
+  "ai.inspect_video": "视频概览",
+  "ai.embed_texts": "文本向量化",
+  "ai.rerank_texts": "文档重排",
+  "bilibili.get_subtitles": "公开字幕",
+  "bilibili.get_audio_clip": "音频片段",
+  "bilibili.get_video_clip": "视频片段",
   "bilibili.resolve_link": "解析链接",
   "bilibili.search": "综合搜索",
   "bilibili.get_search_suggestions": "搜索联想",
@@ -56,7 +74,7 @@ export const toolTitles: Record<string, string> = {
   "bilibili.get_live_room": "直播间",
   "bilibili.get_overview": "视频导览",
   "bilibili.get_frames": "定点截帧",
-  "bilibili.get_transcript": "字幕转写",
+
   "netease-music.search": "搜索音乐",
   "netease-music.get_search_discovery": "热搜联想",
   "netease-music.resolve_link": "解析分享",
@@ -115,10 +133,27 @@ export const toolDescriptions: Record<string, string> = {
   "tomato-novel.resolve_link": "从番茄书页、畅读短链或分享文案提取作品编号。",
   "tomato-novel.list_read_apis": "查看 4 个补充查询模板及各自支持的参数。",
   "tomato-novel.call_read_api": "按模板编号查询频道、读者故事、小说分享信息。",
-  "tomato-novel.get_chapter_digest":
-    "生成含剧透的剧情梗概，列出关键事件、人物、设定和章末悬念。",
-  "tomato-novel.get_chapter_digests":
-    "按输入顺序去重并生成多章梗概，可继续处理剩余章节。",
+  "files.put_file": "保存小文本、二进制或本次运行的图片，可选签发短链。",
+  "files.create_upload": "预留容量，获取五分钟内可用的上传地址。",
+  "files.complete_upload": "校验文件后加入储物柜。",
+  "files.list_files": "按名称、类型或来源查找有效文件。",
+  "files.get_file": "查看文件信息、有效分享记录或预览文本与图片。",
+  "files.extend_file": "从现在起重新设置保留时间，最长30天。",
+  "files.delete_file": "删除文件并让所有分享立即失效。",
+  "files.create_link": "生成一次展示、随时可撤销的下载链接。",
+  "files.revoke_link": "撤销一条短链或文件的全部分享。",
+  "ai.list_models": "查看已启用的模型与任务。",
+  "ai.summarize_text": "为文本或文件生成简短摘要、结构化要点或剧情梗概。",
+  "ai.describe_image": "描述图片内容或按提示提取信息。",
+  "ai.transcribe_audio": "每次转写最多60秒音频，可指定语言和关键词。",
+  "ai.extract_frames": "按秒指定位置，提取私人视频画面。",
+  "ai.inspect_video": "采样视频，提取变化峰值和代表画面。",
+  "ai.embed_texts": "一次将最多32条文本转换为向量。",
+  "ai.rerank_texts": "根据问题为最多50篇文档按相关性排序。",
+  "bilibili.get_subtitles": "查找人工或平台生成的字幕，不调用语音转写。",
+  "bilibili.get_audio_clip": "保存MP3并签发短链，可同步转写60秒内的片段。",
+  "bilibili.get_video_clip":
+    "保存MP4并签发短链，可同时生成导览、截帧和图片描述。",
   "bilibili.resolve_link":
     "从编号、完整链接或含哔哩哔哩短链的分享文案识别资源和分P。",
   "bilibili.search":
@@ -155,7 +190,6 @@ export const toolDescriptions: Record<string, string> = {
   "bilibili.get_overview":
     "分析最长两小时的单个分P，返回画面变化、代表帧与覆盖范围。",
   "bilibili.get_frames": "在60秒内截取最多四帧，解码失败时可能返回预览图。",
-  "bilibili.get_transcript": "优先读取人工字幕，也可按最长60秒的窗口转写语音。",
   "netease-music.search":
     "搜索歌曲、专辑、歌手、歌单、歌词、MV、播客、声音或用户。",
   "netease-music.get_search_discovery":
@@ -186,7 +220,8 @@ export const toolDescriptions: Record<string, string> = {
   "netease-music.list_artists": "按地区、歌手类型和首字母筛选。",
   "netease-music.get_recommended_public":
     "查看公开推荐的歌单、歌曲、MV 和电台节目。",
-  "netease-music.get_covers": "查询资源的官方封面地址，歌曲使用专辑封面。",
+  "netease-music.get_covers":
+    "内联展示官方封面，可选保存到储物柜或生成图片描述。",
   "netease-music.list_read_apis": "查看 16 个补充查询模板及各自支持的参数。",
   "netease-music.call_read_api":
     "按模板编号和指定参数查询，不接受自定义网址或路径。",

@@ -1,3 +1,4 @@
+import { delivered, writable } from "../../shared/media";
 import { listContract } from "../../shared/lists";
 import {
   freshnessSchema as freshness,
@@ -263,7 +264,7 @@ const outputFields = {
   discover_mvs: feed,
   list_artists: feed,
   get_recommended_public: { results: z.array(brief) },
-  get_covers: { type: str, id, name: text, url: str },
+  get_covers: { ...delivered, type: str, id, name: text, url: str },
   list_read_apis: {
     results: z.array(
       z.object({
@@ -322,7 +323,10 @@ export function tool<S extends z.ZodRawShape>(
     description,
     input: z.strictObject(shape),
     meta: { ttl },
-    annotations: { ...READ_ONLY, openWorldHint: key !== "list_read_apis" },
+    annotations:
+      key === "get_covers"
+        ? writable
+        : { ...READ_ONLY, openWorldHint: key !== "list_read_apis" },
     output: page?.schema ?? output,
     async handler(a, get: Get) {
       const data = {

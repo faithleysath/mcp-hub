@@ -24,6 +24,13 @@ export function artifact(path: string, src: string) {
 export function configErrors(w: any) {
   const errors: string[] = [];
   if (
+    w.route !== undefined ||
+    w.routes !== undefined ||
+    w.assets?.binding !== "ASSETS" ||
+    w.assets?.run_worker_first !== true ||
+    w.r2_buckets?.length !== 1 ||
+    w.r2_buckets[0].binding !== "FILES" ||
+    w.r2_buckets[0].bucket_name !== "mcp-hub-files" ||
     w.workers_dev !== false ||
     w.preview_urls !== false ||
     w.d1_databases?.find((v: { binding: string }) => v.binding === "DB")
@@ -54,6 +61,11 @@ export function lint(api: API, path: string, src: string) {
   using lease = api.createSourceFile(path, src);
   const file = lease.sourceFile,
     errors = new Set<string>();
+  if (
+    path !== "gateway/policy/files.ts" &&
+    /\{[^{}]*\bFILES\b[^{}]*\}\s*=/.test(src)
+  )
+    errors.add("files");
   if (
     /^(gateway|servers|shared)\//.test(path) &&
     /(?:\.test|\.exec)\(\s*(?:\w+\??\.)?(?:message|hint|error)\b|\.message\.(?:includes|match|startsWith)\(/.test(
@@ -180,6 +192,8 @@ export function lint(api: API, path: string, src: string) {
       n.kind === K.ElementAccessExpression
     ) {
       const access = prop(n);
+      if (/\.FILES$/.test(access) && path !== "gateway/policy/files.ts")
+        errors.add("files");
       if (
         client &&
         /\.(innerHTML|outerHTML|cssText|style|insertAdjacentHTML)$/.test(access)

@@ -1,4 +1,4 @@
-import {toolFailure} from "../../shared/failure";
+import { toolFailure } from "../../shared/failure";
 import { client, Failure } from "./client";
 import { manifest } from "./manifest";
 import { createExecutor, ToolFault } from "../../shared/mcp";
@@ -19,8 +19,8 @@ export function fit(data: Row, offset: number) {
   // 游标只对整页生效；先缩短正文，不丢页内记录。
   while (size(data) > 48 * 1024 - 256) {
     data.truncated = true;
-    const k=Array.isArray(data.items)?"items":undefined;
-const keys =
+    const k = Array.isArray(data.items) ? "items" : undefined;
+    const keys =
       "translation_lines" in data
         ? ["items", "translation_lines", "romanization_lines"]
         : k
@@ -30,12 +30,14 @@ const keys =
     if (n > 1 && !data.next_cursor && "next_offset" in data) {
       const count = Math.floor(n / 2);
       for (const key of keys) data[key]?.splice(count);
-      data.returned=count;data.next_offset = offset + count;
+      data.returned = count;
+      data.next_offset = offset + count;
       continue;
     }
     if (k && "missing_ids" in data && n > 1) {
       const removed = data.items.splice(Math.floor(n / 2));
-      data.returned=data.items.length; data.omitted_ids = [
+      data.returned = data.items.length;
+      data.omitted_ids = [
         ...removed.map((s: Row) => s.id),
         ...(data.omitted_ids ?? []),
       ];
@@ -46,7 +48,8 @@ const keys =
       for (const [key, v] of Object.entries(row)) {
         if (
           key === "freshness" ||
-          key === "cursor" ||key === "next_cursor" ||
+          key === "cursor" ||
+          key === "next_cursor" ||
           key === "url" ||
           key.endsWith("id")
         )
@@ -63,8 +66,10 @@ const keys =
             ...data.items.map((s: Row) => s.id),
             ...(data.omitted_ids ?? []),
           ];
-        data[k] = [];data.returned=0;
-        data.notice = "Result too large; reduce the page size or split the request";
+        data[k] = [];
+        data.returned = 0;
+        data.notice =
+          "Result too large; reduce the page size or split the request";
         continue;
       }
       throw new Failure("Item too large; request smaller batches", "TOO_LARGE");
@@ -85,8 +90,7 @@ export function valid(data: Row) {
     (data.status && data.status !== "ok")
   )
     return false;
-  const rows =
-    data.items;
+  const rows = data.items;
   if (rows != null)
     return (
       Array.isArray(rows) &&
@@ -108,7 +112,20 @@ function fail(e: unknown) {
   if (e instanceof Error && "retry" in e) throw e;
   return {
     isError: true as const,
-    content:content(toolFailure(e instanceof Failure?e.code:e instanceof ToolFault?"INVALID_ARGUMENTS":"INVALID_RESPONSE",e instanceof ToolFault?e.message:"Invalid NetEase response; retry later",e instanceof Failure&&["TIMEOUT","UPSTREAM",429,500,502,503,504].includes(e.code))),
+    content: content(
+      toolFailure(
+        e instanceof Failure
+          ? e.code
+          : e instanceof ToolFault
+            ? "INVALID_ARGUMENTS"
+            : "INVALID_RESPONSE",
+        e instanceof ToolFault
+          ? e.message
+          : "Invalid NetEase response; retry later",
+        e instanceof Failure &&
+          ["TIMEOUT", "UPSTREAM", 429, 500, 502, 503, 504].includes(e.code),
+      ),
+    ),
   };
 }
 export async function invoke(
@@ -126,7 +143,9 @@ export async function invoke(
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Failure("Tool timeout after 10 seconds; retry later", "TIMEOUT"));
+      reject(
+        new Failure("Tool timeout after 10 seconds; retry later", "TIMEOUT"),
+      );
       controller.abort();
     }, 10000);
   });
@@ -136,7 +155,7 @@ export async function invoke(
     async aroundRun(tool, input, run) {
       const canonical = JSON.stringify(input, Object.keys(input).sort());
       const key =
-        "https://mcp.isok.dev/_cache/netease/v4/" +
+        "https://mcp.isok.dev/_cache/netease/v5/" +
         name +
         "/" +
         createHash("sha256").update(Buffer.from(canonical)).digest("hex");

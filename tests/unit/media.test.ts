@@ -1,7 +1,7 @@
-import { keyterms, segments } from "../../gateway/features/scribe";
+import { segments } from "../../gateway/features/scribe";
 import { toToolSchema } from "../../shared/mcp";
 import { fixture } from "./db";
-import { lookup } from "../../gateway/policy/cache";
+
 import { media } from "../../shared/policy";
 import { build } from "esbuild";
 import { it, expect, vi, afterEach } from "vitest";
@@ -20,8 +20,8 @@ import {
   Reader,
   sidx,
 } from "../../servers/bilibili/stream";
-import { blocks, mediaCall } from "../../gateway/features/media";
-import type { Env } from "../../gateway/router";
+import { adapters } from "../../gateway/adapters";
+import { audioFixture } from "./private-audio";
 
 vi.mock("node:https", () => ({ get: vi.fn() }));
 vi.mock("node:fs", async (original) => {
@@ -30,9 +30,7 @@ vi.mock("node:fs", async (original) => {
     ...(await original<typeof import("node:fs")>()),
     existsSync: () => true,
     readFileSync: vi.fn((file: string) =>
-      String(file).endsWith("0001_init.sql")
-        ? fs.readFileSync(file, "utf8")
-        : undefined,
+      String(file).endsWith(".sql") ? fs.readFileSync(file, "utf8") : undefined,
     ),
     writeFileSync: vi.fn(),
     renameSync: vi.fn(),
@@ -138,103 +136,44 @@ it("counts the overflowing chunk, stops the stream and refuses further reads", a
   expect(get).toHaveBeenCalledOnce();
 });
 
-import { Ajv2020 } from "ajv/dist/2020.js";
-import { tools } from "../../servers/bilibili/tools";
-const schemas = tools.map(toToolSchema);
-const cacheKey = "elevenlabs:scribe_v3:bili:v3:9:auto:1";
 function asrFixture() {
-  const meta = {
-    start: 63,
-    end: 105,
-
-    video: "BV1xx411c7mD",
-    cid: "9",
-    duration: 120,
-    title: "",
-    part: 1,
-  };
-  expect(blocks({ ...meta, start: 64 })).toEqual([60]);
-  expect(blocks({ ...meta, end: 121 })).toEqual([60, 120]);
-  const db = fixture().DB,
-    run = vi.fn(async (_init: RequestInit) =>
-      Response.json({
-        text: "你好",
-        words: [{ type: "word", start: 6, end: 10, text: "你好" }],
-      }),
-    );
-  const env = {
-    ELEVENLABS_API_KEY: "fixture",
-    BILIBILI_ORIGIN_KEY: "test",
-  } as unknown as Env;
-  env.DB = db;
-  let fail = false;
+  const { DB: db } = fixture();
+  const meta = { terms: [] as string[], duration: 120, start: 63, end: 105 };
+  const env = audioFixture(db);
+  const run = vi.fn(async (_init: RequestInit) =>
+    Response.json({
+      text: "你好",
+      words: [{ type: "word", start: 6, end: 10, text: "你好" }],
+    }),
+  );
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
-    url.endsWith("/audio")
-      ? new Response(new Uint8Array([1]), {
-          status: fail ? 502 : 200,
-          headers: { "Content-Type": "audio/mpeg" },
-        })
-      : url === "https://api.elevenlabs.io/v1/speech-to-text"
-        ? run(init)
-        : Response.json({
-            ...meta,
-            source: "asr",
-            language: JSON.parse(init.body as string).args.language,
-          }),
+    url.endsWith("/speech-to-text")
+      ? run(init)
+      : Response.json({ duration: meta.duration, data: "YQ==" }),
   );
   const call = async (language?: string) =>
     (
-      await mediaCall(
+      await adapters.ai({
         env,
-        1,
-        "transcript",
-        { video: meta.video, start: meta.start, duration: 42, language },
-        new AbortController().signal,
-      )
+        id: 1,
+        tool: "transcribe_audio",
+        data: {
+          params: {
+            arguments: {
+              file_id: env.file_id,
+              start_sec: meta.start,
+              duration_sec: 42,
+              language,
+              keyterms: meta.terms,
+            },
+          },
+        },
+        signal: AbortSignal.timeout(5000),
+      } as any)
     ).json<any>();
-  return {
-    meta,
-    env,
-    db,
-    run,
-    call,
-    audioFailure: (failed: boolean) => (fail = failed),
-  };
+  return { call, run, meta, env, db };
 }
-it("persists the first block even when the second fails", async () => {
-  const { meta, call, run, db } = asrFixture();
-  meta.start = 20;
-  meta.end = 62;
-  run
-    .mockResolvedValueOnce(Response.json({ text: "", words: [] }))
-    .mockResolvedValueOnce(new Response(null, { status: 502 }));
-  expect((await call()).result.isError).toBe(true);
-  expect(
-    (await db.prepare("SELECT * FROM ai_cache").all()).results,
-  ).toHaveLength(1);
-  expect((await call()).result.structuredContent.source).toBe("asr");
-  expect(run).toHaveBeenCalledTimes(3);
-});
-it.each([
-  ["甲", 2],
-  ["甲。", 2],
-  ["甲", 10.94],
-])("rejects reversed times after %s at %s", async (text, start) => {
-  const { call, db, run } = asrFixture();
-  run.mockResolvedValueOnce(
-    Response.json({
-      text: text + "乙",
-      words: [
-        { type: "word", text, start: 10, end: 11 },
-        { type: "word", text: "乙", start, end: start + 1 },
-      ],
-    }),
-  );
-  expect(JSON.parse((await call()).result.content[0].text).code).toBe(
-    "INVALID_RESPONSE",
-  );
-  expect(await lookup(db, [cacheKey])).toEqual([]);
-});
+
 it("allows slight overlap", () => {
   expect(
     segments(
@@ -250,99 +189,17 @@ it("allows slight overlap", () => {
     ),
   ).toEqual([{ text: "甲乙", start: 10, end: 12 }]);
 });
-it.each(["zz", "eng", "zho"])("rejects %s before origin", async (language) => {
-  const { call, run } = asrFixture();
-  const fetcher = vi.fn();
-  vi.stubGlobal("fetch", fetcher);
-  expect(JSON.parse((await call(language)).result.content[0].text).code).toBe(
-    "INVALID_ARGUMENTS",
-  );
-  expect(fetcher).not.toHaveBeenCalled();
-  expect(run).not.toHaveBeenCalled();
-});
-it("returns both transcribed blocks even when no segment overlaps the window", async () => {
-  const { meta, call, run } = asrFixture();
-  meta.start = 20;
-  meta.end = 62;
+it("returns a resumable speech window and releases the global lease", async () => {
+  const { call, db } = asrFixture();
   expect((await call()).result.structuredContent).toMatchObject({
-    source: "asr",
-    segments: [],
-    freshness: { cached: false },
+    next_offset_sec: 105,
+    segments: [{ start: 69, end: 73, text: "你好" }],
   });
-  expect(run).toHaveBeenCalledTimes(2);
+  expect(await db.prepare("SELECT * FROM leases").first()).toBeNull();
 });
-it.each([
-  {},
-  { text: "" },
-  { words: [] },
-  { text: "hello", words: [] },
-  ...[
-    {},
-    { start: -1, end: 0 },
-    { start: 2, end: 1 },
-    { start: 1, end: 63 },
-  ].map((times) => ({
-    text: "hi",
-    words: [{ type: "word", text: "hi", ...times }],
-  })),
-])("rejects malformed response %o", async (raw) => {
-  const { call, run, db } = asrFixture();
-  run.mockResolvedValueOnce(Response.json(raw));
-  expect((await call()).result.isError).toBe(true);
-  expect(await lookup(db, [cacheKey])).toEqual([]);
-});
-it("stores a silent minute and hits the cache on repeat", async () => {
-  const { call, run, db } = asrFixture();
-  run.mockResolvedValueOnce(Response.json({ text: "", words: [] }));
-  expect((await call()).result.structuredContent).toMatchObject({
-    segments: [],
-    freshness: { cached: false },
-  });
-  expect((await lookup(db, [cacheKey]))[0].value).toEqual([]);
-  expect((await call()).result.structuredContent).toMatchObject({
-    segments: [],
-    freshness: { cached: true },
-  });
-  expect(run).toHaveBeenCalledOnce();
-});
-it("coordinates bounded audio, singleflight, failures and absolute aligned cached segments", async () => {
-  const { call, run, db, audioFailure } = asrFixture();
-  const expectFailure = async () => {
-    expect((await call()).result.isError).toBe(true);
-    expect(await lookup(db, [cacheKey])).toEqual([]);
-  };
-  audioFailure(true);
-  await expectFailure();
-  audioFailure(false);
-  run.mockRejectedValueOnce(Error("timeout"));
-  await expectFailure();
-  run.mockClear();
-  const results = await Promise.all([call(), call()]);
-  const a = results.find((r) => !r.result.isError);
-  expect(
-    JSON.parse(results.find((r) => r.result.isError).result.content[0].text)
-      .code,
-  ).toBe("BUSY");
-  expect(a.result.structuredContent).toEqual(
-    JSON.parse(a.result.content[0].text),
-  );
-  const schema = schemas.find((s) => s.name === "get_transcript")!.outputSchema;
-  expect(
-    new Ajv2020({ strict: false }).validate(schema, a.result.structuredContent),
-  ).toBe(true);
-  expect(a.result.structuredContent.segments[0].start).toBe(66);
-  const hit = JSON.parse((await call()).result.content[0].text);
-  expect(hit.freshness).toMatchObject({ cached: true, ttl_sec: 86400 });
-  expect(hit).not.toHaveProperty("cached");
-  expect((await lookup(db, [cacheKey]))[0].expires - 86400000).toBe(
-    Date.parse(hit.freshness.fetched_at),
-  );
-  expect(run).toHaveBeenCalledTimes(1);
-});
-
 it("sends native multipart and sends the full tail with keyterms", async () => {
   const { meta, call, run } = asrFixture();
-  meta.title = "OpenAI openai 量子计算";
+  meta.terms = ["OpenAI", "量子计算"];
   meta.duration = 105;
   await call("zh");
   const init = run.mock.calls[0][0],
@@ -373,25 +230,6 @@ it("omits empty hints and auto language", async () => {
   const body = run.mock.calls[0][0].body as FormData;
   expect(body.has("language_code")).toBe(false);
   expect(body.has("keyterms")).toBe(false);
-  expect(
-    keyterms(
-      [],
-      [
-        "a<b",
-        "a\\b",
-        "a\nb",
-        "[x]",
-        "one two three four five six",
-        "a".repeat(51),
-      ],
-    ),
-  ).toEqual([]);
-  expect(
-    keyterms(
-      [],
-      Array.from({ length: 40 }, (_, i) => "Term" + i),
-    ),
-  ).toHaveLength(30);
 });
 it("preserves spacing, skips events and rounds absolute times", () => {
   const word = (text: string, start: number, end: number) => ({
@@ -449,7 +287,7 @@ it.each([
     code,
     retryable: status === 429 || status >= 500,
   });
-  expect(await lookup(db, [cacheKey])).toEqual([]);
+  expect(await db.prepare("SELECT * FROM leases").first()).toBeNull();
   if (status === 429) expect(error.retry_after_seconds).toBe(90);
   expect(run).toHaveBeenCalledOnce();
 });
@@ -476,7 +314,7 @@ it("rejects malformed JSON and never publishes it", async () => {
   expect(JSON.parse((await call()).result.content[0].text).code).toBe(
     "INVALID_RESPONSE",
   );
-  expect(await lookup(db, [cacheKey])).toEqual([]);
+  expect(await db.prepare("SELECT * FROM leases").first()).toBeNull();
 });
 it("fails closed without a key", async () => {
   const { env, call, run } = asrFixture();

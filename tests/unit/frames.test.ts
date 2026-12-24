@@ -3,14 +3,31 @@ import { it, expect, vi } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { tools } from "../../servers/bilibili/tools";
 const schemas = tools.map(toToolSchema);
-import { mediaCall } from "../../gateway/features/media";
+import { adapters } from "../../gateway/adapters";
+import { fixture } from "./db";
+import { MediaVault } from "../../gateway/codemode/vault";
+function mediaCall(
+  env: Env,
+  id: number,
+  name: string,
+  args: object,
+  signal: AbortSignal,
+) {
+  return adapters.bilibili({
+    env: { ...env, DB: fixture().DB, BILIBILI_ORIGIN_KEY: "test" },
+    id,
+    tool: "get_" + name,
+    data: { params: { arguments: args } },
+    signal,
+  } as any);
+}
 import { strip } from "../../gateway/codemode";
 import type { Env } from "../../gateway/env";
 import { canvas } from "../../servers/bilibili/vision";
 import { Reader, audioTracks, dash, Busy } from "../../servers/bilibili/stream";
 import {
   schemas as internal,
-  transcript,
+  subtitles,
   mediaServer,
 } from "../../servers/bilibili/media";
 vi.mock("../../servers/bilibili/jpeg", () => ({
@@ -21,7 +38,7 @@ vi.mock("../../servers/bilibili/jpeg", () => ({
 it("enforces part and start boundaries before dispatch", async () => {
   for (const [name, top] of [
     ["overview", 7199],
-    ["transcript", 3599],
+    ["subtitles", 3599],
   ] as const) {
     expect(internal[name].safeParse({ video: "av1", start: top }).success).toBe(
       true,
@@ -34,7 +51,8 @@ it("enforces part and start boundaries before dispatch", async () => {
     internal.frames.safeParse({ video: "av1", timestamps: [3600] }).success,
   ).toBe(false);
   expect(
-    internal.audio.safeParse({ video: "av1", part: 1, start: 3600 }).success,
+    internal.audio_clip.safeParse({ video: "av1", part: 1, start_sec: 3600 })
+      .success,
   ).toBe(false);
   const response = await mediaCall(
     {} as Env,
@@ -70,7 +88,7 @@ it("prefers 128k, falls back once on bad index but not on throttling", async () 
 it.each(["zh", "en", "ja", "ko"])(
   "prefers matching %s subtitles over paid speech",
   async (language) => {
-    const args = internal.transcript.parse({ video: "av1", language });
+    const args = internal.subtitles.parse({ video: "av1", language });
     const r = new Reader(Date.now() + 10000);
     vi.spyOn(r, "api").mockResolvedValue({
       subtitle: { subtitles: [{ lan: language, subtitle_url: "human" }] },
@@ -81,7 +99,7 @@ it.each(["zh", "en", "ja", "ko"])(
       ),
     );
     expect(
-      await transcript(
+      await subtitles(
         r,
         { bvid: "av1", cid: "87", part: 1, duration: 60 },
         args,
@@ -105,14 +123,14 @@ it("prefers human tracks, distinguishes silent windows and skips empty bodies", 
         JSON.stringify({ body: [{ from: 1, to: 4, content: "text" }] }),
       ),
     );
-  expect(await transcript(r, p, a)).toMatchObject({
+  expect(await subtitles(r, p, a)).toMatchObject({
     source: "subtitle",
     subtitle_kind: "human",
     cached: false,
   });
   expect(read.mock.calls[0][0]).toBe("human");
-  expect(await transcript(r, p, a)).toMatchObject({ cached: true });
-  expect(await transcript(r, p, { ...a, start: 20 })).toMatchObject({
+  expect(await subtitles(r, p, a)).toMatchObject({ cached: true });
+  expect(await subtitles(r, p, { ...a, start: 20 })).toMatchObject({
     source: "subtitle",
     start: 20,
     end: 30,
@@ -120,14 +138,10 @@ it("prefers human tracks, distinguishes silent windows and skips empty bodies", 
   });
   expect(read).toHaveBeenCalledOnce();
   read.mockResolvedValue(Buffer.from('{"body":[]}'));
-  for (const source of ["auto", "subtitle"]) {
-    expect(
-      await transcript(r, { ...p, cid: "44" }, { ...a, source }),
-    ).toMatchObject(
-      source === "auto" ? { source: "asr" } : { code: "NOT_FOUND" },
-    );
-  }
-  expect(read).toHaveBeenCalledTimes(5);
+  expect(await subtitles(r, { ...p, cid: "44" }, a)).toEqual({
+    code: "NOT_FOUND",
+  });
+  expect(read).toHaveBeenCalledTimes(3);
   vi.restoreAllMocks();
 });
 it("returns silent windows as subtitles without inference and forwards freshness", async () => {
@@ -150,7 +164,7 @@ it("returns silent windows as subtitles without inference and forwards freshness
         await mediaCall(
           {} as Env,
           1,
-          "transcript",
+          "subtitles",
           { video: "av1", start: 1, duration: 14 },
           AbortSignal.timeout(1000),
         )
@@ -166,7 +180,7 @@ it("returns silent windows as subtitles without inference and forwards freshness
     vi.unstubAllGlobals();
   }
 });
-it("fails subtitle and auto on a metadata 502 without starting ASR", async () => {
+it("fails subtitles on a metadata 502 without starting ASR", async () => {
   const api = vi
     .spyOn(Reader.prototype, "api")
     .mockImplementation(async (path) => {
@@ -183,12 +197,12 @@ it("fails subtitle and auto on a metadata 502 without starting ASR", async () =>
     );
     vi.stubGlobal("fetch", fetcher);
     const env = {} as Env;
-    for (const source of ["subtitle", "auto"]) {
+    {
       const response = await mediaCall(
         env,
         1,
-        "transcript",
-        { video: "av777", source },
+        "subtitles",
+        { video: "av777" },
         AbortSignal.timeout(2000),
       );
       const msg = await response.json<any>();
@@ -197,9 +211,9 @@ it("fails subtitle and auto on a metadata 502 without starting ASR", async () =>
         retryable: true,
       });
     }
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(1);
     expect(api.mock.calls.filter(([p]) => p === "player/wbi/v2")).toHaveLength(
-      2,
+      1,
     );
   } finally {
     app.close();
@@ -235,18 +249,6 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
       localFetch("http://127.0.0.1:" + port + "/internal/media", init),
     );
     const env = {} as unknown as Env;
-    const metadata = await fetch("http://localhost/internal/media", {
-      method: "POST",
-      body: JSON.stringify({
-        tool: "transcript",
-        args: { video: "av123", part: 2, source: "asr" },
-      }),
-    });
-    expect(await metadata.json()).toMatchObject({
-      duration: 90,
-      title: "Scribe API",
-      language: "auto",
-    });
     let first: string | undefined;
     for (const tool of ["frames", "overview", "overview"] as const) {
       const args =
@@ -280,12 +282,13 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
         if (first) expect(f.fetched_at).toBe(first);
         first = f.fetched_at;
       }
-      const images: any[] = [];
-      expect(JSON.parse(strip(data, images))).toEqual({
-        ...data.structuredContent,
-        images: [{ kind: "image", index: 0, mimeType: "image/jpeg" }],
+      const vault = new MediaVault();
+      const value = JSON.parse(strip(data, vault));
+      expect(value.images[0]).toMatchObject({
+        kind: "image",
+        mime_type: "image/jpeg",
       });
-      expect(images).toEqual([data.content[1]]);
+      expect(vault.export(value)).toEqual([data.content[1]]);
     }
   } finally {
     vi.unstubAllGlobals();

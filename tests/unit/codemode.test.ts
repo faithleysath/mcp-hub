@@ -85,15 +85,15 @@ it.each([
   ["peak rankings", "get_rank_board"],
   ["bullet comments", "get_danmaku"],
   ["anime", "get_season"],
-  ["subtitles", "get_transcript"],
+  ["subtitles", "get_subtitles"],
   ["cloudmusic playlists", "get_playlist"],
   ["wyy 热评", "get_comments"],
   ["网易云 hot comments", "get_comments"],
   ["highlights", "get_book_quotes"],
   ["番茄 目录", "get_book_directory"],
   ["番茄小说 目录", "get_book_directory"],
-  ["哔哩哔哩 字幕", "get_transcript"],
-  ["B站 字幕", "get_transcript"],
+  ["哔哩哔哩 字幕", "get_subtitles"],
+  ["B站 字幕", "get_subtitles"],
   ["网易云 歌词", "get_lyrics"],
   ["目录 get_book_directory", "get_book_directory"],
   ["定点截帧 resolve_link", "resolve_link"],
@@ -104,9 +104,8 @@ it.each([
 });
 it("ranks exact names and titles first, paging stable ties by count and UTF-8 bytes", () => {
   expect(
-    search({ query: "GET-CHAPTER-DIGEST", detail: true, limit: 1 }).items[0]
-      .name,
-  ).toBe("get_chapter_digest");
+    search({ query: "SUMMARIZE-TEXT", detail: true, limit: 1 }).items[0].name,
+  ).toBe("summarize_text");
   const page = search({ query: "搜索", detail: true, limit: 3 });
   expect(page.items.map((t) => t.name)).toEqual([
     "search_works",
@@ -145,7 +144,7 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
       e.tools.map((t) => "hub." + e.slug.replaceAll("-", "_") + "." + t.name),
     ),
   );
-  for (const cursor of ["", "00", "-1", "92", " 1", "2.5", "1e3", 1])
+  for (const cursor of ["", "00", "-1", "101", " 1", "2.5", "1e3", 1])
     expect(() => search({ cursor })).toThrow(/cursor/);
   for (const limit of [0, 51, 1.1, "1"])
     expect(() => search({ limit })).toThrow(/limit/);
@@ -179,20 +178,21 @@ it("renders nullable JSON Schema type arrays as unions", () => {
     "next_cursor:string|null",
   );
 });
+import { MediaVault } from "../../gateway/codemode/vault";
 it("discovers compact definitions and limits attachments", () => {
   const found = [];
   let cursor: string | undefined;
   do {
     const page = search({ detail: true, limit: 50, cursor });
-    expect(page.total).toBe(83);
+    expect(page.total).toBe(100);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
     expect(page.items.length).toBeGreaterThan(0);
     found.push(...page.items);
     cursor = page.next_cursor ?? undefined;
     if (cursor) expect(cursor).toBe(String(found.length));
   } while (cursor);
-  expect(found).toHaveLength(83);
-  expect(new Set(found.map((t) => t.id)).size).toBe(83);
+  expect(found).toHaveLength(100);
+  expect(new Set(found.map((t) => t.id)).size).toBe(100);
   expect(search({ tool: "bilibili.search" }).items.map((t) => t.id)).toEqual([
     "bilibili.search",
   ]);
@@ -209,12 +209,12 @@ it("discovers compact definitions and limits attachments", () => {
   ).toContain("input:string");
   expect(search({ query: "zzzz_missing" }).notice).toContain("service enum");
   expect(
-    search({ query: "get_chapter_digests", detail: true }).items,
-  ).toContainEqual(expect.objectContaining({ name: "get_chapter_digests" }));
+    search({ query: "summarize_text", detail: true }).items,
+  ).toContainEqual(expect.objectContaining({ name: "summarize_text" }));
   expect(found.map((t: any) => t.name).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
   );
-  const images: any[] = [];
+  const images = new MediaVault();
   const json = strip(
     {
       content: [
@@ -228,11 +228,11 @@ it("discovers compact definitions and limits attachments", () => {
     },
     images,
   );
-  expect(images).toHaveLength(8);
+  expect(() => images.export(JSON.parse(json))).toThrow();
   expect(json).toContain("images");
   expect(json).not.toContain("SECRET");
   const payload = (n: number) =>
-    strip({ content: [], structuredContent: "x".repeat(n) }, []);
+    strip({ content: [], structuredContent: "x".repeat(n) }, images);
   expect(payload(131070)).toHaveLength(131072);
   expect(() => payload(131071)).toThrow(/RESULT_TOO_LARGE.*128 KiB/);
 });
@@ -286,8 +286,8 @@ it("SDK handshake, images and notification", async () => {
     expect(t.inputSchema.additionalProperties).toBe(false);
     expect(t.outputSchema?.type).toBe("object");
     expect(t.annotations).toEqual({
-      readOnlyHint: true,
-      destructiveHint: false,
+      readOnlyHint: t.name === "search_tools",
+      destructiveHint: t.name === "run_code",
       idempotentHint: t.name === "search_tools",
       openWorldHint: t.name !== "search_tools",
     });
@@ -301,7 +301,7 @@ it("SDK handshake, images and notification", async () => {
   const validate = new Ajv().compile(listed[0].outputSchema!);
   for (const detail of [false, true]) {
     const result = search({ detail });
-    expect(result.total).toBe(83);
+    expect(result.total).toBe(100);
     expect(result.next_cursor).toBe(String(result.items.length));
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
@@ -310,22 +310,22 @@ it("SDK handshake, images and notification", async () => {
   const found = await client.callTool({
     name: "search_tools",
     arguments: {
-      service: "tomato_novel",
-      query: "TOMATO_novel  GET-CHAPTER-DIGESTS",
+      service: "ai",
+      query: "AI SUMMARIZE-TEXT",
       detail: true,
     },
   });
   expect(found.structuredContent).toMatchObject({
     items: [
       {
-        signature: expect.stringMatching(/Promise<.*pending_item_ids/),
+        signature: expect.stringMatching(/Promise<.*summary/),
         outputSchema: { type: "object" },
       },
     ],
   });
   expect(search({ query: "tomato-novel get_video" }).items).toEqual([]);
   expect(listed.map((t) => t.name)).toEqual(["search_tools", "run_code"]);
-  expect(listed[1].description).toContain("catch ToolError with try/catch");
+  expect(listed[1].description).toContain("Catch ToolError");
   const invoke = (code: string) =>
     client.callTool({ name: "run_code", arguments: { code } });
   for (const [code, reason] of [
@@ -347,21 +347,14 @@ it("SDK handshake, images and notification", async () => {
   const result = await invoke(
     "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','get_overview',{video:'av123'})",
   );
-  expect(result.content).toEqual([
-    {
-      type: "text",
-      text: JSON.stringify({
-        value: {
-          freshness: JSON.parse((result.content as any)[0].text).value
-            .freshness,
-          ...overview,
-          images: [{ kind: "image", mimeType: "image/jpeg", index: 0 }],
-        },
-        logs: [],
-      }),
-    },
-    { type: "image", mimeType: "image/jpeg", data: "PIXELS" },
-  ]);
+  expect(JSON.parse((result.content as any)[0].text).value).toMatchObject({
+    ...overview,
+    images: [{ kind: "image", mime_type: "image/jpeg", content_index: 1 }],
+  });
+  expect((result.content as any)[1]).toMatchObject({
+    type: "image",
+    data: "PIXELS",
+  });
   await Promise.all(waits);
   await client.close();
 });
@@ -466,6 +459,8 @@ it.each([
 );
 it("discovers only scoped tools synchronously without spending business calls", async () => {
   const access = scope({
+    files: { enabled: false },
+    ai: { enabled: false },
     bilibili: { enabled: false },
     "netease-music": { enabled: false },
   });
@@ -475,7 +470,7 @@ it("discovers only scoped tools synchronously without spending business calls", 
     `return [hub.api(),hub.api("tomato_novel"),await hub.api("tomato-novel.get-hot-search"),hub.api({limit:1}),hub.api("bilibili"),hub.api("tomato_novel.get_book_detail"),hub.api("netease-music")]`,
   );
   expect(result.structuredContent.value).toEqual([
-    [{ service: "tomato-novel", name: expect.any(String), count: 26 }],
+    [{ service: "tomato-novel", name: expect.any(String), count: 24 }],
     search({ service: "tomato_novel", limit: 50 }, access),
     search({ tool: "tomato-novel.get_hot_search", detail: true }, access)
       .items[0],
@@ -535,40 +530,30 @@ it("preserves structured errors across QuickJS without trusting guest messages",
     ),
   ).rejects.toThrow("Script threw");
 });
-it("keeps chosen image indices in guest order and rejects bad selections", async () => {
+it("exports only returned handles in first-use order and rejects forged handles", async () => {
   const content = Array.from({ length: 9 }, (_, i) => ({
     type: "image",
     mimeType: "image/png",
-    data: String(i),
+    data: btoa(String(i)),
   }));
   const script = (code: string) =>
-    execute("await hub.tomato_novel.get_hot_search();" + code, async () =>
-      Response.json({ result: { content } }),
+    execute(
+      "const {images:i}=await hub.tomato_novel.get_hot_search();" + code,
+      async () => Response.json({ result: { content } }),
     );
-  expect((await script("")).content.slice(1)).toEqual(content.slice(0, 8));
   expect(
-    (await script("hub.images.keep([7,6,5,4,3,2,1,0])")).content.slice(1),
-  ).toEqual(content.slice(0, 8).reverse());
-  const kept = await script(
-    "hub.images.keep([2,0,2]);return Object.isFrozen(hub.images)",
+    (await script("console.log(i[0]);return i[0].$media")).content,
+  ).toHaveLength(1);
+  expect((await script("return [i[2],i[0],i[2]]")).content.slice(1)).toEqual([
+    content[2],
+    content[0],
+  ]);
+  await expect(script("return i")).rejects.toMatchObject({
+    code: "RESULT_TOO_LARGE",
+  });
+  await expect(script("return {...i[0],size_bytes:900}")).rejects.toMatchObject(
+    { code: "INVALID_ARGUMENTS" },
   );
-  expect(kept.structuredContent.value).toBe(true);
-  expect(kept.content.slice(1)).toEqual([content[2], content[0]]);
-  expect((await script("hub.images.keep([])")).content).toHaveLength(1);
-  for (const bad of [
-    "",
-    "0",
-    "null",
-    "{}",
-    "[-1]",
-    "[1.5]",
-    "[8]",
-    "['1']",
-    "[null]",
-  ])
-    await expect(script("hub.images.keep(" + bad + ")")).rejects.toThrow(
-      /non-negative integer indices/,
-    );
 });
 it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
   "reports sanitized policy failures despite %s",
@@ -694,7 +679,7 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
     console.info("one");console.error("two");print("three");
     const data=await f();
     const raw=await hub.raw.tomato_novel.get_hot_search();
-    return [pair[0].status,pair[1].value,data,raw.content[0].text,raw.content[1].index]
+    return [pair[0].status,pair[1].value,data,raw.content[0].text,raw.content[1]]
   `,
     invoke,
   );
@@ -702,9 +687,12 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
     value: [
       "rejected",
       "plain",
-      { id: 7, images: [{ kind: "image", index: 0, mimeType: "image/png" }] },
+      {
+        id: 7,
+        images: [expect.objectContaining({ kind: "image", content_index: 1 })],
+      },
       '{"id":3}',
-      1,
+      expect.objectContaining({ content_index: 2 }),
     ],
     logs: [
       "tomato-novel.get_hot_search: NOT_FOUND: item not found; check the identifier.",
@@ -746,7 +734,7 @@ it("hard-stops on a busy transcription slot even when the guest catches errors",
   });
   await expect(
     execute(
-      "try{await hub.bilibili.get_transcript({})}catch{}return 1",
+      "try{await hub.ai.transcribe_audio({})}catch{}return 1",
       async () => reply,
     ),
   ).rejects.toThrow("BUSY");
@@ -814,6 +802,7 @@ it("dispatches every registered business tool through the same callback", async 
         tool.name,
         {},
         expect.any(AbortSignal),
+        undefined,
       );
     }
 });

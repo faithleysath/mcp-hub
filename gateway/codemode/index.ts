@@ -272,14 +272,12 @@ function discover(input: unknown, access: Scope) {
   if (tool) return page.items[0] ?? null;
   return page;
 }
-type Image = { type: "image"; mimeType: string; data: string };
+import { MediaVault, type Image, type Media } from "./vault";
 const encoder = new TextEncoder();
-export function strip(result: any, images: Image[], raw = false) {
-  const start = images.length;
+export function strip(result: any, vault: MediaVault, raw = false) {
   const content = result.content.map((b: any) => {
     if (b.type !== "image") return b;
-    const index = images.length < 8 ? images.push(b) - 1 : null;
-    return { kind: "image", mimeType: b.mimeType, index };
+    return vault.add(b);
   });
   const attachments = content.filter((b: any) => b.kind === "image");
   const blocks = content.filter((b: any) => b.kind !== "image");
@@ -307,7 +305,7 @@ export function strip(result: any, images: Image[], raw = false) {
         : value,
   );
   if (encoder.encode(json).length <= 131072) return json;
-  images.length = start;
+
   throw new ToolError(
     "RESULT_TOO_LARGE: response exceeds 128 KiB; narrow the query or paginate.",
     "RESULT_TOO_LARGE",
@@ -389,6 +387,7 @@ export async function run(
     tool: string,
     args: object,
     signal: AbortSignal,
+    media?: Media,
   ) => Promise<Response>,
   access: Scope = all,
   parent?: AbortSignal,
@@ -408,8 +407,7 @@ export async function run(
     if (typeof code !== "string")
       throw new MetaError("Invalid code or configuration");
     if (signal.aborted) throw new MetaError("Timeout");
-    const images: Image[] = [];
-    let selected: number[] | undefined;
+    const vault = new MediaVault();
     const { quickjs } = await import("./quickjs");
     const output = await quickjs.run(
       code,
@@ -435,7 +433,11 @@ export async function run(
         calls.push(call);
         let response: Response | undefined;
         try {
-          response = await invoke(e, target.name, args, signal);
+          const media =
+            "media_handle" in args
+              ? vault.resolve(args.media_handle)
+              : undefined;
+          response = await invoke(e, target.name, args, signal, media);
           if (!response.ok) {
             const text = await response.text();
             if (
@@ -463,7 +465,7 @@ export async function run(
           }
           if (!Array.isArray(msg.result?.content))
             throw new MetaError("Invalid tool response");
-          const result = strip(msg.result, images, raw);
+          const result = strip(msg.result, vault, raw);
           if (!signal.aborted) call.status = "succeeded";
           return result;
         } catch (err) {
@@ -491,22 +493,9 @@ export async function run(
       },
       signal,
       access.map,
-      (input, keep) => {
-        if (!keep) return discover(input, access);
-        if (
-          !Array.isArray(input) ||
-          input.some((i) => !Number.isInteger(i) || i < 0 || i >= images.length)
-        )
-          throw new MetaError(
-            "hub.images.keep expects an array of non-negative integer indices within the collected images",
-            undefined,
-            "INVALID_ARGUMENTS",
-          );
-        selected = [...new Set<number>(input)];
-        return null;
-      },
+      (input) => discover(input, access),
     );
-    return success(output, selected?.map((i) => images[i]) ?? images);
+    return success(output, vault.export(output.value));
   } catch (err) {
     const known =
       err instanceof MetaError || err instanceof ToolError ? err : undefined;

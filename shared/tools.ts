@@ -1,13 +1,4 @@
-import { defineGatewayTool } from "./mcp";
-import { freshnessSchema } from "./tomato";
 import { z } from "zod";
-import { resourceId as id } from "./contracts";
-export const digestArgs = z.strictObject({
-  item_id: id.describe("Chapter ID from the book directory"),
-  book_id: id
-    .optional()
-    .describe("Book ID for context only; does not select the chapter"),
-});
 const short = (max: number) => z.string().trim().min(1).max(max);
 export const digestTerm = z.strictObject({
   name: short(24),
@@ -20,73 +11,6 @@ export const plot = z.strictObject({
   terms: z.array(digestTerm).max(6),
   cliffhanger: short(64).nullable(),
 });
-export const digestCoverage = z.enum(["full", "sampled", "excerpt"]);
-const response = plot.extend({
-  item_id: z.string(),
-  title: z.string().optional(),
-  summary: short(360),
-  key_events: z.array(short(150)).min(2).max(5),
-  source: z.enum(["ai", "fallback"]),
-  coverage: digestCoverage,
-  cached: z.boolean(),
-  freshness: freshnessSchema,
-});
-export const digestTool = defineGatewayTool({
-  name: "get_chapter_digest",
-  title: "Chapter digest",
-  description:
-    "AI plot summary with spoilers, events, cast, terms and cliffhanger. AI errors may yield excerpts.",
-  input: digestArgs,
-  output: response,
-});
-
-export type Digest = z.infer<typeof response>;
-const batchId = z
-  .union([z.string().regex(/^\d{6,24}$/), z.int().min(100000)])
-  .transform(String);
-export const digestsArgs = z.strictObject({
-  item_ids: z
-    .array(batchId)
-    .min(1)
-    .max(20)
-    .describe("Chapter IDs in reading order"),
-  book_id: batchId.optional().describe("Book ID for context only"),
-  max_generate: z
-    .int()
-    .min(0)
-    .max(5)
-    .default(3)
-    .describe("New digest generation budget; use 0 for cache only"),
-});
-const count = z.int().min(0).max(20);
-export const failedItemSchema = z.strictObject({
-  item_id: z.string().regex(/^\d{6,24}$/),
-  code: z.string(),
-  retryable: z.boolean(),
-});
-const batchResponse = z.strictObject({
-  items: z.array(response).max(20),
-  pending_item_ids: z.array(z.string().regex(/^\d{6,24}$/)).max(20),
-  failed_items: z.array(failedItemSchema).max(20),
-  counts: z.strictObject({
-    requested: count,
-    cached: count,
-    generated: count.max(5),
-    fallback: count.max(5),
-    failed: count.max(5),
-    pending: count,
-  }),
-  freshness: freshnessSchema,
-});
-export const digestsTool = defineGatewayTool({
-  name: "get_chapter_digests",
-  title: "Batch chapter digests",
-  description:
-    "Get deduplicated AI digests in order (spoilers). Resume with pending_item_ids. AI errors may yield excerpts.",
-  input: digestsArgs,
-  output: batchResponse,
-});
-
 export const searchArgs = z.strictObject({
   query: z
     .string()
@@ -170,10 +94,15 @@ export const tools = [
   },
   {
     name: "run_code",
-    title: "Run read-only JavaScript",
-    annotations: { ...readOnly, openWorldHint: true, idempotentHint: false },
+    title: "Run JavaScript",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      openWorldHint: true,
+      idempotentHint: false,
+    },
     description:
-      "Use hub.api() or search_tools (short English terms, detail=true). Never translate user queries. Max 16 read-only calls, 60s, 32 KiB output; catch ToolError with try/catch. MetaError is uncatchable. hub.images.keep(indices) selects images.",
+      "Use hub.api() or search_tools. Never translate user queries. Max 16 calls, 60s, 32 KiB output. Catch ToolError, not MetaError. Return image handles to export; handles work in this run only.",
     inputSchema: inputSchema(runArgs),
     outputSchema: {
       type: "object",

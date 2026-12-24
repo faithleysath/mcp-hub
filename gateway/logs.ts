@@ -4,7 +4,9 @@ export function preview(args: unknown) {
   if (args && typeof args === "object")
     for (const [key, value] of Object.entries(args)) {
       if (
-        /^(limit|offset|part|start|duration|page|max_chars)$/.test(key) &&
+        /^(limit|offset|part|start|duration|page|max_chars|start_sec|duration_sec|ttl_sec|size_bytes|link_ttl_sec)$/.test(
+          key,
+        ) &&
         Number.isSafeInteger(value)
       )
         safe[key] = value;

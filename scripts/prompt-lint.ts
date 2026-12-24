@@ -9,11 +9,7 @@ import { protocol } from "../gateway/mcp/protocol";
 import { listReadApis } from "../servers/tomato-novel/read-apis";
 import { listTemplates } from "../servers/netease-music/read-apis";
 
-export const PROMPT_HYGIENE_SERVICES = [
-  "tomato-novel",
-  "netease-music",
-  "bilibili",
-] as const;
+export const PROMPT_HYGIENE_SERVICES = services.map((s) => s.slug);
 
 export const PROMPT_LIMITS = {
   hub: {
@@ -195,7 +191,7 @@ function checkContract(label: string, tool: PromptTool, errors: string[]) {
       if (!node || typeof node !== "object") return;
       for (const k of Object.keys(node.properties ?? {}))
         if (
-          !/^[a-z][a-z0-9_]*$/.test(k) ||
+          (k !== "$media" && !/^[a-z][a-z0-9_]*$/.test(k)) ||
           ["alias_of", "promoted", "include_aliases"].includes(k)
         )
           errors.push(label + ": invalid business field " + k);

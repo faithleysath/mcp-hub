@@ -7,9 +7,9 @@ type Metric = {
 };
 export async function start(
   env: Env | undefined,
-  provider: "workers_ai" | "hk_media" | "elevenlabs",
+  provider: "workers_ai" | "hk_media" | "elevenlabs" | "r2",
   op: string,
-  type: "tokens" | "seconds" | "bytes",
+  type: "tokens" | "seconds" | "bytes" | "ops",
 ) {
   if (!env?.trace)
     return async (_status: "failed" | "ok" | "unknown", _metric?: Metric) => {};

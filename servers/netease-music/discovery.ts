@@ -1,3 +1,4 @@
+import { imageDelivery } from "../../shared/media";
 import { z } from "zod";
 import { Failure } from "./client";
 import { id, track, ensureArray } from "./normalize";
@@ -136,10 +137,20 @@ export const moreTools = [
       }
       const x =
         a.action === "detail"
-          ? (await get("djradio/v2/get", { id: need("podcast_id", a.podcast_id) }, "post"))
-              .data
-          : (await get("dj/program/detail", { id: need("program_id", a.program_id) }, "post"))
-              .program;
+          ? (
+              await get(
+                "djradio/v2/get",
+                { id: need("podcast_id", a.podcast_id) },
+                "post",
+              )
+            ).data
+          : (
+              await get(
+                "dj/program/detail",
+                { id: need("program_id", a.program_id) },
+                "post",
+              )
+            ).program;
       return {
         ...brief(x),
         ...pick(x, "description desc createTime listenerCount mainTrackId"),
@@ -308,8 +319,9 @@ export const moreTools = [
   tool(
     "get_covers",
     "Official cover art",
-    "Get the official image URL for a resource. Songs use album artwork.",
+    "Get official artwork as an inline image. Songs use album artwork.",
     {
+      delivery: imageDelivery,
       type: z
         .enum(["song", "album", "artist", "playlist", "mv", "podcast"])
         .describe("Resource type for artwork"),
@@ -321,7 +333,11 @@ export const moreTools = [
         case "song":
           x = (await get("v3/song/detail", { c: '[{"id":' + id + "}]" }))
             .songs?.[0]?.al;
-          if (!x) throw new Failure("No official cover found; check the resource ID", "NOT_FOUND");
+          if (!x)
+            throw new Failure(
+              "No official cover found; check the resource ID",
+              "NOT_FOUND",
+            );
           break;
         case "album":
           x = (await get("v1/album/" + id)).album;
@@ -341,7 +357,10 @@ export const moreTools = [
       }
       const url = official(x.coverImgUrl ?? x.cover ?? x.picUrl);
       if (!url || x.name?.startsWith("Разные артисты"))
-        throw new Failure("No official cover found; check the resource ID", "NOT_FOUND");
+        throw new Failure(
+          "No official cover found; check the resource ID",
+          "NOT_FOUND",
+        );
       return { type, id, name: x.name, url };
     },
     3600,

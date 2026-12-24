@@ -158,7 +158,6 @@ export async function rpc(
       env,
       ctx,
       signal: r.signal,
-      model: config.models.digest,
       headers: new Headers({
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
@@ -184,7 +183,7 @@ export async function rpc(
           try {
             result = await run(
               parsed.data.code,
-              (entry, name, input, signal) => {
+              (entry, name, input, signal, media) => {
                 const sub = log.begin(entry.slug, name, input, auth, parent);
                 const child = invoke(
                   {
@@ -192,6 +191,7 @@ export async function rpc(
                     id: sub.call_id,
                     env: {
                       ...env,
+                      media,
                       trace: {
                         ...sub,
                         onUnknownSpeech: () => {
@@ -264,7 +264,6 @@ export async function rpc(
           ...trusted,
           env: { ...env, trace: root },
           direct: wire.call,
-          modern: version === modern,
         },
         { e, tool, args: data.params?.arguments },
       ),

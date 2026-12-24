@@ -1,61 +1,121 @@
 import type { ServiceSlug } from "../../shared/services";
 import type { Env } from "../env";
-import { mediaCall } from "../features/media";
 import { remote } from "./bilibili";
 import { tomato } from "./tomato";
 import { netease } from "./netease";
-
-const mediaTools = new Map<string, "frames" | "overview" | "transcript">([
-  ["get_frames", "frames"],
-  ["get_overview", "overview"],
-  ["get_transcript", "transcript"],
-]);
+import { tools as fileTools } from "../../servers/files/tools";
+import { tools as aiTools } from "../../servers/ai/tools";
+import { mediaTools } from "../../shared/bili-media";
+import { tools as musicTools } from "../../servers/netease-music/tools";
+import { files, imageMime, base64 } from "../features/files";
+import { ai, bili, deliver, deliveryGuard } from "../features/media";
+import { runtime } from "../policy/runtime";
+import { Fault } from "../policy/dependencies";
+import { Busy } from "../policy/cache";
+import { Notice } from "../features/scribe";
+import { boundedBody } from "../../shared/crypto";
+import { makeFreshness } from "../../shared/contracts";
+import { toolFailure } from "../../shared/failure";
+import { ToolFault, type ServiceManifest } from "../../shared/mcp";
+import { z } from "zod";
+import type { Image } from "../codemode/vault";
 type Call = {
   env: Env;
   ctx: ExecutionContext;
   signal: AbortSignal;
   headers: Headers;
-  model: string;
-  sandbox: boolean;
+
   id: string | number;
   tool: string;
   data: { params: { arguments: unknown } };
   body: Uint8Array;
-
-  fail: (status: number, message: string) => Response;
 };
 
+async function inline(
+  call: Call,
+  tools: ServiceManifest["tools"],
+  run: (a: any, images: Image[]) => Promise<any>,
+) {
+  const { id, tool, data } = call;
+  const images: Image[] = [];
+  try {
+    const def = tools.find((t) => t.name === tool);
+    if (!def) throw new Fault();
+    const parsed = def.inputSchemaObj.safeParse(data.params.arguments ?? {});
+    if (!parsed.success) throw new Fault();
+    const args = parsed.data;
+    if (args.media_handle && !call.env.media) throw new Fault();
+    const value = await run(args, images);
+    if (value instanceof Response) return value;
+    const structuredContent = def.output.parse({
+      freshness: makeFreshness(0),
+      ...value,
+    });
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          structuredContent,
+          content: [
+            { type: "text", text: JSON.stringify(structuredContent) },
+            ...images,
+          ],
+        },
+      },
+      {
+        headers: {
+          "X-MCP-Outcome": "ok",
+          "X-MCP-Cache": value.freshness?.cached ? "hit" : "miss",
+        },
+      },
+    );
+  } catch (e) {
+    const code =
+      e instanceof Fault || e instanceof Notice
+        ? e.code
+        : e instanceof Busy
+          ? "BUSY"
+          : e instanceof z.ZodError
+            ? "INVALID_RESPONSE"
+            : e instanceof ToolFault
+              ? "INVALID_ARGUMENTS"
+              : "REQUEST_FAILED";
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                toolFailure(
+                  code,
+                  e instanceof Notice ? e.message : code,
+                  e instanceof Notice ? e.retryable : false,
+                  e instanceof Notice ? e.retry : undefined,
+                ),
+              ),
+            },
+          ],
+        },
+      },
+      { headers: { "X-MCP-Outcome": "tool_error" } },
+    );
+  }
+}
 export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
   {
-    "netease-music": ({ id, tool, data, ctx, signal }) =>
-      netease(id, tool, data.params.arguments ?? {}, ctx, signal),
-    "tomato-novel": ({
-      env,
-      ctx,
-      headers,
-      signal,
-      id,
-      tool,
-      data,
-      body,
-      model,
-      sandbox,
-    }) =>
-      tomato(
-        env,
-        ctx,
-        headers,
-        signal,
-        id,
-        tool,
-        data.params.arguments,
-        body,
-        model,
-        sandbox,
-      ),
-    async bilibili({ env, ctx, signal, id, tool, data, body, fail }) {
-      const media = mediaTools.get(tool);
-      if (!media)
+    files: (c) => inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i)),
+    ai: (c) => inline(c, aiTools, (a, i) => ai(c.env, c.tool, a, i, c.signal)),
+    "tomato-novel": ({ env, ctx, headers, signal, id, tool, data, body }) =>
+      tomato(env, ctx, headers, signal, id, tool, data.params.arguments, body),
+    bilibili: (c) => {
+      const { signal, env, data, body, id, tool, ctx } = c;
+      const entries = Object.values(mediaTools);
+      if (!entries.some((t) => t.name === tool))
         return remote(signal, env.BILIBILI_ORIGIN_KEY, {
           data,
           body,
@@ -63,8 +123,52 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
           tool,
           ctx,
         });
-      if (String(id).length > 256) return fail(400, "Invalid id");
-      if (!env.BILIBILI_ORIGIN_KEY) return fail(503, "Service unavailable");
-      return mediaCall(env, id, media, data.params.arguments, signal);
+      return inline(c, entries, (a, i) =>
+        bili(env, tool.slice(4), a, i, signal),
+      );
+    },
+    "netease-music": (c) => {
+      const { id, tool, data, ctx, signal, env } = c;
+      if (tool !== "get_covers")
+        return netease(id, tool, data.params.arguments ?? {}, ctx, signal);
+      return inline(c, musicTools, async ({ delivery, ...a }, images) => {
+        const config = await runtime(env.DB);
+        deliveryGuard(env, config, delivery);
+        const res = await netease(id, tool, a, ctx, signal),
+          msg = await res.clone().json<any>();
+        if (msg.result?.isError) return res;
+        const value = msg.result.structuredContent;
+        const url = new URL(value.url);
+        if (
+          url.protocol !== "https:" ||
+          url.port ||
+          url.username ||
+          url.password ||
+          !/^p\d+\.music\.126\.net$/.test(url.hostname)
+        )
+          throw new Fault("INVALID_RESPONSE");
+        const r = await fetch(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+          redirect: "manual",
+        });
+        if (!r.ok) throw new Fault("REQUEST_FAILED");
+        const bytes = await boundedBody(r, 4194304);
+        images.push({
+          type: "image",
+          data: base64(bytes),
+          mimeType: imageMime(bytes),
+        });
+        return {
+          ...value,
+          ...(await deliver(
+            env,
+            config,
+            delivery,
+            images,
+            "netease-music",
+            signal,
+          )),
+        };
+      });
     },
   };

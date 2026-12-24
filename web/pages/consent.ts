@@ -11,6 +11,6 @@ export const consent = `<!doctype html><html lang="zh-CN"><head>
 <dt>授权后返回</dt><dd><strong data-value="{{host}}"></strong></dd>
 <dt>连接端点</dt><dd><code data-value="{{resource}}"></code></dd></dl>
 <p class="cost"><span data-value="{{duration}}"></span></p>
-<p>请核对返回域名，只允许你信任的应用连接。可随时在「我的空间」撤销授权。</p>
+<p>授权范围取决于连接端点。聚合入口可写入、删除和分享私人文件，并调用 AI 处理文本、图片、音频与视频。</p><p>请核对返回域名，只允许你信任的应用连接。可随时在「我的空间」撤销授权。</p>
 <div class="row"><button value="deny">拒绝</button><button class="primary" value="allow">允许连接</button></div>
 <div id="decision" role="status"></div><p role="alert"></p></div></section></main></body></html>`;

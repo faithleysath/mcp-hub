@@ -44,7 +44,7 @@ it("catalog is unique and matches deployed limits and service bindings", () => {
       "AUTH_PERIMETER",
     ]);
   }
-  expect(catalog[0].tools).toHaveLength(26);
+  expect(catalog[0].tools).toHaveLength(24);
 });
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {
   expect((await post("[]")).status).toBe(400);

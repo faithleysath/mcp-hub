@@ -14,6 +14,11 @@ export const failureCodes = [
   "INTERRUPTED",
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];
+export class Fault extends Error {
+  constructor(readonly code: FailureCode = "INVALID_ARGUMENTS") {
+    super(code);
+  }
+}
 export type ToolFailure = {
   trace_id?: string;
   code: FailureCode;

@@ -1,7 +1,6 @@
 import { makeFreshness, freshnessSchema } from "../../shared/contracts";
 import { createExecutor, defineGatewayTool } from "../../shared/mcp";
-import { z } from "zod";
-import { mediaInputs, mediaOutputs as outputs } from "../../shared/media";
+import { mediaTools } from "../../shared/bili-media";
 import { core, ids, lifetime } from "./contracts";
 import { client, type Api } from "./upstream/client";
 import { Dependencies } from "./upstream/cache";
@@ -12,32 +11,7 @@ import { pgcTools } from "./tools/pgc";
 import { liveTools } from "./tools/live";
 import { videoTools } from "./tools/video";
 import { communityTools } from "./tools/community";
-export const mediaTools = {
-  overview: defineGatewayTool({
-    name: "get_overview",
-    title: "Visual video overview",
-    description:
-      "For parts up to two hours, segment video by scene changes and return time coverage, peaks and keyframes. Set include_images=false to skip the contact sheet.",
-    input: z.strictObject(mediaInputs.overview),
-    output: outputs.overview,
-  }),
-  transcript: defineGatewayTool({
-    name: "get_transcript",
-    title: "Subtitles and transcription",
-    description:
-      "For parts up to one hour, prefer human over AI captions. Auto uses speech recognition only without usable captions, not for silent windows.",
-    input: z.strictObject(mediaInputs.transcript),
-    output: outputs.transcript,
-  }),
-  frames: defineGatewayTool({
-    name: "get_frames",
-    title: "Video frames",
-    description:
-      "Capture up to four frames within 60 seconds from parts up to one hour. Preview images may replace failed decodes; actual gives capture time.",
-    input: z.strictObject(mediaInputs.frames),
-    output: outputs.frames,
-  }),
-};
+export { mediaTools };
 
 export const tools = [
   defineGatewayTool({

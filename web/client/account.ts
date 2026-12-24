@@ -21,8 +21,14 @@ export async function api(path: string, method = "GET", body?: unknown) {
     headers:
       method === "GET"
         ? {}
-        : { "Content-Type": "application/json", "X-CSRF-Token": me!.csrf },
-    body: JSON.stringify(body),
+        : {
+            "Content-Type":
+              body instanceof File
+                ? body.type || "application/octet-stream"
+                : "application/json",
+            "X-CSRF-Token": me!.csrf,
+          },
+    body: body instanceof File ? body : JSON.stringify(body),
   });
   if (!res.ok)
     throw Error(

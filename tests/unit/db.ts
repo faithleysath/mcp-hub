@@ -7,7 +7,9 @@ const key =
   "_" +
   randomBytes(24).toString("base64url");
 export const auth = { "X-API-Key": key };
-const schema = readFileSync("gateway/migrations/0001_init.sql", "utf8");
+const schema = ["0001_init", "0002_phase3"]
+  .map((name) => readFileSync("gateway/migrations/" + name + ".sql", "utf8"))
+  .join("\n");
 export function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(schema);

@@ -6,7 +6,96 @@ import { headers, decode } from "./upstream/client";
 import { cookie, sign } from "./upstream/session";
 import { isRiskBlocked, Fault } from "./upstream/failure";
 import { media } from "../../shared/policy";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 export class Busy extends Error {}
+export function ffmpeg(r: Reader, args: string[], maxBuffer: number) {
+  const timeout = r.deadline - Date.now();
+  if (timeout <= 0) throw new Busy();
+  const out = spawnSync(
+    "/usr/bin/ffmpeg",
+    [
+      "-nostdin",
+      "-loglevel",
+      "error",
+      "-threads",
+      "1",
+      "-filter_threads",
+      "1",
+      ...args,
+    ],
+    { timeout, maxBuffer, killSignal: "SIGKILL" },
+  );
+  if (out.status !== 0 || !out.stdout?.length || out.stdout.length > maxBuffer)
+    throw new Invalid();
+  return out.stdout;
+}
+export function validateR2(raw: string) {
+  const origin = process.env.R2_UPLOAD_ORIGIN,
+    bucket = process.env.R2_BUCKET_NAME;
+  if (
+    !origin ||
+    bucket !== "mcp-hub-files" ||
+    !/^https:\/\/[a-z0-9.-]+$/.test(origin) ||
+    !raw.startsWith(origin + "/" + bucket + "/f/") ||
+    /%2e/i.test(raw.split("?")[0]) ||
+    raw.includes("..") ||
+    raw.includes("\\")
+  )
+    throw new Invalid();
+  const url = new URL(raw);
+  if (
+    url.origin !== origin ||
+    url.username ||
+    url.password ||
+    url.port ||
+    url.hash ||
+    !/^\/mcp-hub-files\/f\/\d{4}-\d{2}\/[a-f0-9-]{36}$/.test(url.pathname) ||
+    !url.searchParams.has("X-Amz-Signature")
+  )
+    throw new Invalid();
+  return url;
+}
+export async function transfer(
+  r: Reader,
+  raw: string,
+  size: number,
+  body?: Buffer,
+  mime?: string,
+) {
+  const url = validateR2(raw),
+    day = Math.floor(Date.now() / 86400000);
+  const state = existsSync(meter)
+    ? JSON.parse(readFileSync(meter, "utf8"))
+    : {};
+  const ms = r.deadline - Date.now();
+  if (ms <= 0) throw new Busy();
+  save(day, allowance(state.day === day ? state.n : 0, size));
+  const res = await fetch(url, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(ms),
+    ...(body
+      ? {
+          method: "PUT",
+          headers: {
+            "Content-Type": mime!,
+            "Content-Length": String(size),
+            "If-None-Match": "*",
+          },
+          body: new Uint8Array(body),
+        }
+      : {}),
+  });
+  if (
+    !res.ok ||
+    (!body && Number(res.headers.get("content-length")) !== size)
+  ) {
+    await res.body?.cancel();
+    throw new Invalid();
+  }
+  return res;
+}
 export class Invalid extends Error {}
 export const MiB = 1048576;
 export function allowance(used: number, n: number) {
@@ -226,6 +315,7 @@ export async function dash(
   p: Page,
   times: number[],
   quality?: string,
+  clip?: { duration: number; video: boolean },
 ) {
   const audio = !quality;
   const { dash } = await r.api("player/playurl", {
@@ -254,9 +344,11 @@ export async function dash(
     if (zero !== 0 || initEnd >= index || end > 131071 || index > end)
       throw Error();
     const head = await r.read(url, end + 1, 0);
-    const last = audio
-      ? Math.min(start + 60, p.duration) - 0.001
-      : Math.max(...times);
+    const last = clip
+      ? Math.min(start + clip.duration, p.duration) - 0.001
+      : audio
+        ? Math.min(start + 60, p.duration) - 0.001
+        : Math.max(...times);
     const parts = sidx(head, index).filter(
       (s) => s.end > start && s.time <= last,
     );
@@ -282,6 +374,67 @@ export async function dash(
   }
   if (!selected) throw Error();
   const { input, parts } = selected;
+  if (clip) {
+    const audioTrack = clip.video
+      ? await readTrack(audioTracks(dash.audio)[0])
+      : selected;
+    const dir = mkdtempSync(join(tmpdir(), "clip-"));
+    try {
+      const source = (track: typeof audioTrack, name: string) => {
+        const path = join(dir, name);
+        writeFileSync(path, track.input);
+        return ["-protocol_whitelist", "file", "-f", "mov", "-i", path];
+      };
+      const options = clip.video
+        ? [
+            ...source(selected, "video"),
+            ...source(audioTrack, "audio"),
+            "-filter_complex",
+            "[0:v]trim=start=" +
+              (start - parts[0].time) +
+              ",setpts=PTS-STARTPTS[v];[1:a]atrim=start=" +
+              (start - audioTrack.parts[0].time) +
+              ",asetpts=PTS-STARTPTS[a]",
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-threads",
+            "1",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "frag_keyframe+empty_moov",
+            "-f",
+            "mp4",
+          ]
+        : [
+            ...source(audioTrack, "audio"),
+            "-ss",
+            String(start - parts[0].time),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-b:a",
+            "64k",
+            "-f",
+            "mp3",
+          ];
+      return ffmpeg(
+        r,
+        [...options, "-t", String(clip.duration), "pipe:1"],
+        clip.video ? 100 * MiB : 4 * MiB,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
   const deadline = Math.min(Date.now() + 8000, r.deadline);
   const run = (time: number, opts: string[], max: number) => {
     const timeout = deadline - Date.now();

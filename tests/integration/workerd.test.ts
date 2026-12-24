@@ -61,6 +61,7 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
       ],
       ...compatibility,
       d1Databases: ["DB"],
+      r2Buckets: ["FILES"],
       bindings: { BILIBILI_ORIGIN_KEY: "fixture" },
       outboundService: async (r) => {
         if (r.url.endsWith("/weapi/register/anonimous"))
@@ -97,25 +98,6 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
             words: [{ type: "word", text: "测试", start: 0, end: 60 }],
           });
         }
-        if (r.url.endsWith("/internal/media")) {
-          const {
-            args: { video },
-          } = (await r.json()) as any;
-          return Response.json({
-            video,
-            source: "asr",
-            cid: video.slice(2),
-            part: 1,
-            start: 30,
-            duration: 120,
-            end: video === "av99" ? 90 : 60,
-            language: "zh",
-          });
-        }
-        if (r.url.endsWith("/internal/audio"))
-          return new Response(new Uint8Array([1]), {
-            headers: { "Content-Type": "audio/mpeg" },
-          });
         if (r.url === "https://bili-origin.isok.dev/mcp")
           return bili(await r.json());
         if (
@@ -229,6 +211,7 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
         ),
       );
     await migrate("0001_init");
+    await migrate("0002_phase3");
     const key =
       "mcp_live_" +
       randomBytes(6).toString("base64url") +
@@ -319,11 +302,11 @@ const routes = [
   ["/mcp", 2, "search_tools", {}],
   [
     "/mcp/tomato-novel",
-    26,
+    24,
     "resolve_link",
     { url: "https://fanqienovel.com/page/7663395604340411416" },
   ],
-  ["/mcp/bilibili", 32, "resolve_link", { input: "av170001" }],
+  ["/mcp/bilibili", 34, "resolve_link", { input: "av170001" }],
   ["/mcp/netease-music", 25, "get_charts", {}],
 ] as const;
 it.each(routes)(
@@ -470,7 +453,7 @@ it.each(routes)(
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
         if (count === 2) {
-          expect(value.total).toBe(83);
+          expect(value.total).toBe(100);
           expect(value.next_cursor).toBe(String(value.items.length));
           expect(value).not.toHaveProperty("limits");
         }
@@ -635,11 +618,17 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     );
     expect(image.structuredContent.value).toEqual({
       id: 9,
-      images: [{ kind: "image", index: 0, mimeType: "image/png" }],
+      images: [
+        expect.objectContaining({
+          kind: "image",
+          content_index: 1,
+          mime_type: "image/png",
+        }),
+      ],
     });
     expect(image.content[1].data).toBe("eA==");
     const discarded = await run(
-      "await hub.tomato_novel.get_hot_search({fixture:'image'});hub.images.keep([]);return hub.api({limit:1}).next_cursor",
+      "await hub.tomato_novel.get_hot_search({fixture:'image'});return hub.api({limit:1}).next_cursor",
     );
     expect(discarded.content).toHaveLength(1);
     expect(discarded.structuredContent.value).toBe("1");
@@ -667,31 +656,61 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
   }
 }, 30000);
 
-it("workerd: D1 serves digests and aligned Scribe blocks without new inference", async () => {
-  const { mf, db, rpc, forwarded } = await fixture();
+it("workerd: file storage, text preview, host-side image handoff and deletion", async () => {
+  const { mf, rpc } = await fixture();
   try {
-    for (const [path, tool, args, source] of [
-      ["/mcp/tomato-novel", "get_chapter_digest", { item_id: "123456" }, "ai"],
-      [
-        "/mcp/bilibili",
-        "get_transcript",
-        { video: "av99", start: 30, duration: 60, language: "zh" },
-        "asr",
-      ],
-    ] as const) {
-      for (const cached of [false, true]) {
-        const message = (await (await rpc(path, {}, tool, args)).json()) as any;
-        expect(message.result.structuredContent).toMatchObject({
-          source,
-          freshness: { cached },
-        });
-      }
-    }
-    expect(forwarded()).toBe(1);
+    const call = async (name: string, args: object) =>
+      ((await (await rpc("/mcp/files", {}, name, args)).json()) as any).result
+        .structuredContent;
+    const { file } = await call("put_file", {
+      name: "notes.txt",
+      content: "中文笔记",
+    });
     expect(
-      await db.prepare("SELECT count(*) AS n FROM ai_cache").first("n"),
-    ).toBe(3);
-    expect(await db.prepare("SELECT * FROM leases").first()).toBeNull();
+      await call("get_file", {
+        file_id: file.file_id,
+        mode: "text",
+        offset: 1,
+        max_chars: 2,
+      }),
+    ).toMatchObject({ text: "文笔", next_offset: 3 });
+    const result = (await (
+      await rpc("/mcp", {}, "run_code", {
+        code: "const a=await hub.tomato_novel.get_hot_search({fixture:'image'});return hub.files.put_file({name:'cover.png',media_handle:a.images[0]})",
+      })
+    ).json()) as any;
+    expect(result.result.structuredContent.value.file).toMatchObject({
+      size_bytes: 1,
+      mime_type: "image/png",
+    });
+    expect(result.result.content).toHaveLength(1);
+    expect(await call("delete_file", { file_id: file.file_id })).toMatchObject({
+      deleted: true,
+    });
+  } finally {
+    await mf.dispose();
+  }
+});
+it("workerd: private services reject external image handles", async () => {
+  const { mf, rpc } = await fixture();
+  try {
+    for (const [path, name] of [
+      ["/mcp/files", "put_file"],
+      ["/mcp/ai", "describe_image"],
+    ]) {
+      const res = await rpc(path, {}, name, {
+        ...(name === "put_file" ? { name: "test.png" } : {}),
+        media_handle: {
+          $media: "mh_" + "0".repeat(32),
+          kind: "image",
+          mime_type: "image/png",
+          size_bytes: 1,
+        },
+      });
+      expect(((await res.json()) as any).result.content[0].text).toContain(
+        "INVALID_ARGUMENTS",
+      );
+    }
   } finally {
     await mf.dispose();
   }
