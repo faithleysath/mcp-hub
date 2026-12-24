@@ -62,7 +62,7 @@ export async function oauth(r: Request, env: Env) {
         ? failure("invalid_request", 413)
         : failure("server_error", 503);
   }
-  res.headers.set("Cache-Control", "private, no-store");
+  res.headers.set("Cache-Control", "private, no-store, no-transform");
   res.headers.set("Referrer-Policy", "no-referrer");
   res.headers.set("X-Content-Type-Options", "nosniff");
   if (url.pathname !== "/authorize") {
