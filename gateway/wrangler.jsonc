@@ -71,6 +71,10 @@
     {
       "tag": "v5",
       "deleted_classes": ["RateLimitDO"]
+    },
+    {
+      "tag": "v6",
+      "deleted_classes": ["HubLedger"]
     }
   ],
   "ratelimits": [

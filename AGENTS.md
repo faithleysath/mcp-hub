@@ -5,7 +5,7 @@
 - 只服务维护者本人。唯一身份由不可变的 GitHub 数字 ID `OWNER_GITHUB_ID` 严格匹配；用户名只用于展示。彻底禁止匿名调用 MCP 和访问私有数据。静态介绍、目录、协议发现、认证入口和只返回 ok 的存活检查不是业务授权。
 - 零历史兼容。不保留旧名、字段、别名、双注册、双读缓存、迁移器和废弃资产。MCP / HTTP / OAuth 标准兼容保留；上游脏参数限制在适配层。配置变更直接使用当前契约。
 - 无免费池、付费池、Credits、钱包、预扣、定价表、用户限流、网关成本熔断线、自定义端点、意见箱、Turnstile、独立 /admin、HubLedger DO 或 Analytics Engine。绝不按月估算费用拒绝请求。只记录实际用量和参考估算；供应商自行限额。认证入口防滥用和源站防封、媒体保护独立保留。
-- 暂无 R2、files 或 ai 服务；不展示未上线的卡片。gateway/worker.ts 的 HubLedger 仅是无绑定、无调用的空导出。上线验证后另行批准 Step 2，将 v6 deleted_classes 与空壳移除一起发布。不得提前销毁。
+- 暂无 R2、files 或 ai 服务；不展示未上线的卡片。HubLedger DO 已于 Step 2 通过 v6 deleted_classes 彻底销毁并移除空壳导出。
 
 ## 架构与契约
 
