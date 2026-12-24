@@ -131,6 +131,8 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
           this.dispatchEvent(new Event("click"));
         },
         setAttribute: vi.fn(),
+        removeAttribute: vi.fn(),
+        querySelector: vi.fn(),
         childNodes: [],
         classList: { add: vi.fn() },
       });
@@ -245,7 +247,12 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
 });
 
 it("blocks repeat requests until an async action finishes", async () => {
-  const action = new EventTarget() as HTMLButtonElement;
+  const action = Object.assign(new EventTarget(), {
+    textContent: "保存",
+    setAttribute: vi.fn(),
+    removeAttribute: vi.fn(),
+    querySelector: vi.fn(),
+  }) as unknown as HTMLButtonElement;
   const submit = vi.fn(async () => {});
   on(action, submit);
   action.dispatchEvent(new Event("click"));

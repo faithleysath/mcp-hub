@@ -1,3 +1,4 @@
+import { busyButton } from "./loading";
 export const $ = <T extends HTMLElement = HTMLElement>(
   selector: string,
   root: ParentNode = document,
@@ -44,17 +45,33 @@ export function problem(error: unknown) {
 }
 export function on<T extends HTMLElement>(node: T, fn: (node: T) => unknown) {
   node.addEventListener("click", async () => {
-    if ((node as HTMLElement & { disabled?: boolean }).disabled) return;
+    const action = node as HTMLElement & { disabled?: boolean };
+    if (action.disabled) return;
+    let finish: (() => void) | undefined;
     try {
+      if (node.nextElementSibling?.classList.contains("action-error"))
+        node.nextElementSibling.remove();
       const result = fn(node);
       if (result instanceof Promise) {
-        (node as HTMLElement & { disabled?: boolean }).disabled = true;
+        action.disabled = true;
+        const label = node.textContent.trim().replace(/^\+\s*/, "") || "复制";
+        finish = busyButton(node, label.startsWith("@") ? "更新成员" : label);
         await result;
       }
     } catch (e) {
-      problem(e);
+      const message = el(
+        "span",
+        e instanceof Error ? e.message : "操作失败",
+        "action-error",
+      );
+      message.setAttribute("role", "alert");
+      message.append(button("关闭", () => message.remove(), "plain"));
+      node.after(message);
     } finally {
-      (node as HTMLElement & { disabled?: boolean }).disabled = false;
+      if (finish) {
+        finish();
+        action.disabled = false;
+      }
     }
   });
   return node;

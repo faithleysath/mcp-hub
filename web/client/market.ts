@@ -1,16 +1,15 @@
 import { $, all, el, showDialog, button, on } from "./ui.js";
 import { base, connect } from "./connect";
 import { api } from "./account";
-import type { States } from "./ui";
+import { readRegion, indicator } from "./loading";
 import { TOMATO_LOCAL_TOOLS, TOMATO_PUBLIC_TOOLS } from "../../shared/tomato";
 import { NETEASE_LOCAL_TOOLS, BILIBILI_LOCAL_TOOLS } from "../../shared/policy";
-export async function market(states: States) {
+export function market() {
   const grid = $("#wall"),
     search = $<HTMLInputElement>("input[type=search]"),
     detail = $(".detail");
   const nodes = all(grid ? ".tile" : ".tool");
-  const pricing = detail && (await api("/api/pricing").catch(() => null));
-  if (pricing) {
+  function prices(pricing: any, shown: boolean) {
     const { prices: p, ipLimit, overrides } = pricing;
     const notice = el(
       "p",
@@ -56,8 +55,12 @@ export async function market(states: States) {
               p.hit +
               " / 未命中 " +
               (overrides[id] ?? defaultOrigin));
-      const rate = el("small", label + " Credits", "rate");
-      $("summary span", n).append(rate);
+      const rate = el(
+        "small",
+        label + " Credits",
+        shown ? "rate arrive" : "rate",
+      );
+      $(".rate", n).replaceWith(rate);
     }
   }
   const empty = el("p", "没有匹配结果", "empty");
@@ -114,23 +117,60 @@ export async function market(states: States) {
     search.focus();
   });
   search.addEventListener("input", layout);
-  for (const n of grid ? nodes : [detail]) {
-    const down = states[n.dataset.slug!];
-    if (down?.status === "online") continue;
-    const badge = $(".status", n);
-    badge.className = "tag status warn";
-    badge.textContent = down?.status === "maintenance" ? "维护" : "异常";
-    if (detail) {
-      $<HTMLButtonElement>("#connect").disabled = true;
-      const warn = $("aside p.warn");
-      warn.hidden = false;
-      warn.textContent =
-        down?.status === "maintenance"
-          ? down.maintenanceMessage || "服务维护中"
-          : "服务暂不可用";
-    }
-  }
+  const cards = grid ? nodes : [detail];
+  const note = el("div");
+  (grid || detail).before(note);
+  readRegion(
+    note,
+    "核对服务状态",
+    () => api("/api/services"),
+    (states, shown) => {
+      for (const n of cards) {
+        const state = states[n.dataset.slug!],
+          online = state?.status === "online",
+          maintenance = state?.status === "maintenance";
+        const badge = $(".status", n);
+        badge.className =
+          "tag status " +
+          (shown ? "arrive " : "") +
+          (online ? "online" : "warn");
+        badge.textContent = online ? "在线" : maintenance ? "维护" : "异常";
+        if (detail) {
+          $<HTMLButtonElement>("#connect").disabled = !online;
+          const warn = $("aside p.warn");
+          warn.hidden = online;
+          warn.textContent = maintenance
+            ? state.maintenanceMessage || "服务维护中"
+            : "服务暂不可用";
+        }
+      }
+    },
+    {
+      slot: note,
+      progress: (slow) => {
+        for (const card of cards)
+          $(".status", card).replaceChildren(
+            indicator(slow ? "仍在核对" : "核对中", true),
+          );
+      },
+      failed: () => {
+        for (const card of cards) $(".status", card).textContent = "未确认";
+      },
+    },
+  );
   if (detail) {
+    for (const n of nodes)
+      $("summary span", n).append(
+        el("small", "价格待核对", "rate pending-rate"),
+      );
+    const price = $("#price-note");
+    readRegion(price, "读取工具价格", () => api("/api/pricing"), prices, {
+      slot: price,
+      mini: true,
+      failed: () => {
+        for (const n of nodes) $(".rate", n).textContent = "价格暂不可用";
+      },
+    });
     connect($(".connect"), base + "/" + detail.dataset.slug);
     on($("#connect"), (trigger) => showDialog($("#setup"), trigger));
     layout();
@@ -138,15 +178,35 @@ export async function market(states: States) {
   }
   addEventListener("resize", layout);
   layout();
-  const counts = await api("/api/usage");
-  for (const n of nodes) {
-    const count = Object.values<number>(counts[n.dataset.slug!] || {}).reduce(
-      (a, b) => a + Number(b),
-      0,
-    );
-    if (count)
-      $(".heat", n).textContent =
-        " · 近 7 天 " + count.toLocaleString() + " 次";
-  }
-  layout();
+  const heat = el("div");
+  grid.before(heat);
+  readRegion(
+    heat,
+    "读取近 7 天用量",
+    () => api("/api/usage"),
+    (counts, shown) => {
+      for (const n of nodes) {
+        const count = Object.values<number>(
+          counts[n.dataset.slug!] || {},
+        ).reduce((a, b) => a + Number(b), 0);
+        const value = $(".heat", n);
+        value.textContent = count
+          ? " · 近 7 天 " + count.toLocaleString() + " 次"
+          : "";
+        if (shown) value.classList.add("arrive");
+      }
+    },
+    {
+      slot: heat,
+      progress: (slow) => {
+        for (const n of nodes)
+          $(".heat", n).textContent = slow
+            ? " · 仍在读取近 7 天用量…"
+            : " · 读取用量…";
+      },
+      failed: () => {
+        for (const n of nodes) $(".heat", n).textContent = "";
+      },
+    },
+  );
 }

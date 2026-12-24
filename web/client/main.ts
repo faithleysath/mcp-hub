@@ -1,5 +1,6 @@
 import "./jitless";
-import { $, all, copy, problem, on, showDialog } from "./ui.js";
+import { readRegion } from "./loading";
+import { $, all, el, copy, problem, on, showDialog } from "./ui.js";
 import "./feedback";
 import { account, session, api } from "./account";
 import { base, connect } from "./connect";
@@ -11,23 +12,40 @@ async function init() {
   if ($("#guide")) {
     connect($("#help .connect"), base);
     on($("#guide"), (trigger) => showDialog($("#help"), trigger));
-  }
-  const states = await api("/api/services");
-  if ($("#guide")) {
-    const online = all(".flower").filter(
-      (a) =>
-        states[(a as HTMLAnchorElement).pathname.split("/").pop()!]?.status ===
-        "online",
+    const live = $(".live");
+    readRegion(
+      live,
+      "核对服务状态",
+      () => api("/api/services"),
+      (states) => {
+        const online = all(".flower").filter(
+          (a) =>
+            states[(a as HTMLAnchorElement).pathname.split("/").pop()!]
+              ?.status === "online",
+        );
+        live.replaceChildren(
+          el("i"),
+          online.length + " 个服务在线",
+          el("em", "/"),
+          online.reduce((sum, a) => sum + Number(a.dataset.count), 0) +
+            " 个工具",
+        );
+      },
+      { slot: live },
     );
-    $("#online").textContent = String(online.length);
-    $("#total").textContent = String(
-      online.reduce((sum, a) => sum + Number(a.dataset.count), 0),
-    );
   }
-  if ($("#wall,.detail")) await market(states);
+  if ($("#wall,.detail")) market();
   if ($("#account")) {
-    await session();
-    await account($("#account"), states);
+    const root = $("#account");
+    readRegion(
+      root,
+      "读取账号",
+      session,
+      () => {
+        account(root).catch(problem);
+      },
+      { slot: $("#space-note") },
+    );
   }
 }
 addEventListener("pageshow", (e) => {

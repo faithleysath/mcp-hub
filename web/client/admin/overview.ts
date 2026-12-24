@@ -1,4 +1,5 @@
 import { $, el, row, button, segment } from "../ui.js";
+import { readRegion } from "../loading";
 import { api } from "./api";
 import { settings } from "./limits";
 const svg = (tag: string) =>
@@ -101,39 +102,84 @@ function gauge(title: string, used: number, cap: number) {
 }
 export async function overview(root: HTMLElement) {
   let period = "24h",
-    auth = "all",
-    version = 0;
+    filter = "全部",
+    confirmed = false;
   const windows = el("div", "", "segments"),
     filters = el("div", "", "segments"),
     dash = el("div", "", "dash"),
     panel = el("section", "", "panel"),
-    result = el("div");
+    result = el("div"),
+    note = el("div"),
+    range = el("small");
   const head = row(el("h2", "请求量"), windows, filters);
   head.classList.add("spread");
-  panel.append(head, result);
+  const summary = el("div", "", "chart-note");
+  summary.append(range, note);
+  panel.append(head, summary, result);
+  const skeleton = el("div", "", "placeholder");
+  skeleton.setAttribute("aria-hidden", "true");
+  const metrics = el("div", "", "metrics");
+  metrics.append(el("b", "\u00a0"), el("span", "", "bone"));
+  skeleton.append(metrics, el("div", "", "graph"), el("div", "\u00a0", "axis"));
+  result.append(skeleton);
   dash.append(panel);
-  root.append(dash);
-  async function load() {
-    const request = ++version;
-    const { rows, used, cap } = await api(
-      "overview?window=" + period + "&auth=" + auth,
+  for (const title of ["免费 AI 池", "付费 AI 池"]) {
+    const card = el("section", "", "panel budget placeholder");
+    card.inert = true;
+    card.append(
+      row(el("h2", title), el("button")),
+      el("div", "", "meter"),
+      el("p", "\u00a0"),
     );
-    if (version !== request) return;
-    result.replaceChildren(...chart(rows));
-    dash.replaceChildren(
-      panel,
-      gauge("免费 AI 池", used.freeDaily, cap.freeDaily),
-      gauge("付费 AI 池", used.paidDaily, cap.paidDaily),
+    dash.append(card);
+  }
+  root.append(dash);
+  const auth: Record<string, string> = {
+    全部: "all",
+    匿名: "anon",
+    "API Key": "key",
+    OAuth: "oauth",
+  };
+  function select(w: string, f: string) {
+    for (const group of [windows, filters])
+      for (const b of group.children)
+        b.setAttribute(
+          "aria-pressed",
+          String(b.textContent === (group === windows ? w : f)),
+        );
+  }
+  function load(w: string, f: string) {
+    return readRegion(
+      result,
+      "更新请求量 · " + w + " / " + f,
+      () => api("overview?window=" + w + "&auth=" + auth[f]),
+      ({ rows, used, cap }) => {
+        result.replaceChildren(...chart(rows));
+        dash.replaceChildren(
+          panel,
+          gauge("免费 AI 池", used.freeDaily, cap.freeDaily),
+          gauge("付费 AI 池", used.paidDaily, cap.paidDaily),
+        );
+        period = w;
+        filter = f;
+        select(w, f);
+        confirmed = true;
+        range.textContent = "当前数据 · " + w + " / " + f;
+      },
+      {
+        slot: note,
+        mini: confirmed,
+        failed: () => select(period, filter),
+      },
     );
   }
+  const selected = (group: HTMLElement) =>
+    $("[aria-pressed=true]", group).textContent;
   segment(windows, ["24h", "7d", "30d"], period, (v) => {
-    period = v;
-    return load();
+    void load(v, selected(filters));
   });
-  segment(filters, ["全部", "匿名", "API Key", "OAuth"], "全部", (v) => {
-    auth = { 全部: "all", 匿名: "anon", "API Key": "key", OAuth: "oauth" }[v]!;
-    return load();
+  segment(filters, Object.keys(auth), filter, (v) => {
+    void load(selected(windows), v);
   });
-
-  await Promise.all([load(), settings(root, true)]);
+  await Promise.all([load(period, filter), settings(root, true)]);
 }

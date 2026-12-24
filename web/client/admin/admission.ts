@@ -1,10 +1,20 @@
 import { el, row, input, button, confirmButton } from "../ui.js";
+import { readRegion } from "../loading";
 import { api } from "./api";
 
 export async function admission(root: HTMLElement) {
   const users = el("div");
-  async function refresh() {
-    const people: Record<string, string>[] = await api("users");
+  function refresh(confirmed = true) {
+    return readRegion(users, "读取成员", () => api("users"), renderPeople, {
+      skeleton: !confirmed,
+      confirmed,
+    });
+  }
+  function renderPeople(people: Record<string, string>[]) {
+    if (!people.length) {
+      users.replaceChildren(el("p", "暂无成员"));
+      return;
+    }
     function remove(label: string, path: string) {
       return confirmButton(label, async () => {
         await api(path, "DELETE");
@@ -16,7 +26,9 @@ export async function admission(root: HTMLElement) {
         const path = "users/" + u.id,
           active = u.status === "active";
         const toggle = button("@" + u.github_login, async () => {
-          await api(path, "PATCH", { status: active ? "disabled" : "active" });
+          await api(path, "PATCH", {
+            status: active ? "disabled" : "active",
+          });
           await refresh();
         });
         toggle.setAttribute("role", "switch");
@@ -100,5 +112,5 @@ export async function admission(root: HTMLElement) {
   const people = el("section", "", "panel");
   people.append(el("h2", "成员与 API Key"), users);
   root.append(people);
-  await refresh();
+  await refresh(false);
 }

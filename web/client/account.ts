@@ -12,8 +12,8 @@ import {
   vault,
   submitOnEnter,
   on,
-  problem,
 } from "./ui.js";
+import { readRegion, cancelRead } from "./loading";
 import { base, connect } from "./connect";
 import type { States } from "./ui";
 type Selection = { tools?: string[]; services?: string[]; exclude?: string[] };
@@ -120,7 +120,7 @@ export async function api(path: string, method = "GET", body?: unknown) {
 }
 const keys = "/api/me/keys",
   endpoints = "/api/me/endpoints";
-export async function account(root: HTMLElement, states: States) {
+export async function account(root: HTMLElement) {
   root.replaceChildren();
   if (!me) {
     const link = el("a", "使用 GitHub 登录", "primary");
@@ -166,7 +166,8 @@ export async function account(root: HTMLElement, states: States) {
     ledger.hidden = !ledger.hidden;
     b.textContent = ledger.hidden ? "查看明细" : "收起明细";
     b.setAttribute("aria-expanded", String(!ledger.hidden));
-    if (!ledger.hidden) return loadLedger();
+    if (!ledger.hidden) void loadLedger();
+    else cancelRead(ledger);
   });
   details.setAttribute("aria-expanded", "false");
   balance.append(
@@ -183,8 +184,27 @@ export async function account(root: HTMLElement, states: States) {
   root.append(wallet, ledger);
   async function tick() {
     if (!me || !root.isConnected) return;
-    if (Date.now() >= me.resetsAt) me = await api("/api/me");
-    if (!me) return;
+    if (Date.now() >= me.resetsAt) {
+      const login = me.login;
+      return readRegion(
+        wallet,
+        "刷新额度（当前为上次确认值）",
+        async () => {
+          await session();
+          return me;
+        },
+        (next) => {
+          if (!next || next.login !== login || next.status === "disabled") {
+            root.replaceChildren();
+            location.reload();
+            return;
+          }
+          me = next;
+          setTimeout(tick, 1000);
+        },
+        { slot: time, mini: true },
+      );
+    }
     progress.max = me.limit || 1;
     progress.value = me.used;
     amount.textContent = me.used + " / " + me.limit + " Credits 已用";
@@ -195,22 +215,29 @@ export async function account(root: HTMLElement, states: States) {
       ":" +
       String(left % 60).padStart(2, "0") +
       " 后重置";
-    setTimeout(() => tick().catch(problem), 1000);
+    setTimeout(tick, 1000);
   }
   await tick();
-  async function loadLedger() {
-    const rows = await api("/api/me/ledger");
-    ledger.replaceChildren(
-      el("h2", rows.length ? "最近 100 条余额变动" : "暂无余额变动"),
-      ...rows.map((x: any) =>
-        row(
-          el("small", new Date(x.created_at).toLocaleString()),
-          el("code", x.kind === "admin" ? "人工调整" : x.ref),
-          x.note || "",
-          el("strong", (x.delta > 0 ? "+" : "") + x.delta),
-          "余额 " + x.balance_after,
-        ),
-      ),
+  function loadLedger() {
+    return readRegion(
+      ledger,
+      "读取余额明细",
+      () => api("/api/me/ledger"),
+      (rows) => {
+        ledger.replaceChildren(
+          el("h2", rows.length ? "最近 100 条余额变动" : "暂无余额变动"),
+          ...rows.map((x: any) =>
+            row(
+              el("small", new Date(x.created_at).toLocaleString()),
+              el("code", x.kind === "admin" ? "人工调整" : x.ref),
+              x.note || "",
+              el("strong", (x.delta > 0 ? "+" : "") + x.delta),
+              "余额 " + x.balance_after,
+            ),
+          ),
+        );
+      },
+      { skeleton: !ledger.childElementCount },
     );
   }
   const keyPanel = el("section"),
@@ -222,13 +249,21 @@ export async function account(root: HTMLElement, states: States) {
     grants = el("section", "", "oauth-list");
   clients.hidden = grants.hidden = true;
   root.append(tabs, safe, secrets, keyPanel, endpointPanel, clients, grants);
-  async function applications() {
-    const list = await api("/api/me/grants");
+  function applications(confirmed = false) {
+    return readRegion(
+      grants,
+      "读取授权应用",
+      () => api("/api/me/grants"),
+      renderGrants,
+      { skeleton: !grants.childElementCount, confirmed },
+    );
+  }
+  function renderGrants(list: any[]) {
     grants.replaceChildren(
       button("管理客户端", () => {
         grants.hidden = true;
         clients.hidden = false;
-        return registrations();
+        void registrations();
       }),
       el(
         "p",
@@ -246,7 +281,7 @@ export async function account(root: HTMLElement, states: States) {
           "撤销授权",
           async () => {
             await api("/api/me/grants/" + app.id, "DELETE");
-            await applications();
+            await applications(true);
           },
           "danger",
         ),
@@ -255,8 +290,16 @@ export async function account(root: HTMLElement, states: States) {
       grants.append(item);
     }
   }
-  async function registrations() {
-    const list = await api("/api/me/clients");
+  function registrations(confirmed = false) {
+    return readRegion(
+      clients,
+      "读取客户端",
+      () => api("/api/me/clients"),
+      renderClients,
+      { skeleton: !clients.childElementCount, confirmed },
+    );
+  }
+  function renderClients(list: any[]) {
     const name = input("应用名称"),
       uri = input("回调地址", "", 2048),
       mode = el("div", "", "segments");
@@ -272,13 +315,12 @@ export async function account(root: HTMLElement, states: States) {
           redirect_uris: [uri.value.trim()],
           token_endpoint_auth_method: method,
         });
-        secrets.replaceChildren();
         if (result.client_secret) {
           const secret = vault(result.client_secret);
           $("strong", secret).textContent = "Client Secret · 仅显示一次";
           secrets.append(secret);
         }
-        await registrations();
+        await registrations(true);
       },
       "primary",
     );
@@ -320,8 +362,8 @@ export async function account(root: HTMLElement, states: States) {
           "删除",
           async () => {
             await api("/api/me/clients/" + c.id, "DELETE");
-            secrets.replaceChildren();
-            await registrations();
+
+            await registrations(true);
           },
           "删除并撤销授权？",
         ),
@@ -333,13 +375,21 @@ export async function account(root: HTMLElement, states: States) {
   segment(tabs, ["API Key", "自定义端点", "已授权应用"], "API Key", (v) => {
     clients.hidden = true;
     grants.hidden = v !== "已授权应用";
-    if (!grants.hidden) applications().catch(problem);
+    if (!grants.hidden) void applications();
+    else cancelRead(grants);
+    cancelRead(clients);
     keyPanel.hidden = v !== "API Key";
     endpointPanel.hidden = v !== "自定义端点";
   });
   endpointPanel.hidden = true;
-  async function showKeys() {
-    const items = (await api(keys)).filter(
+  function showKeys(confirmed = false) {
+    return readRegion(keyPanel, "读取 API Key", () => api(keys), renderKeys, {
+      skeleton: !keyPanel.childElementCount,
+      confirmed,
+    });
+  }
+  function renderKeys(data: any[]) {
+    const items = data.filter(
       (k: { revoked_at: number | null }) => !k.revoked_at,
     );
     const label = input("Key 标签");
@@ -348,7 +398,7 @@ export async function account(root: HTMLElement, states: States) {
       async () => {
         const result = await api(keys, "POST", { label: label.value });
         safe.append(vault(result.key));
-        await showKeys();
+        await showKeys(true);
       },
       "primary",
     );
@@ -368,7 +418,7 @@ export async function account(root: HTMLElement, states: States) {
             field,
             button("保存", async () => {
               await api(path, "PATCH", { label: field.value });
-              await showKeys();
+              await showKeys(true);
             }),
           ),
           button("取消", () => {
@@ -390,16 +440,24 @@ export async function account(root: HTMLElement, states: States) {
         ),
         confirmButton("吊销", async () => {
           await api(path, "DELETE");
-          safe.replaceChildren();
-          await showKeys();
+
+          await showKeys(true);
         }),
       );
       item.classList.add("item");
       keyPanel.append(item);
     }
   }
-  async function showEndpoints() {
-    const items = await api(endpoints);
+  function showEndpoints(confirmed = false) {
+    return readRegion(
+      endpointPanel,
+      "读取自定义端点",
+      () => Promise.all([api(endpoints), api("/api/services")]),
+      renderEndpoints,
+      { confirmed, skeleton: !endpointPanel.childElementCount },
+    );
+  }
+  function renderEndpoints([items, states]: [any[], States]) {
     const add = el("button", "+ 新建端点", "primary");
     add.addEventListener("click", () => {
       add.disabled = true;
@@ -443,14 +501,14 @@ export async function account(root: HTMLElement, states: States) {
             name: title.value,
             config,
           });
-          await showEndpoints();
+          await showEndpoints(true);
         },
         "primary",
       );
       submitOnEnter(title, save);
       const remove = confirmButton("删除", async () => {
         await api(path, "DELETE");
-        await showEndpoints();
+        await showEndpoints(true);
       });
       const { current, removed, clean } = cleanSelection(
         item.config,
@@ -458,7 +516,16 @@ export async function account(root: HTMLElement, states: States) {
         services,
       );
       form.append(
-        row(title, save, item.id ? remove : button("取消", showEndpoints)),
+        row(
+          title,
+          save,
+          item.id
+            ? remove
+            : button("取消", () => {
+                card.remove();
+                add.disabled = false;
+              }),
+        ),
         selector,
       );
       if (item.id) {
@@ -496,7 +563,7 @@ export async function account(root: HTMLElement, states: States) {
           warning.append(
             button("清理 " + removed + " 个失效工具", async () => {
               await api(path, "PUT", { name: item.name, config: clean });
-              await showEndpoints();
+              await showEndpoints(true);
             }),
           );
         else warning.append("无可用工具，请编辑重选，或删除后重建");
@@ -522,6 +589,8 @@ export async function session() {
   const res = await fetch("/api/me");
   if (res.ok) me = await res.json();
   else if (res.status !== 401) throw Error("账号加载失败");
-  else if (res.headers.get("content-type")?.includes("application/json"))
-    me = await res.json();
+  else
+    me = res.headers.get("content-type")?.includes("application/json")
+      ? await res.json()
+      : null;
 }

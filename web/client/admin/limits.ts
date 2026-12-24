@@ -1,5 +1,6 @@
 import { $, el, row, input, button, confirmButton } from "../ui.js";
 import { toolTitles } from "../../copy/tool-titles.zh-CN";
+import { readRegion } from "../loading";
 import { api } from "./api";
 import {
   services as registry,
@@ -68,7 +69,21 @@ addEventListener("beforeunload", (e) => {
   }
 });
 export async function settings(root: HTMLElement, access: boolean) {
-  const { ignoredOverrides = 0, ...values } = await api("config");
+  const area = el("div");
+  root.append(area);
+  return readRegion(
+    area,
+    access ? "读取服务维护配置" : "读取定价与额度",
+    () => api("config"),
+    (data) => renderSettings(area, access, data),
+    { skeleton: true },
+  );
+}
+function renderSettings(
+  root: HTMLElement,
+  access: boolean,
+  { ignoredOverrides = 0, ...values }: Config & { ignoredOverrides?: number },
+) {
   let ignored = ignoredOverrides,
     saved = dto.parse(values),
     config = structuredClone(saved);
@@ -90,9 +105,14 @@ export async function settings(root: HTMLElement, access: boolean) {
     render();
   }
   async function save() {
+    return commit(false);
+  }
+  async function commit(reset: boolean) {
     editor.inert = bar.inert = true;
     try {
-      const next = await api("config", "PUT", configSchema.parse(config));
+      const next = reset
+        ? await api("config/reset", "POST")
+        : await api("config", "PUT", configSchema.parse(config));
       ignored = 0;
       restore(next);
     } finally {
@@ -308,11 +328,7 @@ export async function settings(root: HTMLElement, access: boolean) {
     editor.append(
       confirmButton(
         "恢复默认",
-        async () => {
-          const next = await api("config/reset", "POST");
-          ignored = 0;
-          restore(next);
-        },
+        () => commit(true),
         "恢复默认也会解除维护，确认恢复？",
       ),
     );

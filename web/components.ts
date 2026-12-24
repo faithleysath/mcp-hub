@@ -51,7 +51,7 @@ export function mailbox(e: Entry) {
 <label class="wide">一句话概括<input type="text" name="summary" autofocus required maxlength="80" placeholder="在哪里遇到了什么问题？"></label>
 <label class="wide"><span class="row spread">详细说明<small id="counter">0 / 600</small></span><textarea rows="4" name="detail" required maxlength="600" placeholder="可以写下工具名、复现步骤、错误码与预期结果"></textarea></label>
 
-<div id="challenge"></div><button class="primary" type="submit" disabled>正在验证…</button>
+<div id="challenge"></div><button class="primary" type="submit" disabled>提交公开反馈 ↗</button><div id="verification" role="status"></div>
 <output aria-live="polite"></output></form></dialog>`;
 }
 export function parameters(schema: any) {

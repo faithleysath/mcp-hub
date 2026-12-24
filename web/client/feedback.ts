@@ -1,4 +1,5 @@
-import { $, showDialog } from "./ui.js";
+import { busyButton } from "./loading";
+import { $, showDialog, button } from "./ui.js";
 declare const turnstile: {
   render(id: string, options: Record<string, unknown>): string;
   reset(id: string): void;
@@ -22,11 +23,37 @@ if (box) {
   let sending = false,
     token = "",
     widget: string;
-  const clear = () => {
+  const status = $("#verification");
+  let done = () => {};
+  function verify() {
+    done();
     token = "";
     send.disabled = true;
-    send.textContent = "正在验证…";
-  };
+    status.replaceChildren();
+    done = busyButton(send, "验证反馈", status);
+  }
+  function retry() {
+    if (sending) return true;
+    done();
+    token = "";
+    send.disabled = true;
+    const again = button(
+      "重新验证",
+      () => {
+        if (widget) {
+          verify();
+          turnstile.reset(widget);
+        } else {
+          $("#turnstile").remove();
+          openFeedback();
+        }
+      },
+      "plain",
+    );
+    again.type = "button";
+    status.replaceChildren("验证失败，", again);
+    return true;
+  }
   function expand() {
     if (location.hash === "#feedback") openFeedback();
   }
@@ -35,30 +62,36 @@ if (box) {
   function openFeedback() {
     showDialog(box!, $(".inbox"));
     if (document.querySelector("#turnstile")) return;
+    verify();
     const script = document.createElement("script");
     script.id = "turnstile";
     script.src =
       "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    script.onerror = () => (send.textContent = "验证组件加载失败，请刷新重试");
+    script.onerror = retry;
     script.onload = () => {
       widget = turnstile.render("#challenge", {
         sitekey: "0x4AAAAAAG3bnXcGNc081v37",
         size: "flexible",
         appearance: "interaction-only",
         "before-interactive-callback": () => {
-          send.textContent = "请完成上方验证";
+          if (sending) return;
+          done();
+          status.textContent = "请完成上方验证";
         },
         callback: (value: string) => {
+          if (sending) return;
+          done();
+          status.replaceChildren();
           token = value;
-          send.textContent = "提交公开反馈 ↗";
-          send.disabled = sending;
+          send.disabled = false;
         },
-        "expired-callback": clear,
-        "error-callback": () => {
-          clear();
-          send.textContent = "验证失败，请刷新重试";
-          return true;
+        "expired-callback": () => {
+          if (!sending) {
+            verify();
+            turnstile.reset(widget);
+          }
         },
+        "error-callback": retry,
       });
     };
     document.head.append(script);
@@ -68,7 +101,13 @@ if (box) {
     event.preventDefault();
     if (!token || sending) return;
     sending = send.disabled = true;
-    output.textContent = "正在提交…";
+    output.replaceChildren();
+    output.classList.remove("drawn");
+    const fields = form.querySelectorAll<
+      HTMLInputElement | HTMLTextAreaElement
+    >("input,textarea");
+    for (const field of fields) field.disabled = true;
+    const finish = busyButton(send, "提交公开反馈", status);
     try {
       const { service, kind, summary, detail } =
         form.elements as HTMLFormControlsCollection &
@@ -87,20 +126,26 @@ if (box) {
         }),
       });
       const data = await res.json();
+      if (!data.message) throw Error();
+      if (data.number) {
+        form.reset();
+        count();
+      }
       output.textContent = data.message;
       if (data.number) {
         const a = document.createElement("a");
         a.href = data.url;
         a.textContent = " 查看 Issue ↗";
         output.append(a);
-        form.reset();
-        count();
+        output.classList.add("drawn");
       }
     } catch {
       output.textContent = "提交状态未知，请先查看 GitHub，避免重复提交。";
     } finally {
+      finish();
+      for (const field of fields) field.disabled = false;
       sending = false;
-      clear();
+      verify();
       turnstile.reset(widget);
     }
   });

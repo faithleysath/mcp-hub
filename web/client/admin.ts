@@ -1,6 +1,7 @@
 import "./jitless";
 import { $, el, segment, problem } from "./ui.js";
 const view = $("#view");
+import { cancelRead } from "./loading";
 import { dirty, settings } from "./admin/limits";
 import { overview } from "./admin/overview";
 import { admission } from "./admin/admission";
@@ -13,9 +14,15 @@ const pages: Record<string, (root: HTMLElement) => Promise<void>> = {
 };
 function navigate(label: string) {
   const root = el("div");
+  for (const region of view.querySelectorAll<HTMLElement>("[aria-busy=true]"))
+    cancelRead(region);
   view.replaceChildren(root);
   segment($("#tabs"), Object.keys(pages), label, (next) => {
-    if (dirty && next === label) return;
+    if (next === label) {
+      if (!dirty && label === "运行监控")
+        $<HTMLButtonElement>(".segments [aria-pressed=true]", view).click();
+      return;
+    }
     if (dirty) {
       problem(Error("请先保存或撤销修改"));
       for (const b of $("#tabs").children)
