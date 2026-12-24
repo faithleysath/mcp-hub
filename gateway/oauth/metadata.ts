@@ -2,14 +2,7 @@ import { services } from "../../shared/services";
 import { origin } from "../account/identity";
 import { methods } from "./clients";
 export function resourcePath(path: string) {
-  return (
-    path === "/mcp" ||
-    path === "/mcp/oauth" ||
-    /^\/mcp\/c\/pf_[\w-]{12}$/.test(path) ||
-    services.some(
-      (s) => path === "/mcp/" + s.slug || path === "/mcp/oauth/" + s.slug,
-    )
-  );
+  return path === "/mcp" || services.some((s) => path === "/mcp/" + s.slug);
 }
 export function metadata(path: string) {
   if (path === "/.well-known/oauth-authorization-server")

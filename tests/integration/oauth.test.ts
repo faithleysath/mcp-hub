@@ -12,7 +12,7 @@ const sid = "a".repeat(64),
   other = "__Host-hub=" + "b".repeat(64);
 const redirect_uri = "http://127.0.0.1:52221/connect",
   code_verifier = "x".repeat(64);
-const resource = origin + "/mcp/oauth",
+const resource = origin + "/mcp",
   guard = { limit: async () => ({ success: true }) };
 const dcr = vi.fn(guard.limit);
 let mf: Miniflare, env: Env, db: D1Database, csrf: string;
@@ -31,16 +31,13 @@ beforeAll(async () => {
     }),
   );
   db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  for (const f of ["0001_init", "0002_credits", "0003_oauth"])
+  for (const f of ["0001_init"])
     await db.exec(
       readFileSync("gateway/migrations/" + f + ".sql", "utf8").replaceAll(
         "\n",
         " ",
       ),
     );
-  await db.exec(
-    "INSERT INTO users VALUES('a',1,'alice','active',1,0),('b',2,'bob','active',1,0)",
-  );
   for (const id of ["a", "b"])
     await db
       .prepare("INSERT INTO web_sessions VALUES(?,?,?)")
@@ -49,11 +46,8 @@ beforeAll(async () => {
   csrf = await sha256Hex("csrf:" + sid);
   env = {
     DB: db,
-    DCR_MINUTE: { limit: dcr },
-    LOGIN_MINUTE: guard,
-    EDGE_IP_GUARD: guard,
-    IP_SALT: "test",
-    EVENTS: { writeDataPoint() {} },
+    AUTH_PERIMETER: { limit: dcr },
+    OWNER_GITHUB_ID: "1",
     GITHUB_CLIENT_ID: "local",
     GITHUB_CLIENT_SECRET: "fixture",
   } as unknown as Env;
@@ -90,7 +84,58 @@ const json = async (r: Response) => {
   expect(r.ok, r.status + "").toBe(true);
   return r.json<any>();
 };
-const create = async () => (await json(await register())).client_id as string;
+const open = () => account("pairing", "PUT", { open: true });
+const create = async () => {
+  await open();
+  return (await json(await register())).client_id as string;
+};
+it("rejects closed and expired DCR, consumes once under contention", async () => {
+  expect((await register()).status).toBe(403);
+  expect(
+    (
+      await send("/api/me/pairing", {
+        method: "PUT",
+        headers: { cookie, origin },
+      })
+    ).status,
+  ).toBe(403);
+  const { expires_at } = await json(await open());
+  expect(expires_at - Date.now()).toBeGreaterThan(590000);
+  expect(
+    (await Promise.all([register(), register()])).map((r) => r.status).sort(),
+  ).toEqual([201, 403]);
+  expect((await register()).status).toBe(403);
+  await open();
+  await account("pairing", "PUT", { open: false });
+  expect((await register()).status).toBe(403);
+  await open();
+  await db.exec("UPDATE runtime_config SET value_json='1' WHERE key='pairing'");
+  expect((await register()).status).toBe(403);
+});
+it("keeps debug keys out of MCP and gates settings", async () => {
+  for (const role of ["debug", "mcp"]) {
+    const { key, id } = await json(
+      await account("keys", "POST", { label: "fixture", role }),
+    );
+    for (const path of ["/mcp", "/mcp/bilibili"])
+      expect((await ping(key, path)).status).toBe(role === "mcp" ? 200 : 401);
+    expect((await account("keys/" + id, "DELETE")).status).toBe(204);
+    expect((await ping(key)).status).toBe(401);
+  }
+  expect((await send("/api/me/services")).status).toBe(401);
+  expect(await json(await send("/health"))).toEqual({ ok: true });
+  const config = await json(await account("config"));
+  await json(
+    await account("config", "PUT", {
+      ...config,
+      services: { bilibili: { enabled: false } },
+    }),
+  );
+  expect((await json(await account("config"))).services.bilibili.enabled).toBe(
+    false,
+  );
+  await json(await account("config", "PUT", config));
+});
 async function authorize(
   client_id: string,
   extra: Record<string, string> = {},
@@ -117,6 +162,9 @@ async function authorize(
 async function consent(client_id: string, extra: Record<string, string> = {}) {
   const res = await authorize(client_id, extra);
   expect(res.status).toBe(200);
+  expect(res.headers.get("Content-Security-Policy")).toContain(
+    "form-action 'none'",
+  );
   expect(res.headers.get("Content-Security-Policy")).toContain(
     "frame-ancestors 'none'",
   );
@@ -163,7 +211,7 @@ async function token(data: Record<string, string>, auth?: string, suffix = "") {
 }
 const ping = (
   value: string,
-  path = "/mcp/oauth",
+  path = "/mcp",
   headers: Record<string, string> = {},
 ) =>
   send(path, {
@@ -171,7 +219,7 @@ const ping = (
     headers: { Authorization: "Bearer " + value, ...headers },
     body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "ping" }),
   });
-it("discovers AS and custom PRM without D1, challenges even GET before 405", async () => {
+it("discovers AS and service PRM without D1, challenges even GET before 405", async () => {
   const empty = {} as Env;
   const preflight = await send(
     "/.well-known/oauth-protected-resource/mcp",
@@ -197,11 +245,7 @@ it("discovers AS and custom PRM without D1, challenges even GET before 405", asy
     code_challenge_methods_supported: ["S256"],
     scopes_supported: ["mcp:use", "offline_access"],
   });
-  for (const path of [
-    "/mcp/oauth",
-    "/mcp/oauth/bilibili",
-    "/mcp/c/pf_abcdefghijkl",
-  ]) {
+  for (const path of ["/mcp", "/mcp/bilibili"]) {
     const prm = "/.well-known/oauth-protected-resource" + path;
     expect(await json(await send(prm, {}, empty))).toMatchObject({
       resource: origin + path,
@@ -222,19 +266,13 @@ it("discovers AS and custom PRM without D1, challenges even GET before 405", asy
       );
     }
   }
-  for (const path of ["/mcp", "/mcp/bilibili"])
-    expect(
-      (
-        await send(path, {
-          method: "POST",
-          body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "ping" }),
-        })
-      ).status,
-    ).toBe(200);
+  for (const path of ["/mcp/oauth", "/mcp/c/not-found"])
+    expect((await send(path)).status).toBe(404);
 });
-it("limits only registration, rejects untrusted callbacks and requires S256", async () => {
+it("limits authentication, rejects untrusted callbacks and requires S256", async () => {
   dcr.mockResolvedValueOnce({ success: false });
   expect((await register()).status).toBe(429);
+  await open();
   expect(
     (await register({ redirect_uris: ["http://127.0.0.1.example"] })).status,
   ).toBe(400);
@@ -265,9 +303,11 @@ it("limits only registration, rejects untrusted callbacks and requires S256", as
   expect(new URL(denial.redirectUrl).searchParams.get("iss")).toBe(origin);
   expect((await decide(nonce)).status).toBe(403);
 });
-it("resumes exactly once through GitHub and cannot forward return_to", async () => {
+it("resumes via a tamper-resistant cookie through GitHub and cannot forward return_to", async () => {
   const id = await create();
+  await db.exec("DELETE FROM oauth_requests");
   const start = await authorize(id, { return_to: "https://wrong.example" }, "");
+  expect(await db.prepare("SELECT * FROM oauth_requests").first()).toBeNull();
   const state = new URL(start.headers.get("Location")!).searchParams.get(
     "state",
   );
@@ -288,7 +328,13 @@ it("resumes exactly once through GitHub and cannot forward return_to", async () 
     const path = done.headers.get("Location")!;
     expect(path).toMatch(/^\/authorize\?/);
     expect(path).not.toContain("return_to");
-    expect((await cb()).status).toBe(403);
+    expect(
+      (
+        await send("/auth/github/callback?code=x&state=" + state, {
+          headers: { cookie: loginCookie + "tampered" },
+        })
+      ).status,
+    ).toBe(403);
     const session = done.headers
       .getSetCookie()
       .find((x) => x.startsWith("__Host-hub="))!
@@ -305,7 +351,7 @@ it("atomically consumes codes, rotates refresh and revokes on replay", async () 
   for (const wrong of [
     { code_verifier: "z".repeat(64) },
     { redirect_uri: redirect_uri + "z" },
-    { resource: origin + "/mcp" },
+    { resource: origin + "/mcp/bilibili" },
     { client_id: await create() },
   ])
     expect((await token({ ...params, ...wrong })).status).toBe(400);
@@ -317,11 +363,10 @@ it("atomically consumes codes, rotates refresh and revokes on replay", async () 
   expect(t.access_token).toMatch(/^mcp_oat_/);
   expect(t.refresh_token).toMatch(/^mcp_ort_/);
   expect((await ping(t.access_token)).status).toBe(200);
-  for (const path of ["/mcp", "/mcp/oauth/bilibili", "/mcp/c/pf_abcdefghijkl"])
+  for (const path of ["/mcp/bilibili"])
     expect((await ping(t.access_token, path)).status).toBe(401);
   expect(
-    (await ping(t.access_token, "/mcp/oauth", { "X-API-Key": "mcp_live_x" }))
-      .status,
+    (await ping(t.access_token, "/mcp", { "X-API-Key": "mcp_live_x" })).status,
   ).toBe(401);
   expect(
     (await send("/mcp", { headers: { "X-API-Key": t.access_token } })).status,
@@ -372,7 +417,6 @@ it.each(["client_secret_basic", "client_secret_post"])(
     expect(await (await account("clients")).text()).not.toContain(
       client_secret,
     );
-    expect((await authorize(client_id, {}, other)).status).toBe(400);
     const params = await issue(client_id, {
       scope: "mcp:use",
       resource: origin + "/mcp",
@@ -389,22 +433,6 @@ it.each(["client_secret_basic", "client_secret_post"])(
     expect((await ping(t.access_token, "/mcp")).status).toBe(401);
   },
 );
-it("revokes on endpoint expansion, not rename; blocks pending stale approvals", async () => {
-  const data = { name: "mine", config: { services: ["bilibili"] } };
-  const endpoint = await json(await account("endpoints", "POST", data));
-  const path = "/mcp/c/" + endpoint.id,
-    client_id = await create(),
-    extra = { resource: origin + path };
-  const t = await json(await token(await issue(client_id, extra)));
-  const nonce = await consent(client_id, extra);
-  const change = (config: object) =>
-    account("endpoints/" + endpoint.id, "PUT", { name: "edited", config });
-  expect((await change(data.config)).status).toBe(200);
-  expect((await ping(t.access_token, path)).status).toBe(200);
-  expect((await change({})).status).toBe(200);
-  expect((await decide(nonce)).status).toBe(409);
-  expect((await ping(t.access_token, path)).status).toBe(401);
-});
 it("revokes via account or RFC 7009 and cleans expired requests", async () => {
   const client_id = await create();
   for (const mode of ["account", "revoke"]) {
@@ -428,4 +456,28 @@ it("revokes via account or RFC 7009 and cleans expired requests", async () => {
   await db.exec("UPDATE oauth_requests SET expires_at=0");
   await cleanup(db);
   expect(await db.prepare("SELECT * FROM oauth_requests").first()).toBeNull();
+});
+
+it("D1 grants one lease and reaps expired results", async () => {
+  const { acquire, lookup } = await import("../../gateway/policy/cache");
+  const results = await Promise.allSettled([
+    acquire(db, "asr", 60000),
+    acquire(db, "asr", 60000),
+  ]);
+  expect(results.map((r) => r.status).sort()).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  const winner = results.find((r) => r.status === "fulfilled")!;
+  await winner.value.put("block", "transcript", []);
+  expect(await lookup(db, ["block"])).toMatchObject([
+    { key: "block", value: [] },
+  ]);
+  await db.exec(
+    "UPDATE leases SET expires_at=0;UPDATE ai_cache SET expires_at=0",
+  );
+  expect(await lookup(db, ["block"])).toEqual([]);
+  await cleanup(db);
+  for (const table of ["leases", "ai_cache"])
+    expect(await db.prepare("SELECT * FROM " + table).first()).toBeNull();
 });

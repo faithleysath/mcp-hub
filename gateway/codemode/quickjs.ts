@@ -65,12 +65,6 @@ const setup = (allowedMap: Record<string, string[]>) => `
 // Only fixed diagnostics cross the trust boundary, never a guest message or stack.
 function denied(service: string, tool: string) {
   const norm = (s: string) => s.replaceAll("-", "_");
-  if (norm(tool) === "submit_feedback")
-    return new MetaError(
-      "TOOL_NOT_ALLOWED: submit_feedback forbidden",
-      undefined,
-      "TOOL_NOT_ALLOWED",
-    );
   const entry = catalog.find((e) => norm(e.slug) === norm(service || tool));
   return entry &&
     (!service || entry.tools.some((t) => norm(t.name) === norm(tool)))

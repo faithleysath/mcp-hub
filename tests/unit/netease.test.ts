@@ -1,12 +1,5 @@
 import { toToolSchema } from "../../shared/mcp";
-import {
-  defaults,
-  NETEASE_LOCAL_TOOLS,
-  originPrice,
-  settings,
-} from "../../shared/policy";
-import { Bill } from "../../gateway/policy/credits";
-import { creditDB } from "./credit-fixture";
+import { fixture, auth } from "./db";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -457,86 +450,10 @@ it.each([
         : "Missing required parameter: " + field,
   });
 });
-const limit = { limit: async () => ({ success: true }) };
-const env = {
-  EDGE_IP_GUARD: limit,
-  DB: creditDB(),
-  IP_SALT: "test",
-  EVENTS: { writeDataPoint: vi.fn() },
-} as unknown as Env;
+const env = { DB: fixture().DB } as unknown as Env;
 const ctx = { waitUntil: (p: Promise<unknown>) => void p } as ExecutionContext;
 const entry = catalog.find((e) => e.slug === "netease-music")!;
 const url = endpoint(entry);
-it.each(["cache", "take"])(
-  "leaves zero credits after tool timeout during %s",
-  async (stage) => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-    const db = creditDB();
-    let started!: () => void, release!: () => void;
-    const ready = new Promise<void>((resolve) => {
-        started = resolve;
-      }),
-      gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-    const block = async () => {
-      started();
-      await gate;
-    };
-    const take = Bill.prototype.take;
-    const spy = vi
-      .spyOn(Bill.prototype, "take")
-      .mockImplementation(async function (this: Bill, ...args) {
-        const hold = await take.apply(this, args);
-        if (stage === "take") await block();
-        return hold;
-      });
-    vi.stubGlobal("caches", {
-      default: {
-        match: async () => {
-          if (stage === "cache") await block();
-        },
-      },
-    });
-    const used = async () =>
-      (
-        await db
-          .prepare("SELECT coalesce(sum(used),0) n FROM ip_windows")
-          .all<{ n: number }>()
-      ).results[0].n;
-    try {
-      const pending = gateway.fetch(
-        new Request(url, {
-          method: "POST",
-          headers: { "MCP-Protocol-Version": "2025-11-25" },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: "get_charts", arguments: {} },
-          }),
-        }),
-        { ...env, DB: db },
-        ctx,
-      );
-      await ready;
-      expect(await used()).toBe(stage === "take" ? 5 : 0);
-      await vi.advanceTimersByTimeAsync(10001);
-      release();
-      const response = await pending;
-      expect(
-        JSON.parse((await response.json<any>()).result.content[0].text).code,
-      ).toBe("TIMEOUT");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(spy).toHaveBeenCalledTimes(stage === "take" ? 1 : 0);
-      expect(await used()).toBe(0);
-    } finally {
-      release();
-      spy.mockRestore();
-    }
-  },
-);
 it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
   const records = new Map<string, Response>();
   const cache = {
@@ -554,7 +471,7 @@ it("isolates RPC IDs in gateway cache and normalizes defaults", async () => {
   ]) {
     const res = await gateway.fetch(
       new Request(url, {
-        headers: { "MCP-Protocol-Version": "2025-11-25" },
+        headers: { ...auth, "MCP-Protocol-Version": "2025-11-25" },
         method: "POST",
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -591,13 +508,13 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
   const client = new Client({ name: "test", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: auth },
       fetch: async (input, init) =>
         gateway.fetch(new Request(String(input), init as any), env, ctx) as any,
     }),
   );
   try {
-    const { tools } = await client.listTools();
-    const music = tools.filter((t) => t.name !== "submit_feedback");
+    const { tools: music } = await client.listTools();
     expect(music).toHaveLength(25);
     for (const t of music) {
       expect(t.title).toMatch(/^[ -~]+$/);
@@ -616,54 +533,6 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
   } finally {
     await client.close();
   }
-});
-
-it("prices local netease tools at hit rate and charges 1 credit through the gateway", async () => {
-  const cfg = settings.parse({});
-  for (const name of NETEASE_LOCAL_TOOLS) {
-    expect(originPrice(cfg, "netease-music", name.split(".")[1])).toBe(1);
-  }
-  expect(originPrice(cfg, "netease-music", "get_charts")).toBe(5);
-  expect(
-    originPrice(
-      settings.parse({ prices: { ...defaults, hit: 2 } }),
-      "netease-music",
-      "resolve_link",
-    ),
-  ).toBe(2);
-  expect(
-    originPrice(
-      settings.parse({ overrides: { "netease-music.resolve_link": 3 } }),
-      "netease-music",
-      "resolve_link",
-    ),
-  ).toBe(3);
-
-  const db = creditDB();
-  const res = await gateway.fetch(
-    new Request(url, {
-      method: "POST",
-      headers: { "MCP-Protocol-Version": "2025-11-25" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "list_read_apis", arguments: {} },
-      }),
-    }),
-    { ...env, DB: db },
-    ctx,
-  );
-  expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({
-    result: { structuredContent: { items: expect.any(Array) } },
-  });
-  const used = (
-    await db
-      .prepare("SELECT coalesce(sum(used),0) n FROM ip_windows")
-      .all<{ n: number }>()
-  ).results[0].n;
-  expect(used).toBe(1);
 });
 
 it("rejects removed artist albums and podcast episodes actions and floors newsong limit", async () => {

@@ -7559,7 +7559,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digest",
     "title": "Chapter digest",
-    "description": "AI plot summary with spoilers, events, cast, terms and cliffhanger. Long chapters count once. Errors or direct quota limits may yield excerpts; run_code raises BUDGET_EXHAUSTED on quota exhaustion.",
+    "description": "AI plot summary with spoilers, events, cast, terms and cliffhanger. AI errors may yield excerpts.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -7741,7 +7741,7 @@
     "service": "tomato-novel",
     "name": "get_chapter_digests",
     "title": "Batch chapter digests",
-    "description": "Get deduplicated AI digests in order (spoilers). No generation charge for failed_items. Resume with pending_item_ids. Errors or direct quota limits may yield excerpts; run_code raises BUDGET_EXHAUSTED on quota exhaustion.",
+    "description": "Get deduplicated AI digests in order (spoilers). Resume with pending_item_ids. AI errors may yield excerpts.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8512,9 +8512,6 @@
             "human",
             "ai"
           ]
-        },
-        "charged_minutes": {
-          "type": "number"
         },
         "segments": {
           "type": "array",

@@ -197,7 +197,7 @@ it("rejects poisoned, incomplete and empty data and defers cache writes", async 
     expect((await invoke(key, args, store)).isError).toBe(true);
   expect(store.put).not.toHaveBeenCalled();
   const waitUntil = vi.fn();
-  await invoke("get_charts", {}, store, undefined, undefined, {
+  await invoke("get_charts", {}, store, undefined, {
     waitUntil,
   } as unknown as ExecutionContext);
   expect(waitUntil).toHaveBeenCalledOnce();

@@ -34,13 +34,7 @@ it("only varies the port of a literal loopback", () => {
     expect(validRedirect(uri), uri).toBe(false);
 });
 it("discovers resources by syntax alone", async () => {
-  for (const path of [
-    "/mcp",
-    "/mcp/bilibili",
-    "/mcp/oauth",
-    "/mcp/oauth/bilibili",
-    "/mcp/c/pf_abcdefghijkl",
-  ]) {
+  for (const path of ["/mcp", "/mcp/bilibili"]) {
     expect(
       await metadata("/.well-known/oauth-protected-resource" + path).json(),
     ).toMatchObject({

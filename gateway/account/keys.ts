@@ -26,11 +26,15 @@ export async function authenticate(
     return false;
   const row = await db
     .prepare(
-      `SELECT k.id,k.user_id,k.last_used_at FROM api_keys k JOIN users u ON k.user_id=u.id
- WHERE k.key_hash=? AND k.revoked_at IS NULL AND u.status='active'`,
+      `SELECT id,label,role,last_used_at FROM api_keys WHERE key_hash=? AND revoked_at IS NULL`,
     )
     .bind(await digest(raw))
-    .first<{ id: string; user_id: string; last_used_at: number | null }>();
+    .first<{
+      id: string;
+      label: string;
+      role: "mcp" | "debug";
+      last_used_at: number | null;
+    }>();
   if (!row) return false;
   const now = Date.now(),
     cutoff = now - 300000;
@@ -43,5 +47,5 @@ export async function authenticate(
         .bind(now, row.id, cutoff)
         .run(),
     );
-  return row.user_id;
+  return { id: row.id, label: row.label, role: row.role };
 }

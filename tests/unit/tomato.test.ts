@@ -2,13 +2,13 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { toToolSchema } from "../../shared/mcp";
 import { digestTool, digestsTool } from "../../shared/tools";
 const ajv = new Ajv2020({ strict: false });
-import { creditDB } from "./credit-fixture";
-import { DatabaseSync } from "node:sqlite";
+import { fixture, auth } from "./db";
 import { it, expect, vi, afterEach } from "vitest";
-import gateway, { type Env, HubLedger } from "../../gateway/router";
+import gateway, { type Env } from "../../gateway/router";
 import { canonical } from "../../gateway/adapters/tomato";
 
-import { models } from "../../gateway/policy/ai";
+import { settings } from "../../shared/policy";
+const { models } = settings.parse({});
 import { search } from "../../gateway/codemode";
 import { readFileSync } from "node:fs";
 vi.mock("../../gateway/codemode/wasm", () => ({
@@ -28,16 +28,7 @@ const plot = {
   cliffhanger: null,
 };
 function setup() {
-  const db = new DatabaseSync(":memory:");
-  const storage = {
-    sql: {
-      exec(q: string, ...args: string[]) {
-        const rows = db.prepare(q).all(...args);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (fn: () => unknown) => fn(),
-  } as unknown as DurableObjectStorage;
+  const { db, DB } = fixture();
   const cache = new Map<string, Response>();
   vi.stubGlobal("caches", {
     default: {
@@ -48,7 +39,6 @@ function setup() {
   const run = vi.fn().mockResolvedValue({
     choices: [{ message: { content: JSON.stringify(plot) } }],
   });
-  const limit = async () => ({ success: true });
   const fetch = vi.fn(async (r: Request) => {
     const { id, params } = await r.json<any>();
     const item_id = params.arguments.item_id;
@@ -79,24 +69,13 @@ function setup() {
   const env = {
     TOMATO_NOVEL: { fetch },
     AI: { run },
-    IP_SALT: "test",
-    EVENTS: { writeDataPoint: () => {} },
-    EDGE_IP_GUARD: { limit },
-    DB: creditDB(),
-    LEDGER: {
-      idFromName: () => 1,
-      get: () => ({
-        fetch: (url: string, init: RequestInit) =>
-          ledger.fetch(new Request(url, init)),
-      }),
-    },
+    DB,
   } as unknown as Env;
-  const ledger = new HubLedger({ storage } as DurableObjectState);
   async function call(name: string, args: object, id: number | string = 1) {
     const req = new Request(
       "https://mcp.isok.dev/mcp" + (name === "run_code" ? "" : "/tomato-novel"),
       {
-        headers: { "MCP-Protocol-Version": "2025-11-25" },
+        headers: { ...auth, "MCP-Protocol-Version": "2025-11-25" },
         method: "POST",
         body: JSON.stringify({
           id,
@@ -140,8 +119,7 @@ function setup() {
     cache,
     fetch,
     db,
-    storage,
-    credits: env.DB,
+    DB,
   };
 }
 it("shares only business results across ids and canonicalizes nested arguments", async () => {
@@ -187,7 +165,7 @@ it("skips upstream errors, risk controls and empty pages", async () => {
   }
   expect(cache.size).toBe(0);
 });
-it("discovers and generates once, then serves edge and SQLite hits without reservations", async () => {
+it("discovers and generates once, then serves edge and SQLite hits", async () => {
   expect(search({ query: "get_chapter_digest" }).items[0].signature).toContain(
     "get_chapter_digest",
   );
@@ -213,10 +191,9 @@ it("discovers and generates once, then serves edge and SQLite hits without reser
   expect(input.response_format.json_schema.schema.properties.summary).toEqual({
     type: "string",
   });
-  const bytes = new TextEncoder().encode(JSON.stringify(input)).length + 256;
   expect(
-    db.prepare("SELECT n FROM neurons WHERE pool='freeDaily'").get()?.n,
-  ).toBe(Math.ceil((bytes * 5500 + 560 * 36400) / 1e6));
+    db.prepare("SELECT expires_at-created_at AS ttl FROM ai_cache").get()?.ttl,
+  ).toBe(2592000000);
   const hit1 = await digest("123");
   expect(hit1).toMatchObject({
     ...plot,
@@ -298,32 +275,26 @@ it("never stores invalid generations or timeout fallbacks; reuses chapter cache"
       terms: [],
       key_events: ["小王出门。", "小王归家。"],
     });
-  expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
+  expect(db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
   expect((await digest(1)).source).toBe("ai");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 const batch = "get_chapter_digests";
 const ids = ["100001", "100002", "100003", "100004", "100005"];
-it("reads all digest hits with one bound SQL query and no reservations", async () => {
-  const { digest, call, run, storage, db, fetch } = setup();
+it("reads all digest hits with one bound SQL query", async () => {
+  const { digest, call, run, DB, fetch } = setup();
   await digest(ids[1]);
   await digest(ids[0]);
-  const usage = () => db.prepare("SELECT * FROM neurons").all();
-  const before = usage();
   run.mockClear();
   fetch.mockClear();
-  const sql = vi.spyOn(storage.sql, "exec");
+  const sql = vi.spyOn(DB, "prepare");
   const { result } = await call(batch, {
     item_ids: [100001, ids[1], ids[0]],
     book_id: 123456,
   });
-  expect(sql).toHaveBeenCalledTimes(1);
-  expect(sql.mock.calls[0]).toEqual([
-    expect.stringContaining("k IN (?,?)"),
-    expect.any(Number),
-    expect.stringMatching(/:v5:100001$/),
-    expect.stringMatching(/:v5:100002$/),
+  expect(sql.mock.calls.filter(([q]) => q.includes("FROM ai_cache"))).toEqual([
+    [expect.stringContaining("cache_key IN (?,?)")],
   ]);
   expect(result.structuredContent).toMatchObject({
     items: ids
@@ -334,12 +305,11 @@ it("reads all digest hits with one bound SQL query and no reservations", async (
   });
   expect(run).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
-  expect(usage()).toEqual(before);
 });
 it("skips expired digests and applies the limit only to misses", async () => {
   const { call, digest, db, run, fetch } = setup();
   await digest(ids[0]);
-  db.exec("UPDATE digest_cache SET expires=0");
+  db.exec("UPDATE ai_cache SET expires_at=0");
   await digest(ids[2]);
   run.mockClear();
   fetch.mockClear();
@@ -389,17 +359,11 @@ it("runs two generations at once and restores first occurrence order", async () 
     counts: { requested: 5, generated: 3 },
   });
 });
-it.each(["global", "invalid JSON", "timeout"])(
+it.each(["invalid JSON", "timeout"])(
   "never caches batch fallback: %s",
   async (reason) => {
     const { call, run, db } = setup();
-    if (reason === "global")
-      db.prepare("INSERT INTO neurons VALUES(?,?,?)").run(
-        "freeDaily",
-        9000,
-        Date.now() + 60000,
-      );
-    else if (reason === "timeout") run.mockRejectedValue(new Error("timeout"));
+    if (reason === "timeout") run.mockRejectedValue(new Error("timeout"));
     else run.mockResolvedValue({ response: "{" });
     const { result } = await call(batch, { item_ids: ids, max_generate: 5 });
     expect(result.structuredContent).toMatchObject({
@@ -411,8 +375,8 @@ it.each(["global", "invalid JSON", "timeout"])(
       pending_item_ids: [],
       counts: { fallback: 5, generated: 0, cached: 0 },
     });
-    expect(run).toHaveBeenCalledTimes(reason === "global" ? 0 : 5);
-    expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
+    expect(run).toHaveBeenCalledTimes(5);
+    expect(db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
   },
 );
 it.each([
@@ -420,11 +384,10 @@ it.each([
   ["RATE_LIMITED", 429],
   ["BUSY", 200],
   ["RATE_LIMITED", 200],
-  ["BUDGET_EXHAUSTED", 200],
 ] as const)(
-  "keeps %s on chapter reads (HTTP %i), aborting sandbox batches without a digest charge",
+  "keeps %s on chapter reads (HTTP %i), aborting sandbox batches",
   async (code, status) => {
-    const { call, fetch, credits, run } = setup();
+    const { call, fetch, run } = setup();
     fetch.mockImplementation(async () =>
       status === 429
         ? new Response(null, {
@@ -475,10 +438,6 @@ it.each([
       });
     }
     expect(run).not.toHaveBeenCalled();
-    expect(
-      (await credits.prepare("SELECT SUM(used) AS used FROM ip_windows").all())
-        .results[0].used,
-    ).toBe(20);
   },
 );
 it("reports structured digest errors without forwarding arbitrary upstream text", async () => {
@@ -513,8 +472,8 @@ it("reports structured digest errors without forwarding arbitrary upstream text"
   });
 });
 it("rejects invalid batches before deduplication or upstream work", async () => {
-  const { call, fetch, storage } = setup();
-  const sql = vi.spyOn(storage.sql, "exec");
+  const { call, fetch, DB } = setup();
+  const sql = vi.spyOn(DB, "prepare");
   for (const args of [
     {},
     ...[
@@ -536,10 +495,10 @@ it("rejects invalid batches before deduplication or upstream work", async () => 
     });
   }
   expect(fetch).not.toHaveBeenCalled();
-  expect(sql).not.toHaveBeenCalled();
+  expect(sql.mock.calls.some(([q]) => q.includes("ai_cache"))).toBe(false);
 });
 
-it("filters hallucinated terms, deduplicates valid terms, and isolates :v4: cache from :v5:", async () => {
+it("filters hallucinated terms, deduplicates valid terms, and namespaces by model", async () => {
   const { run, digest, fetch, db } = setup();
   const content = "小王在玄霜阁修习青莲剑典，门外下雨了。小王归家。";
   fetch.mockResolvedValueOnce(
@@ -559,15 +518,6 @@ it("filters hallucinated terms, deduplicates valid terms, and isolates :v4: cach
       },
       { headers: { "X-MCP-Outcome": "ok" } },
     ),
-  );
-  // Seed a stale v4 cache entry; v5 lookup must miss and regenerate with terms.
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS digest_cache (k TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)",
-  );
-  db.prepare("INSERT INTO digest_cache VALUES(?,?,?)").run(
-    models.digest + ":v4:88",
-    JSON.stringify({ ...plot, item_id: "88", source: "ai", coverage: "full" }),
-    Date.now() + 86_400_000,
   );
   run.mockResolvedValueOnce({
     choices: [
@@ -598,9 +548,23 @@ it("filters hallucinated terms, deduplicates valid terms, and isolates :v4: cach
       { name: "青莲剑典", note: "小王修习的剑法" },
     ],
   });
-  const keys = db
-    .prepare("SELECT k FROM digest_cache ORDER BY k")
-    .all()
-    .map((r: any) => r.k);
-  expect(keys).toEqual([models.digest + ":v4:88", models.digest + ":v5:88"]);
+  expect(db.prepare("SELECT cache_key FROM ai_cache").get()?.cache_key).toBe(
+    models.digest + ":v6:88",
+  );
+});
+
+it("fences stale holders and rejects duplicate generation without waiting", async () => {
+  const { DB, call, run } = setup();
+  const { acquire, Busy } = await import("../../gateway/policy/cache");
+  const key = models.digest + ":v6:123456";
+  const first = await acquire(DB, key, 120000);
+  const result = await call("get_chapter_digest", { item_id: "123456" });
+  expect(JSON.parse(result.result.content[0].text).code).toBe("BUSY");
+  expect(run).not.toHaveBeenCalled();
+  await DB.prepare("UPDATE leases SET expires_at=0").run();
+  const second = await acquire(DB, key, 120000);
+  await expect(first.put(key, "digest", {})).rejects.toBeInstanceOf(Busy);
+  await first.release();
+  await expect(acquire(DB, key, 100)).rejects.toBeInstanceOf(Busy);
+  await second.release();
 });

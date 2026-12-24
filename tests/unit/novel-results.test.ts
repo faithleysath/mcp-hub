@@ -293,12 +293,9 @@ it("links chapter previews, item lookup and paged adaptations to existing tools"
 }) => {
   const { client, call, tools } = await connect();
   onTestFinished(() => client.close());
-  expect(
-    tools
-      .filter((t) => t.name !== "submit_feedback")
-      .map((t) => [t.name, t.title])
-      .sort(),
-  ).toEqual(catalog[0].tools.map((t) => [t.name, t.title]).sort());
+  expect(tools.map((t) => [t.name, t.title]).sort()).toEqual(
+    catalog[0].tools.map((t) => [t.name, t.title]).sort(),
+  );
   const book_id = "6982529841564224526";
   reply({
     code: "200",
@@ -607,7 +604,9 @@ it("filters search section/community containers without dropping books titled �
     query: "同行白月魁",
     tab_type: "all",
   });
-  expect(res.items.map((x: any) => ({ id: x.id, title: x.title, kind: x.kind }))).toEqual([
+  expect(
+    res.items.map((x: any) => ({ id: x.id, title: x.title, kind: x.kind })),
+  ).toEqual([
     { id: "7000000000000000001", title: "社区", kind: "book" },
     { id: "7284923664615607337", title: "这个国运有点诡", kind: "book" },
   ]);

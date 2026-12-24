@@ -116,7 +116,6 @@ export async function invoke(
   args: unknown,
   cache?: Store,
   headers?: Headers,
-  beforeOrigin?: () => Promise<void>,
   ctx?: ExecutionContext,
   parent?: AbortSignal,
 ) {
@@ -157,7 +156,7 @@ export async function invoke(
         }
       }
       signal.throwIfAborted();
-      await beforeOrigin?.();
+      signal.throwIfAborted();
       signal.throwIfAborted();
       headers?.set("X-MCP-Cache", "miss");
       const value = fit(await run(), input.offset ?? 0);

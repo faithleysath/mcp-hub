@@ -1,6 +1,5 @@
-import { toolTitles } from "./copy/tool-titles.zh-CN.ts";
-import type { ServiceSlug } from "../shared/services";
 import { catalog } from "../catalog/index.ts";
+import type { ServiceSlug } from "../shared/services";
 export const escape = (s: string) =>
   s
     .replaceAll("&", "&amp;")
@@ -43,17 +42,6 @@ export function address(value: string) {
 }
 export const search = (hint: string) =>
   `<div class="search">${I("search")}<input type="search" aria-label="${hint}" placeholder="${hint}" aria-keyshortcuts="/"><button class="clear-search icon" type="button" aria-label="清空搜索" hidden>${I("x", 16)}</button></div>`;
-export function mailbox(e: Entry) {
-  return `<dialog id="feedback" aria-label="反馈给维护者"><div class="row spread"><h2>反馈给维护者</h2>${close}</div>
-<form>
-<input type="hidden" name="service" value="${e.slug}">
-<fieldset><legend>类型</legend>${["故障报告", "功能建议", "使用咨询"].map((label, i) => '<label><input type="radio" name="kind" value="' + ["bug", "feature", "question"][i] + '" ' + (!i ? "checked" : "") + "><span>" + label + "</span></label>").join("")}</fieldset>
-<label class="wide">一句话概括<input type="text" name="summary" autofocus required maxlength="80" placeholder="在哪里遇到了什么问题？"></label>
-<label class="wide"><span class="row spread">详细说明<small id="counter">0 / 600</small></span><textarea rows="4" name="detail" required maxlength="600" placeholder="可以写下工具名、复现步骤、错误码与预期结果"></textarea></label>
-
-<div id="challenge"></div><button class="primary" type="submit" disabled>提交公开反馈 ↗</button><div id="verification" role="status"></div>
-<output aria-live="polite"></output></form></dialog>`;
-}
 export function parameters(schema: any) {
   const rows = Object.entries<any>(schema.properties ?? {}).map(([key, p]) => {
     const info = [
@@ -85,18 +73,6 @@ export const metrics: Record<ServiceSlug, string[]> = {
   "tomato-novel": ["排队 ≤ 8", "超时 27s", "正文请求串行"],
   "netease-music": ["只读", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
 };
-export function picker() {
-  return (
-    '<div class="picker">' +
-    catalog
-      .map(
-        (e) =>
-          `<section data-service="${e.slug}"><button role="switch" aria-checked="true">${title(e)}</button><details class="fold"><summary aria-label="选择${title(e)}工具"><small></small></summary><div class="row chips">${e.tools.map((t) => `<button data-id="${e.slug}.${escape(t.name)}" title="${e.slug}.${escape(t.name)}" aria-pressed="true">${escape(toolTitles[e.slug + "." + t.name])}</button>`).join("")}</div></details></section>`,
-      )
-      .join("") +
-    "</div>"
-  );
-}
 export function setup(slug = "hub") {
   return `<section class="connect" data-slug="${slug}"><div class="row spread"><small>Streamable HTTP</small><div class="segments auth"></div></div><div class="addr address"><code></code></div><div class="clients"></div><div class="command"><div><code></code></div></div><a href="/account" hidden>管理 API Key ↗</a></section>`;
 }

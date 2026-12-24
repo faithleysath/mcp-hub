@@ -3,14 +3,7 @@ import { failureCode } from "../../shared/failure";
 import { MetaError, ToolError, type Call } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, type Entry } from "../../catalog";
-import {
-  feedbackServiceDescription,
-  feedbackServices,
-  feedbackTool,
-  tools,
-  searchArgs,
-} from "../../shared/tools";
-import type { Env } from "../env";
+import { tools, searchArgs } from "../../shared/tools";
 import { scope, type Scope } from "../mcp/scope";
 const all = scope();
 export { hub } from "../../shared/tools";
@@ -46,22 +39,18 @@ export function hubTools(access: Scope) {
           description: tool.description + ` Example: return ${call}`,
         };
       }
-      const search = tool.name === "search_tools";
       return {
         ...tool,
-        description: search
-          ? tool.description + ` Available services: ${summary || "none"}.`
-          : tool.description,
+        description:
+          tool.description + ` Available services: ${summary || "none"}.`,
         inputSchema: {
           ...tool.inputSchema,
           properties: {
             ...tool.inputSchema.properties,
             service: {
               type: "string",
-              ...(search ? service : { enum: feedbackServices(services) }),
-              description: search
-                ? searchArgs.shape.service.description
-                : feedbackServiceDescription,
+              ...service,
+              description: searchArgs.shape.service.description,
             },
           },
         },
@@ -353,15 +342,12 @@ function failure(
     } catch {}
   const raw = detail?.code ?? detail?.status;
   const code = failureCode(
-    status === 429 && raw !== "BUSY" && raw !== "BUDGET_EXHAUSTED"
-      ? status
-      : (raw ?? status),
+    status === 429 && raw !== "BUSY" ? status : (raw ?? status),
   );
   const retry = Number.isSafeInteger(detail?.retry_after_seconds)
     ? detail?.retry_after_seconds
     : undefined;
   const messages = {
-    BUDGET_EXHAUSTED: "check quota before retrying",
     BUSY: "retry later",
     RATE_LIMITED: "retry later",
     MAINTENANCE: "service unavailable",
@@ -383,7 +369,6 @@ function failure(
     code + (code === "RATE_LIMITED" ? " (429)" : "") + ": " + messages[code];
   if (
     [
-      "BUDGET_EXHAUSTED",
       "BUSY",
       "RATE_LIMITED",
       "MAINTENANCE",
@@ -398,8 +383,6 @@ function failure(
   throw new ToolError(message, code, retry);
 }
 export async function run(
-  env: Env,
-  ipHash: string,
   code: string,
   invoke: (
     e: Entry,
@@ -422,7 +405,7 @@ export async function run(
       throw new MetaError("Code exceeds 32 KiB");
     if (!access.allowed.size)
       throw new MetaError("No tools available in this endpoint");
-    if (!ipHash || typeof code !== "string")
+    if (typeof code !== "string")
       throw new MetaError("Invalid code or configuration");
     if (signal.aborted) throw new MetaError("Timeout");
     const images: Image[] = [];
@@ -431,12 +414,6 @@ export async function run(
     const output = await quickjs.run(
       code,
       async (s, t, args, raw) => {
-        if (normalize(t) === feedbackTool.name)
-          throw new MetaError(
-            "submit_feedback forbidden",
-            undefined,
-            "TOOL_NOT_ALLOWED",
-          );
         const e = resolve(catalog, s, (x) => x.slug);
         const target = resolve(
           index.filter((x) => x.service === e.slug),

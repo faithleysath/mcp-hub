@@ -68,6 +68,8 @@ jobs:
             fi
           done
       - name: Verify custom domain and tools
+        env:
+          SMOKE_API_KEY: ${{ secrets.SMOKE_API_KEY }}
         run: |
           for attempt in {1..14}; do
             if node scripts/smoke.ts; then exit 0; fi

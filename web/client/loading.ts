@@ -165,8 +165,6 @@ export async function readRegion<T>(
       (options.confirmed ? "操作已完成，" : "") + label + "失败。",
       retry,
     );
-    if (error instanceof Error && root.closest(".admin"))
-      note.prepend(error.message + "。");
     if (!options.slot) {
       note.className = "read-error";
       root.prepend(note);

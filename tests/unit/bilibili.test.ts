@@ -1,5 +1,5 @@
 import { toToolSchema } from "../../shared/mcp";
-import { creditDB } from "./credit-fixture";
+import { fixture as database, auth } from "./db";
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -16,10 +16,6 @@ import { pages } from "../../servers/bilibili/pagination";
 import { fit, budget } from "../../servers/bilibili/result";
 import { remote } from "../../gateway/adapters/bilibili";
 const schemas = tools.map(toToolSchema);
-import { invoke as metered } from "../../gateway/mcp/invoke";
-import { Bill } from "../../gateway/policy/credits";
-import { settings } from "../../shared/policy";
-import { catalog } from "../../catalog";
 import { decode, nonemptyPage } from "../../servers/bilibili/upstream/client";
 import { ttl, inputs } from "../../servers/bilibili/contracts";
 it("exposes exactly the 32 named typed contracts", () => {
@@ -295,13 +291,8 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-const limit = { limit: async () => ({ success: true }) };
-const events = vi.fn();
 const env = {
-  EDGE_IP_GUARD: limit,
-  DB: creditDB(),
-  IP_SALT: "test",
-  EVENTS: { writeDataPoint: events },
+  DB: database().DB,
   BILIBILI_ORIGIN_KEY: "test",
 } as unknown as Env;
 const ctx = { waitUntil: (p: Promise<unknown>) => void p } as ExecutionContext;
@@ -312,6 +303,7 @@ it("official SDK handshake and resolver through fixed gateway", async () => {
   const client = new Client({ name: "sdk", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: auth },
       fetch: async (input, init) =>
         gateway.fetch(new Request(String(input), init as any), env, ctx) as any,
     }),
@@ -329,9 +321,6 @@ it("official SDK handshake and resolver through fixed gateway", async () => {
   ).toMatchObject({ aid: "170001" });
   await client.close();
   expect(origin).not.toHaveBeenCalled();
-  expect(
-    (await env.DB.prepare("SELECT used FROM ip_windows").all()).results[0],
-  ).toMatchObject({ used: 1 });
 });
 it("queue concurrency, spacing, saturation", async () => {
   vi.useFakeTimers();
@@ -443,7 +432,6 @@ function call(tool: string, args: any, key = "fixture", id = 41) {
     id,
     tool,
     body: new TextEncoder().encode(JSON.stringify(data)),
-    miss: async () => {},
     ctx,
   });
 }
@@ -457,49 +445,6 @@ function cache() {
   });
   return map;
 }
-it.each([412, 200])(
-  "refunds paid short links on HTTP %i risk pages",
-  async (status) => {
-    const db = creditDB(0);
-    await db
-      .prepare(
-        "INSERT INTO users (id,github_id,github_login,status,created_at,balance) VALUES ('test',1,'test','active',0,1000)",
-      )
-      .run();
-    const balance = async () =>
-      (await db.prepare("SELECT balance FROM users").all()).results[0].balance;
-    let reserved;
-    const fetcher = vi.fn(async () => {
-      reserved = await balance();
-      return new Response("<html>blocked</html>", { status });
-    });
-    vi.stubGlobal("fetch", fetcher);
-    const res = await metered(
-      {
-        bill: new Bill(
-          db,
-          { ipHash: "ip", userId: "test" },
-          settings.parse({ ipLimit: 0 }),
-        ),
-        env: { ...env, DB: db },
-        ctx,
-        signal: AbortSignal.timeout(1000),
-        headers: new Headers(),
-        id: 1,
-        finish: async (r) => r,
-      },
-      {
-        e: catalog.find((e) => e.slug === "bilibili")!,
-        tool: "resolve_link",
-        args: { input: "https://b23.tv/test" },
-      },
-    );
-    expect(fetcher).toHaveBeenCalledOnce();
-    expect(reserved).toBe(999);
-    expect((await res.json<any>()).error.data.retryable).toBe(true);
-    expect(await balance()).toBe(1000);
-  },
-);
 it("does not cache an empty second dependency behind a nonempty merged page", async () => {
   const path = "/x/web-interface/popular";
   const origin = vi.fn(async (pn: number) => ({

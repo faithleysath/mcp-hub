@@ -1,9 +1,8 @@
 import { keyterms, segments } from "../../gateway/features/scribe";
 import { toToolSchema } from "../../shared/mcp";
-import { Bill } from "../../gateway/policy/credits";
-import { HubLedger } from "../../gateway/policy/ledger";
-import { settings, media } from "../../shared/policy";
-import { DatabaseSync } from "node:sqlite";
+import { fixture } from "./db";
+import { lookup } from "../../gateway/policy/cache";
+import { media } from "../../shared/policy";
 import { build } from "esbuild";
 import { it, expect, vi, afterEach } from "vitest";
 import {
@@ -25,26 +24,20 @@ import { blocks, mediaCall } from "../../gateway/features/media";
 import type { Env } from "../../gateway/router";
 
 vi.mock("node:https", () => ({ get: vi.fn() }));
-vi.mock("node:fs", async (original) => ({
-  ...(await original<typeof import("node:fs")>()),
-  existsSync: () => true,
-  readFileSync: vi.fn(),
-  writeFileSync: vi.fn(),
-  renameSync: vi.fn(),
-}));
-
-function storage() {
-  const db = new DatabaseSync(":memory:");
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
   return {
-    sql: {
-      exec(query: string, ...args: string[]) {
-        const rows = db.prepare(query).all(...args);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (fn: () => unknown) => fn(),
-  } as unknown as DurableObjectStorage;
-}
+    ...(await original<typeof import("node:fs")>()),
+    existsSync: () => true,
+    readFileSync: vi.fn((file: string) =>
+      String(file).endsWith("0001_init.sql")
+        ? fs.readFileSync(file, "utf8")
+        : undefined,
+    ),
+    writeFileSync: vi.fn(),
+    renameSync: vi.fn(),
+  };
+});
 
 afterEach(() => vi.unstubAllGlobals());
 it("reads real index times and avoids a single transition flash", () => {
@@ -149,13 +142,6 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { tools } from "../../servers/bilibili/tools";
 const schemas = tools.map(toToolSchema);
 const cacheKey = "elevenlabs:scribe_v3:bili:v3:9:auto:1";
-function usage(db: DurableObjectStorage, pool = "freeDaily") {
-  return (
-    db.sql
-      .exec<{ n: number }>("SELECT n FROM asr_usage WHERE pool=?", pool)
-      .toArray()[0]?.n ?? 0
-  );
-}
 function asrFixture() {
   const meta = {
     start: 63,
@@ -169,7 +155,7 @@ function asrFixture() {
   };
   expect(blocks({ ...meta, start: 64 })).toEqual([60]);
   expect(blocks({ ...meta, end: 121 })).toEqual([60, 120]);
-  const db = storage(),
+  const db = fixture().DB,
     run = vi.fn(async (_init: RequestInit) =>
       Response.json({
         text: "你好",
@@ -180,21 +166,7 @@ function asrFixture() {
     ELEVENLABS_API_KEY: "fixture",
     BILIBILI_ORIGIN_KEY: "test",
   } as unknown as Env;
-  const l = new HubLedger({ storage: db } as DurableObjectState);
-  env.LEDGER = {
-    idFromName: () => 1,
-    get: () => ({
-      fetch: (url: string, o: any) => l.fetch(new Request(url, o)),
-    }),
-  } as any;
-  const bill = new Bill({} as D1Database, { ipHash: "ip" }, settings.parse({}));
-  vi.spyOn(bill, "take").mockResolvedValue({
-    free_held: 110,
-    actor: {},
-  } as any);
-  const finish = vi.spyOn(bill, "finish").mockImplementation(async (hold) => {
-    hold.settled = true;
-  });
+  env.DB = db;
   let fail = false;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
     url.endsWith("/audio")
@@ -217,7 +189,6 @@ function asrFixture() {
         1,
         "transcript",
         { video: meta.video, start: meta.start, duration: 42, language },
-        bill,
         new AbortController().signal,
       )
     ).json<any>();
@@ -226,40 +197,30 @@ function asrFixture() {
     env,
     db,
     run,
-    finish,
     call,
     audioFailure: (failed: boolean) => (fail = failed),
   };
 }
-it("does not publish the first block when the second fails", async () => {
-  const { meta, call, run, db, finish } = asrFixture();
+it("persists the first block even when the second fails", async () => {
+  const { meta, call, run, db } = asrFixture();
   meta.start = 20;
   meta.end = 62;
   run
     .mockResolvedValueOnce(Response.json({ text: "", words: [] }))
     .mockResolvedValueOnce(new Response(null, { status: 502 }));
   expect((await call()).result.isError).toBe(true);
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
-  expect(usage(db)).toBe(120);
-  expect(db.sql.exec("SELECT * FROM transcript_cache").toArray()).toEqual([]);
-  expect((await call()).result.structuredContent.charged_minutes).toBe(2);
-  expect(run).toHaveBeenCalledTimes(4);
-});
-it("publishes nothing when settlement is refused", async () => {
-  const { call, db, finish } = asrFixture();
-  finish.mockImplementation(async (hold) => {
-    hold.settled = false;
-  });
-  await call();
-  expect(usage(db)).toBe(60);
-  expect(new Inference(db).lookup([cacheKey], true)).toEqual([]);
+  expect(
+    (await db.prepare("SELECT * FROM ai_cache").all()).results,
+  ).toHaveLength(1);
+  expect((await call()).result.structuredContent.source).toBe("asr");
+  expect(run).toHaveBeenCalledTimes(3);
 });
 it.each([
   ["甲", 2],
   ["甲。", 2],
   ["甲", 10.94],
 ])("rejects reversed times after %s at %s", async (text, start) => {
-  const { call, db, finish, run } = asrFixture();
+  const { call, db, run } = asrFixture();
   run.mockResolvedValueOnce(
     Response.json({
       text: text + "乙",
@@ -272,9 +233,7 @@ it.each([
   expect(JSON.parse((await call()).result.content[0].text).code).toBe(
     "INVALID_RESPONSE",
   );
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
-  expect(usage(db)).toBe(60);
-  expect(new Inference(db).lookup([cacheKey], true)).toEqual([]);
+  expect(await lookup(db, [cacheKey])).toEqual([]);
 });
 it("allows slight overlap", () => {
   expect(
@@ -291,32 +250,26 @@ it("allows slight overlap", () => {
     ),
   ).toEqual([{ text: "甲乙", start: 10, end: 12 }]);
 });
-it.each(["zz", "eng", "zho"])(
-  "rejects %s before origin and billing",
-  async (language) => {
-    const { call, finish, run } = asrFixture();
-    const fetcher = vi.fn();
-    vi.stubGlobal("fetch", fetcher);
-    expect(JSON.parse((await call(language)).result.content[0].text).code).toBe(
-      "INVALID_ARGUMENTS",
-    );
-    expect(fetcher).not.toHaveBeenCalled();
-    expect(run).not.toHaveBeenCalled();
-    expect(finish).not.toHaveBeenCalled();
-  },
-);
-it("bills both transcribed blocks even when no segment overlaps the window", async () => {
-  const { meta, call, finish, run } = asrFixture();
+it.each(["zz", "eng", "zho"])("rejects %s before origin", async (language) => {
+  const { call, run } = asrFixture();
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  expect(JSON.parse((await call(language)).result.content[0].text).code).toBe(
+    "INVALID_ARGUMENTS",
+  );
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+});
+it("returns both transcribed blocks even when no segment overlaps the window", async () => {
+  const { meta, call, run } = asrFixture();
   meta.start = 20;
   meta.end = 62;
   expect((await call()).result.structuredContent).toMatchObject({
     source: "asr",
     segments: [],
-    charged_minutes: 2,
     freshness: { cached: false },
   });
   expect(run).toHaveBeenCalledTimes(2);
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 210);
 });
 it.each([
   {},
@@ -333,47 +286,43 @@ it.each([
     words: [{ type: "word", text: "hi", ...times }],
   })),
 ])("rejects malformed response %o", async (raw) => {
-  const { call, finish, run, db } = asrFixture();
+  const { call, run, db } = asrFixture();
   run.mockResolvedValueOnce(Response.json(raw));
   expect((await call()).result.isError).toBe(true);
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
-  expect(new Inference(db).lookup([cacheKey], true)).toEqual([]);
-  expect(usage(db)).toBe(60);
+  expect(await lookup(db, [cacheKey])).toEqual([]);
 });
-it("stores a silent minute and charges only a cache hit on repeat", async () => {
-  const { call, finish, run, db } = asrFixture();
+it("stores a silent minute and hits the cache on repeat", async () => {
+  const { call, run, db } = asrFixture();
   run.mockResolvedValueOnce(Response.json({ text: "", words: [] }));
   expect((await call()).result.structuredContent).toMatchObject({
     segments: [],
-    charged_minutes: 1,
     freshness: { cached: false },
   });
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 110);
-  expect(new Inference(db).lookup([cacheKey], true)[0].value).toEqual([]);
+  expect((await lookup(db, [cacheKey]))[0].value).toEqual([]);
   expect((await call()).result.structuredContent).toMatchObject({
     segments: [],
-    charged_minutes: 0,
     freshness: { cached: true },
   });
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
   expect(run).toHaveBeenCalledOnce();
 });
-it("coordinates bounded audio, singleflight, refunds and absolute aligned cached segments", async () => {
-  const { call, finish, run, db, audioFailure } = asrFixture();
-  const expectRefund = async () => {
+it("coordinates bounded audio, singleflight, failures and absolute aligned cached segments", async () => {
+  const { call, run, db, audioFailure } = asrFixture();
+  const expectFailure = async () => {
     expect((await call()).result.isError).toBe(true);
-    expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
-    expect(new Inference(db).lookup([cacheKey], true)).toEqual([]);
+    expect(await lookup(db, [cacheKey])).toEqual([]);
   };
   audioFailure(true);
-  await expectRefund();
+  await expectFailure();
   audioFailure(false);
-  expect(new Inference(db).usage().freeDaily).toBe(0);
-  expect(usage(db)).toBe(0);
   run.mockRejectedValueOnce(Error("timeout"));
-  await expectRefund();
+  await expectFailure();
   run.mockClear();
-  const [a] = await Promise.all([call(), call()]);
+  const results = await Promise.all([call(), call()]);
+  const a = results.find((r) => !r.result.isError);
+  expect(
+    JSON.parse(results.find((r) => r.result.isError).result.content[0].text)
+      .code,
+  ).toBe("BUSY");
   expect(a.result.structuredContent).toEqual(
     JSON.parse(a.result.content[0].text),
   );
@@ -385,110 +334,14 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   const hit = JSON.parse((await call()).result.content[0].text);
   expect(hit.freshness).toMatchObject({ cached: true, ttl_sec: 86400 });
   expect(hit).not.toHaveProperty("cached");
-  expect(new Inference(db).lookup([cacheKey], true)[0].expires - 86400000).toBe(
+  expect((await lookup(db, [cacheKey]))[0].expires - 86400000).toBe(
     Date.parse(hit.freshness.fetched_at),
   );
   expect(run).toHaveBeenCalledTimes(1);
-  expect(new Inference(db).usage().freeDaily).toBe(0);
-  expect(usage(db)).toBe(120);
-  expect(finish).toHaveBeenCalledWith(expect.anything(), 110);
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
 });
 
-it("uses the original expiry when a concurrent ASR result wins admission", async () => {
-  const fetched = Date.now() - 60000;
-  const slot = vi.fn(async (url: string) =>
-    Response.json(
-      url.endsWith("/lookup")
-        ? []
-        : {
-            jobs: [],
-            hits: [
-              {
-                key: "elevenlabs:scribe_v3:bili:v3:123:zh:0",
-                expires: fetched + 86400000,
-                value: [{ start: 1, end: 2, text: "ok" }],
-              },
-            ],
-          },
-    ),
-  );
-  const env = {
-    ELEVENLABS_API_KEY: "fixture",
-    LEDGER: { idFromName: () => 1, get: () => ({ fetch: slot }) },
-  } as unknown as Env;
-  const bill = new Bill({} as D1Database, { ipHash: "ip" }, settings.parse({}));
-  vi.spyOn(bill, "take").mockResolvedValue({ free_held: 110 } as any);
-  const finish = vi.spyOn(bill, "finish").mockResolvedValue();
-  const origin = vi.fn(async () =>
-    Response.json({
-      source: "asr",
-      cid: "123",
-      duration: 60,
-      video: "av1",
-      language: "zh",
-      start: 0,
-      end: 60,
-      part: 1,
-    }),
-  );
-  vi.stubGlobal("fetch", origin);
-  const msg = await (
-    await mediaCall(
-      env,
-      1,
-      "transcript",
-      { video: "av1" },
-      bill,
-      AbortSignal.timeout(1000),
-    )
-  ).json<any>();
-  expect(msg.result.structuredContent.freshness).toMatchObject({
-    cached: true,
-    fetched_at: new Date(fetched).toISOString(),
-    ttl_sec: 86400,
-  });
-  expect(origin).toHaveBeenCalledOnce();
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
-});
-import { Inference } from "../../gateway/policy/inference";
-it("checks both UTC caps atomically and never refunds sent blocks", () => {
-  const db = storage(),
-    ai = new Inference(db),
-    jan = Date.UTC(2026, 0, 1);
-  const start = (n: number, paid = false, day = 0) =>
-    ai.startAsr([{ key: "a", n }], paid, jan + day * 86400000);
-  const consume = (n: number, paid = false, day = 0) => {
-    const token = start(n, paid, day).jobs![0].token;
-    expect(start(1, true, day).busy).toBe(true);
-    expect(ai.finish({ token, sent: true })).toBe(true);
-    expect(ai.finish({ token, sent: false })).toBe(false);
-  };
-  consume(2100);
-  expect(
-    ai.startAsr(
-      [
-        { key: "a", n: 60 },
-        { key: "b", n: 1 },
-      ],
-      false,
-      jan,
-    ).denied,
-  ).toBe(true);
-  expect(usage(db)).toBe(2100);
-  consume(60);
-  expect(start(1).denied).toBe(true);
-  expect(usage(db, "paidDaily")).toBe(0);
-  consume(7200, true);
-  expect(start(1, true).denied).toBe(true);
-  for (let i = 1; i < 30; i++) consume(2160, false, i);
-  expect(start(1, false, 30).denied).toBe(true);
-  consume(60, false, 31);
-  expect(usage(db, "freeMonthly")).toBe(60);
-  expect(ai.usage()).toEqual({ freeDaily: 0, paidDaily: 0 });
-});
-it("sends native multipart and charges the full tail with keyterms", async () => {
-  const { meta, call, run, db } = asrFixture();
+it("sends native multipart and sends the full tail with keyterms", async () => {
+  const { meta, call, run } = asrFixture();
   meta.title = "OpenAI openai 量子计算";
   meta.duration = 105;
   await call("zh");
@@ -510,8 +363,6 @@ it("sends native multipart and charges the full tail with keyterms", async () =>
   });
   expect(body.getAll("keyterms")).toEqual(["OpenAI", "量子计算"]);
   expect(body.has("secondary_language_codes")).toBe(false);
-  expect(usage(db)).toBe(57);
-  expect(usage(db, "freeMonthly")).toBe(57);
   await call();
   const auto = run.mock.calls[1][0].body as FormData;
   expect(auto.has("language_code")).toBe(false);
@@ -574,7 +425,7 @@ it("preserves spacing, skips events and rounds absolute times", () => {
 it.each([
   [400, "INVALID_ARGUMENTS"],
   [401, "TOOL_NOT_ALLOWED"],
-  [402, "BUDGET_EXHAUSTED"],
+  [402, "TOOL_UNAVAILABLE"],
   [403, "TOOL_NOT_ALLOWED"],
   [413, "LIMIT_EXCEEDED"],
   [422, "INVALID_ARGUMENTS"],
@@ -583,8 +434,8 @@ it.each([
   [502, "REQUEST_FAILED"],
   [503, "MAINTENANCE"],
   [504, "TIMEOUT"],
-] as const)("maps %i and releases only unsent blocks", async (status, code) => {
-  const { meta, call, run, db, finish } = asrFixture();
+] as const)("maps %i without caching failures", async (status, code) => {
+  const { meta, call, run, db } = asrFixture();
   meta.start = 20;
   meta.end = 62;
   run.mockResolvedValueOnce(
@@ -598,11 +449,9 @@ it.each([
     code,
     retryable: status === 429 || status >= 500,
   });
+  expect(await lookup(db, [cacheKey])).toEqual([]);
   if (status === 429) expect(error.retry_after_seconds).toBe(90);
-  expect(usage(db)).toBe(60);
-  expect(usage(db, "freeMonthly")).toBe(60);
   expect(run).toHaveBeenCalledOnce();
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
 });
 it("maps structured concurrency errors with HTTP-date backoff", async () => {
   const { call, run } = asrFixture();
@@ -627,20 +476,11 @@ it("rejects malformed JSON and never publishes it", async () => {
   expect(JSON.parse((await call()).result.content[0].text).code).toBe(
     "INVALID_RESPONSE",
   );
-  expect(new Inference(db).lookup([cacheKey], true)).toEqual([]);
-  expect(usage(db)).toBe(60);
+  expect(await lookup(db, [cacheKey])).toEqual([]);
 });
-it("fails closed without a key or free quota", async () => {
-  const { env, call, run, db } = asrFixture();
+it("fails closed without a key", async () => {
+  const { env, call, run } = asrFixture();
   delete env.ELEVENLABS_API_KEY;
   expect((await call()).result.isError).toBe(true);
-  env.ELEVENLABS_API_KEY = "fixture";
-  const ai = new Inference(db);
-  const job = ai.startAsr([{ key: "seed", n: 2160 }], false).jobs![0];
-  ai.finish({ token: job.token, sent: true });
-  expect(JSON.parse((await call()).result.content[0].text).code).toBe(
-    "BUDGET_EXHAUSTED",
-  );
   expect(run).not.toHaveBeenCalled();
-  expect(usage(db, "paidDaily")).toBe(0);
 });

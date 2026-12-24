@@ -8,7 +8,7 @@ import {
   lintPromptGroup,
   PROMPT_LIMITS,
 } from "../scripts/prompt-lint";
-import { feedbackTool, tools as hubMetadata } from "../shared/tools";
+import { tools as hubMetadata } from "../shared/tools";
 import meta from "../catalog/meta.json";
 import tools from "../catalog/tools.json";
 import { services } from "../shared/services";
@@ -92,29 +92,15 @@ it.each([
   "unsafe-inline",
   "unsafe-eval",
 ])("rejects %s", (s) => {
-  for (const p of ["dist/index.html", "build/admin-html.ts"]) {
+  for (const p of ["dist/index.html", "build/oauth-consent.ts"]) {
     expect(artifact(p, s)).not.toEqual([]);
     expect(artifact(p, '<script src="/x.js"></script>')).toEqual([]);
   }
 });
-it("keeps admin private", () => {
-  expect(artifact("dist/admin.html", "")).toContain("admin-public");
-  expect(artifact("build/admin-html.ts", "")).toEqual([]);
-});
 const w = JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"));
-it.each([
-  "workers_dev",
-  "preview_urls",
-  "migrations",
-  "d1_databases",
-  "durable_objects",
-])("guards %s", (k) => {
+it.each(["workers_dev", "preview_urls", "d1_databases"])("guards %s", (k) => {
   expect(configErrors(w)).toEqual([]);
   expect(configErrors({ ...w, [k]: undefined })).not.toEqual([]);
-});
-it("checks tools and budget", () => {
-  expect(configErrors(w, [], 9001)).toEqual(["expensive", "budget"]);
-  expect(configErrors(w, undefined, 9000)).toEqual([]);
 });
 
 it.each([
@@ -296,15 +282,11 @@ it("counts UTF-8 bytes and catches English leakage and duplicated ranges", () =>
   ])
     expect(errors.some((e) => e.includes(key))).toBe(true);
 });
-it("guards scoped examples, mounted feedback and non-payload signatures", () => {
+it("guards scoped examples, non-payload signatures", () => {
   const run = hubMetadata.find((t) => t.name === "run_code")!;
-  const original = run.description,
-    feedback = feedbackTool.description;
+  const original = run.description;
   try {
     run.description = "x".repeat(PROMPT_LIMITS.hub.toolDescription - 1);
-    feedbackTool.description = "x".repeat(
-      PROMPT_LIMITS.service.toolDescription + 1,
-    );
     const errors = lintAllPrompts({
       meta,
       catalogTools: [
@@ -330,15 +312,9 @@ it("guards scoped examples, mounted feedback and non-payload signatures", () => 
           e.startsWith("hub:" + slug + ".run_code: tool-too-long"),
         ),
       ).toBe(true);
-    expect(
-      errors.some((e) =>
-        e.includes("tomato-novel.submit_feedback: tool-too-long"),
-      ),
-    ).toBe(true);
     expect(errors).toContain("tomato-novel.call_read_api: signature-unknown");
   } finally {
     run.description = original;
-    feedbackTool.description = feedback;
   }
 });
 it("prompt-lint catches length, title echo, schema duplication, forbidden terms, dead refs and promoted paths", () => {

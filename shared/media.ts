@@ -116,7 +116,6 @@ export const mediaOutputs = {
     start: num,
     end: num,
     subtitle_kind: z.enum(["human", "ai"]).optional(),
-    charged_minutes: num.optional(),
     segments: z.array(z.strictObject({ start: num, end: num, text: str })),
   }),
 };

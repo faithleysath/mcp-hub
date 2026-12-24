@@ -35,29 +35,8 @@ async function probe(env: Env) {
     }),
   );
 }
-let snapshot:
-  | { db: D1Database; until: number; rows: Awaited<ReturnType<typeof probe>> }
-  | undefined;
-export async function health(env: Env, path: string) {
-  const live = path === "/health";
-  if (
-    live ||
-    !snapshot ||
-    snapshot.db !== env.DB ||
-    snapshot.until <= Date.now()
-  ) {
-    const rows = await probe(env);
-    snapshot = { db: env.DB, until: Date.now() + 15000, rows };
-  }
-  const services = snapshot.rows,
-    ok = services.every((s) => s.ok);
+export async function health(env: Env) {
   return Response.json(
-    live
-      ? { ok, services }
-      : Object.fromEntries(services.map((s) => [s.slug, s])),
-    {
-      status: live && !ok ? 503 : 200,
-      headers: { "Cache-Control": live ? "no-store" : "public,max-age=15" },
-    },
+    Object.fromEntries((await probe(env)).map((s) => [s.slug, s])),
   );
 }

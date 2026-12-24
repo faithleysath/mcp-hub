@@ -6,7 +6,7 @@ import { fail, Fault } from "../../servers/bilibili/upstream/failure";
 import type { Api } from "../../servers/bilibili/upstream/client";
 import { decode } from "../../servers/bilibili/upstream/client";
 import gateway, { type Env } from "../../gateway/router";
-import { creditDB } from "./credit-fixture";
+import { fixture, auth } from "./db";
 
 const fetcher = vi.fn<Api>();
 const handle = createRpcHandler<Api>(manifest, { fail });
@@ -34,15 +34,11 @@ it.each([
   [{ error: "502 legacy" }, false],
   [new Fault("502 misleading prefix", -404), false],
 ] as const)(
-  "settles Bilibili errors by metadata: %j",
-  async (failure, refund) => {
-    const db = creditDB();
+  "maps Bilibili errors by metadata: %j",
+  async (failure, retryable) => {
     const env = {
-      DB: db,
-      IP_SALT: "test",
+      DB: fixture().DB,
       BILIBILI_ORIGIN_KEY: "fixture",
-      EDGE_IP_GUARD: { limit: async () => ({ success: true }) },
-      EVENTS: { writeDataPoint: vi.fn() },
     } as unknown as Env;
     const origin = vi
       .spyOn(globalThis, "fetch")
@@ -69,7 +65,7 @@ it.each([
       const res = await gateway.fetch(
         new Request("https://mcp.isok.dev/mcp/bilibili", {
           method: "POST",
-          headers: { "MCP-Protocol-Version": "2025-11-25" },
+          headers: { ...auth, "MCP-Protocol-Version": "2025-11-25" },
           body: JSON.stringify({
             jsonrpc: "2.0",
             id: 1,
@@ -82,17 +78,10 @@ it.each([
       );
       expect(res.status).toBe(failure instanceof TransportFault ? 429 : 200);
       expect(origin).toHaveBeenCalledOnce();
-      const used = (
-        await db.prepare("SELECT used FROM ip_windows").all<{ used: number }>()
-      ).results[0].used;
-      expect(used === 0).toBe(refund);
-      if (failure instanceof Fault && refund) {
+      if (failure instanceof Fault && retryable) {
         expect(res.headers.get("X-MCP-Outcome")).toBe("tool_error");
         const result = (await res.json<any>()).result;
         expect(JSON.parse(result.content[0].text).retryable).toBe(true);
-        expect(
-          (await db.prepare("SELECT * FROM credit_holds").all()).results,
-        ).toHaveLength(0);
       }
     } finally {
       origin.mockRestore();
@@ -155,7 +144,6 @@ it("forwards Retry-After and busy from the Bilibili RPC handler", async () => {
       id: data.id,
       tool,
       ctx: {} as ExecutionContext,
-      miss: async () => {},
     });
     expect(response.status).toBe(429);
     expect(response.headers.get("Retry-After")).toBe("247");

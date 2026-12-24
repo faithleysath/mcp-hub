@@ -1,28 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { confirmButton, on, showDialog, submitOnEnter, vault } from "./ui";
-import { account, session, cleanSelection } from "./account";
 import { connect } from "./connect";
-import { changes } from "./admin/audit";
-
-it("removes only unknown endpoint entries, preserving service filters and tools under maintenance", () => {
-  const ids = ["bilibili.search", "bilibili.get_video", "netease-music.search"];
-  const services = ["bilibili", "netease-music"];
-  const config = {
-    services: ["bilibili"],
-    tools: ["old", "netease-music.search"],
-    exclude: ["bilibili.get_video", "old2"],
-  };
-  expect(cleanSelection(config, ids, services)).toEqual({
-    removed: 2,
-    current: ["bilibili.search", "netease-music.search"],
-    clean: {
-      services: ["bilibili"],
-      tools: ["netease-music.search"],
-      exclude: ["bilibili.get_video"],
-    },
-  });
-  expect(cleanSelection({ tools: ["old"] }, ids, services).clean).toBeNull();
-});
 it("records the trigger before opening and only dismisses a complete backdrop gesture", () => {
   const focus = vi.fn(),
     close = vi.fn();
@@ -83,21 +61,6 @@ it("keeps one-time values inline until explicit collapse", () => {
   } finally {
     vi.unstubAllGlobals();
   }
-});
-
-it("shows only changed policy fields, including additions and removals", () => {
-  expect(
-    changes(
-      { a: { minute: 10, burst: 2 }, b: false },
-      { a: { minute: 20, burst: 2 }, c: true },
-      "limits",
-    ),
-  ).toEqual([
-    "limits.a.minute：10 → 20",
-    "limits.b：false → —",
-    "limits.c：— → true",
-  ]);
-  expect(changes({}, {}, "services")).toEqual([]);
 });
 
 it("requires confirmation after displaying the maintenance warning", () => {
@@ -173,18 +136,13 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
   try {
     const suffix = slug === "hub" ? "" : "/bilibili";
     const url = "https://mcp.isok.dev/mcp" + suffix;
-    const oauth = "https://mcp.isok.dev/mcp/oauth" + suffix;
+    const oauth = url;
     connect(root as unknown as HTMLElement, url);
     const publicCurl = buttons.find((b) => b.textContent === "curl")!;
     expect(address.textContent).toBe(url);
     expect(code.textContent).toBe(
       `claude mcp add --transport http ${slug} "${url}"`,
     );
-    expect(link.hidden).toBe(true);
-    expect(publicCurl.hidden).toBe(false);
-    click("curl");
-    expect(code.textContent).toMatch(/^curl /);
-    click("OAuth");
     expect(publicCurl.hidden).toBe(true);
     expect(link.hidden).toBe(false);
     expect(link.textContent).toContain("我的空间");
@@ -201,10 +159,6 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
     });
     click("Codex");
     expect(code.textContent).toBe(`codex mcp add ${slug} --url "${oauth}"`);
-    click("匿名");
-    expect(address.textContent).toBe(url);
-    expect(publicCurl.hidden).toBe(false);
-    click("OAuth");
     click("带 Key");
     expect(address.textContent).toBe(url);
     expect(publicCurl.hidden).toBe(false);
@@ -219,27 +173,9 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
     );
     click("展开完整命令");
     expect(folded).toBe(false);
-    click("匿名");
-    expect(code.textContent).not.toContain("Bearer");
-    buttons.length = 0;
-    connect(
-      root as unknown as HTMLElement,
-      "https://mcp.isok.dev/mcp/c/example",
-      true,
-    );
-    expect(code.textContent).not.toContain("Authorization");
-    const curl = buttons.find((b) => b.textContent === "curl")!;
-    expect(curl.hidden).toBe(true);
-    click("带 Key");
-    expect(curl.hidden).toBe(false);
-    expect(code.textContent).toContain("Authorization");
-    click("curl");
-    expect(code.textContent).toMatch(/^curl /);
     click("OAuth");
-    expect(curl.hidden).toBe(true);
     expect(code.textContent).toMatch(/^claude /);
-    expect(code.textContent).not.toContain("Bearer");
-    expect(link.hidden).toBe(true);
+    expect(link.hidden).toBe(false);
   } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();

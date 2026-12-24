@@ -4,34 +4,25 @@ import { API } from "typescript/sync";
 import { SyntaxKind as K, type Node } from "typescript/ast";
 import { dirname, join } from "node:path";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { aiBudget, expensiveTools } from "../shared/policy";
 import { services, type Service } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
 import { consent } from "../web/pages/consent";
-import { panel } from "../web/pages/admin";
 import { assets, pages } from "./build";
 import { lintAllPrompts } from "./prompt-lint";
 import meta from "../catalog/meta.json";
 export function artifact(path: string, src: string) {
   const errors: string[] = [];
-  if (path === "dist/admin.html") errors.push("admin-public");
   if (/unsafe-(inline|eval)/i.test(src)) errors.push("unsafe");
   if (
-    /\.html$|admin-html\.ts$/.test(path) &&
+    /\.html$|oauth-consent\.ts$/.test(path) &&
     /<style\b|<script\b(?![^>]*\ssrc\s*=)|\s(?:on\w+|style)\s*=/i.test(src)
   )
     errors.push("inline");
   return errors;
 }
-export function configErrors(
-  w: any,
-  names = tools.map((t) => t.id),
-  cost = aiBudget.free,
-) {
+export function configErrors(w: any) {
   const errors: string[] = [];
-  if (expensiveTools.some((n) => !names.includes(n))) errors.push("expensive");
-  if (cost > 9000 || aiBudget.paid > 50000) errors.push("budget");
   if (
     w.workers_dev !== false ||
     w.preview_urls !== false ||
@@ -39,29 +30,7 @@ export function configErrors(
       ?.migrations_dir !== "migrations"
   )
     errors.push("wrangler");
-  const expected = [
-    { tag: "v1", new_sqlite_classes: ["FeedbackLedger"] },
-    { tag: "v2", new_sqlite_classes: ["UserDO"] },
-    {
-      tag: "v3",
-      new_sqlite_classes: ["RateLimitDO"],
-      deleted_classes: ["UserDO"],
-    },
-    {
-      tag: "v4",
-      renamed_classes: [{ from: "FeedbackLedger", to: "HubLedger" }],
-    },
-    { tag: "v5", deleted_classes: ["RateLimitDO"] },
-  ];
-  if (
-    w.durable_objects?.bindings?.length !== 1 ||
-    JSON.stringify(w.migrations) !== JSON.stringify(expected) ||
-    !w.durable_objects?.bindings?.some(
-      (b: { name: string; class_name: string }) =>
-        b.name === "LEDGER" && b.class_name === "HubLedger",
-    )
-  )
-    errors.push("migrations");
+
   return errors;
 }
 export function serverContract(
@@ -287,11 +256,10 @@ if (import.meta.main) {
   for (const [p, src] of Object.entries(await pages(build)))
     check(p, artifact("dist/" + p, src));
   check("consent", artifact("consent.html", build.render(consent)));
-  check("panel", artifact("admin-html.ts", build.render(panel)));
   check("_headers", artifact("_headers", headers));
   for (const p of [
     "dist/_headers",
-    "build/admin-html.ts",
+    "build/oauth-consent.ts",
     ...(existsSync("dist")
       ? readdirSync("dist", { recursive: true, encoding: "utf8" })
           .filter((f) => f.endsWith(".html"))

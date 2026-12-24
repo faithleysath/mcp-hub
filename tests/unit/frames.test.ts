@@ -4,9 +4,6 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { tools } from "../../servers/bilibili/tools";
 const schemas = tools.map(toToolSchema);
 import { mediaCall } from "../../gateway/features/media";
-import { Bill } from "../../gateway/policy/credits";
-import { settings } from "../../shared/policy";
-import { creditDB } from "./credit-fixture";
 import { strip } from "../../gateway/codemode";
 import type { Env } from "../../gateway/env";
 import { canvas } from "../../servers/bilibili/vision";
@@ -21,7 +18,7 @@ vi.mock("../../servers/bilibili/jpeg", () => ({
   unpack: async () => canvas(32, 16),
   pack: async () => Buffer.from("ffd8ffc0001108001000100301", "hex"),
 }));
-it("enforces part and start boundaries before reserving credits", async () => {
+it("enforces part and start boundaries before dispatch", async () => {
   for (const [name, top] of [
     ["overview", 7199],
     ["transcript", 3599],
@@ -39,20 +36,16 @@ it("enforces part and start boundaries before reserving credits", async () => {
   expect(
     internal.audio.safeParse({ video: "av1", part: 1, start: 3600 }).success,
   ).toBe(false);
-  const bill = new Bill(creditDB(), { ipHash: "ip" }, settings.parse({}));
-  const take = vi.spyOn(bill, "take");
   const response = await mediaCall(
     {} as Env,
     1,
     "overview",
     { video: "av1?p=2", part: 1 },
-    bill,
     AbortSignal.timeout(500),
   );
   expect(
     JSON.parse((await response.json<any>()).result.content[0].text).code,
   ).toBe("INVALID_ARGUMENTS");
-  expect(take).not.toHaveBeenCalled();
 });
 it("prefers 128k, falls back once on bad index but not on throttling", async () => {
   const track = (bandwidth: number) => ({
@@ -137,7 +130,7 @@ it("prefers human tracks, distinguishes silent windows and skips empty bodies", 
   expect(read).toHaveBeenCalledTimes(5);
   vi.restoreAllMocks();
 });
-it("bills silent windows as subtitles without inference and forwards freshness", async () => {
+it("returns silent windows as subtitles without inference and forwards freshness", async () => {
   const fetcher = vi.fn(async () =>
     Response.json({
       source: "subtitle",
@@ -152,8 +145,6 @@ it("bills silent windows as subtitles without inference and forwards freshness",
   );
   vi.stubGlobal("fetch", fetcher);
   try {
-    const bill = new Bill(creditDB(), { ipHash: "ip" }, settings.parse({}));
-    const finish = vi.spyOn(bill, "finish");
     const call = async () =>
       (
         await mediaCall(
@@ -161,7 +152,6 @@ it("bills silent windows as subtitles without inference and forwards freshness",
           1,
           "transcript",
           { video: "av1", start: 1, duration: 14 },
-          bill,
           AbortSignal.timeout(1000),
         )
       ).json<any>();
@@ -171,13 +161,12 @@ it("bills silent windows as subtitles without inference and forwards freshness",
       segments: [],
       freshness: { cached: true, age_sec: 50, ttl_sec: 1800 },
     });
-    expect(finish).toHaveBeenLastCalledWith(expect.anything(), 15);
     expect(fetcher).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();
   }
 });
-it("refunds subtitle and auto on a metadata 502 without starting ASR", async () => {
+it("fails subtitle and auto on a metadata 502 without starting ASR", async () => {
   const api = vi
     .spyOn(Reader.prototype, "api")
     .mockImplementation(async (path) => {
@@ -193,28 +182,13 @@ it("refunds subtitle and auto on a metadata 502 without starting ASR", async () 
       local("http://127.0.0.1:" + port + new URL(url).pathname, init),
     );
     vi.stubGlobal("fetch", fetcher);
-    const ledger = vi.fn();
-    const env = {
-      LEDGER: { idFromName: () => 1, get: ledger },
-    } as unknown as Env;
-    const db = creditDB(0);
-    await db
-      .prepare(
-        "INSERT INTO users (id,github_id,github_login,status,created_at,balance) VALUES ('test',1,'test','active',0,1000)",
-      )
-      .run();
-    const bill = new Bill(
-      db,
-      { ipHash: "ip", userId: "test" },
-      settings.parse({ ipLimit: 0 }),
-    );
+    const env = {} as Env;
     for (const source of ["subtitle", "auto"]) {
       const response = await mediaCall(
         env,
         1,
         "transcript",
         { video: "av777", source },
-        bill,
         AbortSignal.timeout(2000),
       );
       const msg = await response.json<any>();
@@ -222,12 +196,7 @@ it("refunds subtitle and auto on a metadata 502 without starting ASR", async () 
         code: "MAINTENANCE",
         retryable: true,
       });
-      expect(
-        (await db.prepare("SELECT balance FROM users").all()).results[0]
-          .balance,
-      ).toBe(1000);
     }
-    expect(ledger).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(api.mock.calls.filter(([p]) => p === "player/wbi/v2")).toHaveLength(
       2,
@@ -265,12 +234,7 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
     vi.stubGlobal("fetch", (_: string, init: RequestInit) =>
       localFetch("http://127.0.0.1:" + port + "/internal/media", init),
     );
-    const env = {
-      LEDGER: {
-        idFromName: () => 1,
-        get: () => ({ fetch: () => Response.json({ ok: true }) }),
-      },
-    } as unknown as Env;
+    const env = {} as unknown as Env;
     const metadata = await fetch("http://localhost/internal/media", {
       method: "POST",
       body: JSON.stringify({
@@ -290,14 +254,7 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
           ? { video: "av123?p=2", timestamps: [6] }
           : { video: "av123" };
       const { result: data } = await (
-        await mediaCall(
-          env,
-          1,
-          tool,
-          args,
-          new Bill(creditDB(), { ipHash: "ip" }, settings.parse({})),
-          new AbortController().signal,
-        )
+        await mediaCall(env, 1, tool, args, new AbortController().signal)
       ).json<any>();
       expect(data.structuredContent).toEqual(JSON.parse(data.content[0].text));
       const schema = schemas.find(

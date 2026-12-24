@@ -1,6 +1,5 @@
 import type { ServiceSlug } from "../../shared/services";
 import type { Env } from "../env";
-import type { Bill } from "../policy/credits";
 import { mediaCall } from "../features/media";
 import { remote } from "./bilibili";
 import { tomato } from "./tomato";
@@ -16,20 +15,20 @@ type Call = {
   ctx: ExecutionContext;
   signal: AbortSignal;
   headers: Headers;
-  bill: Bill;
+  model: string;
+  sandbox: boolean;
   id: string | number;
   tool: string;
   data: { params: { arguments: unknown } };
   body: Uint8Array;
-  miss: () => Promise<void>;
-  sandbox: boolean;
+
   fail: (status: number, message: string) => Response;
 };
 
 export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
   {
-    "netease-music": ({ id, tool, data, miss, ctx, signal }) =>
-      netease(id, tool, data.params.arguments ?? {}, miss, ctx, signal),
+    "netease-music": ({ id, tool, data, ctx, signal }) =>
+      netease(id, tool, data.params.arguments ?? {}, ctx, signal),
     "tomato-novel": ({
       env,
       ctx,
@@ -39,8 +38,7 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
       tool,
       data,
       body,
-      bill,
-      miss,
+      model,
       sandbox,
     }) =>
       tomato(
@@ -52,22 +50,10 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
         tool,
         data.params.arguments,
         body,
-        bill,
-        miss,
+        model,
         sandbox,
       ),
-    async bilibili({
-      env,
-      ctx,
-      signal,
-      id,
-      tool,
-      data,
-      body,
-      bill,
-      miss,
-      fail,
-    }) {
+    async bilibili({ env, ctx, signal, id, tool, data, body, fail }) {
       const media = mediaTools.get(tool);
       if (!media)
         return remote(signal, env.BILIBILI_ORIGIN_KEY, {
@@ -76,11 +62,9 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
           id,
           tool,
           ctx,
-          miss,
         });
       if (String(id).length > 256) return fail(400, "Invalid id");
-      if (!env.IP_SALT || !env.BILIBILI_ORIGIN_KEY)
-        return fail(503, "Service unavailable");
-      return mediaCall(env, id, media, data.params.arguments, bill, signal);
+      if (!env.BILIBILI_ORIGIN_KEY) return fail(503, "Service unavailable");
+      return mediaCall(env, id, media, data.params.arguments, signal);
     },
   };

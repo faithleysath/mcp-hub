@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { Env } from "../env";
 import { sha256Hex as digest, s256 } from "../../shared/crypto";
 
@@ -28,16 +29,16 @@ export function redirect(url: string, headers = new Headers()) {
   headers.set("Location", url);
   return new Response(null, { status: 303, headers });
 }
+// Bind the browser's PKCE verifier, resume query and expiry to GitHub's state.
+const loginState = (env: Env, value: string) =>
+  createHmac("sha256", env.GITHUB_CLIENT_SECRET).update(value).digest("hex");
 export async function login(env: Env, pending?: string) {
   const verifier = random();
-  const state = await digest(verifier);
+  if (pending && pending.length > 3500) return deny(400);
+  const value = verifier + "." + (Date.now() + 600000) + "." + (pending ?? "");
+  const state = loginState(env, value);
   const challenge = await s256(verifier);
-  if (pending)
-    await env.DB.prepare(
-      "INSERT INTO oauth_requests(hash,payload,expires_at) VALUES(?,?,?)",
-    )
-      .bind(await digest(state), pending, Date.now() + 600000)
-      .run();
+
   const params = new URLSearchParams({
     client_id: env.GITHUB_CLIENT_ID,
     redirect_uri: callback,
@@ -48,33 +49,24 @@ export async function login(env: Env, pending?: string) {
   return redirect(
     "https://github.com/login/oauth/authorize?" + params,
     new Headers({
-      "Set-Cookie": cookie(
-        loginName,
-        verifier + (pending ? ".oauth" : ""),
-        600,
-      ),
+      "Set-Cookie": cookie(loginName, value, 600),
     }),
   );
 }
 export async function github(r: Request, env: Env) {
-  const verifier = read(r, loginName).split(".")[0];
+  const value = read(r, loginName);
+  const [verifier, expires, ...query] = value.split(".");
+  const pending = query.join(".");
   const q = new URL(r.url).searchParams,
     code = q.get("code");
   if (
     !code ||
     !/^[a-f0-9]{64}$/.test(verifier) ||
-    q.get("state") !== (await digest(verifier))
+    value.length > 3600 ||
+    !(Number(expires) > Date.now()) ||
+    q.get("state") !== loginState(env, value)
   )
     return deny();
-  const resume = read(r, loginName).endsWith(".oauth");
-  const pending = resume
-    ? await env.DB.prepare(
-        "DELETE FROM oauth_requests WHERE hash=? AND session_hash IS NULL AND expires_at>? RETURNING payload",
-      )
-        .bind(await digest(q.get("state")!), Date.now())
-        .first<{ payload: string }>()
-    : null;
-  if (resume && !pending) return deny();
   const options = {
     // Workers rejects "error" without fetch_redirect_error. Both !ok checks reject 3xx.
     redirect: "manual" as const,
@@ -101,47 +93,33 @@ export async function github(r: Request, env: Env) {
   });
   if (!profile.ok) return deny(502);
   const { id, login } = await profile.json<{ id: number; login: string }>();
-  if (!Number.isSafeInteger(id) || id <= 0 || !login) return deny();
+  if (
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    String(id) !== env.OWNER_GITHUB_ID ||
+    !login
+  )
+    return deny();
   const now = Date.now(),
     sid = random(),
     ttl = 604800;
-  const user = await env.DB.prepare(
-    `INSERT INTO users(id,github_id,github_login,created_at,status)
-     VALUES(?,?,?,?,'active') ON CONFLICT(github_id) DO UPDATE SET github_login=excluded.github_login RETURNING id,status`,
-  )
-    .bind(crypto.randomUUID(), id, login, now)
-    .first<{ id: string; status: string }>();
-  if (user?.status === "disabled")
-    return new Response("账号已停用，请联系管理员。", {
-      status: 403,
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-    });
-  if (!user || user.status !== "active") return deny();
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM web_sessions WHERE expires_at<=?").bind(now),
-    env.DB.prepare("INSERT INTO web_sessions VALUES(?,?,?)").bind(
-      await digest(sid),
-      user.id,
-      now + ttl * 1000,
-    ),
-  ]);
+  await env.DB.prepare("INSERT INTO web_sessions VALUES(?,?,?)")
+    .bind(await digest(sid), login, now + ttl * 1000)
+    .run();
   const headers = new Headers();
   headers.append("Set-Cookie", cookie(loginName, "", 0));
   headers.append("Set-Cookie", cookie(sessionName, sid, ttl));
-  return redirect(
-    pending ? "/authorize?" + pending.payload : "/account",
-    headers,
-  );
+  return redirect(pending ? "/authorize?" + pending : "/account", headers);
 }
 export async function session(r: Request, env: Env) {
   const sid = read(r, sessionName);
   if (!/^[a-f0-9]{64}$/.test(sid)) return null;
   const hash = await digest(sid);
   const row = await env.DB.prepare(
-    "SELECT u.id,u.github_login AS login,u.status FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE session_hash=? AND expires_at>? AND u.status IN ('active','disabled')",
+    "SELECT github_login AS login FROM web_sessions WHERE session_hash=? AND expires_at>?",
   )
     .bind(hash, Date.now())
-    .first<{ id: string; login: string; status: string }>();
+    .first<{ login: string }>();
   return row && { ...row, hash, csrf: await digest("csrf:" + sid) };
 }
 export async function logout(env: Env, hash: string) {

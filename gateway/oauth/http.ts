@@ -3,7 +3,7 @@ import { origin, deny } from "../account/identity";
 import type { Env } from "../env";
 import { metadata } from "./metadata";
 import { authorize, decide } from "./authorize";
-import { register, failure } from "./clients";
+import { register, failure, pairing } from "./clients";
 import { exchange } from "./tokens";
 
 async function route(r: Request, env: Env, url: URL) {
@@ -14,10 +14,9 @@ async function route(r: Request, env: Env, url: URL) {
     return new Response(null, { status: 204 });
   if (path.startsWith("/.well-known/"))
     return r.method === "GET" ? metadata(path) : deny(405);
-  if (path === "/authorize") {
-    if (!(await env.LOGIN_MINUTE.limit({ key: ip })).success) return deny(429);
-    if (r.method === "GET") return authorize(r, env, url);
-  }
+  if (!(await env.AUTH_PERIMETER.limit({ key: ip })).success) return deny(429);
+  if (path === "/authorize" && r.method === "GET")
+    return authorize(r, env, url);
   if (r.method !== "POST") return deny(405);
   const type = r.headers
     .get("Content-Type")
@@ -25,8 +24,8 @@ async function route(r: Request, env: Env, url: URL) {
     .trim()
     .toLowerCase();
   if (path === "/register") {
-    if (!(await env.DCR_MINUTE.limit({ key: ip })).success)
-      return failure("temporarily_unavailable", 429);
+    const until = await pairing(env.DB);
+    if (!until) return deny();
     if (type !== "application/json") return failure("invalid_request");
     const body = new TextDecoder().decode(await boundedBody(r, 65536));
     let data;
@@ -35,7 +34,7 @@ async function route(r: Request, env: Env, url: URL) {
     } catch {
       return failure("invalid_client_metadata");
     }
-    return register(env.DB, data);
+    return register(env.DB, data, until);
   }
   if (type !== "application/x-www-form-urlencoded")
     return failure("invalid_request");
@@ -78,18 +77,36 @@ export async function oauth(r: Request, env: Env) {
 }
 export async function cleanup(db: D1Database) {
   const now = Date.now();
+  const expired = [
+    "web_sessions",
+    "oauth_requests",
+    "oauth_grants",
+    "ai_cache",
+    "leases",
+  ];
   await db.batch([
-    db.prepare("DELETE FROM oauth_requests WHERE expires_at<=?").bind(now),
+    ...expired.map((table) =>
+      db
+        .prepare(
+          `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at<=? LIMIT 200)`,
+        )
+        .bind(now),
+    ),
+    // Keep spent refresh tokens until grant expiry for replay detection.
     db
       .prepare(
-        "DELETE FROM oauth_tokens WHERE kind!='refresh' AND expires_at<=?",
+        "DELETE FROM oauth_tokens WHERE rowid IN (SELECT rowid FROM oauth_tokens WHERE kind!='refresh' AND expires_at<=? LIMIT 200)",
       )
       .bind(now),
-    db.prepare("DELETE FROM oauth_grants WHERE expires_at<=?").bind(now),
     db
       .prepare(
-        "DELETE FROM oauth_clients WHERE owner IS NULL AND created_at<? AND NOT EXISTS(SELECT 1 FROM oauth_grants WHERE client_id=oauth_clients.id)",
+        "DELETE FROM oauth_clients WHERE id IN (SELECT id FROM oauth_clients WHERE dynamic=1 AND created_at<? AND NOT EXISTS(SELECT 1 FROM oauth_grants WHERE client_id=oauth_clients.id) LIMIT 200)",
       )
       .bind(now - 90 * 86400000),
+    db
+      .prepare(
+        "DELETE FROM runtime_config WHERE key='pairing' AND CAST(value_json AS INTEGER)<=?",
+      )
+      .bind(now),
   ]);
 }

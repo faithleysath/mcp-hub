@@ -15,7 +15,6 @@ import {
 } from "../web/components";
 import { nav, footer, I } from "../web/shell";
 import { headers } from "../shared/security";
-import { panel } from "../web/pages/admin";
 import { home } from "../web/pages/home";
 import { servers } from "../web/pages/servers";
 import { detail } from "../web/pages/detail";
@@ -35,7 +34,7 @@ export async function assets() {
   const images = [...new Set(posters)].map((i) => "files/" + i + ".svg");
   for (const name of [font, ...images, "cat.svg", "garden.svg", "ink.png"])
     add(name, await readFile("web/assets/" + name));
-  for (const name of ["style.css", "admin.css"]) {
+  for (const name of ["style.css"]) {
     const css = await readFile("web/assets/" + name, "utf8");
     add(
       name,
@@ -49,28 +48,13 @@ export async function assets() {
     );
   }
   const result = await bundle({
-    entryPoints: [
-      "web/client/main.ts",
-      "web/client/admin.ts",
-      "web/client/consent.ts",
-    ],
+    entryPoints: ["web/client/main.ts", "web/client/consent.ts"],
     bundle: true,
     format: "esm",
     outdir: "dist",
     target: "es2022",
     minify: true,
     write: false,
-    define: {
-      SERVICE_CARDS: JSON.stringify(
-        entries.map(({ slug, tools }, i) => ({
-          slug,
-          count: tools.length,
-          ids: tools.map((t) => slug + "." + t.name),
-          poster: posters[i],
-          url: urls.get("/files/" + posters[i] + ".svg"),
-        })),
-      ),
-    },
   });
   for (const file of result.outputFiles)
     add(basename(file.path), file.contents);
@@ -156,7 +140,7 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
       detail(e, i, poster, badge, tools, docs),
       "servers",
     );
-    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map(searchTerms).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 <small class="heat"></small></strong></div></a>`;
+    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map(searchTerms).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 </strong></div></a>`;
   });
   page("servers/index", "服务市场", servers(cards), "servers");
   page("account", "我的空间", account());
@@ -167,21 +151,17 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   );
   return files;
 }
-export async function adminHtml(html: string, authorize: string) {
+export async function consentHtml(authorize: string) {
   await mkdir("build", { recursive: true });
   await writeFile(
-    "build/admin-html.ts",
-    "export const panel=" +
-      JSON.stringify(html) +
-      ";\nexport const consent=" +
-      JSON.stringify(authorize) +
-      ";\n",
+    "build/oauth-consent.ts",
+    "export const consent=" + JSON.stringify(authorize) + ";\n",
   );
 }
 if (import.meta.main) {
   const build = await assets();
-  await adminHtml(build.render(panel), build.render(consent));
-  if (!process.argv.includes("--admin")) {
+  await consentHtml(build.render(consent));
+  if (!process.argv.includes("--consent")) {
     const files = await pages(build);
     await rm("dist", { recursive: true, force: true });
     await mkdir("dist/servers", { recursive: true });

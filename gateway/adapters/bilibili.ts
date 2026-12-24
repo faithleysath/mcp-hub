@@ -2,7 +2,6 @@ import { makeFreshness } from "../../shared/contracts";
 import { toolFailure } from "../../shared/failure";
 import { ToolFault } from "../../shared/mcp";
 import { boundedBody, sha256Hex } from "../../shared/crypto";
-import { Limited } from "../policy/credits";
 import {
   schemas,
   lifetime,
@@ -24,7 +23,6 @@ type Call = {
   id: string | number | null;
   tool: string;
   ctx: ExecutionContext;
-  miss: () => Promise<void>;
 };
 function sorted(_: string, value: any) {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -184,7 +182,7 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
           return ok(stamp(d, true, f.fetched_at, f.ttl_sec), true);
       }
     }
-    if (call) await call.miss();
+    signal.throwIfAborted();
     function deliver(data: any, hit: boolean, fetched: string, ttl: number) {
       const result = stamp(data, hit, fetched, ttl);
       const remaining = Math.floor(
@@ -271,7 +269,6 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
       valid(d) ? Math.min(seconds, ttl) : 0,
     );
   } catch (err) {
-    if (err instanceof Limited) throw err;
     if (err instanceof ShortLinkFailure) return fail(502, err.message);
     if (err instanceof ToolFault)
       return Response.json(

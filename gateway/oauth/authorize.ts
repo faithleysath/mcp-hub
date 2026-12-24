@@ -1,5 +1,5 @@
-import { consent } from "#admin-html";
-import { adminCsp } from "../../shared/security";
+import { consent } from "#oauth-consent";
+import { consentCsp } from "../../shared/security";
 import { sha256Hex } from "../../shared/crypto";
 import { login, session, origin, redirect, deny } from "../account/identity";
 import { randomId } from "../account/keys";
@@ -16,7 +16,7 @@ function page(values?: Record<string, string>) {
     status: values ? 200 : 400,
     headers: {
       "Content-Type": "text/html;charset=utf-8",
-      "Content-Security-Policy": adminCsp,
+      "Content-Security-Policy": consentCsp,
     },
   });
 }
@@ -27,7 +27,6 @@ type Pending = {
   resource: string;
   challenge: string;
   scope: string;
-  config: string | null;
 };
 function callback(
   uri: string,
@@ -83,18 +82,6 @@ export async function authorize(r: Request, env: Env, url: URL) {
     if (state !== null) query.set("state", state);
     return login(env, query.toString());
   }
-  if (user.status !== "active" || (c.owner && c.owner !== user.id))
-    return page();
-  const custom = resource.startsWith(origin + "/mcp/c/");
-  const endpoint = custom
-    ? await db
-        .prepare(
-          "SELECT name,config_json FROM code_endpoints WHERE user_id=? AND id=?",
-        )
-        .bind(user.id, resource.slice((origin + "/mcp/c/").length))
-        .first<{ name: string; config_json: string }>()
-    : null;
-  if (custom && !endpoint) return page();
   const nonce = randomId(43),
     pending: Pending = {
       id,
@@ -103,7 +90,6 @@ export async function authorize(r: Request, env: Env, url: URL) {
       resource,
       challenge,
       scope,
-      config: endpoint?.config_json ?? null,
     };
   await db
     .prepare("INSERT INTO oauth_requests VALUES(?,?,?,?)")
@@ -120,7 +106,6 @@ export async function authorize(r: Request, env: Env, url: URL) {
     app: c.name,
     host: new URL(uri).host,
     resource,
-    label: endpoint?.name ?? "",
     duration: offline
       ? "允许应用在你离开后继续使用，最长 90 天。"
       : "本次连接有效期为 15 分钟。",
@@ -132,7 +117,6 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
     decision = p.get("decision");
   if (
     !user ||
-    user.status !== "active" ||
     r.headers.get("Origin") !== origin ||
     !["allow", "deny"].includes(decision ?? "")
   )
@@ -145,7 +129,7 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
     .bind(await sha256Hex(p.get("nonce") ?? ""), user.hash, now)
     .first<{ payload: string }>();
   if (!row) return deny();
-  const { id, uri, state, resource, scope, challenge, config } = JSON.parse(
+  const { id, uri, state, resource, scope, challenge } = JSON.parse(
     row.payload,
   ) as Pending;
   if (decision === "deny")
@@ -158,25 +142,9 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
   const issued = await db.batch([
     db
       .prepare(
-        `INSERT INTO oauth_grants SELECT ?,id,?,?,?,?,?,?,? FROM oauth_clients WHERE id=? AND (owner IS NULL OR owner=?)
- AND (? IS NULL OR EXISTS(SELECT 1 FROM code_endpoints WHERE user_id=? AND id=? AND config_json=?))`,
+        `INSERT INTO oauth_grants SELECT ?,id,?,?,?,?,?,? FROM oauth_clients WHERE id=?`,
       )
-      .bind(
-        grant,
-        user.id,
-        resource,
-        scope,
-        uri,
-        challenge,
-        now,
-        expires,
-        id,
-        user.id,
-        config,
-        user.id,
-        resource.slice((origin + "/mcp/c/").length),
-        config,
-      ),
+      .bind(grant, resource, scope, uri, challenge, now, expires, id),
     db
       .prepare(
         "INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) SELECT ?,id,'code',? FROM oauth_grants WHERE id=?",

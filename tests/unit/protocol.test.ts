@@ -59,21 +59,16 @@ it.each(versions)(
       cacheScope: "public",
       resultType: "complete",
     };
-    for (const [e, access, privateView] of [
-      ...catalog.map((e) => [e, scope(), false] as const),
-      [hub, scope(), false],
-      [hub, scope({ services: ["bilibili"] }), true],
-    ] as const) {
-      const wire = protocol(e, version, privateView);
+    for (const e of [...catalog, hub]) {
+      const access = scope();
+      const wire = protocol(e, version);
       const hello = JSON.parse(
         JSON.stringify(
           wire.control(modern ? "server/discover" : "initialize", access),
         ),
       );
       if (e.kind === "hub")
-        expect(hello.instructions).toMatch(
-          /search_tools.*run_code.*submit_feedback.*explicit consent/,
-        );
+        expect(hello.instructions).toMatch(/search_tools.*run_code/);
       if (!modern) {
         expect(SUPPORTED_PROTOCOL_VERSIONS).toContain(version);
         expect(InitializeResultSchema.parse(hello).instructions).toBe(
@@ -85,7 +80,6 @@ it.each(versions)(
       const list: any = wire.control("tools/list", access);
       expect(list.tools.map((t: any) => t.name)).toEqual([
         ...e.tools.map((t) => t.name),
-        ...(e.kind === "hub" ? [] : ["submit_feedback"]),
       ]);
       for (const t of list.tools) {
         expect(!!t.annotations).toBe(version >= "2025-03-26");
@@ -113,7 +107,7 @@ it.each(versions)(
         ])
           expect(wire.control(method, access)).toMatchObject({
             resultType: "complete",
-            cacheScope: privateView ? "private" : "public",
+            cacheScope: "private",
             ttlMs: expect.any(Number),
           });
       } else {

@@ -2,9 +2,8 @@ import { createHash } from "node:crypto";
 import { it, expect } from "vitest";
 import { assets, pages } from "../../scripts/build";
 import { headers } from "../../shared/security";
-import { panel } from "../../web/pages/admin";
 import { consent } from "../../web/pages/consent";
-import { panel as generated } from "#admin-html";
+import { consent as generated } from "#oauth-consent";
 import { catalog } from "../../catalog";
 import { toolTitles } from "../../web/copy/tool-titles.zh-CN";
 import { title } from "../../web/components";
@@ -41,19 +40,15 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
 it("keeps pricing off the market and preserves service titles", async () => {
   const html = await pages(await assets());
   const market = html["servers/index.html"];
-  expect(market).toContain('class="heat"');
   expect(html["index.html"]).toContain("服务状态待核对");
   expect(html["account.html"]).toContain('id="peek"');
   expect(html["account.html"]).toContain('class="space-shell"');
   expect(market.match(/class="tag status">待核对/g)).toHaveLength(3);
   const detail = html["servers/bilibili.html"];
   expect(detail).toContain('id="connect" disabled');
-  expect(detail).toContain('id="price-note"');
-  expect(detail).toContain('id="verification" role="status"');
   expect(detail.match(/class="tool"/g)).toHaveLength(32);
   expect(consent).toContain('id="invalid" hidden');
   expect(consent).toContain('id="decision" role="status"');
-  expect(panel).toContain('id="bloom"');
   expect(Object.keys(toolTitles).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
   );
@@ -66,9 +61,6 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(html["servers/tomato-novel.html"]).toContain(
     "阅读正文和插图，可按关键词定位片段或查看前后章。",
   );
-  expect(html["account.html"]).toContain(
-    'title="tomato-novel.get_chapter_content" aria-pressed="true">章节正文</button>',
-  );
   expect(market).not.toMatch(/class="rate"|命中|回源|Credits/);
   for (const entry of catalog)
     expect(html[`servers/${entry.slug}.html`]).toContain(
@@ -76,7 +68,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
     );
 });
 
-it("preloads the same optional font before CSS on public and Access pages", async () => {
+it("preloads the same optional font before CSS on public and consent pages", async () => {
   const build = await assets();
   const css = Buffer.from(
     [...build.files].find(([url]) => url.startsWith("/assets/style."))![1],
@@ -88,7 +80,7 @@ it("preloads the same optional font before CSS on public and Access pages", asyn
   expect(css).toMatch(/button > \.face\s*\{[^}]*position: absolute/);
   const font = css.match(/url\("([^"]+\.woff2)"\)/)![1];
   expect(build.files.has(font)).toBe(true);
-  expect(generated).toBe(build.render(panel));
+  expect(generated).toBe(build.render(consent));
   const publicPages = await pages(build);
   expect(publicPages["account.html"]).toContain(
     'class="login" aria-current="page"',

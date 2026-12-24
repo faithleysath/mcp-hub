@@ -15,7 +15,7 @@ export function normalizeScope(value: string) {
     ? "mcp:use offline_access"
     : "mcp:use";
 }
-export type Principal = { kind: "oauth"; userId: string; grantId: string };
+export type Principal = { kind: "oauth"; grantId: string };
 export async function bearer(
   db: D1Database,
   headers: Headers,
@@ -28,11 +28,11 @@ export async function bearer(
   const now = Date.now();
   const row = await db
     .prepare(
-      `SELECT g.user_id AS userId,g.id AS grantId FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id JOIN users u ON u.id=g.user_id
- WHERE t.hash=? AND t.kind='access' AND t.expires_at>? AND g.expires_at>? AND g.resource=? AND u.status='active'`,
+      `SELECT g.id AS grantId FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
+ WHERE t.hash=? AND t.kind='access' AND t.expires_at>? AND g.expires_at>? AND g.resource=?`,
     )
     .bind(await sha256Hex(raw), now, now, origin + path)
-    .first<{ userId: string; grantId: string }>();
+    .first<{ grantId: string }>();
   return row ? { kind: "oauth", ...row } : false;
 }
 export async function exchange(
@@ -122,7 +122,7 @@ export async function exchange(
     db
       .prepare(
         `UPDATE oauth_tokens SET consumed_by=? WHERE hash=? AND consumed_by IS NULL AND expires_at>? AND grant_id IN
- (SELECT g.id FROM oauth_grants g JOIN users u ON g.user_id=u.id WHERE g.id=? AND g.expires_at>? AND u.status='active')`,
+ (SELECT g.id FROM oauth_grants g WHERE g.id=? AND g.expires_at>?)`,
       )
       .bind(accessHash, hash, now, g.id, now),
     db

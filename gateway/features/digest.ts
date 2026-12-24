@@ -1,12 +1,10 @@
-import { Limited } from "../policy/credits";
-import { runAI, models, generation, output, cost } from "../policy/ai";
+import { runAI, generation, output } from "../policy/ai";
 import { z } from "zod";
 import { plot, type Digest } from "../../shared/tools";
 import { makeFreshness, TOMATO_TTL } from "../../shared/tomato";
 import type { Env } from "../env";
-import { ask, lookup, Meter } from "../policy/inference";
-
-export const version = models.digest + ":v5:";
+import { acquire, Busy, lookup } from "../policy/cache";
+export const version = (model: string) => model + ":v6:";
 export const DIRECT_MAX_CHARS = 16_000;
 export const CHUNK_SIZE = 14_000;
 export const MAX_CHUNKS = 3;
@@ -153,75 +151,14 @@ function directBody(chapter: ChapterInput, text: string) {
     : text;
 }
 
-export function estimateDigest(chapter: string | ChapterInput): number {
-  const input: ChapterInput =
-    typeof chapter === "string" ? { item_id: "", content: chapter } : chapter;
-  const chunks = resolveChunks(input);
-  if (chunks.length <= 1) {
-    return cost(
-      models.digest,
-      buildPrompt(
-        system,
-        {
-          ...(input.title ? { 标题: input.title } : {}),
-          正文: directBody(input, chunks[0]),
-        },
-        DIRECT_MAX_TOKENS,
-      ),
-    );
-  }
-  let total = 0;
-  for (let i = 0; i < chunks.length; i++) {
-    total += cost(
-      models.digest,
-      buildPrompt(
-        chunkSystem,
-        {
-          ...(input.title ? { 标题: input.title } : {}),
-          片段: `${i + 1}/${chunks.length}`,
-          正文: chunks[i],
-        },
-        CHUNK_MAX_TOKENS,
-      ),
-    );
-  }
-  // Reserve merge step neurons conservatively using full schema upper bounds + JSON escape headroom.
-  total += cost(
-    models.digest,
-    buildPrompt(
-      mergeSystem,
-      {
-        ...(input.title ? { 标题: input.title } : {}),
-        分段摘要: chunks.map((_, i) => ({
-          part: i + 1,
-          summary: "中".repeat(280),
-          key_events: Array.from({ length: 5 }, () => "中".repeat(52)),
-          characters: Array.from({ length: 8 }, () => "中".repeat(26)),
-          terms: Array.from({ length: 6 }, () => ({
-            name: "中".repeat(26),
-            note: "中".repeat(26),
-          })),
-          cliffhanger: "中".repeat(72),
-        })),
-      },
-      MERGE_MAX_TOKENS,
-    ),
-  );
-  return total;
-}
-
 function hydrateCached(
   value: Record<string, unknown>,
-  expires?: number,
+  expires: number,
 ): Digest {
   const ttlSec = TOMATO_TTL.get_chapter_digest;
-  const fetchedAt =
-    typeof expires === "number" && Number.isFinite(expires)
-      ? new Date(expires - ttlSec * 1000).toISOString()
-      : new Date().toISOString();
+  const fetchedAt = new Date(expires - ttlSec * 1000).toISOString();
   return {
     ...(value as Digest),
-    coverage: (value.coverage as Digest["coverage"]) ?? "full",
     cached: true,
     freshness: makeFreshness(ttlSec, true, fetchedAt),
   };
@@ -258,13 +195,14 @@ function sanitizeTerms(
 
 async function callAndParse(
   env: Env,
+  model: string,
   input: ChatCompletionsInput,
   verifyText: string,
   signal: AbortSignal,
   timeoutMs = 20_000,
   ending = verifyText,
 ) {
-  const result = await runAI(env, models.digest, input, {
+  const result = await runAI(env, model, input, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
   });
   if (
@@ -283,33 +221,18 @@ async function callAndParse(
 
 export async function generate(
   env: Env,
-  meter: Meter,
+  model: string,
   chapter: ChapterInput,
   signal: AbortSignal,
-  sandbox = false,
 ): Promise<Digest | null | undefined> {
   if (!env.AI) return;
   const { item_id, title } = chapter;
-  const key = version + item_id;
+  const key = version(model) + item_id;
   const chunks = resolveChunks(chapter);
-  const estimated = estimateDigest(chapter);
-  const leaseMs = chunks.length > 1 ? LONG_CHAPTER_LEASE_MS : undefined;
-  const slot = await meter.start(key, estimated, leaseMs);
-  if (slot?.hit) return hydrateCached(slot.hit.value, slot.hit.expires);
-  if (slot?.busy) {
-    for (let i = 0; i < 4; i++) {
-      await new Promise((r) => setTimeout(r, 250));
-      signal.throwIfAborted();
-      const [hit] = await lookup<Record<string, unknown>>(env, [key]);
-      if (hit) return hydrateCached(hit.value, hit.expires);
-    }
-  }
-  if (sandbox && slot?.denied) throw new Limited(60);
-  if (sandbox && slot?.busy) throw new Limited(10, "BUSY");
-  if (!slot?.token) return;
-  let usedNeurons = 0;
-  let storedValue: Omit<Digest, "cached" | "freshness"> | undefined;
+  const lease = await acquire(env.DB, key, LONG_CHAPTER_LEASE_MS);
   try {
+    const [hit] = await lookup<Record<string, unknown>>(env.DB, [key]);
+    if (hit) return hydrateCached(hit.value, hit.expires);
     signal.throwIfAborted();
     const coverage = chapter.coverage ?? "full";
     let finalData: z.infer<typeof plot> | null = null;
@@ -324,9 +247,9 @@ export async function generate(
         },
         DIRECT_MAX_TOKENS,
       );
-      usedNeurons += cost(models.digest, input);
       finalData = await callAndParse(
         env,
+        model,
         input,
         fullText,
         signal,
@@ -346,9 +269,9 @@ export async function generate(
           },
           CHUNK_MAX_TOKENS,
         );
-        usedNeurons += cost(models.digest, partInput);
         const part = await callAndParse(
           env,
+          model,
           partInput,
           chunks[i],
           signal,
@@ -366,37 +289,35 @@ export async function generate(
         },
         MERGE_MAX_TOKENS,
       );
-      usedNeurons += cost(models.digest, mergeInput);
-      finalData = await callAndParse(env, mergeInput, fullText, signal, 18_000);
+      finalData = await callAndParse(
+        env,
+        model,
+        mergeInput,
+        fullText,
+        signal,
+        18000,
+      );
     }
 
     if (!finalData) return null;
-    storedValue = {
+    const storedValue = {
       item_id,
       title,
       ...finalData,
       source: "ai" as const,
       coverage,
     };
+    await lease.put(key, "digest", storedValue);
     return {
       ...storedValue,
       cached: false,
       freshness: makeFreshness(TOMATO_TTL.get_chapter_digest, false),
     };
-  } catch {
+  } catch (e) {
+    if (e instanceof Busy) throw e;
     return null;
   } finally {
-    const settledNeurons = Math.min(estimated, usedNeurons);
-    if (storedValue) {
-      // Unify single & batch: stage until Credits settlement succeeds in Meter.settle().
-      meter.stage(slot.token, storedValue, settledNeurons);
-    } else {
-      await ask<boolean>(env, "finish", {
-        token: slot.token,
-        sent: settledNeurons > 0,
-        used: settledNeurons,
-      });
-    }
+    await lease.release();
   }
 }
 

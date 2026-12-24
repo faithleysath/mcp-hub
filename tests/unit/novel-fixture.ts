@@ -1,4 +1,4 @@
-import { creditDB } from "./credit-fixture";
+import { fixture, auth } from "./db";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import worker from "../../servers/tomato-novel";
@@ -8,8 +8,7 @@ import gateway, { type Env } from "../../gateway/router";
 import { catalog, endpoint } from "../../catalog";
 const ok = async () => ({ success: true });
 const env = {
-  EDGE_IP_GUARD: { limit: ok },
-  DB: creditDB(),
+  DB: fixture().DB,
   TOMATO_NOVEL: {
     fetch: async () =>
       Response.json(
@@ -17,8 +16,6 @@ const env = {
         { headers: { "X-MCP-Outcome": "tool_error" } },
       ),
   },
-  EVENTS: { writeDataPoint: vi.fn() },
-  IP_SALT: "test-only",
 } as unknown as Env;
 const waits: Promise<unknown>[] = [];
 const ctx = {
@@ -36,6 +33,7 @@ async function connect() {
   const e = { ...env, TOMATO_NOVEL: { fetch: backend } as unknown as Fetcher };
   const client = new Client({ name: "sdk-test", version: "1" });
   const transport = new StreamableHTTPClientTransport(new URL(url), {
+    requestInit: { headers: auth },
     fetch: async (input, init) => {
       const req = new Request(input as string, init as RequestInit);
       const method =

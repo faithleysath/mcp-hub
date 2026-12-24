@@ -1,19 +1,4 @@
 export { freshnessSchema, makeFreshness, type Freshness } from "./contracts.ts";
-export const TOMATO_LOCAL_TOOLS: readonly string[] = [
-  "tomato-novel.list_read_apis",
-  "tomato-novel.resolve_link",
-];
-
-export const TOMATO_PUBLIC_TOOLS: readonly string[] = [
-  "tomato-novel.search_in_book",
-  "tomato-novel.get_book_quotes",
-  "tomato-novel.get_chapter_comments",
-  "tomato-novel.get_book_circle",
-  "tomato-novel.get_book_comments",
-  "tomato-novel.search_characters",
-  "tomato-novel.get_media_comments",
-];
-
 export const TOMATO_TTL: Record<string, number> = {
   // No cache (time-sensitive URLs, generic escape hatch, or instant local table)
   get_audio_source: 0,
@@ -51,7 +36,7 @@ export const TOMATO_TTL: Record<string, number> = {
   get_chapter_summaries: 21600,
   get_item_info: 21600,
   resolve_link: 21600,
-  // 2592000s (30d): DO SQLite shared AI digest cache
+  // 2592000s (30d): D1 shared AI digest cache
   get_chapter_digest: 2592000,
   get_chapter_digests: 2592000,
 };

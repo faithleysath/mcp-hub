@@ -1,13 +1,11 @@
-import { creditDB } from "./credit-fixture";
+import { fixture, auth } from "./db";
 import { Ajv } from "ajv";
-import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { it, expect, vi, afterEach } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
 
-import { UsageSnapshot } from "../../gateway/features/usage";
 import { run as execute, search, strip } from "../../gateway/codemode";
 import { scope } from "../../gateway/mcp/scope";
 import { quickjs } from "../../gateway/codemode/quickjs";
@@ -24,18 +22,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-function storage() {
-  const db = new DatabaseSync(":memory:");
-  return {
-    sql: {
-      exec(q: string, ...a: string[]) {
-        const rows = db.prepare(q).all(...a);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (f: () => unknown) => f(),
-  } as unknown as DurableObjectStorage;
-}
 const waits: Promise<unknown>[] = [];
 const ctx = {
   waitUntil: (p: Promise<unknown>) => waits.push(p),
@@ -178,10 +164,9 @@ it("keeps direct matches narrow and combines recovery with access notices", () =
   expect(() => search({ tool: "get_book_detail", cursor: "1" })).toThrow(
     /cursor/,
   );
-  const access = scope(
-    {},
-    { bilibili: { enabled: false, maintenanceMessage: "offline" } },
-  );
+  const access = scope({
+    bilibili: { enabled: false, maintenanceMessage: "offline" },
+  });
   expect(search({ query: "zzzz_missing" }, access).notice).toContain(
     access.notice + " No matches",
   );
@@ -257,16 +242,9 @@ it("discovers compact definitions and limits attachments", () => {
   expect(payload(131070)).toHaveLength(131072);
   expect(() => payload(131071)).toThrow(/RESULT_TOO_LARGE.*128 KiB/);
 });
-it("SDK handshake, shared IP pipeline, images, notification and feedback isolation", async () => {
-  const limit = vi.fn(async () => ({ success: true })),
-    writeDataPoint = vi.fn();
-  const ledger = vi.fn();
+it("SDK handshake, images and notification", async () => {
   const env = {
-    IP_SALT: "local",
-    EDGE_IP_GUARD: { limit },
-    DB: creditDB(),
-    EVENTS: { writeDataPoint },
-    LEDGER: { get: () => ({ fetch: ledger }), idFromName: vi.fn() },
+    DB: fixture().DB,
     BILIBILI_ORIGIN_KEY: "test",
     TOMATO_NOVEL: {
       fetch: vi.fn(async () =>
@@ -300,7 +278,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     new StreamableHTTPClientTransport(new URL("https://mcp.isok.dev/mcp"), {
       fetch: async (input, init) => {
         const r = new Request(input as string, init as RequestInit);
-        r.headers.set("CF-Connecting-IP", "192.0.2.8");
+        r.headers.set("X-API-Key", auth["X-API-Key"]);
         return gateway.fetch(r, env, ctx);
       },
     }),
@@ -314,7 +292,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     expect(t.inputSchema.additionalProperties).toBe(false);
     expect(t.outputSchema?.type).toBe("object");
     expect(t.annotations).toEqual({
-      readOnlyHint: t.name !== "submit_feedback",
+      readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: t.name === "search_tools",
       openWorldHint: t.name !== "search_tools",
@@ -352,11 +330,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     ],
   });
   expect(search({ query: "tomato-novel get_video" }).items).toEqual([]);
-  expect(listed.map((t) => t.name)).toEqual([
-    "search_tools",
-    "run_code",
-    "submit_feedback",
-  ]);
+  expect(listed.map((t) => t.name)).toEqual(["search_tools", "run_code"]);
   expect(listed[1].description).toContain("catch ToolError with try/catch");
   const invoke = (code: string) =>
     client.callTool({ name: "run_code", arguments: { code } });
@@ -376,7 +350,6 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
       /secret|Users|stack|node_modules/,
     );
   }
-  limit.mockClear();
   const result = await invoke(
     "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','get_overview',{video:'av123'})",
   );
@@ -395,37 +368,12 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     },
     { type: "image", mimeType: "image/jpeg", data: "PIXELS" },
   ]);
-  expect(limit).toHaveBeenCalledTimes(1);
-  expect(limit).toHaveBeenCalledWith({ key: "192.0.2.8" });
-  expect(ledger).not.toHaveBeenCalled();
   await Promise.all(waits);
-  expect(writeDataPoint.mock.calls.map(([p]) => p.blobs[0])).toEqual(
-    expect.arrayContaining(["hub", "tomato-novel", "bilibili"]),
-  );
-  expect(
-    (await invoke("return hub.bilibili.submit_feedback({})")).isError,
-  ).toBe(true);
-
-  expect(
-    writeDataPoint.mock.calls.some(
-      ([p]) =>
-        p.blobs[1] === "notifications/initialized" &&
-        p.blobs[3] === "notification",
-    ),
-  ).toBe(true);
   await client.close();
 });
-const sandboxEnv = {
-  LEDGER: {
-    idFromName: () => 1,
-    get: () => ({ fetch: async () => Response.json(true) }),
-  },
-} as unknown as Env;
 it("returns a resumable page for oversized service discovery without stopping the script", async () => {
   const invoke = vi.fn();
   const result = await execute(
-    sandboxEnv,
-    "ip",
     'const page=hub.api("tomato-novel");return [page,hub.api({service:"tomato-novel", cursor:page.next_cursor}).items[0]]',
     invoke,
   );
@@ -480,17 +428,13 @@ it.each([
   "categorizes %s without guessing an ambiguous field",
   async (message, expected) => {
     await expect(
-      execute(
-        sandboxEnv,
-        "ip",
-        "await hub.tomato_novel.get_chapter_comments({})",
-        async () =>
-          Response.json({
-            result: {
-              isError: true,
-              content: [{ type: "text", text: message }],
-            },
-          }),
+      execute("await hub.tomato_novel.get_chapter_comments({})", async () =>
+        Response.json({
+          result: {
+            isError: true,
+            content: [{ type: "text", text: message }],
+          },
+        }),
       ),
     ).rejects.toThrow(expected);
   },
@@ -505,7 +449,6 @@ it.each([
   ["book_unavailable", "invalid", "NOT_FOUND"],
   ["too_large", "quota", "LIMIT_EXCEEDED"],
   ["rate_limited", "busy", "RATE_LIMITED"],
-  ["BUDGET_EXHAUSTED", "invalid", "BUDGET_EXHAUSTED"],
   ["COOLDOWN", "quota", "BUSY"],
   ["MAINTENANCE", "invalid", "MAINTENANCE"],
   ["TIMEOUT", "工具调用超过 10 秒", "TIMEOUT"],
@@ -523,33 +466,29 @@ it.each([
         },
       });
     await expect(
-      execute(
-        sandboxEnv,
-        "ip",
-        'await hub.netease_music.get_covers({type:"song"})',
-        invoke,
-      ),
+      execute('await hub.netease_music.get_covers({type:"song"})', invoke),
     ).rejects.toThrow(expected);
   },
 );
 it("discovers only scoped tools synchronously without spending business calls", async () => {
-  const access = scope(
-    { services: ["bilibili"], tools: ["tomato-novel.get_hot_search"] },
-    { bilibili: { enabled: false, maintenanceMessage: "offline" } },
-  );
+  const access = scope({
+    bilibili: { enabled: false },
+    "netease-music": { enabled: false },
+  });
   const invoke = vi.fn(async () => Response.json({ result: { content: [] } }));
-  const script = (code: string) =>
-    execute(sandboxEnv, "ip", code, invoke, access);
+  const script = (code: string) => execute(code, invoke, access);
   const result = await script(
     `return [hub.api(),hub.api("tomato_novel"),await hub.api("tomato-novel.get-hot-search"),hub.api({limit:1}),hub.api("bilibili"),hub.api("tomato_novel.get_book_detail"),hub.api("netease-music")]`,
   );
   expect(result.structuredContent.value).toEqual([
-    [{ service: "tomato-novel", name: expect.any(String), count: 1 }],
+    [{ service: "tomato-novel", name: expect.any(String), count: 34 }],
     search({ service: "tomato_novel", limit: 50 }, access),
-    search({ detail: true }, access).items[0],
+    search({ tool: "tomato-novel.get_hot_search", detail: true }, access)
+      .items[0],
     search({ limit: 1 }, access),
     search({ service: "bilibili", limit: 50 }, access),
-    null,
+    search({ tool: "tomato-novel.get_book_detail", detail: true }, access)
+      .items[0],
     search({ service: "netease-music", limit: 50 }, access),
   ]);
   expect(invoke).not.toHaveBeenCalled();
@@ -567,8 +506,6 @@ it("discovers only scoped tools synchronously without spending business calls", 
 it("preserves structured errors across QuickJS without trusting guest messages", async () => {
   const script = (code: string) =>
     execute(
-      sandboxEnv,
-      "ip",
       code,
       async () =>
         Response.json({
@@ -585,7 +522,7 @@ it("preserves structured errors across QuickJS without trusting guest messages",
             ],
           },
         }),
-      scope({ tools: ["bilibili.search"] }),
+      scope({ "netease-music": { enabled: false } }),
     );
   await expect(script("await hub.bilibili.search({})")).rejects.toMatchObject({
     code: "INVALID_ARGUMENTS",
@@ -611,11 +548,8 @@ it("keeps chosen image indices in guest order and rejects bad selections", async
     data: String(i),
   }));
   const script = (code: string) =>
-    execute(
-      sandboxEnv,
-      "ip",
-      "await hub.tomato_novel.get_hot_search();" + code,
-      async () => Response.json({ result: { content } }),
+    execute("await hub.tomato_novel.get_hot_search();" + code, async () =>
+      Response.json({ result: { content } }),
     );
   expect((await script("")).content.slice(1)).toEqual(content.slice(0, 8));
   expect(
@@ -656,8 +590,6 @@ it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
       );
     const tool = "tomato-novel.get_hot_search";
     const result = execute(
-      sandboxEnv,
-      "ip",
       "const f=()=>hub.tomato_novel.get_hot_search({private:'SECRET'});await f();" +
         end,
       invoke,
@@ -692,8 +624,6 @@ it.each([false, true])(
       invoke.mockResolvedValueOnce(Response.json({ result: { content: [] } }));
     await expect(
       execute(
-        sandboxEnv,
-        "ip",
         `const f=hub.tomato_novel.get_hot_search;
          const first=f(); f(); f(); f(); f(); f();
          ${awaitFirst ? "await first;" : ""}
@@ -726,8 +656,6 @@ it("excludes queued calls and marks only in-flight calls unconfirmed on hard sto
     .mockImplementation(() => new Promise(() => {}));
   await expect(
     execute(
-      sandboxEnv,
-      "ip",
       "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled([f(),f(),f(),f(),f()])",
       invoke,
     ),
@@ -765,8 +693,6 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
     return Response.json({ result });
   });
   const r = await execute(
-    sandboxEnv,
-    "ip",
     `
     const f=hub.tomato_novel.get_hot_search;
     try{await f({fail:true})}catch(e){console.warn(e.message)}
@@ -805,12 +731,10 @@ it("only forwards host-approved diagnostics for uncaught tool errors", async () 
       },
     });
   const call = "await hub.tomato_novel.get_hot_search()";
-  await expect(execute(sandboxEnv, "ip", call, invoke)).rejects.toThrow(
+  await expect(execute(call, invoke)).rejects.toThrow(
     /^tomato-novel.get_hot_search: INVALID_ARGUMENTS: [^\n]{1,140}$/,
   );
   const caught = await execute(
-    sandboxEnv,
-    "ip",
     "try{" + call + "}catch(e){return e.message}",
     invoke,
   );
@@ -828,8 +752,6 @@ it("hard-stops on a busy transcription slot even when the guest catches errors",
   });
   await expect(
     execute(
-      sandboxEnv,
-      "ip",
       "try{await hub.bilibili.get_transcript({})}catch{}return 1",
       async () => reply,
     ),
@@ -840,27 +762,11 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
   for (const [expected, reply] of [
     ["RATE_LIMITED", new Response(null, { status: 429 })],
     [
-      "BUDGET_EXHAUSTED",
-      Response.json({
-        result: {
-          isError: true,
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ code: "BUDGET_EXHAUSTED" }),
-            },
-          ],
-        },
-      }),
-    ],
-    [
       "MAINTENANCE",
       Response.json({ error: { code: 503, message: "maintenance" } }),
     ],
   ] as const) {
-    await expect(
-      execute(sandboxEnv, "ip", code, async () => reply),
-    ).rejects.toThrow(expected);
+    await expect(execute(code, async () => reply)).rejects.toThrow(expected);
   }
   await expect(
     quickjs.run(
@@ -873,8 +779,6 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
   const abort = new AbortController();
   await expect(
     execute(
-      sandboxEnv,
-      "ip",
       code,
       async () => {
         abort.abort();
@@ -902,20 +806,12 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
   }
 });
 it("dispatches every registered business tool through the same callback", async () => {
-  const env = {
-    LEDGER: {
-      get: () => ({ fetch: () => Response.json(true) }),
-      idFromName: vi.fn(),
-    },
-  } as unknown as Env;
   for (const e of catalog)
     for (const tool of e.tools) {
       const invoke = vi.fn(async () =>
         Response.json({ result: { content: [] } }),
       );
       await execute(
-        env,
-        "ip",
         "return hub." + e.slug.replaceAll("-", "_") + "." + tool.name + "({})",
         invoke,
       );
@@ -926,67 +822,4 @@ it("dispatches every registered business tool through the same callback", async 
         expect.any(AbortSignal),
       );
     }
-});
-
-it("redacts usage, coalesces refresh, serves stale, rejects query before cache", async () => {
-  vi.useFakeTimers();
-  const row = {
-    slug: "bilibili",
-    tool: "get_video",
-    calls: "5",
-    region: "private",
-  };
-  const query = vi
-    .fn()
-    .mockResolvedValueOnce({
-      data: [
-        row,
-        { ...row, tool: "submit_feedback" },
-        { ...row, tool: "old" },
-        { ...row, tool: "search", calls: 4 },
-      ],
-    })
-    .mockRejectedValue(Error());
-  const snap = new UsageSnapshot(storage().sql);
-  const match = vi.fn(),
-    put = vi.fn(async () => {});
-  vi.stubGlobal("caches", { default: { match, put } });
-  const get = (suffix: string) =>
-    gateway.fetch(
-      new Request("https://mcp.isok.dev/api/usage" + suffix),
-      {
-        SQL: { query },
-        LEDGER: {
-          get: () => ({
-            fetch: async (_: string, init?: RequestInit) =>
-              Response.json(
-                snap.get(init ? JSON.parse(String(init.body)) : undefined),
-              ),
-          }),
-          idFromName: vi.fn(),
-        },
-      } as unknown as Env,
-      ctx,
-    );
-  expect((await get("?a=1")).status).toBe(400);
-  expect(match).not.toHaveBeenCalled();
-  expect((await get("")).headers.get("Cache-Control")).toContain(
-    "s-maxage=600",
-  );
-  expect(put).toHaveBeenCalledTimes(1);
-  expect(await (await get("")).json()).toEqual({ bilibili: { get_video: 5 } });
-  expect(query).toHaveBeenCalledTimes(1);
-  vi.advanceTimersByTime(900001);
-  expect(await (await get("")).json()).toEqual({ bilibili: { get_video: 5 } });
-  expect(query).toHaveBeenCalledTimes(2);
-  match.mockResolvedValueOnce(
-    Response.json(
-      {},
-      { headers: { "Cache-Control": "public, max-age=14400, s-maxage=600" } },
-    ),
-  );
-  expect((await get("")).headers.get("Cache-Control")).toBe(
-    "public, max-age=300, s-maxage=600",
-  );
-  expect(put).toHaveBeenCalledTimes(3);
 });

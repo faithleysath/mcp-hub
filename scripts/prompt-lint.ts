@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { feedbackTool, tools as hubTools } from "../shared/tools";
+import { tools as hubTools } from "../shared/tools";
 import { hubTools as scopedTools, signature } from "../gateway/codemode";
 import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
@@ -190,10 +190,7 @@ function checkContract(label: string, tool: PromptTool, errors: string[]) {
   if ("count" in input) errors.push(label + ": use limit instead of count");
   const output = tool.outputSchema?.properties ?? {};
   // Only business properties are governed here. MCP envelopes and OAuth are protocol-owned.
-  if (
-    PROMPT_HYGIENE_SERVICES.some((s) => label.startsWith(s + ".")) &&
-    tool.name !== "submit_feedback"
-  ) {
+  if (PROMPT_HYGIENE_SERVICES.some((s) => label.startsWith(s + "."))) {
     const check = (node: any) => {
       if (!node || typeof node !== "object") return;
       for (const k of Object.keys(node.properties ?? {}))
@@ -289,7 +286,6 @@ export function getHubPromptSnapshot(): {
   const wire = protocol(
     { kind: "hub", slug: "hub", tools: [] } as any,
     "2025-11-25",
-    false,
   );
   const init = wire.control("initialize", {
     map: {},
@@ -342,12 +338,18 @@ export function lintAllPrompts(options: {
   }
   const all = scope();
   for (const slug of [undefined, ...services.map((s) => s.slug)]) {
-    const access = slug ? scope({ services: [slug] }) : all;
+    const access = slug
+      ? scope(
+          Object.fromEntries(
+            services.map((s) => [s.slug, { enabled: s.slug === slug }]),
+          ),
+        )
+      : all;
     errors.push(
       ...lintPromptGroup({
         scope: "hub:" + (slug ?? "all"),
         instructions: hub.instructions,
-        tools: scopedTools(access).tools as PromptTool[],
+        tools: scopedTools(access).tools as unknown as PromptTool[],
         mounted: access.map,
         limits: PROMPT_LIMITS.hub,
       }),
@@ -373,7 +375,7 @@ export function lintAllPrompts(options: {
       ...lintPromptGroup({
         scope: slug,
         instructions,
-        tools: [...svcTools, feedbackTool],
+        tools: svcTools,
         limits: PROMPT_LIMITS.service,
       }),
     );

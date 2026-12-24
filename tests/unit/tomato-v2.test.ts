@@ -1,5 +1,4 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { it, expect, vi, afterEach } from "vitest";
 import { wasmCall } from "../../servers/tomato-novel/wasm-core";
@@ -22,22 +21,10 @@ vi.mock("../../gateway/codemode/wasm", () => ({
 import worker from "../../servers/tomato-novel";
 import { serialize } from "../../servers/tomato-novel/guard";
 import { clearWorkerCaches } from "../../servers/tomato-novel/cache";
-import gateway, { type Env, HubLedger } from "../../gateway/router";
+import gateway, { type Env } from "../../gateway/router";
 import { search } from "../../gateway/codemode";
-import { originPrice, settings } from "../../shared/policy";
-import {
-  TOMATO_LOCAL_TOOLS,
-  TOMATO_PUBLIC_TOOLS,
-  TOMATO_TTL,
-} from "../../shared/tomato";
-import {
-  estimateDigest,
-  LONG_CHAPTER_LEASE_MS,
-} from "../../gateway/features/digest";
-import { cost, models } from "../../gateway/policy/ai";
-import { Bill } from "../../gateway/policy/credits";
-import { Meter } from "../../gateway/policy/inference";
-import { creditDB } from "./credit-fixture";
+import { fixture, auth } from "./db";
+import { TOMATO_TTL } from "../../shared/tomato";
 import toolsCatalog from "../../catalog/tools.json";
 
 const ajv = new Ajv2020({ strict: false });
@@ -208,17 +195,7 @@ it("truncates multi-byte UTF-8 outputs to <= 48 KiB with valid cursors and cache
   expect(wasmCall).toHaveBeenCalledTimes(1);
 });
 
-it("handles >16k segmented digest merge for 1 chapter credit, isolates batch read failures, and stamps edge freshness", async () => {
-  const db = new DatabaseSync(":memory:");
-  const storage = {
-    sql: {
-      exec(q: string, ...args: string[]) {
-        const rows = db.prepare(q).all(...args);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (fn: () => unknown) => fn(),
-  } as unknown as DurableObjectStorage;
+it("handles >16k segmented digest merge, isolates batch read failures, and stamps edge freshness", async () => {
   const cache = new Map<string, Response>();
   vi.stubGlobal("caches", {
     default: {
@@ -347,42 +324,45 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
       );
     }
     const isLong = a.item_id === "900001";
-    const data = a.item_id === "900005" ? {
-      item_id: a.item_id,
-      content_decrypted: true,
-      content: a.offset === 47500 ? "山羊头出现了。" : "齐夏来到空屋。",
-      has_more: a.offset !== 47500,
-      next_offset: a.offset + 12000,
-      total_chars: 50000,
-    } : isLong
-      ? a.offset === 0
+    const data =
+      a.item_id === "900005"
         ? {
-            item_id: "900001",
-            title: "超长章",
+            item_id: a.item_id,
             content_decrypted: true,
-            content: longPart1.slice(0, 16000),
-            has_more: true,
-            next_offset: 16000,
-            total_chars: totalLong,
+            content: a.offset === 47500 ? "山羊头出现了。" : "齐夏来到空屋。",
+            has_more: a.offset !== 47500,
+            next_offset: a.offset + 12000,
+            total_chars: 50000,
           }
-        : {
-            item_id: "900001",
-            title: "超长章",
-            content_decrypted: true,
-            content: longPart2,
-            has_more: false,
-            next_offset: null,
-            total_chars: totalLong,
-          }
-      : {
-          item_id: a.item_id,
-          title: "普通章",
-          content_decrypted: true,
-          content: "齐夏与山羊头在空屋里对峙。",
-          has_more: false,
-          next_offset: null,
-          total_chars: 13,
-        };
+        : isLong
+          ? a.offset === 0
+            ? {
+                item_id: "900001",
+                title: "超长章",
+                content_decrypted: true,
+                content: longPart1.slice(0, 16000),
+                has_more: true,
+                next_offset: 16000,
+                total_chars: totalLong,
+              }
+            : {
+                item_id: "900001",
+                title: "超长章",
+                content_decrypted: true,
+                content: longPart2,
+                has_more: false,
+                next_offset: null,
+                total_chars: totalLong,
+              }
+          : {
+              item_id: a.item_id,
+              title: "普通章",
+              content_decrypted: true,
+              content: "齐夏与山羊头在空屋里对峙。",
+              has_more: false,
+              next_offset: null,
+              total_chars: 13,
+            };
     return Response.json(
       {
         id,
@@ -396,28 +376,10 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
     );
   });
 
-  const ledger = new HubLedger({ storage } as DurableObjectState);
-  const creditsDb = creditDB(500);
-  const usedCredits = async () =>
-    (
-      await creditsDb
-        .prepare("SELECT COALESCE(SUM(used), 0) AS total FROM ip_windows")
-        .all<{ total: number }>()
-    ).results[0].total;
   const env = {
     TOMATO_NOVEL: { fetch: backendFetch },
     AI: { run },
-    IP_SALT: "test",
-    EVENTS: { writeDataPoint: () => {} },
-    EDGE_IP_GUARD: { limit: async () => ({ success: true }) },
-    DB: creditsDb,
-    LEDGER: {
-      idFromName: () => 1,
-      get: () => ({
-        fetch: (u: string, init: RequestInit) =>
-          ledger.fetch(new Request(u, init)),
-      }),
-    },
+    DB: fixture().DB,
   } as unknown as Env;
 
   async function callGw(name: string, args: object, ip = "198.51.100.1") {
@@ -426,6 +388,7 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
         method: "POST",
         headers: {
           "MCP-Protocol-Version": "2025-11-25",
+          ...auth,
           "CF-Connecting-IP": ip,
         },
         body: JSON.stringify({
@@ -444,16 +407,12 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
   // 1. get_audio_source is never cached (ttl_sec: 0)
   await callGw("get_audio_source", { book_id: "1", item_id: "2" });
   expect(cache.size).toBe(0);
-  expect(await usedCredits()).toBe(10); // WASM tool: 10 credits
-
-  // 2. Pure TS tool search_in_book caches on miss (5 credits) and dynamically stamps freshness.cached=true on hit (1 credit)
   const missRes = await callGw(
     "search_in_book",
     { book_id: "1", query: "齐夏" },
     "198.51.100.2",
   );
   expect(missRes.res.headers.get("X-MCP-Cache")).toBe("miss");
-  expect(await usedCredits()).toBe(15); // +5 credits (pure-TS direct)
   expect(missRes.body.result.structuredContent.freshness.cached).toBe(false);
 
   const hitRes = await callGw(
@@ -462,7 +421,6 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
     "198.51.100.2",
   );
   expect(hitRes.res.headers.get("X-MCP-Cache")).toBe("hit");
-  expect(await usedCredits()).toBe(16); // +1 credit (edge hit)
   expect(hitRes.body.result.structuredContent.freshness.cached).toBe(true);
   expect(
     hitRes.body.result.structuredContent.freshness.age_sec,
@@ -470,9 +428,6 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
   expect(JSON.parse(hitRes.body.result.content[0].text)).toEqual(
     hitRes.body.result.structuredContent,
   );
-
-  // 3. >16k long chapter uses 2 chunks + 1 merge (3 AI calls), coverage="full", charged ONLY 1 chapter (5 + 100 = 105 credits!)
-  const beforeLong = await usedCredits();
   const longRes = await callGw(
     "get_chapter_digest",
     { item_id: "900001" },
@@ -486,20 +441,23 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
     terms: aiPlot.terms,
   });
   expect(run).toHaveBeenCalledTimes(3); // 2 chunk extractions + 1 merge
-  expect((await usedCredits()) - beforeLong).toBe(105); // 5 base + 100 (1 chapter, NOT 205/305)
 
   run.mockClear();
-  const sampled = await callGw("get_chapter_digest", { item_id: "900005" }, "198.51.100.5");
-  expect(sampled.body.result.structuredContent).toMatchObject({ coverage: "sampled", source: "ai" });
+  const sampled = await callGw(
+    "get_chapter_digest",
+    { item_id: "900005" },
+    "198.51.100.5",
+  );
+  expect(sampled.body.result.structuredContent).toMatchObject({
+    coverage: "sampled",
+    source: "ai",
+  });
   expect(run).toHaveBeenCalledTimes(1);
   expect(JSON.parse(run.mock.calls[0][1].messages[1].content).正文).toEqual({
     开头: "齐夏来到空屋。",
     结尾: "山羊头出现了。",
   });
-
-  // 4. Batch get_chapter_digests isolates failing chapter 900002 without aborting 900003 or charging AI fee for 900002
   run.mockClear();
-  const beforeBatch = await usedCredits();
   const batchRes = await callGw(
     "get_chapter_digests",
     { item_ids: ["900002", "900003"], max_generate: 5 },
@@ -523,422 +481,9 @@ it("handles >16k segmented digest merge for 1 chapter credit, isolates batch rea
     },
   });
   expect(run).toHaveBeenCalledTimes(1);
-  expect((await usedCredits()) - beforeBatch).toBe(105); // 5 base + 100 (failed chapter not charged!)
-});
-
-it("prices tomato tools accurately across local (1), pure-TS public (5), WASM (10), and admin overrides", () => {
-  const cfg = settings.parse({});
-  for (const name of TOMATO_LOCAL_TOOLS) {
-    expect(originPrice(cfg, "tomato-novel", name.split(".")[1])).toBe(1);
-  }
-  for (const name of TOMATO_PUBLIC_TOOLS) {
-    expect(originPrice(cfg, "tomato-novel", name.split(".")[1])).toBe(5);
-  }
-  expect(originPrice(cfg, "tomato-novel", "search_works")).toBe(10);
-  expect(originPrice(cfg, "tomato-novel", "get_series_comments")).toBe(10);
-  const overridden = settings.parse({
-    overrides: { "tomato-novel.search_in_book": 12 },
-  });
-  expect(originPrice(overridden, "tomato-novel", "search_in_book")).toBe(12);
-});
-
-it("P1-1: defers single-chapter digest cache until settlement succeeds, extends long-chapter lease, and checks finish return", async () => {
-  const db = new DatabaseSync(":memory:");
-  const storage = {
-    sql: {
-      exec(q: string, ...args: string[]) {
-        const rows = db.prepare(q).all(...args);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (fn: () => unknown) => fn(),
-  } as unknown as DurableObjectStorage;
-  const cache = new Map<string, Response>();
-  vi.stubGlobal("caches", {
-    default: {
-      match: async (k: string) => cache.get(k)?.clone(),
-      put: async (k: string, v: Response) => cache.set(k, v),
-    },
-  });
-
-  const ledger = new HubLedger({ storage } as DurableObjectState);
-  const baseDb = creditDB(500);
-  let failSettlement = true;
-  const wrappedDb = {
-    prepare: (q: string) => baseDb.prepare(q),
-    batch: async (stmts: any[]) => {
-      if (failSettlement && stmts.length >= 2) {
-        // First batch is reserve (take), second batch is settlement (finish).
-        // Fail only on settlement by toggling after take succeeds.
-      }
-      return baseDb.batch(stmts);
-    },
-  } as unknown as D1Database;
-  // Intercept settlement specifically: credit holds settlement updates ip_windows + deletes/marks credit_holds.
-  let batchCount = 0;
-  (wrappedDb as any).batch = async (stmts: any[]) => {
-    batchCount++;
-    if (failSettlement && batchCount === 2) {
-      throw new Error("Simulated D1 settlement failure");
-    }
-    return baseDb.batch(stmts);
-  };
-
-  const validPlot = {
-    summary:
-      "齐夏在封闭空屋中冷静观察墙面结构与人数异常，察觉十人中必有非参与者并持续推演脱离线索；山羊头面具男随后现身揭露第一场死亡游戏的残酷规则，当众立威击溃众人防线，众人陷入紧张对峙之中。",
-    key_events: ["齐夏观察空屋线索", "山羊头揭露游戏规则"],
-    characters: ["齐夏", "山羊头"],
-    terms: [],
-    cliffhanger: "第一场游戏该如何破局？",
-  };
-
-  let observedLease = 0;
-  const run = vi.fn(async (_model: string, input: any) => {
-    const job = db.prepare("SELECT started, expires FROM jobs").get() as
-      { started: number; expires: number } | undefined;
-    if (job) observedLease = job.expires - job.started;
-    const userMsg = String(input?.messages?.[1]?.content ?? "");
-    const chars = ["齐夏", "山羊头"].filter((c) => userMsg.includes(c));
-    return {
-      choices: [
-        {
-          finish_reason: "stop",
-          message: {
-            content: JSON.stringify({ ...validPlot, characters: chars }),
-          },
-        },
-      ],
-    };
-  });
-
-  const longPart1 = "齐夏在空屋里观察四周的线索。".repeat(1200);
-  const longPart2 = "山羊头揭露了第一场游戏的规则。".repeat(600);
-  const backendFetch = vi.fn(async (req: Request) => {
-    const { id, params } = await req.json<any>();
-    const a = params.arguments;
-    const data =
-      a.item_id === "920002"
-        ? a.offset === 0
-          ? {
-              item_id: "920002",
-              title: "超长租期测试",
-              content_decrypted: true,
-              content: longPart1.slice(0, 16000),
-              has_more: true,
-              next_offset: 16000,
-              total_chars: longPart1.length + longPart2.length,
-            }
-          : {
-              item_id: "920002",
-              title: "超长租期测试",
-              content_decrypted: true,
-              content: longPart2,
-              has_more: false,
-              next_offset: null,
-              total_chars: longPart1.length + longPart2.length,
-            }
-        : {
-            item_id: a.item_id,
-            title: "结算测试章",
-            content_decrypted: true,
-            content: "齐夏与山羊头在空屋对峙。",
-            has_more: false,
-            next_offset: null,
-            total_chars: 12,
-          };
-    return Response.json(
-      {
-        id,
-        jsonrpc: "2.0",
-        result: {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-          structuredContent: data,
-        },
-      },
-      { headers: { "X-MCP-Outcome": "ok" } },
-    );
-  });
-
-  const env = {
-    TOMATO_NOVEL: { fetch: backendFetch },
-    AI: { run },
-    IP_SALT: "test",
-    EVENTS: { writeDataPoint: () => {} },
-    EDGE_IP_GUARD: { limit: async () => ({ success: true }) },
-    DB: wrappedDb,
-    LEDGER: {
-      idFromName: () => 1,
-      get: () => ({
-        fetch: (u: string, init: RequestInit) =>
-          ledger.fetch(new Request(u, init)),
-      }),
-    },
-  } as unknown as Env;
-
-  // 1a. Single-chapter settlement failure MUST NOT publish into shared digest_cache.
-  const failedRes = await gateway.fetch(
-    new Request("https://mcp.isok.dev/mcp/tomato-novel", {
-      method: "POST",
-      headers: {
-        "MCP-Protocol-Version": "2025-11-25",
-        "CF-Connecting-IP": "198.51.100.11",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: {
-          name: "get_chapter_digest",
-          arguments: { item_id: "920001" },
-        },
-      }),
-    }),
-    env,
-    { waitUntil: () => {} } as unknown as ExecutionContext,
-  );
-  expect(failedRes.status).toBe(502);
-  expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(0);
-  expect(db.prepare("SELECT * FROM jobs").all()).toHaveLength(0);
-
-  // 1b. Single-chapter >16k long chapter uses >=90s lease (120s) and publishes after settlement succeeds.
-  failSettlement = false;
-  observedLease = 0;
-  const okRes = await gateway.fetch(
-    new Request("https://mcp.isok.dev/mcp/tomato-novel", {
-      method: "POST",
-      headers: {
-        "MCP-Protocol-Version": "2025-11-25",
-        "CF-Connecting-IP": "198.51.100.12",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: {
-          name: "get_chapter_digest",
-          arguments: { item_id: "920002" },
-        },
-      }),
-    }),
-    env,
-    { waitUntil: () => {} } as unknown as ExecutionContext,
-  );
-  expect(okRes.status).toBe(200);
-  expect(observedLease).toBe(LONG_CHAPTER_LEASE_MS);
-  expect(observedLease).toBeGreaterThanOrEqual(90_000);
-  expect(db.prepare("SELECT * FROM digest_cache").all()).toHaveLength(1);
-
-  // 1c. Meter.settle checks finish boolean return (records ok=false if job token was evicted/expired).
-  const cfg = settings.parse({});
-  const bill = new Bill(baseDb, { ipHash: "198.51.100.13" }, cfg);
-  const meter = new Meter(env, bill, "get_chapter_digest", 105);
-  await meter.reserve();
-  const slot = await meter.start("expired-key", 10, LONG_CHAPTER_LEASE_MS);
-  expect(slot?.token).toBeTruthy();
-  db.prepare("DELETE FROM jobs WHERE token=?").run(slot!.token!);
-  meter.stage(slot!.token!, { item_id: "920003" }, 10);
-  await meter.settle(105);
-  expect(meter.finishResults).toEqual([{ token: slot!.token, ok: false }]);
-});
-
-it("P1-2: reserves super-long chapter neurons including title & Chinese merge upper bound, and refunds unsent chunks", async () => {
-  const db = new DatabaseSync(":memory:");
-  const storage = {
-    sql: {
-      exec(q: string, ...args: string[]) {
-        const rows = db.prepare(q).all(...args);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (fn: () => unknown) => fn(),
-  } as unknown as DurableObjectStorage;
-  const cache = new Map<string, Response>();
-  vi.stubGlobal("caches", {
-    default: {
-      match: async (k: string) => cache.get(k)?.clone(),
-      put: async (k: string, v: Response) => cache.set(k, v),
-    },
-  });
-
-  const longTitle = "第四百二十章 终焉回响与十二生肖的秘密博弈";
-  const heavyPlot = {
-    summary: ('齐夏"冷静"推演空屋规则，'.repeat(24) + "终局。").slice(0, 260),
-    key_events: Array.from({ length: 5 }, (_, i) =>
-      `第${i + 1}幕：齐夏与"山羊头"在空屋展开激烈心理博弈并揭示隐藏线索规则漏洞与反制计划细节说明`.slice(
-        0,
-        48,
-      ),
-    ),
-    characters: Array.from({ length: 8 }, (_, i) =>
-      `角色${i + 1}号参与者齐夏山羊头测试全名长度二十四字`.slice(0, 24),
-    ),
-    terms: Array.from({ length: 6 }, (_, i) => ({
-      name: `专有设定词${i + 1}号规则境界功法道具名称满二十四字`.slice(0, 24),
-      note: `第${i + 1}条专有设定释义内容测试上限长度二十四个汉字`.slice(0, 24),
-    })),
-    cliffhanger:
-      '倒计时归零前，隐藏在众人之中的"伪装者"究竟是谁？下一轮死亡游戏又将如何开启？众人能否在绝境中找出破局之法并活到最后？'.slice(
-        0,
-        64,
-      ),
-  };
-  const charSeed = [
-    ...heavyPlot.characters,
-    ...heavyPlot.terms.map((t) => t.name),
-  ].join("、");
-  const part1 = charSeed + "。" + "齐夏在空屋里观察四周的线索。".repeat(1150);
-  const part2 = charSeed + "。" + "山羊头揭露了第一场游戏的规则。".repeat(650);
-  const fullEst = estimateDigest({
-    item_id: "930001",
-    title: longTitle,
-    content: part1 + "\n" + part2,
-    chunks: [part1, part2],
-  });
-
-  const sentCosts: number[] = [];
-  let failChunk1 = true;
-  const run = vi.fn(async (_model: string, input: any) => {
-    sentCosts.push(cost(models.digest, input));
-    if (failChunk1) {
-      return {
-        choices: [{ finish_reason: "stop", message: { content: "{}" } }],
-      };
-    }
-    return {
-      choices: [
-        {
-          finish_reason: "stop",
-          message: { content: JSON.stringify(heavyPlot) },
-        },
-      ],
-    };
-  });
-
-  const backendFetch = vi.fn(async (req: Request) => {
-    const { id, params } = await req.json<any>();
-    const a = params.arguments;
-    const data =
-      a.offset === 0
-        ? {
-            item_id: a.item_id,
-            title: longTitle,
-            content_decrypted: true,
-            content: part1,
-            has_more: true,
-            next_offset: part1.length,
-            total_chars: part1.length + part2.length,
-          }
-        : {
-            item_id: a.item_id,
-            title: longTitle,
-            content_decrypted: true,
-            content: part2,
-            has_more: false,
-            next_offset: null,
-            total_chars: part1.length + part2.length,
-          };
-    return Response.json(
-      {
-        id,
-        jsonrpc: "2.0",
-        result: {
-          content: [{ type: "text", text: JSON.stringify(data) }],
-          structuredContent: data,
-        },
-      },
-      { headers: { "X-MCP-Outcome": "ok" } },
-    );
-  });
-
-  const ledger = new HubLedger({ storage } as DurableObjectState);
-  const creditsDb = creditDB(500);
-  const usedCredits = async () =>
-    (
-      await creditsDb
-        .prepare("SELECT COALESCE(SUM(used), 0) AS total FROM ip_windows")
-        .all<{ total: number }>()
-    ).results[0].total;
-  const env = {
-    TOMATO_NOVEL: { fetch: backendFetch },
-    AI: { run },
-    IP_SALT: "test",
-    EVENTS: { writeDataPoint: () => {} },
-    EDGE_IP_GUARD: { limit: async () => ({ success: true }) },
-    DB: creditsDb,
-    LEDGER: {
-      idFromName: () => 1,
-      get: () => ({
-        fetch: (u: string, init: RequestInit) =>
-          ledger.fetch(new Request(u, init)),
-      }),
-    },
-  } as unknown as Env;
-
-  async function callDigest(itemId: string, ip: string) {
-    const res = await gateway.fetch(
-      new Request("https://mcp.isok.dev/mcp/tomato-novel", {
-        method: "POST",
-        headers: {
-          "MCP-Protocol-Version": "2025-11-25",
-          "CF-Connecting-IP": ip,
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "get_chapter_digest",
-            arguments: { item_id: itemId },
-          },
-        }),
-      }),
-      env,
-      { waitUntil: () => {} } as unknown as ExecutionContext,
-    );
-    return res.json<any>();
-  }
-
-  // 2a. Chunk 1 fails early: only chunk 1 neurons are retained; chunk 2 + merge pre-reservation is refunded!
-  const earlyFail = await callDigest("930001", "198.51.100.21");
-  expect(earlyFail.result.structuredContent.source).toBe("fallback");
-  expect(sentCosts).toHaveLength(1);
-  const afterEarlyFail = (
-    db.prepare("SELECT n FROM neurons WHERE pool='freeDaily'").get() as any
-  ).n;
-  expect(afterEarlyFail).toBe(sentCosts[0]);
-  expect(afterEarlyFail).toBeLessThan(fullEst);
-
-  // 2b. Full 2-chunk + merge succeeds: estimate >= actual sum, surplus merge budget refunded, 1 chapter credit charged.
-  failChunk1 = false;
-  sentCosts.length = 0;
-  const beforeSuccessCredits = await usedCredits();
-  const ok = await callDigest("930002", "198.51.100.22");
-  expect(ok.result.structuredContent).toMatchObject({
-    source: "ai",
-    coverage: "full",
-  });
-  expect(sentCosts).toHaveLength(3);
-  const actualSum = sentCosts.reduce((a, b) => a + b, 0);
-  expect(fullEst).toBeGreaterThanOrEqual(actualSum);
-  const afterSuccessNeurons = (
-    db.prepare("SELECT n FROM neurons WHERE pool='freeDaily'").get() as any
-  ).n;
-  expect(afterSuccessNeurons - afterEarlyFail).toBe(actualSum);
-  expect((await usedCredits()) - beforeSuccessCredits).toBe(105);
 });
 
 it("P1-3: isolates fetch transport errors, malformed JSON, and mid-chapter 503 into failed_items without downgrading to sampled", async () => {
-  const db = new DatabaseSync(":memory:");
-  const storage = {
-    sql: {
-      exec(q: string, ...args: string[]) {
-        const rows = db.prepare(q).all(...args);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (fn: () => unknown) => fn(),
-  } as unknown as DurableObjectStorage;
   const cache = new Map<string, Response>();
   vi.stubGlobal("caches", {
     default: {
@@ -1020,28 +565,10 @@ it("P1-3: isolates fetch transport errors, malformed JSON, and mid-chapter 503 i
     );
   });
 
-  const ledger = new HubLedger({ storage } as DurableObjectState);
-  const creditsDb = creditDB(500);
-  const usedCredits = async () =>
-    (
-      await creditsDb
-        .prepare("SELECT COALESCE(SUM(used), 0) AS total FROM ip_windows")
-        .all<{ total: number }>()
-    ).results[0].total;
   const env = {
     TOMATO_NOVEL: { fetch: backendFetch },
     AI: { run },
-    IP_SALT: "test",
-    EVENTS: { writeDataPoint: () => {} },
-    EDGE_IP_GUARD: { limit: async () => ({ success: true }) },
-    DB: creditsDb,
-    LEDGER: {
-      idFromName: () => 1,
-      get: () => ({
-        fetch: (u: string, init: RequestInit) =>
-          ledger.fetch(new Request(u, init)),
-      }),
-    },
+    DB: fixture().DB,
   } as unknown as Env;
 
   const res = await gateway.fetch(
@@ -1049,6 +576,7 @@ it("P1-3: isolates fetch transport errors, malformed JSON, and mid-chapter 503 i
       method: "POST",
       headers: {
         "MCP-Protocol-Version": "2025-11-25",
+        ...auth,
         "CF-Connecting-IP": "198.51.100.31",
       },
       body: JSON.stringify({
@@ -1089,37 +617,6 @@ it("P1-3: isolates fetch transport errors, malformed JSON, and mid-chapter 503 i
     { item_id: "940003", code: "REQUEST_FAILED", retryable: true },
   ]);
   expect(run).toHaveBeenCalledTimes(1);
-  expect(await usedCredits()).toBe(105);
-
-  // Ledger failure must still propagate out (not swallowed into failed_items).
-  const brokenLedgerEnv = {
-    ...env,
-    LEDGER: {
-      idFromName: () => 1,
-      get: () => ({ fetch: async () => new Response("err", { status: 500 }) }),
-    },
-  } as unknown as Env;
-  const ledgerFailRes = await gateway.fetch(
-    new Request("https://mcp.isok.dev/mcp/tomato-novel", {
-      method: "POST",
-      headers: {
-        "MCP-Protocol-Version": "2025-11-25",
-        "CF-Connecting-IP": "198.51.100.32",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: {
-          name: "get_chapter_digests",
-          arguments: { item_ids: ["940004"], max_generate: 1 },
-        },
-      }),
-    }),
-    brokenLedgerEnv,
-    { waitUntil: () => {} } as unknown as ExecutionContext,
-  );
-  expect(ledgerFailRes.status).toBe(502);
 });
 
 it("P1-4: updates returned and drops skipping opaque cursors across all primary arrays on 48 KiB truncation", async () => {
@@ -1448,17 +945,7 @@ it("P1-6: computes desc-order offset and next_offset accurately for located dire
   });
 });
 
-it("P1-7: caches valid get_audiobook_voices(view=detail) for 900s at 1 credit on hit while rejecting empty detail shells", async () => {
-  const db = new DatabaseSync(":memory:");
-  const storage = {
-    sql: {
-      exec(q: string, ...args: string[]) {
-        const rows = db.prepare(q).all(...args);
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync: (fn: () => unknown) => fn(),
-  } as unknown as DurableObjectStorage;
+it("P1-7: caches valid get_audiobook_voices(view=detail) for 900s while rejecting empty detail shells", async () => {
   const cache = new Map<string, Response>();
   vi.stubGlobal("caches", {
     default: {
@@ -1518,27 +1005,9 @@ it("P1-7: caches valid get_audiobook_voices(view=detail) for 900s at 1 credit on
     );
   });
 
-  const ledger = new HubLedger({ storage } as DurableObjectState);
-  const creditsDb = creditDB(500);
-  const usedCredits = async () =>
-    (
-      await creditsDb
-        .prepare("SELECT COALESCE(SUM(used), 0) AS total FROM ip_windows")
-        .all<{ total: number }>()
-    ).results[0].total;
   const env = {
     TOMATO_NOVEL: { fetch: backendFetch },
-    IP_SALT: "test",
-    EVENTS: { writeDataPoint: () => {} },
-    EDGE_IP_GUARD: { limit: async () => ({ success: true }) },
-    DB: creditsDb,
-    LEDGER: {
-      idFromName: () => 1,
-      get: () => ({
-        fetch: (u: string, init: RequestInit) =>
-          ledger.fetch(new Request(u, init)),
-      }),
-    },
+    DB: fixture().DB,
   } as unknown as Env;
 
   async function callTones(ip: string) {
@@ -1547,6 +1016,7 @@ it("P1-7: caches valid get_audiobook_voices(view=detail) for 900s at 1 credit on
         method: "POST",
         headers: {
           "MCP-Protocol-Version": "2025-11-25",
+          ...auth,
           "CF-Connecting-IP": ip,
         },
         body: JSON.stringify({
@@ -1568,9 +1038,6 @@ it("P1-7: caches valid get_audiobook_voices(view=detail) for 900s at 1 credit on
   // Empty ID-only audio_detail must NOT enter Edge Cache.
   await callTones("198.51.100.41");
   expect(cache.size).toBe(0);
-  expect(await usedCredits()).toBe(10);
-
-  // Valid audio_detail caches for 900s (miss=10 credits, hit=1 credit).
   returnValid = true;
   const miss = await callTones("198.51.100.42");
   expect(miss.res.headers.get("X-MCP-Cache")).toBe("miss");
@@ -1578,12 +1045,10 @@ it("P1-7: caches valid get_audiobook_voices(view=detail) for 900s at 1 credit on
   expect([...cache.values()][0].headers.get("Cache-Control")).toBe(
     "public, max-age=900",
   );
-  expect(await usedCredits()).toBe(20);
 
   const hit = await callTones("198.51.100.42");
   expect(hit.res.headers.get("X-MCP-Cache")).toBe("hit");
   expect(hit.body.result.structuredContent.freshness.cached).toBe(true);
-  expect(await usedCredits()).toBe(21); // +1 credit on cache hit
   expect(backendFetch).toHaveBeenCalledTimes(2);
 });
 

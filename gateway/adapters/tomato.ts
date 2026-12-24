@@ -8,8 +8,7 @@ import {
 } from "../../shared/tools";
 import { makeFreshness, TOMATO_TTL } from "../../shared/tomato";
 import { sha256Hex as digest } from "../../shared/crypto";
-import { Limited, Bill } from "../policy/credits";
-import { Meter, lookup } from "../policy/inference";
+import { Busy, lookup } from "../policy/cache";
 import {
   CHUNK_SIZE,
   DIRECT_MAX_CHARS,
@@ -17,7 +16,6 @@ import {
   fallback,
   version,
   generate,
-  estimateDigest,
   hydrateCached,
   type ChapterInput,
 } from "../features/digest";
@@ -154,9 +152,8 @@ export async function tomato(
   tool: string,
   args: unknown,
   body: Uint8Array,
-  bill: Bill,
-  miss: () => Promise<void>,
-  sandbox = false,
+  model: string,
+  sandbox: boolean,
 ) {
   const reply = (result: object, status: string) =>
     Response.json(
@@ -172,7 +169,7 @@ export async function tomato(
       const hit = await read(key);
       if (hit) return reply(stampEdgeHit(hit, seconds!), "hit");
     }
-    await miss();
+    signal.throwIfAborted();
     const res = await sendTomato(env, headers, bytes, signal);
     if (
       key &&
@@ -199,26 +196,7 @@ export async function tomato(
   }
   if (tool !== digestTool.name && tool !== digestsTool.name)
     return call(tool, args, body);
-  const p = bill.config.prices;
-  let meter: Meter | undefined,
-    actual = 0,
-    fallbackOnly = false;
-  async function prepare(n: number) {
-    meter = new Meter(
-      env,
-      bill,
-      "tomato-novel." + tool,
-      p.digest + p.chapter * n,
-    );
-    try {
-      await meter.reserve();
-    } catch (e) {
-      if (!(e instanceof Limited) || !n || sandbox) throw e;
-      fallbackOnly = true;
-      meter = new Meter(env, bill, "tomato-novel." + tool, p.digest);
-      await meter.reserve();
-    }
-  }
+  const digestPrefix = version(model);
   try {
     const fail = (
       message: string,
@@ -257,10 +235,9 @@ export async function tomato(
       if (!parsed.success)
         return fail("Invalid item_id; pass long IDs as strings.");
       const item = String(parsed.data.item_id);
-      const [cached] = await lookup<Record<string, unknown>>(env, [
-        version + item,
+      const [cached] = await lookup<Record<string, unknown>>(env.DB, [
+        digestPrefix + item,
       ]);
-      await prepare(cached ? 0 : 1);
       const loaded = cached ? null : await readChapter(item);
       if (loaded && "error" in loaded)
         return fail(
@@ -272,8 +249,6 @@ export async function tomato(
       const value = cached
         ? hydrateCached(cached.value, cached.expires)
         : await one(loaded!);
-      actual =
-        p.digest + (value.source === "ai" && !value.cached ? p.chapter : 0);
       return success(value, value.cached);
     }
     const parsed = digestsArgs.safeParse(args);
@@ -284,8 +259,8 @@ export async function tomato(
     const { item_ids, max_generate } = parsed.data;
     const ids = [...new Set(item_ids)];
     const hitRows = await lookup<Record<string, unknown>>(
-      env,
-      ids.map((itemId) => version + itemId),
+      env.DB,
+      ids.map((itemId) => digestPrefix + itemId),
     );
     const hits = hitRows.map((h) => hydrateCached(h.value, h.expires));
     const ready = new Map<string, Digest>(
@@ -294,7 +269,6 @@ export async function tomato(
     const missing = ids.filter((itemId) => !ready.has(itemId));
     const pending_item_ids = missing.slice(max_generate);
     const queue = missing.slice(0, max_generate);
-    await prepare(queue.length);
     async function parallel<T>(list: T[], process: (item: T) => Promise<void>) {
       async function worker() {
         while (list.length) {
@@ -323,6 +297,17 @@ export async function tomato(
     for (const itemId of queue) {
       const chapter = chapters.get(itemId);
       if (!chapter || "error" in chapter) {
+        if (
+          sandbox &&
+          chapter &&
+          (chapter.code === "BUSY" || chapter.code === "RATE_LIMITED")
+        )
+          return fail(
+            chapter.message,
+            chapter.code,
+            true,
+            chapter.retry_after_seconds,
+          );
         failed_items.push({
           item_id: itemId,
           code: failureCode(
@@ -333,8 +318,6 @@ export async function tomato(
         continue;
       }
       runnable.push(itemId);
-      if (meter && !fallbackOnly)
-        meter.batchEstimate += estimateDigest(chapter);
     }
     await parallel([...runnable], async (itemId) => {
       const chapter = chapters.get(itemId) as ChapterInput;
@@ -374,9 +357,6 @@ export async function tomato(
       },
       allCached,
     );
-    actual =
-      (items.length || !failed_items.length ? p.digest : 0) +
-      counts.generated * p.chapter;
     return response;
 
     async function readChapter(
@@ -405,7 +385,7 @@ export async function tomato(
         try {
           res = await call(name, input, bytes);
         } catch (err) {
-          if (err instanceof Limited || signal.aborted) throw err;
+          if (signal.aborted) throw err;
           return {
             err: {
               error: true as const,
@@ -439,20 +419,14 @@ export async function tomato(
         let code = failureCode(detail?.code);
         if (res.status === 429) {
           if (res.headers.get("X-MCP-Outcome") === "busy") code = "BUSY";
-          else if (code !== "BUSY" && code !== "BUDGET_EXHAUSTED")
-            code = "RATE_LIMITED";
+          else if (code !== "BUSY") code = "RATE_LIMITED";
         }
-        if (
-          code === "BUSY" ||
-          code === "RATE_LIMITED" ||
-          code === "BUDGET_EXHAUSTED"
-        ) {
+        if (code === "BUSY" || code === "RATE_LIMITED") {
           const retry = Number(
             res.headers.get("Retry-After") ?? detail?.retry_after_seconds,
           );
           const seconds =
             Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined;
-          if (sandbox) throw new Limited(seconds ?? 60, code);
           return {
             err: {
               error: true,
@@ -575,14 +549,33 @@ export async function tomato(
     }
 
     async function one(chapter: ChapterInput): Promise<Digest> {
-      const ai =
-        !fallbackOnly &&
-        meter &&
-        (await generate(env, meter, chapter, signal, sandbox));
-      return ai || fallback(chapter);
+      return (await generate(env, model, chapter, signal)) || fallback(chapter);
     }
-  } finally {
-    await (meter as Meter | undefined)?.settle(actual);
+  } catch (e) {
+    if (!(e instanceof Busy)) throw e;
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                toolFailure(
+                  "BUSY",
+                  "Digest generation busy; retry later",
+                  true,
+                  10,
+                ),
+              ),
+            },
+          ],
+        },
+      },
+      { headers: { "X-MCP-Outcome": "busy" } },
+    );
   }
 }
 

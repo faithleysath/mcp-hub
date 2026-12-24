@@ -2,17 +2,11 @@ import { $, el, button, copy, segment, wrap } from "./ui.js";
 import { copyAddress } from "./address";
 export { copyAddress };
 export const base = "https://mcp.isok.dev/mcp";
-export function connect(
-  root: HTMLElement,
-  endpoint: string,
-  privateEndpoint = false,
-) {
-  const modes = privateEndpoint
-    ? ["OAuth", "带 Key"]
-    : ["匿名", "OAuth", "带 Key"];
+export function connect(root: HTMLElement, endpoint: string) {
+  const modes = ["OAuth", "带 Key"];
   let auth = modes[0],
-    client = "Claude",
-    url = endpoint;
+    client = "Claude";
+  const url = endpoint;
   const address = $(".address", root),
     cmd = $(".command", root),
     slug = root.dataset.slug!;
@@ -37,12 +31,8 @@ export function connect(
     const oauth = auth === "OAuth";
     curl.hidden = oauth;
     if (oauth && client === "curl") return claude.click();
-    url =
-      oauth && !privateEndpoint
-        ? endpoint.replace(base, base + "/oauth")
-        : endpoint;
     wrap($("code", address), url);
-    link.hidden = !key && (!oauth || privateEndpoint);
+    link.hidden = false;
     link.textContent = key
       ? "管理 API Key ↗"
       : "手填客户端？去我的空间管理客户端 ↗";

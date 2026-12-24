@@ -131,7 +131,6 @@ export async function transcribe(
   offset: number,
   duration: number,
   parent: AbortSignal,
-  onSend: () => void,
 ) {
   const body = new FormData();
   body.set("model_id", model);
@@ -146,7 +145,6 @@ export async function transcribe(
   for (const term of terms) body.append("keyterms", term);
   const signal = AbortSignal.any([parent, AbortSignal.timeout(45000)]);
   signal.throwIfAborted();
-  onSend();
   const r = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
     method: "POST",
     headers: { "xi-api-key": apiKey },
@@ -161,7 +159,7 @@ export async function transcribe(
     const status = r.status;
     const code =
       status === 402
-        ? "BUDGET_EXHAUSTED"
+        ? "TOOL_UNAVAILABLE"
         : status === 429 && raw?.detail?.code === "concurrent_limit_exceeded"
           ? "BUSY"
           : failureCode(status);

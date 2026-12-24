@@ -10,7 +10,7 @@ import { it, expect, vi } from "vitest";
 
 import { serialize } from "../../servers/tomato-novel/guard";
 
-import { backend, url, mock, reply, connect } from "./novel-fixture";
+import { backend, mock, reply, connect } from "./novel-fixture";
 it("resolves only trusted book links without disclosing share data", async ({
   onTestFinished,
 }) => {
@@ -165,9 +165,9 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(35);
+  expect(tools).toHaveLength(34);
   expect(tools.every((t) => t.outputSchema?.type === "object")).toBe(true);
-  for (const t of tools.filter((t) => t.name !== "submit_feedback")) {
+  for (const t of tools) {
     expect(t.title).toMatch(/^[ -~]+$/);
     expect(t.annotations).toMatchObject({
       readOnlyHint: true,

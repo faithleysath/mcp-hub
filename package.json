@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit && tsc -p web",
     "catalog": "tsx scripts/catalog.ts",
     "catalog:check": "tsx scripts/catalog.ts --check",
-    "pretest": "tsx scripts/build.ts --admin",
+    "pretest": "tsx scripts/build.ts --consent",
     "test": "vitest run",
     "build": "tsx scripts/build.ts && npm run build-bilibili",
     "build-bilibili": "node scripts/build-bilibili.ts",
@@ -19,7 +19,6 @@
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@jsquash/jpeg": "^1.6.0",
-    "jose": "^6",
     "quickjs-emscripten-core": "0.32.0",
     "zod": "^4.6.7"
   },
@@ -38,6 +37,6 @@
   },
   "packageManager": "npm@11.19.0",
   "imports": {
-    "#admin-html": "./build/admin-html.ts"
+    "#oauth-consent": "./build/oauth-consent.ts"
   }
 }

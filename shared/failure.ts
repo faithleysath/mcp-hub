@@ -1,5 +1,4 @@
 export const failureCodes = [
-  "BUDGET_EXHAUSTED",
   "BUSY",
   "RATE_LIMITED",
   "MAINTENANCE",

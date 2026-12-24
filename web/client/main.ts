@@ -1,8 +1,7 @@
 import "./jitless";
 import { readRegion } from "./loading";
 import { $, all, el, copy, problem, on, showDialog } from "./ui.js";
-import "./feedback";
-import { account, session, api } from "./account";
+import { account, session } from "./account";
 import { base, connect } from "./connect";
 import { market } from "./market";
 async function init() {
@@ -12,26 +11,12 @@ async function init() {
   if ($("#guide")) {
     connect($("#help .connect"), base);
     on($("#guide"), (trigger) => showDialog($("#help"), trigger));
-    const live = $(".live");
-    readRegion(
-      live,
-      "核对服务状态",
-      () => api("/api/services"),
-      (states) => {
-        const online = all(".flower").filter(
-          (a) =>
-            states[(a as HTMLAnchorElement).pathname.split("/").pop()!]
-              ?.status === "online",
-        );
-        live.replaceChildren(
-          el("i"),
-          online.length + " 个服务在线",
-          el("em", "/"),
-          online.reduce((sum, a) => sum + Number(a.dataset.count), 0) +
-            " 个工具",
-        );
-      },
-      { slot: live },
+    const flowers = all(".flower");
+    $(".live").replaceChildren(
+      el("i"),
+      flowers.length + " 个服务",
+      el("em", "/"),
+      flowers.reduce((n, a) => n + Number(a.dataset.count), 0) + " 个工具",
     );
   }
   if ($("#wall,.detail")) market();

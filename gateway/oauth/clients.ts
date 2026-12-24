@@ -56,7 +56,7 @@ export const failure = (error: string, status = 400) =>
 export async function register(
   db: D1Database,
   input: unknown,
-  owner: string | null = null,
+  windowUntil?: number,
 ) {
   const parsed = schema.safeParse(input);
   if (!parsed.success)
@@ -73,25 +73,35 @@ export async function register(
   const id = randomId(32),
     secret = method === "none" ? undefined : randomId(48),
     now = Date.now();
-  const result = await db
+  const insert = db
     .prepare(
-      `INSERT INTO oauth_clients(id,owner,name,redirects,method,secret_hash,created_at)
- SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR (EXISTS(SELECT 1 FROM users WHERE id=? AND status='active') AND (SELECT count(*) FROM oauth_clients WHERE owner=?)<20)`,
+      `INSERT INTO oauth_clients(id,dynamic,name,redirects,method,secret_hash,created_at)
+SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM runtime_config WHERE key='pairing' AND value_json=? AND CAST(value_json AS INTEGER)>?)`,
     )
     .bind(
       id,
-      owner,
+      Number(windowUntil !== undefined),
       client_name,
       JSON.stringify(redirect_uris),
       method,
       secret ? await sha256Hex(secret) : null,
       now,
-      owner,
-      owner,
-      owner,
-    )
-    .run();
-  if (result.meta.changes !== 1) return deny(409);
+      windowUntil ?? null,
+      String(windowUntil),
+      Date.now(),
+    );
+  if (windowUntil === undefined) await insert.run();
+  else {
+    const [result] = await db.batch([
+      insert,
+      db
+        .prepare(
+          "DELETE FROM runtime_config WHERE key='pairing' AND EXISTS(SELECT 1 FROM oauth_clients WHERE id=?)",
+        )
+        .bind(id),
+    ]);
+    if (!result.meta.changes) return deny();
+  }
   return Response.json(
     {
       client_id: id,
@@ -108,7 +118,6 @@ export async function register(
 export function client(db: D1Database, id: string) {
   return db.prepare("SELECT * FROM oauth_clients WHERE id=?").bind(id).first<{
     id: string;
-    owner: string | null;
     name: string;
     redirects: string;
     method: string;
@@ -151,36 +160,41 @@ export async function identify(
 }
 export async function manage(
   db: D1Database,
-  uid: string,
   kind: string,
   id: string | undefined,
   method: string,
   body: () => Promise<unknown>,
 ) {
   const clients = kind === "clients";
-  if (!id && method === "POST" && clients)
-    return register(db, await body(), uid);
+  if (!id && method === "POST" && clients) return register(db, await body());
   if (!id && method === "GET") {
     const stmt = clients
-      ? db
-          .prepare(
-            "SELECT id,name,redirects,method FROM oauth_clients WHERE owner=? ORDER BY created_at DESC",
-          )
-          .bind(uid)
+      ? db.prepare(
+          "SELECT id,name,redirects,method FROM oauth_clients ORDER BY created_at DESC",
+        )
       : db
           .prepare(
-            `SELECT g.id,c.name,g.resource,g.redirect_uri,g.scope,g.created_at FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.user_id=? AND g.expires_at>? ORDER BY g.created_at DESC`,
+            `SELECT g.id,c.name,g.resource,g.redirect_uri,g.scope,g.created_at FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.expires_at>? ORDER BY g.created_at DESC`,
           )
-          .bind(uid, Date.now());
+          .bind(Date.now());
     return Response.json((await stmt.all()).results);
   }
   if (id && method === "DELETE") {
     const stmt = db.prepare(
       clients
-        ? "DELETE FROM oauth_clients WHERE owner=? AND id=? RETURNING id"
-        : "DELETE FROM oauth_grants WHERE user_id=? AND id=? RETURNING id",
+        ? "DELETE FROM oauth_clients WHERE id=? RETURNING id"
+        : "DELETE FROM oauth_grants WHERE id=? RETURNING id",
     );
-    return deny((await stmt.bind(uid, id).first()) ? 204 : 404);
+    return deny((await stmt.bind(id).first()) ? 204 : 404);
   }
   return deny(405);
+}
+
+export async function pairing(db: D1Database) {
+  const until = Number(
+    await db
+      .prepare("SELECT value_json FROM runtime_config WHERE key='pairing'")
+      .first("value_json"),
+  );
+  return until > Date.now() ? until : 0;
 }

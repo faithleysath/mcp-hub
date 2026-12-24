@@ -35,7 +35,7 @@ export const digestTool = defineGatewayTool({
   name: "get_chapter_digest",
   title: "Chapter digest",
   description:
-    "AI plot summary with spoilers, events, cast, terms and cliffhanger. Long chapters count once. Errors or direct quota limits may yield excerpts; run_code raises BUDGET_EXHAUSTED on quota exhaustion.",
+    "AI plot summary with spoilers, events, cast, terms and cliffhanger. AI errors may yield excerpts.",
   input: digestArgs,
   output: response,
 });
@@ -82,74 +82,11 @@ export const digestsTool = defineGatewayTool({
   name: "get_chapter_digests",
   title: "Batch chapter digests",
   description:
-    "Get deduplicated AI digests in order (spoilers). No generation charge for failed_items. Resume with pending_item_ids. Errors or direct quota limits may yield excerpts; run_code raises BUDGET_EXHAUSTED on quota exhaustion.",
+    "Get deduplicated AI digests in order (spoilers). Resume with pending_item_ids. AI errors may yield excerpts.",
   input: digestsArgs,
   output: batchResponse,
 });
 
-export const kinds = ["bug", "feature", "question"];
-export const feedbackTool = {
-  name: "submit_feedback",
-  title: "Submit public feedback",
-  description:
-    "Create or upvote a public GitHub issue only with explicit user consent. Use 12–600 characters total for summary, detail, tool_name and repro, including spaces between fields. No secrets, links, domains or email addresses.",
-  annotations: {
-    readOnlyHint: false,
-    destructiveHint: false,
-    idempotentHint: false,
-    openWorldHint: true,
-  },
-  outputSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["decision", "message", "number", "url"],
-    properties: {
-      decision: { type: "string", enum: ["create", "duplicate"] },
-      message: { type: "string" },
-      number: { type: "integer", minimum: 1 },
-      url: { type: "string" },
-    },
-  },
-  inputSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["kind", "summary", "detail"],
-    properties: {
-      kind: { type: "string", enum: kinds, description: "Issue category." },
-      summary: {
-        type: "string",
-        minLength: 1,
-        maxLength: 80,
-        description: "Brief issue title.",
-      },
-      detail: {
-        type: "string",
-        minLength: 10,
-        maxLength: 600,
-        description: "Expected and actual behavior, or the requested change.",
-      },
-      tool_name: {
-        type: "string",
-        description: "Affected tool name.",
-        maxLength: 587,
-      },
-      repro: {
-        type: "string",
-        description: "Steps and sanitized arguments to reproduce the issue.",
-        maxLength: 587,
-      },
-    },
-  },
-};
-export type Feedback = {
-  kind: string;
-  summary: string;
-  detail: string;
-  tool_name?: string;
-  repro?: string;
-};
-
-import { services } from "./services";
 export const searchArgs = z.strictObject({
   query: z
     .string()
@@ -174,14 +111,6 @@ export const searchArgs = z.strictObject({
 export const runArgs = z.strictObject({
   code: z.string().min(1).describe("Async JS body; return explicitly."),
 });
-export const feedbackServices = (slugs: string[]) => ["hub", ...slugs];
-export const feedbackTargets = [
-  ...feedbackServices(services.map((e) => e.slug)),
-  "portal",
-];
-export const feedbackServiceDescription =
-  "hub for gateway/meta/limits/endpoints; else affected service.";
-const schema = feedbackTool.inputSchema;
 function inputSchema(args: z.ZodObject) {
   const { $schema, ...schema } = z.toJSONSchema(args, { target: "draft-7" });
   return schema;
@@ -253,21 +182,6 @@ export const tools = [
       properties: {
         value: { description: "Returned JSON value, or null if omitted." },
         logs: { type: "array", items: { type: "string" } },
-      },
-    },
-  },
-  {
-    ...feedbackTool,
-    inputSchema: {
-      ...schema,
-      required: ["service", ...schema.required],
-      properties: {
-        ...schema.properties,
-        service: {
-          type: "string",
-          enum: feedbackServices(services.map((e) => e.slug)),
-          description: feedbackServiceDescription,
-        },
       },
     },
   },

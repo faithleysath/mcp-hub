@@ -14,7 +14,6 @@ export async function netease(
   id: string | number,
   name: string,
   args: unknown,
-  miss: () => Promise<void>,
   ctx: ExecutionContext,
   signal: AbortSignal,
 ) {
@@ -24,7 +23,6 @@ export async function netease(
     args,
     typeof caches === "undefined" ? undefined : caches.default,
     headers,
-    miss,
     ctx,
     signal,
   );

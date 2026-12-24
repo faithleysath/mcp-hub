@@ -1,6 +1,6 @@
 import { meta, type Entry } from "../../catalog";
 import index from "../../catalog/tools.json";
-import { feedbackTool, hub } from "../../shared/tools";
+import { hub } from "../../shared/tools";
 import { hubTools } from "../codemode";
 import type { Scope } from "./scope";
 
@@ -124,13 +124,13 @@ export function negotiate(
   return modern;
 }
 
-export function protocol(e: Endpoint, version: string, privateView: boolean) {
+export function protocol(e: Endpoint, version: string) {
   const { serverInfo, instructions } =
     e.kind === "hub"
       ? {
           serverInfo: { name: "mcp-hub", version: "3" },
           instructions:
-            "Use short English terms in search_tools (detail=true for schemas). Never translate user queries. In run_code, discover via hub.api(); try/catch cannot catch MetaError. Use submit_feedback only with explicit consent.",
+            "Use short English terms in search_tools (detail=true for schemas). Never translate user queries. In run_code, discover via hub.api(); try/catch cannot catch MetaError.",
         }
       : meta[e.slug];
   const capabilities = { tools: {} };
@@ -144,8 +144,8 @@ export function protocol(e: Endpoint, version: string, privateView: boolean) {
       _meta: { ...value._meta, [prefix + "serverInfo"]: serverInfo },
       ...(cacheable
         ? {
-            ttlMs: privateView ? 0 : 60000,
-            cacheScope: privateView ? "private" : "public",
+            ttlMs: 0,
+            cacheScope: "private",
           }
         : {}),
     };
@@ -178,12 +178,9 @@ export function protocol(e: Endpoint, version: string, privateView: boolean) {
         const tools =
           e.kind === "hub"
             ? hubTools(access).tools
-            : [
-                ...index
-                  .filter((t) => t.service === e.slug)
-                  .map(({ service: _, id: _id, ...tool }) => tool),
-                feedbackTool,
-              ];
+            : index
+                .filter((t) => t.service === e.slug)
+                .map(({ service: _, id: _id, ...tool }) => tool);
         return result(
           {
             tools: structured

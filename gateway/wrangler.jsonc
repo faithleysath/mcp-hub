@@ -2,7 +2,9 @@
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": false,
-  "triggers": { "crons": ["17 * * * *"] },
+  "triggers": {
+    "crons": ["17 * * * *"]
+  },
   "preview_urls": false,
   "observability": {
     "enabled": false
@@ -29,19 +31,8 @@
       "/register",
       "/revoke",
       "/api/*",
-      "/health",
-      "/admin",
-      "/admin/*"
+      "/health"
     ]
-  },
-  "analytics_engine_datasets": [
-    {
-      "binding": "EVENTS",
-      "dataset": "mcp_hub"
-    }
-  ],
-  "analytics": {
-    "binding": "SQL"
   },
   "ai": {
     "binding": "AI"
@@ -54,14 +45,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "LEDGER",
-        "class_name": "HubLedger"
-      }
-    ]
-  },
   "migrations": [
     {
       "tag": "v1",
@@ -85,37 +68,19 @@
         }
       ]
     },
-    { "tag": "v5", "deleted_classes": ["RateLimitDO"] }
+    {
+      "tag": "v5",
+      "deleted_classes": ["RateLimitDO"]
+    }
   ],
   "ratelimits": [
     {
-      "name": "EDGE_IP_GUARD",
-      "namespace_id": "160007",
-      "simple": {
-        "limit": 1500,
-        "period": 60
-      }
-    },
-    {
-      "name": "FEEDBACK_MINUTE",
-      "namespace_id": "160003",
-      "simple": {
-        "limit": 2,
-        "period": 60
-      }
-    },
-    {
-      "name": "LOGIN_MINUTE",
-      "namespace_id": "160005",
+      "name": "AUTH_PERIMETER",
+      "namespace_id": "160009",
       "simple": {
         "limit": 60,
         "period": 60
       }
-    },
-    {
-      "name": "DCR_MINUTE",
-      "namespace_id": "160008",
-      "simple": { "limit": 10, "period": 60 }
     }
   ]
 }

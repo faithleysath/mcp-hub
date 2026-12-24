@@ -8,10 +8,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const origin = "https://mcp.isok.dev";
-function setup() {
+function setup(owner = "88") {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0001_init", "0002_credits", "0003_oauth"])
-    db.exec(readFileSync("gateway/migrations/" + file + ".sql", "utf8"));
+  db.exec(readFileSync("gateway/migrations/0001_init.sql", "utf8"));
   const ok = { limit: async () => ({ success: true }) };
   const env = {
     DB: {
@@ -29,10 +28,10 @@ function setup() {
       },
       batch: (list: any[]) => Promise.all(list.map((x) => x.all())),
     },
-    IP_SALT: "test",
+    OWNER_GITHUB_ID: owner,
     GITHUB_CLIENT_ID: "client",
     GITHUB_CLIENT_SECRET: "fixture",
-    LOGIN_MINUTE: ok,
+    AUTH_PERIMETER: ok,
   } as unknown as Env;
   const send = async (path: string, init: RequestInit = {}) => {
     const res = await gateway.fetch(new Request(origin + path, init), env, {
@@ -43,34 +42,31 @@ function setup() {
   };
   return { db, send };
 }
-it.each([
-  ["new", "active", 303],
-  ["active", "active", 303],
-  ["disabled", "disabled", 403],
-])("GitHub admission preserves %s", async (status, expected, http) => {
-  const { send, db } = setup();
-  if (status !== "new")
-    db.prepare("INSERT INTO users VALUES('u',88,'old',?,1,0)").run(status);
-  vi.stubGlobal(
-    "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ access_token: "discard" }))
-      .mockResolvedValueOnce(Response.json({ id: 88, login: "MiXeD" })),
-  );
-  const start = await send("/auth/github");
-  const state = new URL(start.headers.get("Location")!).searchParams.get(
-    "state",
-  );
-  const cookie = start.headers.get("Set-Cookie")!.split(";")[0];
-  const done = await send("/auth/github/callback?code=x&state=" + state, {
-    headers: { cookie },
-  });
-  expect(done.status).toBe(http);
-  expect(db.prepare("SELECT status FROM users").get()?.status).toBe(expected);
-  if (http === 403)
-    expect(db.prepare("SELECT * FROM web_sessions").get()).toBeUndefined();
-});
+it.each(["", "89", "088", "88.0", "88 ", "88"])(
+  "admits only the exact configured GitHub ID: %s",
+  async (owner) => {
+    const { send, db } = setup(owner),
+      http = owner === "88" ? 303 : 403;
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ access_token: "discard" }))
+        .mockResolvedValueOnce(Response.json({ id: 88, login: "MiXeD" })),
+    );
+    const start = await send("/auth/github");
+    const state = new URL(start.headers.get("Location")!).searchParams.get(
+      "state",
+    );
+    const cookie = start.headers.get("Set-Cookie")!.split(";")[0];
+    const done = await send("/auth/github/callback?code=x&state=" + state, {
+      headers: { cookie },
+    });
+    expect(done.status).toBe(http);
+    if (http === 403)
+      expect(db.prepare("SELECT * FROM web_sessions").get()).toBeUndefined();
+  },
+);
 it("binds GitHub callback to browser; keeps only hash and stable numeric identity", async () => {
   const { send, db } = setup();
   const gh = vi
@@ -107,7 +103,6 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
     .getSetCookie()
     .find((x) => x.startsWith("__Host-hub="))!;
   expect(sid).toMatch(/Secure; HttpOnly; SameSite=Lax; Path=\//);
-  expect(db.prepare("SELECT * FROM users").get()?.github_id).toBe(88);
   expect(db.prepare("SELECT * FROM web_sessions").get()?.session_hash).toBe(
     await digest(sid.split(";")[0].split("=")[1]),
   );
@@ -115,7 +110,6 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
   const me = await send("/api/me", { headers });
   const { login, csrf } = await me.json<{ login: string; csrf: string }>();
   expect(login).toBe("me");
-  expect(db.prepare("SELECT status FROM users").get()?.status).toBe("active");
   expect((await send("/auth/logout", { method: "POST", headers })).status).toBe(
     403,
   );

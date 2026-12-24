@@ -17,5 +17,16 @@ export const I = (id: string, n = 20) =>
 
 const github = "https://github.com/faithleysath/mcp-hub";
 export const nav = (active: string) =>
-  `<header><div class="wrap row spread"><a class="brand" href="/"><img width="278" height="210" src="/cat.svg" alt="">isok<span>.</span></a><nav>${[["index", "首页"], ["servers", "服务市场"], active === "admin" ? ["admin", "管理台"] : ["github", "GitHub ↗"]].map(([id, label]) => `<a href="${id === "github" ? github : id === "index" ? "/" : "/" + id}" ${id === active ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav><a href="/account" class="login"${active === "account" ? ' aria-current="page"' : ""}>${I("person", 18)}我的空间</a></div></header>`;
+  `<header><div class="wrap row spread"><a class="brand" href="/"><img width="278" height="210" src="/cat.svg" alt="">isok<span>.</span></a><nav>${[
+    ["index", "首页"],
+    ["servers", "服务市场"],
+    ["github", "GitHub ↗"],
+  ]
+    .map(
+      ([id, label]) =>
+        `<a href="${id === "github" ? github : id === "index" ? "/" : "/" + id}" ${id === active ? 'aria-current="page"' : ""}>${label}</a>`,
+    )
+    .join(
+      "",
+    )}</nav><a href="/account" class="login"${active === "account" ? ' aria-current="page"' : ""}>${I("person", 18)}我的空间</a></div></header>`;
 export const footer = `<template id="bloom"><svg viewBox="0 0 112 88" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="art" > <g transform="translate(53 45)"> <g class="bloom"> <ellipse transform="rotate(12)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> <ellipse transform="rotate(57)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> <ellipse transform="rotate(102)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> <ellipse transform="rotate(147)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> <ellipse transform="rotate(192)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> <ellipse transform="rotate(237)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> <ellipse transform="rotate(282)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> <ellipse transform="rotate(327)" rx="11.5" ry="17" cy="-21" fill="#ff5935" /> </g> <circle r="17" fill="#ffcf22" /> <g fill="#191a18" transform="rotate(-12)"> <ellipse cx="-5" cy="-4" rx="1.9" ry="3.5" /> <ellipse cx="5" cy="-4" rx="1.9" ry="3.5" /> <path d="M-7 3Q-1 13 8 3" stroke="#191a18" fill="none" stroke-width="2.4" /> </g> </g> <g transform="translate(93 20)" fill="#294de4" class="star"> <path d="M0 -11Q1 -1 8 0Q1 1 0 11Q-1 1-8 0Q-1-1 0-11" /> </g> <g transform="translate(13 63) scale(.7)"> <path d="M0 -11Q1 -1 8 0Q1 1 0 11Q-1 1-8 0Q-1-1 0-11" /> </g></svg></template><footer><div class="wrap row spread"><span>© isok.dev</span><a href="/servers">服务市场</a><a href="${github}">GitHub 源码 · AGPL-3.0-or-later</a></div></footer>`;
