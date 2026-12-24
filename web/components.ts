@@ -22,7 +22,7 @@ const cards: Record<
     order: 1,
     poster: 1,
     title: "番茄小说",
-    description: "找书、读章节，探索漫画和有声书。",
+    description: "从榜单找书，按章节阅读正文和书评。",
   },
   "netease-music": {
     order: 2,
@@ -74,5 +74,5 @@ export const metrics: Record<ServiceSlug, string[]> = {
   "netease-music": ["只读", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
 };
 export function setup(slug = "hub") {
-  return `<section class="connect" data-slug="${slug}"><div class="row spread"><small>Streamable HTTP</small><div class="segments auth"></div></div><div class="addr address"><code></code></div><div class="clients"></div><div class="command"><div><code></code></div></div><a href="/account" hidden>管理 API Key ↗</a></section>`;
+  return `<section class="connect" data-slug="${slug}"><div class="row spread"><small>Streamable HTTP</small><div class="segments auth"></div></div><div class="addr address"><code></code></div><div class="clients"></div><div class="command"><div><code></code></div></div><a href="/account#keys" hidden>管理 API Key ↗</a></section>`;
 }

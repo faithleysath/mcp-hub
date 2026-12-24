@@ -5,22 +5,12 @@ import { ToolError, asObject, text, int } from "./normalize";
 
 export const homeTabs = {
   book: 2,
-  audio: 5,
-  drama: 8,
-  manga: 9,
-  video: 16,
-  manju: 24,
 };
 const channel = z.enum(Object.keys(homeTabs) as (keyof typeof homeTabs)[]);
 const id = z.string().regex(resourceIdPattern);
 const params = {
   book_id: id.describe("Book ID"),
   post_id: id.describe("Reader story ID"),
-  series_id: id.describe("Drama ID"),
-  vid: z
-    .string()
-    .regex(/^[a-zA-Z0-9_-]{1,128}$/)
-    .describe("Episode video ID"),
   mode: z.enum(["share", "excerpt"]).describe("Book share format"),
   tab_type: channel.describe("Current channel"),
   last_tab_type: channel.describe("Previous channel"),
@@ -60,16 +50,6 @@ const registry = {
     route: "novels/{id}",
     required: "post_id",
   },
-  series_share: {
-    title: "Drama share details",
-    route: "series/{id}/share",
-    required: "series_id",
-  },
-  video_playback: {
-    title: "Episode playback metadata",
-    route: "videos/{id}",
-    required: "vid",
-  },
 } satisfies Record<string, Template>;
 export const apiIds = Object.keys(registry) as (keyof typeof registry)[];
 export const callInput = z
@@ -99,7 +79,6 @@ export const projection = z.object({
   title: z.string().optional(),
   url: z.string().optional(),
   description: z.string().optional(),
-  duration_seconds: z.number().optional(),
 });
 export async function callReadApi(
   client: NovelSoundReader,
@@ -123,11 +102,10 @@ export async function callReadApi(
   for (const field of optional)
     if (a[field] !== undefined) query[field] = a[field];
   if (api_id === "recommend_channels") {
-    query.tab_type = homeTabs[a.tab_type ?? "video"];
+    query.tab_type = homeTabs[a.tab_type ?? "book"];
     query.last_tab_type = a.last_tab_type ? homeTabs[a.last_tab_type] : -1;
   }
   if (api_id === "book_share") query.mode = a.mode ?? "share";
-  if (api_id === "video_playback") query.mode = "stream";
   // The reader enforces the fixed 0/200 success policy before projection.
   const payload = await client.get(
     "/api/v1/" + route.replace("{id}", String(key)),
@@ -140,8 +118,8 @@ export async function callReadApi(
       ? (root.channels ?? root.tab_item ?? data)
       : api_id === "ugc_stories"
         ? (root.stories ?? root.items ?? root.list ?? data)
-        : (root.share_info ?? root.video_info ?? data);
-  const items = (Array.isArray(list) ? list : [list]).map((value) => {
+        : (root.share_info ?? data);
+  const items = (Array.isArray(list) ? list : [list]).filter(v=>api_id!=="recommend_channels"||int(asObject(v)?.tab_type)===2).map((value) => {
     const x = asObject(value) ?? {};
     const title =
       text(x.title ?? x.name ?? x.tab_name ?? x.book_name) || undefined;
@@ -154,13 +132,6 @@ export async function callReadApi(
       };
     const id =
       text(x.id ?? x.book_id ?? x.story_id ?? x.post_id ?? key) || undefined;
-    if (api_id === "video_playback")
-      return {
-        id,
-        title,
-        url: text(x.play_url ?? x.main_url ?? x.url) || undefined,
-        duration_seconds: int(x.duration_seconds) ?? undefined,
-      };
     return {
       id,
       title,

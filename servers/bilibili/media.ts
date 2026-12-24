@@ -385,7 +385,7 @@ export function mediaServer() {
   return createServer(async (req, res) => {
     try {
       await ready;
-      if (req.url === "/health" && req.method === "GET")
+      if ((req.url === "/health" || req.url === "/internal/health") && req.method === "GET")
         return res.end('{"ok":true}');
       if (
         req.method !== "POST" ||

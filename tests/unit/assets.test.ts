@@ -47,6 +47,14 @@ it("keeps pricing off the market and preserves service titles", async () => {
   const detail = html["servers/bilibili.html"];
   expect(detail).toContain('id="connect" disabled');
   expect(detail.match(/class="tool"/g)).toHaveLength(32);
+  expect(html["servers/tomato-novel.html"].match(/class="tool"/g)).toHaveLength(
+    26,
+  );
+  for (const page of [...Object.values(html), consent])
+    expect(page).not.toMatch(
+      /<style\b|<script\b(?![^>]*\ssrc=)|\s(?:style|on\w+)=|\/servers\/(?:files|ai)\b|submit_feedback/i,
+    );
+  expect(html["account.html"]).toContain("上游用量与成本");
   expect(consent).toContain('id="invalid" hidden');
   expect(consent).toContain('id="decision" role="status"');
   expect(Object.keys(toolTitles).sort()).toEqual(

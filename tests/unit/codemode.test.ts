@@ -73,20 +73,14 @@ it("queues six concurrent requests behind four host slots", async () => {
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
 it.each([
-  ["听书音色", "get_audiobook_voices"],
-  ["漫剧", "get_series_detail"],
   ["书圈", "get_book_circle"],
   ["巅峰榜", "get_rank_board"],
   ["划线", "get_book_quotes"],
   ["弹幕", "get_danmaku"],
   ["番剧", "get_season"],
   ["duanping", "get_chapter_reviews"],
-  ["manju", "get_series_detail"],
   ["bangumi", "get_season"],
   ["段评", "get_chapter_reviews"],
-  ["motion comics", "get_series_detail"],
-  ["motion comic comments", "get_series_comments"],
-  ["audiobooks voices", "get_audiobook_voices"],
   ["book club", "get_book_circle"],
   ["peak rankings", "get_rank_board"],
   ["bullet comments", "get_danmaku"],
@@ -101,7 +95,7 @@ it.each([
   ["哔哩哔哩 字幕", "get_transcript"],
   ["B站 字幕", "get_transcript"],
   ["网易云 歌词", "get_lyrics"],
-  ["听书 get_book_directory", "get_book_directory"],
+  ["目录 get_book_directory", "get_book_directory"],
   ["定点截帧 resolve_link", "resolve_link"],
 ])("discovers %s", (query, name) => {
   expect(
@@ -190,15 +184,15 @@ it("discovers compact definitions and limits attachments", () => {
   let cursor: string | undefined;
   do {
     const page = search({ detail: true, limit: 50, cursor });
-    expect(page.total).toBe(91);
+    expect(page.total).toBe(83);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
     expect(page.items.length).toBeGreaterThan(0);
     found.push(...page.items);
     cursor = page.next_cursor ?? undefined;
     if (cursor) expect(cursor).toBe(String(found.length));
   } while (cursor);
-  expect(found).toHaveLength(91);
-  expect(new Set(found.map((t) => t.id)).size).toBe(91);
+  expect(found).toHaveLength(83);
+  expect(new Set(found.map((t) => t.id)).size).toBe(83);
   expect(search({ tool: "bilibili.search" }).items.map((t) => t.id)).toEqual([
     "bilibili.search",
   ]);
@@ -307,7 +301,7 @@ it("SDK handshake, images and notification", async () => {
   const validate = new Ajv().compile(listed[0].outputSchema!);
   for (const detail of [false, true]) {
     const result = search({ detail });
-    expect(result.total).toBe(91);
+    expect(result.total).toBe(83);
     expect(result.next_cursor).toBe(String(result.items.length));
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
@@ -481,7 +475,7 @@ it("discovers only scoped tools synchronously without spending business calls", 
     `return [hub.api(),hub.api("tomato_novel"),await hub.api("tomato-novel.get-hot-search"),hub.api({limit:1}),hub.api("bilibili"),hub.api("tomato_novel.get_book_detail"),hub.api("netease-music")]`,
   );
   expect(result.structuredContent.value).toEqual([
-    [{ service: "tomato-novel", name: expect.any(String), count: 34 }],
+    [{ service: "tomato-novel", name: expect.any(String), count: 26 }],
     search({ service: "tomato_novel", limit: 50 }, access),
     search({ tool: "tomato-novel.get_hot_search", detail: true }, access)
       .items[0],

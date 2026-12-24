@@ -32,7 +32,14 @@ export async function assets() {
   }
   const font = "files/bricolage-grotesque-latin-wght-normal.woff2";
   const images = [...new Set(posters)].map((i) => "files/" + i + ".svg");
-  for (const name of [font, ...images, "cat.svg", "garden.svg", "ink.png"])
+  for (const name of [
+    font,
+    ...images,
+    "cat.svg",
+    "garden.svg",
+    "ink.png",
+    "chevron.svg",
+  ])
     add(name, await readFile("web/assets/" + name));
   for (const name of ["style.css"]) {
     const css = await readFile("web/assets/" + name, "utf8");
@@ -142,7 +149,7 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     );
     return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map(searchTerms).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 </strong></div></a>`;
   });
-  page("servers/index", "服务市场", servers(cards), "servers");
+  page("servers/index", "服务目录", servers(cards), "servers");
   page("account", "我的空间", account());
   page(
     "404",

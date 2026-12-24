@@ -15,6 +15,8 @@ export function fixture() {
     "INSERT INTO api_keys(id,label,key_prefix,key_hash,created_at) VALUES('k','test','test',?,0)",
   ).run(createHash("sha256").update(key).digest("hex"));
   const DB = {
+    batch: (stmts: D1PreparedStatement[]) =>
+      Promise.all(stmts.map((s) => s.run())),
     prepare(sql: string) {
       const stmt = db.prepare(sql);
       const bind = (...args: (string | number | null)[]) => ({

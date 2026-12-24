@@ -2,12 +2,11 @@
 
 # 哔哩哔哩 MCP
 
-面向 AI 的哔哩哔哩公开只读工具集，覆盖搜索榜单、视频互动、弹幕评论、UP 主主页、番剧影视、直播间以及视频导览、截帧与字幕转写，共 **32 个只读业务工具**（直连入口另附 `submit_feedback`）。
+面向 AI 的哔哩哔哩公开只读工具集，覆盖搜索榜单、视频互动、弹幕评论、UP 主主页、番剧影视、直播间以及视频导览、截帧与字幕转写，共 **32 个只读业务工具**（需要维护者的 OAuth 授权或 MCP Key）。
 
 | 项目 | 信息 |
 | :--- | :--- |
 | **直连地址** | `https://mcp.isok.dev/mcp/bilibili` |
-| **OAuth 地址** | `https://mcp.isok.dev/mcp/oauth/bilibili` |
 | **服务标识** | `bilibili`（跨服务格式如 `bilibili.search`） |
 | **在线目录** | [mcp.isok.dev/servers/bilibili](https://mcp.isok.dev/servers/bilibili) |
 
@@ -38,7 +37,7 @@
 
 ## 使用说明
 
-- **公开只读**：无需登录，不读取或转发用户账号与 Cookie；所有编号请使用字符串传入，时间单位均为秒。
+- **公开只读**：无需登录上游平台，不读取或转发用户账号与 Cookie；所有编号请使用字符串传入，时间单位均为秒。
 - **分页与预览**：普通列表通过 `next_offset` 翻页；评论按 `cursor` 翻页，若返回 `degraded: true` 表示仅提供受限预览，请勿继续推断后续页。变更筛选条件时请从首页重新查询。
 - **视频分析边界**：
   - `get_overview` 支持分析最长 2 小时的单个分 P，未覆盖区间可按 `coverage.next_start_seconds` 续查。
@@ -46,7 +45,7 @@
   - `get_transcript` 优先读取人工或 AI 字幕；无有效字幕时可按最长 60 秒窗口转写语音。转写时会将音频片段和从公开视频信息中提取的提示词发送给 ElevenLabs；仅需字幕时指定 `source: "subtitle"`。
   - 链接中指定分 P 与显式 `part` 参数须保持一致，均省略时默认第 1 P。
 - **内容范围**：`get_article` 仅返回专栏摘要与统计信息，不含正文；公开收藏夹中的失效条目会保留位置并标出状态；视频分析工具受每日额度与并发限制。
-- **错误与反馈**：调用失败返回结构化错误（`code`、`message`、`retryable`、`retry_after_seconds`）；反馈问题请使用网页意见箱或在用户明确同意后调用 `submit_feedback`。
+- **错误与反馈**：调用失败返回结构化错误（`code`、`message`、`retryable`、`retry_after_seconds`）；排障时请保留响应中的 `trace_id`。
 
 ---
 

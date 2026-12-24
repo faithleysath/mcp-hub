@@ -35,7 +35,7 @@ export function connect(root: HTMLElement, endpoint: string) {
     link.hidden = false;
     link.textContent = key
       ? "管理 API Key ↗"
-      : "手填客户端？去我的空间管理客户端 ↗";
+      : "首次注册请到我的空间开启 10 分钟配对窗口 ↗";
     const header = key ? ' -H "Authorization: Bearer $MCP_HUB_API_KEY"' : "";
     const quoted = JSON.stringify(url);
     const commands: Record<string, string> = {

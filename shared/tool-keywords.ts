@@ -1,6 +1,5 @@
 export const keywords: Record<string, string> = {
-  "tomato-novel.search_works":
-    "搜索作品 小说 漫剧 听书 短剧 novel motion comic audiobook short drama",
+  "tomato-novel.search_works": "搜索小说 novel",
   "tomato-novel.get_homepage": "首页 推荐 频道",
   "tomato-novel.list_categories": "分类 选书",
   "tomato-novel.get_category_results": "分类 筛选 选书",
@@ -14,10 +13,8 @@ export const keywords: Record<string, string> = {
   "tomato-novel.get_chapter_digests": "批量章节梗概 剧情 摘要",
   "tomato-novel.get_chapter_summaries": "章节预览 摘要",
   "tomato-novel.get_author_profile": "作者 主页",
-  "tomato-novel.get_manga_images": "漫画 图片",
   "tomato-novel.get_item_info": "章节 归属",
   "tomato-novel.get_related_works": "关联作品 推荐",
-  "tomato-novel.get_book_adaptation": "小说 改编 映射",
   "tomato-novel.resolve_link": "解析 分享 链接 短链",
   "tomato-novel.list_read_apis": "接口目录",
   "tomato-novel.call_read_api": "接口 调用",
@@ -71,20 +68,12 @@ export const keywords: Record<string, string> = {
   "netease-music.get_covers": "封面 图片",
   "netease-music.list_read_apis": "接口 模板目录",
   "netease-music.call_read_api": "接口 模板 调用",
-  "tomato-novel.get_series_detail":
-    "漫剧 短剧 motion comic short drama episode",
-  "tomato-novel.get_series_comments":
-    "漫剧 热评 弹幕 motion comic hot comment danmaku",
   "tomato-novel.get_chapter_comments":
     "段评 章评 弹幕 paragraph comment bullet danmaku",
   "tomato-novel.get_chapter_reviews": "段评 章评 paragraph comment review",
   "tomato-novel.get_book_comments": "书评 热评 hot comment review",
   "tomato-novel.get_book_circle": "书圈 book club community discussion",
   "tomato-novel.get_book_quotes": "划线 书摘 highlight underline quote excerpt",
-  "tomato-novel.get_audiobook_voices": "听书音色 audiobook voice tone tts",
-  "tomato-novel.get_audio_source": "听书 audiobook audio",
-  "tomato-novel.get_chapter_timeline": "听书 字幕 audiobook subtitle timestamp",
-  "tomato-novel.get_media_comments": "弹幕 听书 danmaku audiobook comment",
   "tomato-novel.get_rank_catalog": "排行榜 巅峰榜 peak ranking chart",
   "tomato-novel.get_rank_board": "排行榜 巅峰榜 peak ranking chart",
   "bilibili.get_danmaku": "弹幕 danmu bullet comment",

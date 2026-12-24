@@ -39,7 +39,7 @@ export function canonical(args: unknown) {
       : v,
   );
 }
-const prefix = "https://mcp.isok.dev/_tomato/v4/";
+const prefix = "https://mcp.isok.dev/_tomato/v5/";
 async function read(key: string) {
   try {
     return await (await caches.default.match(key))?.json<any>();
@@ -84,21 +84,6 @@ function valid(tool: string, result: any) {
       return !!v.content?.trim() && v.content_decrypted === true;
     case "get_book_detail":
       return !!v.id && !!v.title?.trim();
-    case "get_audiobook_voices":
-      if (v.view === "detail") {
-        const d = v.audio_detail;
-        return (
-          !!d &&
-          typeof d === "object" &&
-          (!!d.title?.trim() ||
-            !!d.author?.trim() ||
-            typeof d.duration_seconds === "number" ||
-            (Array.isArray(d.tone_ids) && d.tone_ids.length > 0))
-        );
-      }
-      return ["tts_tones", "audio_tones", "offline_tts_tones"].some(
-        (k) => Array.isArray(v[k]) && v[k].length > 0,
-      );
     case "get_item_info":
     case "resolve_link":
       return /^\d+$/.test(v.book_id);

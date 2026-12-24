@@ -1,4 +1,5 @@
 export interface Env {
+  trace?: { trace_id: string; call_id: string; onUnknownSpeech?: () => void };
   DB: D1Database;
   AUTH_PERIMETER: RateLimit;
   OWNER_GITHUB_ID: string;

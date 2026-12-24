@@ -2,12 +2,11 @@
 
 # 网易云音乐 MCP
 
-面向 AI 的网易云音乐公开只读资料工具集，覆盖搜索榜单、歌单专辑、歌词百科、歌手 MV、播客与公开评论，共 **25 个只读业务工具**（直连入口另附 `submit_feedback`）。
+面向 AI 的网易云音乐公开只读资料工具集，覆盖搜索榜单、歌单专辑、歌词百科、歌手 MV、播客与公开评论，共 **25 个只读业务工具**（需要维护者的 OAuth 授权或 MCP Key）。
 
 | 项目 | 信息 |
 | :--- | :--- |
 | **直连地址** | `https://mcp.isok.dev/mcp/netease-music` |
-| **OAuth 地址** | `https://mcp.isok.dev/mcp/oauth/netease-music` |
 | **服务标识** | `netease-music`（跨服务格式如 `netease-music.search`） |
 | **在线目录** | [mcp.isok.dev/servers/netease-music](https://mcp.isok.dev/servers/netease-music) |
 
@@ -47,10 +46,10 @@
 
 ## 使用说明
 
-- **公开只读**：仅查询公开音乐资料，无需登录，不提供音视频播放直链、下载或任何账号操作。
+- **公开只读**：仅查询公开音乐资料，无需登录上游平台，不提供音视频播放直链、下载或任何账号操作。
 - **编号与封面**：所有 ID 请使用字符串传入；列表结果默认不包含封面图片，需要时按需调用 `get_covers`。
 - **分页与歌词**：普通列表使用 `next_offset` 翻页；评论、楼中楼与精品歌单使用 `next_cursor` 翻页，翻页期间保持排序与条数不变。歌词会区分正常、纯音乐、无歌词与未收录状态，并保留时间戳用于对齐译文和音译。
-- **地域与错误**：部分曲目受地域版权影响可能返回受限状态（`st=-100`）；结果超出大小上限时可缩小批次或按未返回列表补查；失败返回结构化错误（`code`、`message`、`retryable`、`retry_after_seconds`），反馈问题请使用网页意见箱或在用户明确同意后调用 `submit_feedback`。
+- **地域与错误**：部分曲目受地域版权影响可能返回受限状态（`st=-100`）；结果超出大小上限时可缩小批次或按未返回列表补查；失败返回结构化错误（`code`、`message`、`retryable`、`retry_after_seconds`），排障时请保留 `trace_id`。
 
 ---
 

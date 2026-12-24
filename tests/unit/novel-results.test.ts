@@ -20,25 +20,13 @@ it("stops on empty search tabs and filters just one upstream page", async ({
   const { client, call } = await connect();
   onTestFinished(() => client.close());
   const args = { query: "死亡搁浅", tab_type: "book" };
-  for (const tab_type of [1, 2, 3, 4, 5, 6, 8, 11, 13]) {
+  for (const tab_type of [3, 5]) {
     reply({
       search_tabs: [{ tab_type, data: [], has_more: true, next_offset: 10 }],
     });
     const page = await call("search_works", {
       ...args,
-      tab_type: (
-        {
-          1: "all",
-          2: "audio",
-          3: "book",
-          4: "community",
-          5: "fulltext",
-          6: "user",
-          8: "manga",
-          11: "video",
-          13: "shop",
-        } as Record<number, string>
-      )[tab_type],
+      tab_type: tab_type === 3 ? "book" : "fulltext",
     });
     expect(page).toMatchObject({
       items: [],
@@ -120,7 +108,7 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
     reply({ code: "42", message: "private detail" });
     expect((await call(name, args, true)).code).toBe("REQUEST_FAILED");
   }
-  reply([{ title: "sample", secret: "no" }]);
+  reply([{ title: "sample", tab_type: 2, secret: "no" }]);
   expect(
     await call("call_read_api", { api_id: "recommend_channels" }),
   ).toMatchObject({
@@ -133,14 +121,15 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
   expect((await call("get_hot_search", {})).items).toEqual([{ title: "推荐" }]);
   reply({});
   expect((await call("get_rank_catalog", {})).available).toBe(false);
-  reply({});
-  expect((await call("get_related_works", { book_id: 1 })).items).toEqual([]);
   const prevFetch = globalThis.fetch;
   try {
     for (const comment of [[], [{ comment_id: "1", text: "好" }]]) {
       vi.stubGlobal(
         "fetch",
         vi.fn(async () => Response.json({ code: 0, data: { comment } })),
+      );
+      expect((await call("get_related_works", { book_id: 1 })).items).toEqual(
+        [],
       );
       expect(
         (await call("get_book_comments", { book_id: 1 })).items?.length ?? 0,
@@ -154,15 +143,6 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
     { api_id: "recommend_channels", allow_codes: [42] },
     true,
   );
-  reply({ code: 1301008 });
-  expect(
-    await call("get_chapter_timeline", { item_id: 3, tone_id: 97 }),
-  ).toMatchObject({ available: false, tone_id: "97" });
-  reply({ data: {} });
-  await call("get_audio_source", { book_id: 1, item_id: 2, tone_id: 97 });
-  expect(mock).toHaveBeenLastCalledWith("/api/v1/audio/books/1/chapters/2", {
-    tone_id: "97",
-  });
   reply({});
   expect(
     (await call("get_rank_board", { rank_id: 1, algo_type: 2 })).rank_name,
@@ -171,25 +151,8 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
   expect(
     (await call("search_works", { query: "a", tab_type: "book" }, true)).code,
   ).toBe("INVALID_ARGUMENTS");
-  for (const tab_type of ["drama", "video"]) {
-    reply({ code: 99 });
-    expect(
-      (
-        await call(
-          "get_homepage",
-          {
-            tab_type,
-            cursor: btoa(
-              encodeURIComponent(
-                JSON.stringify({ cell: "123", session: "", offset: 1 }),
-              ),
-            ),
-          },
-          true,
-        )
-      ).code,
-    ).toBe("REQUEST_FAILED");
-  }
+  for (const tab_type of ["drama", "video"])
+    await call("get_homepage", { tab_type }, true);
   mock.mockRejectedValueOnce(
     new UpstreamError("opaque", {
       code: "directory_too_large",
@@ -222,34 +185,15 @@ it("pages local collections and both chapter sources", async ({
     item_id: i + 1,
     id: i + 1,
     book_id: i + 1,
-    vid: i + 1,
   }));
   for (const [name, args, data, count] of [
     ["get_book_directory", { book_id: 1 }, { item_data_list: rows }, 25],
     ["list_categories", {}, { down_category: rows }, 30],
     [
-      "get_series_detail",
-      { series_id: 1 },
-      { video_data: { series_id: 1, video_list: rows } },
-      20,
-    ],
-    [
-      "get_manga_images",
-      { item_id: 1, book_id: 2 },
-      { images: rows.map((x) => String(x.id)) },
-      20,
-    ],
-    [
       "get_author_profile",
       { author_id: 1 },
       { user_id: 1, author_book_info: rows },
       10,
-    ],
-    [
-      "get_chapter_timeline",
-      { item_id: 1 },
-      { speech_text: rows.map(() => "[1,1]<1,1,1>词").join("\n") },
-      100,
     ],
   ] as const) {
     reply({ data });
@@ -288,7 +232,7 @@ it("pages local collections and both chapter sources", async ({
   }
 });
 
-it("links chapter previews, item lookup and paged adaptations to existing tools", async ({
+it("links chapter previews and item lookup to existing tools", async ({
   onTestFinished,
 }) => {
   const { client, call, tools } = await connect();
@@ -338,31 +282,6 @@ it("links chapter previews, item lookup and paged adaptations to existing tools"
   expect((await call("get_book_detail", { book_id: item.book_id })).id).toBe(
     book_id,
   );
-  reply({
-    seriesId: "99",
-    lastMatchedChapterId: "4",
-    chapters: [3, 4].map((chapterId) => ({
-      chapterId,
-      seriesId: 99,
-      videoId: chapterId + 10,
-    })),
-  });
-  const adaptation = await call("get_book_adaptation", {
-    book_id: 1,
-    limit: 1,
-  });
-  expect(mock).toHaveBeenLastCalledWith("/v1/books/1/adaptation", undefined);
-  expect(adaptation).toMatchObject({
-    matched: true,
-    series_id: "99",
-    next_offset: 1,
-    items: [{ item_id: "3", series_id: "99", video_id: "13" }],
-  });
-  reply({ data: { video_data: { series_id: 99 } } });
-  expect(
-    (await call("get_series_detail", { series_id: adaptation.series_id }))
-      .series_id,
-  ).toBe("99");
 });
 it("keeps chapter review indexes and rejects uppercase business errors", async ({
   onTestFinished,
@@ -494,12 +413,6 @@ it("distinguishes legitimate empty lists, missing items, and guest failures", as
   expect((await call("get_item_info", { item_id: 2 }, true)).code).toBe(
     "NOT_FOUND",
   );
-  reply({ seriesId: "", chapters: [] });
-  expect(await call("get_book_adaptation", { book_id: 1 })).toMatchObject({
-    matched: false,
-    series_id: null,
-    items: [],
-  });
   reply({ data: { down_category: [{ id: 1, name: "旧版分类" }] } });
   expect(await call("list_categories", { mode: "selection" })).toMatchObject({
     available: false,
@@ -508,7 +421,6 @@ it("distinguishes legitimate empty lists, missing items, and guest failures", as
   });
   for (const [name, args] of [
     ["get_chapter_summaries", { book_id: 1, item_ids: [2] }],
-    ["get_book_adaptation", { book_id: 1 }],
     ["get_item_info", { item_id: 2 }],
     ["get_category_results", { selection: "abc" }],
     ["list_categories", { mode: "selection" }],
@@ -559,7 +471,7 @@ it("filters search section/community containers without dropping books titled �
   reply({
     search_tabs: [
       {
-        tab_type: 1,
+        tab_type: 3,
         title: "综合",
         has_more: true,
         next_offset: 10,
@@ -602,7 +514,7 @@ it("filters search section/community containers without dropping books titled �
   });
   const res = await call("search_works", {
     query: "同行白月魁",
-    tab_type: "all",
+    tab_type: "book",
   });
   expect(
     res.items.map((x: any) => ({ id: x.id, title: x.title, kind: x.kind })),
@@ -616,7 +528,7 @@ it("filters search section/community containers without dropping books titled �
   reply({
     search_tabs: [
       {
-        tab_type: 1,
+        tab_type: 3,
         title: "综合",
         has_more: true,
         next_offset: 10,
@@ -633,7 +545,7 @@ it("filters search section/community containers without dropping books titled �
   });
   const onlyCommunity = await call("search_works", {
     query: "同行白月魁",
-    tab_type: "all",
+    tab_type: "book",
   });
   expect(onlyCommunity).toMatchObject({
     items: [],

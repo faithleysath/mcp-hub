@@ -1,3 +1,5 @@
+import { authenticate } from "./keys";
+import { calls, usage, debug } from "./reports";
 import { z } from "zod";
 import type { Env } from "../env";
 import { origin, deny, session, login, logout, github } from "./identity";
@@ -13,14 +15,28 @@ const create = z.strictObject({
   role: z.enum(["mcp", "debug"]).default("mcp"),
 });
 const fields = "id,label,role,key_prefix,created_at,last_used_at,revoked_at";
-async function route(r: Request, env: Env) {
+async function route(r: Request, env: Env, ctx: ExecutionContext) {
   const url = new URL(r.url),
     p = url.pathname,
     method = r.method,
     db = env.DB;
   if (url.origin !== origin) return deny();
   const ip = r.headers.get("CF-Connecting-IP") || "unknown";
-  if (!(await env.AUTH_PERIMETER.limit({ key: ip })).success) return deny(429);
+  if (p.startsWith("/api/debug/")) {
+    if (r.headers.has("X-API-Key")) return deny(401);
+    if (method !== "GET") return deny(405);
+    const ok = r.headers.has("Authorization")
+      ? await authenticate(r.headers, db, ctx, "debug")
+      : await session(r, env);
+    return ok ? debug(env, url) : deny(401);
+  }
+  if (r.headers.has("Authorization") || r.headers.has("X-API-Key"))
+    return deny(401);
+  if (
+    p.startsWith("/auth/") &&
+    !(await env.AUTH_PERIMETER.limit({ key: ip })).success
+  )
+    return deny(429);
   if (p === "/auth/github" && method === "GET") return login(env);
   if (p === "/auth/github/callback" && method === "GET") return github(r, env);
   const resource = /^\/api\/me\/(keys|clients|grants)(?:\/([\w-]+))?$/.exec(p);
@@ -29,6 +45,8 @@ async function route(r: Request, env: Env) {
     ![
       "/api/me",
       "/api/me/config",
+      "/api/me/logs",
+      "/api/me/usage",
       "/api/me/pairing",
       "/api/me/services",
       "/auth/logout",
@@ -38,8 +56,19 @@ async function route(r: Request, env: Env) {
   const user = await session(r, env);
   if (!user) return deny(401);
   if (method === "GET") {
+    if (p === "/api/me/logs") return calls(db, url.searchParams);
+    if (p === "/api/me/usage") return usage(db, url.searchParams);
     if (p === "/api/me")
-      return Response.json({ login: user.login, csrf: user.csrf });
+      return Response.json({
+        login: user.login,
+        csrf: user.csrf,
+        summary: await db
+          .prepare(
+            "SELECT count(*) calls,count(CASE WHEN status!='ok' THEN 1 END) errors FROM call_logs WHERE created_at>=?",
+          )
+          .bind(Date.now() - 86_400_000)
+          .first(),
+      });
     if (p === "/api/me/services") return health(env);
     if (p === "/api/me/config") return Response.json(await runtime(db));
     if (p === "/api/me/pairing")
@@ -114,7 +143,11 @@ async function route(r: Request, env: Env) {
   const data = create.safeParse(await body());
   if (!data.success) return deny(400);
   const prefix = randomId(8),
-    key = "mcp_live_" + prefix + "_" + randomId(32);
+    key =
+      (data.data.role === "debug" ? "mcp_dbg_" : "mcp_live_") +
+      prefix +
+      "_" +
+      randomId(32);
   const row = await db
     .prepare(
       "INSERT INTO api_keys(id,label,role,key_prefix,key_hash,created_at) VALUES(?,?,?,?,?,?) RETURNING " +
@@ -131,10 +164,10 @@ async function route(r: Request, env: Env) {
     .first();
   return Response.json({ ...row, key }, { status: 201 });
 }
-export async function platform(r: Request, env: Env) {
+export async function platform(r: Request, env: Env, ctx: ExecutionContext) {
   let res;
   try {
-    res = await route(r, env);
+    res = await route(r, env, ctx);
   } catch (err) {
     res = deny(err instanceof TooLarge ? 413 : 503);
   }

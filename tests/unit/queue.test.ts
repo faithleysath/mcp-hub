@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { Busy, Expired, serialize } from "../../servers/tomato-novel/guard";
 import {
+  normalizeBookDetail,
   normalizeDirectory,
   normalizeMediaItem,
 } from "../../servers/tomato-novel/normalize";
@@ -27,7 +28,7 @@ it("bounds queued calls to eight, expires and propagates cancellation", async ()
   expect(aborted).toBe(true);
 });
 
-it("slices before reading chapters and prefers series identity", () => {
+it("slices before reading chapters and rejects non-novel cards", () => {
   const skip = {
     get title() {
       throw Error("off-page");
@@ -48,5 +49,29 @@ it("slices before reading chapters and prefers series identity", () => {
         episodeId: "4",
         book_data: { series_id_str: "3", series_id: 2 },
       }),
-    ).toMatchObject({ id: "3", episode_id: "4" });
+    ).toBeNull();
+});
+
+it.each([{ genre: 4 }, { genre: "205" }, { genre: 1, genre_type: "110" }])(
+  "excludes non-novel genre %o in discovery and details",
+  (fields) => {
+    const data = { book_id: "12", book_name: "作品", ...fields };
+    expect(normalizeMediaItem(data)).toBeNull();
+    expect(normalizeBookDetail.bind(null, { data })).toThrow(
+      "Novel unavailable",
+    );
+  },
+);
+it("keeps novels with zero media IDs and a non-media genre", () => {
+  const data = {
+    book_id: "12",
+    book_name: "小说",
+    genre: 1,
+    genre_type: 4,
+    series_id_str: "0",
+    video_id: "",
+    album_id: 0,
+  };
+  expect(normalizeMediaItem(data)).toMatchObject({ id: "12", kind: "book" });
+  expect(normalizeBookDetail({ data })).toMatchObject({ id: "12" });
 });

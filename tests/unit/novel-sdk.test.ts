@@ -116,7 +116,7 @@ it("resolves only trusted book links without disclosing share data", async ({
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
-it("executes only the six projected read templates", async ({
+it("executes only the four projected read templates", async ({
   onTestFinished,
 }) => {
   const { client, call } = await connect();
@@ -127,8 +127,6 @@ it("executes only the six projected read templates", async ({
     ugc_stories: "recommend/ugc-stories",
     book_share: "books/123/share",
     ugc_story_detail: "novels/123",
-    series_share: "series/123/share",
-    video_playback: "videos/episode",
   };
   const { items } = await call("list_read_apis", {});
   expect(items.map((x: any) => x.api_id)).toEqual(Object.keys(routes));
@@ -136,18 +134,14 @@ it("executes only the six projected read templates", async ({
   for (const args of [
     { path: "/api/v1/books/123/share" },
     { api_id: "book_share" },
-    { api_id: "series_share", series_id: "123", mode: "excerpt" },
-    { api_id: "video_playback", vid: "../x" },
   ])
     await call("call_read_api", args, true);
   expect(mock).not.toHaveBeenCalled();
   for (const { api_id, required } of items) {
-    reply({ code: 0, data: { title: "sample", private: true } });
+    reply({ code: 0, data: { title: "sample", tab_type: 2, private: true } });
     const data = await call("call_read_api", {
       api_id,
-      ...(required
-        ? { [required]: required === "vid" ? "episode" : "123" }
-        : {}),
+      ...(required ? { [required]: "123" } : {}),
     });
     expect(mock.mock.calls.at(-1)?.[0]).toBe("/api/v1/" + routes[api_id]);
     expect(data.items[0].title).toBe("sample");
@@ -165,7 +159,7 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
     "GET:405",
     "tools/list:200",
   ]);
-  expect(tools).toHaveLength(34);
+  expect(tools).toHaveLength(26);
   expect(tools.every((t) => t.outputSchema?.type === "object")).toBe(true);
   for (const t of tools) {
     expect(t.title).toMatch(/^[ -~]+$/);
@@ -203,11 +197,8 @@ it("uses real Streamable HTTP including GET downgrade and validates output schem
     });
     const chapter = await call("get_chapter_content", { item_id: 1 });
     expect(chapter.returned_chars).toBe(big ? 6000 : empty ? 0 : 2);
-    reply({ data: { tts_tones: empty ? [] : [{ id: 97, title: value }] } });
-    const tones = await call("get_audiobook_voices", book);
-    if (mode === "normal") expect(tones.tts_tones[0].id).toBe("97");
     if (big)
-      for (const data of [search, detail, dir, chapter, tones])
+      for (const data of [search, detail, dir, chapter])
         expect(data.truncated).toBe(true);
   }
 });
@@ -227,7 +218,7 @@ it("readiness and static API lookup bypass the saturated queue", async ({
     const r = await backend(new Request("https://internal/health"));
     expect(r.status).toBe(200);
     expect(initWasm).toHaveBeenCalled();
-    expect((await call("list_read_apis", {})).total).toBe(6);
+    expect((await call("list_read_apis", {})).total).toBe(4);
     expect(
       await call("resolve_link", {
         url: "https://fanqienovel.com/page/7663395604340411416",

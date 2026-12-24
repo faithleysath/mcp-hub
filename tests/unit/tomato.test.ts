@@ -445,6 +445,7 @@ it("reports structured digest errors without forwarding arbitrary upstream text"
   for (const name of ["get_chapter_digest", batch]) {
     const { result } = await call(name, {});
     expect(JSON.parse(result.content[0].text)).toEqual({
+      trace_id: expect.any(String),
       code: "INVALID_ARGUMENTS",
       message: expect.any(String),
       retryable: false,
@@ -466,6 +467,7 @@ it("reports structured digest errors without forwarding arbitrary upstream text"
   const { result } = await call("get_chapter_digest", { item_id: "123456" });
   expect(result.content[0].text).not.toContain("PRIVATE");
   expect(JSON.parse(result.content[0].text)).toEqual({
+    trace_id: expect.any(String),
     code: "REQUEST_FAILED",
     message: expect.any(String),
     retryable: true,

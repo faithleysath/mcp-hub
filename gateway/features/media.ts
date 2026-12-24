@@ -1,3 +1,4 @@
+import { start } from "../usage";
 import { makeFreshness } from "../../shared/contracts";
 import { toolFailure } from "../../shared/failure";
 import { z } from "zod";
@@ -14,37 +15,54 @@ async function origin(
   parent: AbortSignal,
   audio = false,
 ) {
-  const r = await fetch(
-    "https://bili-origin.isok.dev/internal/" + (audio ? "audio" : "media"),
-    {
-      method: "POST",
-      headers: {
-        Authorization: "Basic " + btoa("gateway:" + env.BILIBILI_ORIGIN_KEY),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      redirect: "manual",
-      signal: AbortSignal.any([parent, AbortSignal.timeout(22000)]),
-    },
+  const sent_bytes = new TextEncoder().encode(JSON.stringify(body)).length;
+  const finish = await start(
+    env,
+    "hk_media",
+    audio ? "audio" : (body as { tool: string }).tool,
+    "bytes",
   );
-  if (!r.ok) {
-    void r.body?.cancel();
-    throw new Notice(
-      r.status === 400
-        ? "INVALID_ARGUMENTS"
-        : r.status === 429
-          ? "BUSY"
-          : "MAINTENANCE",
-      r.status === 400
-        ? "Invalid arguments; check video, part, time and ranges"
-        : r.status === 429
-          ? "Media service busy; retry later"
-          : "Media service under maintenance or unavailable; retry later",
-      Number(r.headers.get("Retry-After") ?? NaN),
+  try {
+    const r = await fetch(
+      "https://bili-origin.isok.dev/internal/" + (audio ? "audio" : "media"),
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Basic " + btoa("gateway:" + env.BILIBILI_ORIGIN_KEY),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        redirect: "manual",
+        signal: AbortSignal.any([parent, AbortSignal.timeout(22000)]),
+      },
     );
+    if (!r.ok) {
+      void r.body?.cancel();
+      throw new Notice(
+        r.status === 400
+          ? "INVALID_ARGUMENTS"
+          : r.status === 429
+            ? "BUSY"
+            : "MAINTENANCE",
+        r.status === 400
+          ? "Invalid arguments; check video, part, time and ranges"
+          : r.status === 429
+            ? "Media service busy; retry later"
+            : "Media service under maintenance or unavailable; retry later",
+        Number(r.headers.get("Retry-After") ?? NaN),
+      );
+    }
+    if (audio && r.headers.get("Content-Type") !== "audio/mpeg") throw Error();
+    const bytes = await boundedBody(r, audio ? 1048576 : 512 * 1024);
+    await finish("ok", {
+      units: sent_bytes + bytes.byteLength,
+      meta: { sent_bytes, received_bytes: bytes.byteLength },
+    });
+    return bytes;
+  } catch (e) {
+    await finish("failed", { meta: { sent_bytes } });
+    throw e;
   }
-  if (audio && r.headers.get("Content-Type") !== "audio/mpeg") throw Error();
-  return boundedBody(r, audio ? 1048576 : 512 * 1024);
 }
 const json = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b));
 
@@ -164,6 +182,7 @@ export async function mediaCall(
                 offset,
                 duration,
                 signal,
+                env,
               );
               const expires = await lease.put(key, "transcript", value);
               hits.set(key, { key, value, expires });
@@ -211,7 +230,12 @@ export async function mediaCall(
     };
     const res = Response.json(
       { jsonrpc: "2.0", id, result },
-      { headers: { "X-MCP-Outcome": "ok" } },
+      {
+        headers: {
+          "X-MCP-Outcome": "ok",
+          "X-MCP-Cache": freshness.cached ? "hit" : "miss",
+        },
+      },
     );
     await boundedBody(
       res.clone(),

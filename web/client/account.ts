@@ -1,5 +1,8 @@
+import { logs, usage, select } from "./reports";
+import { settings, toggle } from "./services";
 import {
   $,
+  problem,
   copy,
   el,
   row,
@@ -10,7 +13,7 @@ import {
   vault,
   submitOnEnter,
 } from "./ui.js";
-import { readRegion, cancelRead } from "./loading";
+import { readRegion } from "./loading";
 let me: { login: string; csrf: string } | null = null;
 export async function api(path: string, method = "GET", body?: unknown) {
   const res = await fetch(path, {
@@ -59,14 +62,59 @@ export async function account(root: HTMLElement) {
       }),
     ),
   );
+  const space = el("div", "", "arrive");
+  space.id = "space";
   const keyPanel = el("section"),
     safe = el("div"),
     secrets = el("div");
   const tabs = el("div", "", "tabs");
   const clients = el("section", "", "oauth-list"),
     grants = el("section", "", "oauth-list");
-  clients.hidden = grants.hidden = true;
-  root.append(tabs, safe, secrets, keyPanel, clients, grants);
+  const pair = el("div", "", "panel pair");
+  root.append(tabs, space);
+  let clock: number, poll: number;
+  function stop() {
+    clearInterval(clock);
+    clearInterval(poll);
+  }
+  async function pairing() {
+    const { expires_at } = await api("/api/me/pairing");
+    if (!pair.isConnected) return;
+    stop();
+    const active = expires_at > Date.now(),
+      desc = el("div"),
+      note = el("p");
+    const tick = () => {
+      const secs = Math.max(0, Math.ceil((expires_at - Date.now()) / 1000));
+      note.textContent = secs
+        ? "等待连接 · 剩余 " +
+          Math.floor(secs / 60) +
+          ":" +
+          String(secs % 60).padStart(2, "0")
+        : "开启 10 分钟 · 仅限一次注册";
+      if (active && !secs) {
+        stop();
+        pairing().catch(problem);
+      }
+    };
+    desc.append(el("h2", "OAuth 配对窗口"), note);
+    const line = row(
+      desc,
+      toggle("OAuth 配对窗口", active, async () => {
+        stop();
+        await api("/api/me/pairing", "PUT", { open: !active });
+        await pairing();
+      }),
+    );
+    line.classList.add("spread");
+    pair.classList.toggle("active", active);
+    pair.replaceChildren(line);
+    if (active) {
+      clock = setInterval(tick, 1000);
+      poll = setInterval(() => pairing().catch(problem), 5000);
+    }
+    tick();
+  }
   function applications(confirmed = false) {
     return readRegion(
       grants,
@@ -78,11 +126,7 @@ export async function account(root: HTMLElement) {
   }
   function renderGrants(list: any[]) {
     grants.replaceChildren(
-      button("管理客户端", () => {
-        grants.hidden = true;
-        clients.hidden = false;
-        void registrations();
-      }),
+      el("h2", "已授权应用", "group-title"),
       el(
         "p",
         list.length
@@ -95,14 +139,10 @@ export async function account(root: HTMLElement) {
         el("bdi", app.name),
         el("strong", new URL(app.redirect_uri).host),
         el("code", app.resource),
-        button(
-          "撤销授权",
-          async () => {
-            await api("/api/me/grants/" + app.id, "DELETE");
-            await applications(true);
-          },
-          "danger",
-        ),
+        confirmButton("撤销授权", async () => {
+          await api("/api/me/grants/" + app.id, "DELETE");
+          await applications(true);
+        }),
       );
       item.classList.add("item");
       grants.append(item);
@@ -189,14 +229,42 @@ export async function account(root: HTMLElement) {
       clients.append(item);
     }
   }
-  segment(tabs, ["API Key", "已授权应用"], "API Key", (v) => {
-    clients.hidden = true;
-    grants.hidden = v !== "已授权应用";
-    if (!grants.hidden) void applications();
-    else cancelRead(grants);
-    cancelRead(clients);
-    keyPanel.hidden = v !== "API Key";
-  });
+  const labels = ["调用日志", "上游用量与成本", "凭据与接入", "服务与配置"];
+  async function show(v: string) {
+    stop();
+    safe.replaceChildren();
+    secrets.replaceChildren();
+    const section = el(
+      "section",
+      "",
+      ["logs", "usage", "credentials", "settings"][labels.indexOf(v)],
+    );
+    space.replaceChildren(section);
+    if (v === labels[2]) {
+      section.append(
+        pair,
+        el("h2", "API Key", "group-title"),
+        safe,
+        keyPanel,
+        grants,
+        secrets,
+        clients,
+      );
+      await Promise.all([
+        pairing(),
+        showKeys(),
+        applications(),
+        registrations(),
+      ]);
+      return;
+    }
+    section.append(el("p", "正在读取…"));
+    await (v === labels[0] ? logs : v === labels[1] ? usage : settings)(
+      section,
+    );
+  }
+  const initial = location.hash === "#keys" ? labels[2] : labels[0];
+  segment(tabs, labels, initial, show);
   function showKeys(confirmed = false) {
     return readRegion(keyPanel, "读取 API Key", () => api(keys), renderKeys, {
       skeleton: !keyPanel.childElementCount,
@@ -207,11 +275,18 @@ export async function account(root: HTMLElement) {
     const items = data.filter(
       (k: { revoked_at: number | null }) => !k.revoked_at,
     );
-    const label = input("Key 标签");
+    const label = input("Key 标签"),
+      role = select("Key 角色", [
+        ["mcp", "普通 MCP"],
+        ["debug", "只读调试"],
+      ]);
     const create = button(
       "+ 新建 Key",
       async () => {
-        const result = await api(keys, "POST", { label: label.value });
+        const result = await api(keys, "POST", {
+          label: label.value,
+          role: role.value,
+        });
         safe.append(vault(result.key));
         await showKeys(true);
       },
@@ -219,7 +294,7 @@ export async function account(root: HTMLElement) {
     );
     submitOnEnter(label, create);
     keyPanel.replaceChildren(
-      row(el("small", items.length + " 把"), label, create),
+      row(el("small", items.length + " 把"), label, role, create),
     );
 
     for (const k of items) {
@@ -245,7 +320,11 @@ export async function account(root: HTMLElement) {
       });
       const item = row(
         name,
-        el("code", k.key_prefix + "…"),
+        el(
+          "code",
+          (k.role === "debug" ? "mcp_dbg_" : "mcp_live_") + k.key_prefix + "…",
+        ),
+        el("span", k.role === "debug" ? "只读调试" : "普通 MCP", "tag"),
         el(
           "small",
           k.last_used_at
@@ -262,7 +341,7 @@ export async function account(root: HTMLElement) {
       keyPanel.append(item);
     }
   }
-  await showKeys();
+  await show(initial);
 }
 export async function session() {
   const res = await fetch("/api/me");

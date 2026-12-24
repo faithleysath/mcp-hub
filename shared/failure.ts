@@ -15,6 +15,7 @@ export const failureCodes = [
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];
 export type ToolFailure = {
+  trace_id?: string;
   code: FailureCode;
   message: string;
   retryable: boolean;

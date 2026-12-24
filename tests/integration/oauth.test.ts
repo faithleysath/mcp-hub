@@ -117,6 +117,27 @@ it("keeps debug keys out of MCP and gates settings", async () => {
     const { key, id } = await json(
       await account("keys", "POST", { label: "fixture", role }),
     );
+    expect(key.startsWith(role === "debug" ? "mcp_dbg_" : "mcp_live_")).toBe(
+      true,
+    );
+    const headers = { Authorization: "Bearer " + key };
+    expect((await send("/api/debug/calls", { headers })).status).toBe(
+      role === "debug" ? 200 : 401,
+    );
+    expect(
+      (
+        await send("/api/me/keys", {
+          headers: { ...headers, cookie, origin, "X-CSRF-Token": csrf },
+          method: "POST",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (await send("/api/debug/calls", { headers, method: "POST" })).status,
+    ).toBe(405);
+    expect(
+      (await account("keys/" + id, "PATCH", { label: "changed" })).status,
+    ).toBe(200);
     for (const path of ["/mcp", "/mcp/bilibili"])
       expect((await ping(key, path)).status).toBe(role === "mcp" ? 200 : 401);
     expect((await account("keys/" + id, "DELETE")).status).toBe(204);
@@ -480,4 +501,38 @@ it("D1 grants one lease and reaps expired results", async () => {
   await cleanup(db);
   for (const table of ["leases", "ai_cache"])
     expect(await db.prepare("SELECT * FROM " + table).first()).toBeNull();
+});
+
+it("serves owner-only reports and health without exposing bindings", async () => {
+  for (const route of [
+    "logs",
+    "usage?range=30d",
+    "keys",
+    "clients",
+    "grants",
+    "pairing",
+    "config",
+  ])
+    expect((await account(route)).status).toBe(200);
+  expect((await account("usage?range=1d")).status).toBe(400);
+  expect((await send("/api/debug/calls")).status).toBe(401);
+  const original = await json(await account("config"));
+  try {
+    await account("config", "PUT", {
+      services: Object.fromEntries(
+        ["tomato-novel", "netease-music", "bilibili"].map((s) => [
+          s,
+          { enabled: false },
+        ]),
+      ),
+    });
+    const data = await json(
+      await send("/api/debug/health?live=1", { headers: { cookie } }),
+    );
+    expect(data.d1).toBe(true);
+    expect(JSON.stringify(data)).not.toContain("fixture");
+    expect(Object.keys(await json(await account("services")))).toHaveLength(4);
+  } finally {
+    await account("config", "PUT", original);
+  }
 });

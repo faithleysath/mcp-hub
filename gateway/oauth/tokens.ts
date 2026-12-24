@@ -15,7 +15,7 @@ export function normalizeScope(value: string) {
     ? "mcp:use offline_access"
     : "mcp:use";
 }
-export type Principal = { kind: "oauth"; grantId: string };
+export type Principal = { kind: "oauth"; grantId: string; label: string };
 export async function bearer(
   db: D1Database,
   headers: Headers,
@@ -28,11 +28,11 @@ export async function bearer(
   const now = Date.now();
   const row = await db
     .prepare(
-      `SELECT g.id AS grantId FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
+      `SELECT g.id AS grantId,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
  WHERE t.hash=? AND t.kind='access' AND t.expires_at>? AND g.expires_at>? AND g.resource=?`,
     )
     .bind(await sha256Hex(raw), now, now, origin + path)
-    .first<{ grantId: string }>();
+    .first<{ grantId: string; label: string }>();
   return row ? { kind: "oauth", ...row } : false;
 }
 export async function exchange(

@@ -1,6 +1,6 @@
 export const consent = `<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>确认连接 · 接线花园</title><link rel="stylesheet" href="/style.css"><script type="module" src="/consent.js"></script></head>
+<title>确认连接 · 接线花园</title><link rel="icon" href="/cat.svg"><link rel="stylesheet" href="/style.css"><script type="module" src="/consent.js"></script></head>
 <body><main class="permission">
 <a href="/" class="row"><img src="/cat.svg" alt="" width="62" height="48">接线花园</a>
 <section class="panel" data-nonce="{{nonce}}">

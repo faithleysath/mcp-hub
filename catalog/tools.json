@@ -4,7 +4,7 @@
     "service": "tomato-novel",
     "name": "search_works",
     "title": "Search works",
-    "description": "Search novels, short dramas, motion comics (manju), manga and audiobooks. Score and length filters apply per page and exclude missing values. If empty, resume at unfiltered_next_offset.",
+    "description": "Search novels by title, author or full text. Filter by rating or word count.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -23,18 +23,11 @@
         },
         "tab_type": {
           "description": "Search tab; fulltext returns matching passages",
-          "default": "all",
+          "default": "book",
           "type": "string",
           "enum": [
-            "all",
-            "audio",
             "book",
-            "community",
-            "fulltext",
-            "user",
-            "manga",
-            "video",
-            "shop"
+            "fulltext"
           ]
         },
         "offset": {
@@ -182,7 +175,8 @@
                 "type": "string"
               },
               "kind": {
-                "type": "string"
+                "type": "string",
+                "const": "book"
               },
               "author": {
                 "type": "string"
@@ -232,15 +226,6 @@
               },
               "read_label": {
                 "type": "string"
-              },
-              "episode_count": {
-                "type": "number"
-              },
-              "episode_id": {
-                "type": "string"
-              },
-              "duration_seconds": {
-                "type": "number"
               },
               "source": {
                 "type": "string"
@@ -316,16 +301,11 @@
       "type": "object",
       "properties": {
         "tab_type": {
-          "description": "Channel: video for short dramas, manju for motion comics, drama for theater",
+          "description": "Novel recommendation channel",
           "default": "book",
           "type": "string",
           "enum": [
-            "book",
-            "audio",
-            "drama",
-            "manga",
-            "video",
-            "manju"
+            "book"
           ]
         },
         "cursor": {
@@ -382,9 +362,6 @@
             "additionalProperties": false
           }
         },
-        "used_series_feed": {
-          "type": "boolean"
-        },
         "next_cursor": {
           "type": [
             "string",
@@ -437,7 +414,8 @@
                 "type": "string"
               },
               "kind": {
-                "type": "string"
+                "type": "string",
+                "const": "book"
               },
               "author": {
                 "type": "string"
@@ -488,15 +466,6 @@
               "read_label": {
                 "type": "string"
               },
-              "episode_count": {
-                "type": "number"
-              },
-              "episode_id": {
-                "type": "string"
-              },
-              "duration_seconds": {
-                "type": "number"
-              },
               "source": {
                 "type": "string"
               }
@@ -525,7 +494,6 @@
         "tab_type",
         "tab_title",
         "channels",
-        "used_series_feed",
         "next_cursor",
         "freshness",
         "items",
@@ -540,7 +508,7 @@
     "service": "tomato-novel",
     "name": "list_categories",
     "title": "Browse categories",
-    "description": "List book or drama categories. Use selection mode for tokens accepted by get_category_results; available=false means no token.",
+    "description": "List novel categories. Use selection mode for tokens accepted by get_category_results; available=false means no token.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -553,17 +521,16 @@
       "properties": {
         "mode": {
           "default": "default",
-          "description": "Selection returns tokens; video lists short drama categories",
+          "description": "Selection returns tokens",
           "type": "string",
           "enum": [
             "default",
-            "selection",
-            "video"
+            "selection"
           ]
         },
         "category_tab": {
           "default": 1,
-          "description": "1 male, 2 female audience; ignored for video",
+          "description": "1 male, 2 female audience",
           "type": "integer",
           "minimum": 1,
           "maximum": 10
@@ -593,8 +560,7 @@
           "type": "string",
           "enum": [
             "default",
-            "selection",
-            "video"
+            "selection"
           ]
         },
         "category_tab": {
@@ -1122,7 +1088,7 @@
     "service": "tomato-novel",
     "name": "get_rank_board",
     "title": "Ranked works",
-    "description": "Page through recommendations, completed books, Peak rankings, new books or dramas with rank numbers.",
+    "description": "Page through recommendations, completed books, Peak rankings, new books with rank numbers.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1270,7 +1236,8 @@
                 "type": "string"
               },
               "kind": {
-                "type": "string"
+                "type": "string",
+                "const": "book"
               },
               "author": {
                 "type": "string"
@@ -1321,15 +1288,6 @@
               "read_label": {
                 "type": "string"
               },
-              "episode_count": {
-                "type": "number"
-              },
-              "episode_id": {
-                "type": "string"
-              },
-              "duration_seconds": {
-                "type": "number"
-              },
               "source": {
                 "type": "string"
               },
@@ -1371,7 +1329,7 @@
     "service": "tomato-novel",
     "name": "get_book_detail",
     "title": "Book details",
-    "description": "Read title, author, synopsis, tags, rating, word count and first and last chapter IDs for novels, audiobooks or manga.",
+    "description": "Read title, author, synopsis, tags, rating, word count and first and last chapter IDs for novels.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3307,1289 +3265,6 @@
     }
   },
   {
-    "id": "tomato-novel.get_audiobook_voices",
-    "service": "tomato-novel",
-    "name": "get_audiobook_voices",
-    "title": "Audiobook TTS voices",
-    "description": "List narration voices or read audiobook duration, popularity and associated voice IDs.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "description": "Book ID from search or a resolved link",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "view": {
-          "default": "tones",
-          "description": "Voice list or audiobook details",
-          "type": "string",
-          "enum": [
-            "tones",
-            "detail"
-          ]
-        }
-      },
-      "required": [
-        "book_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "type": "string"
-        },
-        "view": {
-          "type": "string",
-          "enum": [
-            "tones",
-            "detail"
-          ]
-        },
-        "tts_tones": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "badge": {
-                "type": "string"
-              },
-              "is_multi_tone": {
-                "type": "boolean"
-              },
-              "parent_tone_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "audio_tones": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "badge": {
-                "type": "string"
-              },
-              "is_multi_tone": {
-                "type": "boolean"
-              },
-              "parent_tone_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "offline_tts_tones": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "badge": {
-                "type": "string"
-              },
-              "is_multi_tone": {
-                "type": "boolean"
-              },
-              "parent_tone_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "recommend_tone": {
-          "type": "string"
-        },
-        "audio_detail": {
-          "type": "object",
-          "properties": {
-            "book_id": {
-              "type": "string"
-            },
-            "title": {
-              "type": "string"
-            },
-            "author": {
-              "type": "string"
-            },
-            "cover": {
-              "type": "string"
-            },
-            "abstract": {
-              "type": "string"
-            },
-            "category": {
-              "type": "string"
-            },
-            "categories": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "tags": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "score": {
-              "type": "number"
-            },
-            "status": {
-              "type": "string",
-              "enum": [
-                "completed",
-                "ongoing",
-                "hiatus",
-                "updated_today",
-                "unknown"
-              ]
-            },
-            "chapter_count": {
-              "type": "number"
-            },
-            "word_count": {
-              "type": "number"
-            },
-            "read_count": {
-              "type": "string"
-            },
-            "first_chapter_title": {
-              "type": "string"
-            },
-            "last_chapter_title": {
-              "type": "string"
-            },
-            "last_update_time": {
-              "type": "number"
-            },
-            "duration_seconds": {
-              "type": "number"
-            },
-            "listen_count": {
-              "type": "number"
-            },
-            "tone_ids": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          "additionalProperties": false
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "book_id",
-        "tts_tones",
-        "audio_tones",
-        "offline_tts_tones",
-        "freshness"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "tomato-novel.get_audio_source",
-    "service": "tomato-novel",
-    "name": "get_audio_source",
-    "title": "Chapter audio source",
-    "description": "Get a temporary signed audio URL for one chapter. Call again to refresh. If NO_THIS_TONE occurs, choose a voice with get_audiobook_voices.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "description": "Book ID from search or a resolved link",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "item_id": {
-          "description": "Chapter ID from the book directory",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "tone_id": {
-          "description": "Voice ID from get_audiobook_voices",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        }
-      },
-      "required": [
-        "book_id",
-        "item_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "type": "string"
-        },
-        "item_id": {
-          "type": "string"
-        },
-        "tone_id": {
-          "type": "string"
-        },
-        "available": {
-          "type": "boolean"
-        },
-        "quality": {
-          "type": "number"
-        },
-        "vid": {
-          "type": "string"
-        },
-        "note": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        },
-        "backup_url": {
-          "type": "string"
-        },
-        "is_encrypt": {
-          "type": "boolean"
-        },
-        "encryption_key": {
-          "type": "string"
-        },
-        "duration_seconds": {
-          "type": "number"
-        },
-        "url_valid_seconds": {
-          "type": "number"
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "book_id",
-        "item_id",
-        "tone_id",
-        "available",
-        "freshness"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "tomato-novel.get_chapter_timeline",
-    "service": "tomato-novel",
-    "name": "get_chapter_timeline",
-    "title": "Audiobook timeline",
-    "description": "Read synchronized subtitles or millisecond paragraph mappings. Timepoints need book_id. Missing data returns available=false.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "offset": {
-          "default": 0,
-          "description": "Zero-based start position",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
-        },
-        "limit": {
-          "default": 100,
-          "description": "Items per page",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200
-        },
-        "item_id": {
-          "description": "Chapter ID from the book directory",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "view": {
-          "default": "cues",
-          "description": "Subtitle cues or paragraph alignment",
-          "type": "string",
-          "enum": [
-            "cues",
-            "timepoints"
-          ]
-        },
-        "book_id": {
-          "description": "Book ID needed for timepoints",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "tone_id": {
-          "description": "Voice ID from get_audiobook_voices",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "genre": {
-          "default": 1,
-          "description": "Work type; usually 1 for novels",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 2147483647
-        },
-        "req_type": {
-          "default": 3,
-          "description": "Timepoints: 1 smart, 2 human, 3 paragraph to audio, 4 paragraph to text, 5 local",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 5
-        }
-      },
-      "required": [
-        "item_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "item_id": {
-          "type": "string"
-        },
-        "tone_id": {
-          "type": "string"
-        },
-        "genre": {
-          "type": "number"
-        },
-        "view": {
-          "type": "string",
-          "enum": [
-            "cues",
-            "timepoints"
-          ]
-        },
-        "available": {
-          "type": "boolean"
-        },
-        "cue_count": {
-          "type": "number"
-        },
-        "total": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "returned": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "has_more": {
-          "type": "boolean"
-        },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        },
-        "items": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "start_ms": {
-                    "type": "number"
-                  },
-                  "text": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "start_ms",
-                  "text"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "start_ms": {
-                    "type": "number"
-                  },
-                  "para_index": {
-                    "type": "number"
-                  },
-                  "element_index": {
-                    "type": "number"
-                  },
-                  "element_order": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "start_ms"
-                ],
-                "additionalProperties": false
-              }
-            }
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "item_id",
-        "tone_id",
-        "genre",
-        "available",
-        "cue_count",
-        "total",
-        "offset",
-        "returned",
-        "has_more",
-        "next_offset",
-        "freshness",
-        "items",
-        "limit"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "tomato-novel.get_series_detail",
-    "service": "tomato-novel",
-    "name": "get_series_detail",
-    "title": "Series and episodes",
-    "description": "Read short drama or motion comic (manju) episodes, related shows or similar novels.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "offset": {
-          "default": 0,
-          "description": "Zero-based start position",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
-        },
-        "limit": {
-          "default": 20,
-          "description": "Items per page",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200
-        },
-        "series_id": {
-          "description": "Short drama or motion comic series ID",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "view": {
-          "default": "detail",
-          "description": "Episodes, related dramas or similar novels",
-          "type": "string",
-          "enum": [
-            "detail",
-            "related",
-            "related_books"
-          ]
-        }
-      },
-      "required": [
-        "series_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "series_id": {
-          "type": "string"
-        },
-        "view": {
-          "type": "string",
-          "enum": [
-            "detail",
-            "related",
-            "related_books"
-          ]
-        },
-        "title": {
-          "type": "string"
-        },
-        "intro": {
-          "type": "string"
-        },
-        "episode_count": {
-          "type": "number"
-        },
-        "cover": {
-          "type": "string"
-        },
-        "episode_label": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "completed",
-            "ongoing",
-            "hiatus",
-            "updated_today",
-            "unknown"
-          ]
-        },
-        "categories": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "play_count": {
-          "type": "number"
-        },
-        "follower_count": {
-          "type": "number"
-        },
-        "comment_count": {
-          "type": "number"
-        },
-        "cast": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "role": {
-                "type": "string"
-              },
-              "avatar": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "original_book": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "title": {
-              "type": "string"
-            },
-            "cover": {
-              "type": "string"
-            },
-            "author": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false
-        },
-        "total": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "returned": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "has_more": {
-          "type": "boolean"
-        },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        },
-        "items": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "cover": {
-                    "type": "string"
-                  },
-                  "vid": {
-                    "type": "string"
-                  },
-                  "index": {
-                    "type": "number"
-                  },
-                  "title": {
-                    "type": "string"
-                  },
-                  "duration_seconds": {
-                    "type": "number"
-                  }
-                },
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "title": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "type": "string"
-                  },
-                  "author": {
-                    "type": "string"
-                  },
-                  "cover": {
-                    "type": "string"
-                  },
-                  "abstract": {
-                    "type": "string"
-                  },
-                  "category": {
-                    "type": "string"
-                  },
-                  "categories": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "tags": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "score": {
-                    "type": "number"
-                  },
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "completed",
-                      "ongoing",
-                      "hiatus",
-                      "updated_today",
-                      "unknown"
-                    ]
-                  },
-                  "chapter_count": {
-                    "type": "number"
-                  },
-                  "word_count": {
-                    "type": "number"
-                  },
-                  "read_count": {
-                    "type": "string"
-                  },
-                  "read_label": {
-                    "type": "string"
-                  },
-                  "episode_count": {
-                    "type": "number"
-                  },
-                  "episode_id": {
-                    "type": "string"
-                  },
-                  "duration_seconds": {
-                    "type": "number"
-                  },
-                  "source": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "kind"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "title": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "type": "string"
-                  },
-                  "author": {
-                    "type": "string"
-                  },
-                  "cover": {
-                    "type": "string"
-                  },
-                  "abstract": {
-                    "type": "string"
-                  },
-                  "category": {
-                    "type": "string"
-                  },
-                  "categories": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "tags": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "score": {
-                    "type": "number"
-                  },
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "completed",
-                      "ongoing",
-                      "hiatus",
-                      "updated_today",
-                      "unknown"
-                    ]
-                  },
-                  "chapter_count": {
-                    "type": "number"
-                  },
-                  "word_count": {
-                    "type": "number"
-                  },
-                  "read_count": {
-                    "type": "string"
-                  },
-                  "read_label": {
-                    "type": "string"
-                  },
-                  "episode_count": {
-                    "type": "number"
-                  },
-                  "episode_id": {
-                    "type": "string"
-                  },
-                  "duration_seconds": {
-                    "type": "number"
-                  },
-                  "source": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "kind"
-                ],
-                "additionalProperties": false
-              }
-            }
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "series_id",
-        "total",
-        "offset",
-        "returned",
-        "has_more",
-        "next_offset",
-        "freshness",
-        "items",
-        "limit"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "tomato-novel.get_manga_images",
-    "service": "tomato-novel",
-    "name": "get_manga_images",
-    "title": "Manga chapter images",
-    "description": "List public image URLs for one manga chapter in reading order.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "offset": {
-          "default": 0,
-          "description": "Zero-based start position",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
-        },
-        "limit": {
-          "default": 20,
-          "description": "Items per page",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200
-        },
-        "item_id": {
-          "description": "Chapter ID from the book directory",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "book_id": {
-          "description": "Book ID from search or a resolved link",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        }
-      },
-      "required": [
-        "item_id",
-        "book_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "item_id": {
-          "type": "string"
-        },
-        "book_id": {
-          "type": "string"
-        },
-        "total": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "returned": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "has_more": {
-          "type": "boolean"
-        },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "item_id",
-        "book_id",
-        "total",
-        "offset",
-        "returned",
-        "has_more",
-        "next_offset",
-        "freshness",
-        "items",
-        "limit"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "tomato-novel.get_book_comments",
     "service": "tomato-novel",
     "name": "get_book_comments",
@@ -5094,7 +3769,7 @@
     "service": "tomato-novel",
     "name": "get_related_works",
     "title": "Related works",
-    "description": "Find source books, adaptations, reader recommendations or other books on the same chart.",
+    "description": "Find reader recommendations or other books on the same chart.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5120,11 +3795,10 @@
           ]
         },
         "mode": {
-          "default": "related",
-          "description": "Adaptations, reader picks or chart peers",
+          "default": "reader",
+          "description": "Reader picks or chart peers",
           "type": "string",
           "enum": [
-            "related",
             "reader",
             "rank"
           ]
@@ -5159,7 +3833,6 @@
         "mode": {
           "type": "string",
           "enum": [
-            "related",
             "reader",
             "rank"
           ]
@@ -5229,7 +3902,8 @@
                 "type": "string"
               },
               "kind": {
-                "type": "string"
+                "type": "string",
+                "const": "book"
               },
               "author": {
                 "type": "string"
@@ -5279,15 +3953,6 @@
               },
               "read_label": {
                 "type": "string"
-              },
-              "episode_count": {
-                "type": "number"
-              },
-              "episode_id": {
-                "type": "string"
-              },
-              "duration_seconds": {
-                "type": "number"
               },
               "source": {
                 "type": "string"
@@ -5872,750 +4537,6 @@
     }
   },
   {
-    "id": "tomato-novel.get_media_comments",
-    "service": "tomato-novel",
-    "name": "get_media_comments",
-    "title": "Audiobook and manga comments",
-    "description": "Read chapter comments or timed audiobook danmaku. Use next_start_time for the next time window.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "description": "Book ID from search or a resolved link",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "item_id": {
-          "description": "Chapter ID from the book directory",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "kind": {
-          "default": "audio",
-          "description": "Audiobook or comic comments, or timed audio danmaku",
-          "type": "string",
-          "enum": [
-            "audio",
-            "comic",
-            "audio_danmaku"
-          ]
-        },
-        "sort": {
-          "default": "hot",
-          "description": "Sort order for audio or comic comments",
-          "type": "string",
-          "enum": [
-            "hot",
-            "latest"
-          ]
-        },
-        "offset": {
-          "default": 0,
-          "description": "For audio danmaku, position within this window",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
-        },
-        "limit": {
-          "default": 15,
-          "description": "Items per page",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50
-        },
-        "start_time": {
-          "default": 0,
-          "description": "Audio danmaku window start in milliseconds",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 86400000
-        },
-        "total_time": {
-          "default": 300000,
-          "description": "Audio danmaku window length in milliseconds",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 86400000
-        }
-      },
-      "required": [
-        "book_id",
-        "item_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "type": "string"
-        },
-        "item_id": {
-          "type": "string"
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "audio",
-            "comic",
-            "audio_danmaku"
-          ]
-        },
-        "total": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "start_time": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
-        "cur_end_time": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "next_start_time": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "returned": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "has_more": {
-          "type": "boolean"
-        },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        },
-        "items": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "item_id": {
-                    "type": "string"
-                  },
-                  "text": {
-                    "type": "string"
-                  },
-                  "score": {
-                    "type": "number"
-                  },
-                  "digg_count": {
-                    "type": "number"
-                  },
-                  "reply_count": {
-                    "type": "number"
-                  },
-                  "user_name": {
-                    "type": "string"
-                  },
-                  "commenter_id": {
-                    "type": "string"
-                  },
-                  "is_author": {
-                    "type": "boolean"
-                  },
-                  "has_author_digg": {
-                    "type": "boolean"
-                  },
-                  "read_duration": {
-                    "type": "number"
-                  },
-                  "created_at": {
-                    "type": "number"
-                  },
-                  "replied": {
-                    "type": "boolean"
-                  },
-                  "replies": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "reply_id": {
-                          "type": "string"
-                        },
-                        "text": {
-                          "type": "string"
-                        },
-                        "user_name": {
-                          "type": "string"
-                        },
-                        "commenter_id": {
-                          "type": "string"
-                        },
-                        "is_author": {
-                          "type": "boolean"
-                        },
-                        "digg_count": {
-                          "type": "number"
-                        },
-                        "created_at": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "text"
-                      ],
-                      "additionalProperties": false
-                    }
-                  }
-                },
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "text": {
-                    "type": "string"
-                  },
-                  "user_name": {
-                    "type": "string"
-                  },
-                  "commenter_id": {
-                    "type": "string"
-                  },
-                  "digg_count": {
-                    "type": "number"
-                  },
-                  "offset_ms": {
-                    "type": "number"
-                  },
-                  "created_at": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "text"
-                ],
-                "additionalProperties": false
-              }
-            }
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "book_id",
-        "item_id",
-        "kind",
-        "offset",
-        "returned",
-        "has_more",
-        "next_offset",
-        "freshness",
-        "items",
-        "limit"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "tomato-novel.get_series_comments",
-    "service": "tomato-novel",
-    "name": "get_series_comments",
-    "title": "Series comments and danmaku",
-    "description": "Read drama or motion comic reviews, popular comments, replies by comment_id or episode danmaku by vid. Unavailable feeds return available=false.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "series_id": {
-          "description": "Short drama or motion comic series ID",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "mode": {
-          "default": "comments",
-          "description": "Series reviews, popular comments, replies or timed danmaku",
-          "type": "string",
-          "enum": [
-            "comments",
-            "hot",
-            "replies",
-            "danmaku"
-          ]
-        },
-        "vid": {
-          "description": "Episode ID needed for danmaku and optional for hot",
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_-]{1,128}$"
-        },
-        "comment_id": {
-          "description": "Parent comment ID needed for replies",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "sort": {
-          "default": "hot",
-          "description": "Order for comments only",
-          "type": "string",
-          "enum": [
-            "hot",
-            "latest"
-          ]
-        },
-        "cursor": {
-          "description": "Reuse next_cursor unchanged",
-          "type": "string",
-          "maxLength": 256
-        },
-        "limit": {
-          "default": 10,
-          "description": "Items per page",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50
-        },
-        "start_offset_time": {
-          "default": 0,
-          "description": "Danmaku start in milliseconds",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 86400000
-        },
-        "playlet_item_duration": {
-          "default": 120,
-          "description": "Episode duration in seconds for danmaku",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 86400
-        }
-      },
-      "required": [
-        "series_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "series_id": {
-          "type": "string"
-        },
-        "vid": {
-          "type": "string"
-        },
-        "comment_id": {
-          "type": "string"
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "comments",
-            "hot",
-            "replies",
-            "danmaku"
-          ]
-        },
-        "available": {
-          "type": "boolean"
-        },
-        "total": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
-        "returned": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "has_more": {
-          "type": "boolean"
-        },
-        "next_cursor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        },
-        "items": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "item_id": {
-                    "type": "string"
-                  },
-                  "text": {
-                    "type": "string"
-                  },
-                  "score": {
-                    "type": "number"
-                  },
-                  "digg_count": {
-                    "type": "number"
-                  },
-                  "reply_count": {
-                    "type": "number"
-                  },
-                  "user_name": {
-                    "type": "string"
-                  },
-                  "commenter_id": {
-                    "type": "string"
-                  },
-                  "is_author": {
-                    "type": "boolean"
-                  },
-                  "has_author_digg": {
-                    "type": "boolean"
-                  },
-                  "read_duration": {
-                    "type": "number"
-                  },
-                  "created_at": {
-                    "type": "number"
-                  },
-                  "replied": {
-                    "type": "boolean"
-                  },
-                  "replies": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "reply_id": {
-                          "type": "string"
-                        },
-                        "text": {
-                          "type": "string"
-                        },
-                        "user_name": {
-                          "type": "string"
-                        },
-                        "commenter_id": {
-                          "type": "string"
-                        },
-                        "is_author": {
-                          "type": "boolean"
-                        },
-                        "digg_count": {
-                          "type": "number"
-                        },
-                        "created_at": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "text"
-                      ],
-                      "additionalProperties": false
-                    }
-                  }
-                },
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "item_id": {
-                    "type": "string"
-                  },
-                  "text": {
-                    "type": "string"
-                  },
-                  "score": {
-                    "type": "number"
-                  },
-                  "digg_count": {
-                    "type": "number"
-                  },
-                  "reply_count": {
-                    "type": "number"
-                  },
-                  "user_name": {
-                    "type": "string"
-                  },
-                  "commenter_id": {
-                    "type": "string"
-                  },
-                  "is_author": {
-                    "type": "boolean"
-                  },
-                  "has_author_digg": {
-                    "type": "boolean"
-                  },
-                  "read_duration": {
-                    "type": "number"
-                  },
-                  "created_at": {
-                    "type": "number"
-                  },
-                  "replied": {
-                    "type": "boolean"
-                  },
-                  "replies": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "reply_id": {
-                          "type": "string"
-                        },
-                        "text": {
-                          "type": "string"
-                        },
-                        "user_name": {
-                          "type": "string"
-                        },
-                        "commenter_id": {
-                          "type": "string"
-                        },
-                        "is_author": {
-                          "type": "boolean"
-                        },
-                        "digg_count": {
-                          "type": "number"
-                        },
-                        "created_at": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "text"
-                      ],
-                      "additionalProperties": false
-                    }
-                  }
-                },
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "text": {
-                    "type": "string"
-                  },
-                  "offset_ms": {
-                    "type": "number"
-                  },
-                  "digg_count": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "text"
-                ],
-                "additionalProperties": false
-              }
-            }
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "cursor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "series_id",
-        "mode",
-        "available",
-        "returned",
-        "has_more",
-        "next_cursor",
-        "freshness",
-        "items",
-        "limit",
-        "cursor"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "id": "tomato-novel.get_item_info",
     "service": "tomato-novel",
     "name": "get_item_info",
@@ -6737,186 +4658,6 @@
         "word_count",
         "version",
         "freshness"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "tomato-novel.get_book_adaptation",
-    "service": "tomato-novel",
-    "name": "get_book_adaptation",
-    "title": "Book adaptations",
-    "description": "Map novel chapters to episodes of short dramas or motion comics. No match returns matched=false.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "description": "Source novel ID",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^\\d{1,24}$"
-            },
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "offset": {
-          "default": 0,
-          "description": "Zero-based start position",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
-        },
-        "limit": {
-          "default": 20,
-          "description": "Items per page",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200
-        }
-      },
-      "required": [
-        "book_id"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "type": "string"
-        },
-        "matched": {
-          "type": "boolean"
-        },
-        "series_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "last_matched_item_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "total": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "returned": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "has_more": {
-          "type": "boolean"
-        },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "item_id": {
-                "type": "string"
-              },
-              "series_id": {
-                "type": "string"
-              },
-              "video_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "item_id",
-              "series_id",
-              "video_id"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "book_id",
-        "matched",
-        "series_id",
-        "last_matched_item_id",
-        "total",
-        "offset",
-        "returned",
-        "has_more",
-        "next_offset",
-        "freshness",
-        "items",
-        "limit"
       ],
       "additionalProperties": false
     }
@@ -7259,9 +5000,7 @@
                   "recommend_channels",
                   "ugc_stories",
                   "book_share",
-                  "ugc_story_detail",
-                  "series_share",
-                  "video_playback"
+                  "ugc_story_detail"
                 ]
               },
               "title": {
@@ -7369,16 +5108,6 @@
           "pattern": "^\\d{1,24}$",
           "description": "Reader story ID"
         },
-        "series_id": {
-          "type": "string",
-          "pattern": "^\\d{1,24}$",
-          "description": "Drama ID"
-        },
-        "vid": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9_-]{1,128}$",
-          "description": "Episode video ID"
-        },
         "mode": {
           "type": "string",
           "enum": [
@@ -7390,24 +5119,14 @@
         "tab_type": {
           "type": "string",
           "enum": [
-            "book",
-            "audio",
-            "drama",
-            "manga",
-            "video",
-            "manju"
+            "book"
           ],
           "description": "Current channel"
         },
         "last_tab_type": {
           "type": "string",
           "enum": [
-            "book",
-            "audio",
-            "drama",
-            "manga",
-            "video",
-            "manju"
+            "book"
           ],
           "description": "Previous channel"
         },
@@ -7429,9 +5148,7 @@
             "recommend_channels",
             "ugc_stories",
             "book_share",
-            "ugc_story_detail",
-            "series_share",
-            "video_playback"
+            "ugc_story_detail"
           ],
           "description": "Template from list_read_apis"
         }
@@ -7451,9 +5168,7 @@
             "recommend_channels",
             "ugc_stories",
             "book_share",
-            "ugc_story_detail",
-            "series_share",
-            "video_playback"
+            "ugc_story_detail"
           ]
         },
         "items": {
@@ -7467,12 +5182,7 @@
               "tab_type": {
                 "type": "string",
                 "enum": [
-                  "book",
-                  "audio",
-                  "drama",
-                  "manga",
-                  "video",
-                  "manju"
+                  "book"
                 ]
               },
               "title": {
@@ -7483,9 +5193,6 @@
               },
               "description": {
                 "type": "string"
-              },
-              "duration_seconds": {
-                "type": "number"
               }
             },
             "additionalProperties": false

@@ -319,7 +319,7 @@ const routes = [
   ["/mcp", 2, "search_tools", {}],
   [
     "/mcp/tomato-novel",
-    34,
+    26,
     "resolve_link",
     { url: "https://fanqienovel.com/page/7663395604340411416" },
   ],
@@ -470,7 +470,7 @@ it.each(routes)(
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
         if (count === 2) {
-          expect(value.total).toBe(91);
+          expect(value.total).toBe(83);
           expect(value.next_cursor).toBe(String(value.items.length));
           expect(value).not.toHaveProperty("limits");
         }

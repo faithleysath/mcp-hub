@@ -6,12 +6,11 @@
  * tools return compact, LLM-friendly summaries instead of those raw payloads.
  *
  * Field priority and semantics are ported from the Flutter app's models
- * (`lib/models/media_item.dart`, `book_detail.dart`, `series_detail.dart`,
+ * (`lib/models/media_item.dart`, `book_detail.dart`,
  * `book_comment.dart`, `chapter_ideas.dart`) from novel-sound 1.0.207.
  */
 
 export type JsonObject = Record<string, any>;
-export type MediaKind = 'book' | 'video' | 'manju' | 'manga' | 'audio';
 
 export function asObject(value: unknown): JsonObject | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -144,99 +143,8 @@ function splitTags(raw: unknown): string[] {
   return [...new Set(s.split(/[,，]/).map((v) => v.trim()).filter(Boolean))];
 }
 
-const MANJU_TAGS = new Set(['漫剧', '动态漫', '动态漫画']);
-
-function hasTagText(value: unknown): boolean {
-  if (typeof value === 'string') return MANJU_TAGS.has(value.trim());
-  if (Array.isArray(value)) return value.some((v) => hasTagText(v));
-  const obj = asObject(value);
-  if (obj) return hasTagText(obj.text) || hasTagText(obj.name);
-  return false;
-}
-
-function genreMatches(map: JsonObject | null, genre: number, genreType?: number): boolean {
-  if (!map) return false;
-  const genreNumber = int(map.genre);
-  if (genreNumber !== genre) return false;
-  if (genreType === undefined) return true;
-  return int(map.genre_type) === genreType;
-}
-
-function hasTruthy(map: JsonObject, keys: string[]): boolean {
-  return keys.some((key) => {
-    const v = map[key];
-    if (v === null || v === undefined || v === false) return false;
-    if (typeof v === 'string') return v.trim() !== '' && v.trim() !== '0' && v.trim() !== 'false';
-    if (typeof v === 'number') return v !== 0;
-    return true;
-  });
-}
-
-function textBlob(values: unknown[]): string {
-  return values.map((v) => text(v)).filter(Boolean).join(' ');
-}
-
-function looksLikeVideoPayload(map: JsonObject | null): boolean {
-  if (!map) return false;
-  const hasId = hasTruthy(map, ['vid', 'video_id', 'series_id_str', 'series_id', 'pseries_id', 'first_vid']);
-  if (hasId) return true;
-  const ct = map.content_type;
-  if (typeof ct === 'number' && ct !== 0) return true;
-  if (typeof ct === 'string' && ct.trim() !== '' && ct.trim() !== '0') return true;
-  const detail = asObject(map.video_detail);
-  if (detail && looksLikeVideoPayload(detail)) return true;
-  return asArray(map.video_list).some((v) => looksLikeVideoPayload(asObject(v)));
-}
-
-function detectKind(item: JsonObject, bd: JsonObject, hint?: MediaKind): MediaKind {
-  const explicit = text(item.kind).toLowerCase();
-  if (explicit) {
-    if (['manju', 'comic_drama', '漫剧', '动态漫'].includes(explicit)) return 'manju';
-    if (['video', 'drama', 'short_drama', 'short-drama', '短剧', '短片'].includes(explicit)) return 'video';
-    if (['manga', 'comic', '漫画'].includes(explicit)) return 'manga';
-    if (['audio', 'audiobook', 'audio_book', '听书', '有声'].includes(explicit)) return 'audio';
-    if (['book', 'novel', '小说'].includes(explicit)) return 'book';
-  }
-
-  // Manju: structured genre 205 or a structured 漫剧 tag. Titles are never
-  // used as evidence (a novel about a 漫剧 adaptation is still a novel).
-  if (
-    genreMatches(item, 205) ||
-    genreMatches(bd, 205) ||
-    hasTagText(item.tag_info) ||
-    hasTagText(item.cover_tag_info_list) ||
-    hasTagText(item.book_type_name) ||
-    hasTagText(item.type) ||
-    hasTagText(bd.tag_info) ||
-    hasTagText(bd.cover_tag_info_list) ||
-    hasTagText(bd.book_type_name) ||
-    hasTagText(bd.type)
-  ) {
-    return 'manju';
-  }
-
-  if (looksLikeVideoPayload(item) || looksLikeVideoPayload(bd)) return 'video';
-
-  if (genreMatches(item, 4) || genreMatches(bd, 4)) return 'audio';
-  if (hasTruthy(item, ['album_id', 'audio_book_id', 'audio_id', 'audio_info', 'tone_id', 'is_audio', 'is_listen'])) {
-    return 'audio';
-  }
-
-  if (
-    genreMatches(item, 1, 110) ||
-    genreMatches(bd, 1, 110) ||
-    hasTruthy(item, ['manga_id', 'comic_id', 'manga_info', 'comic_info', 'is_manga', 'is_comic']) ||
-    hasTruthy(bd, ['manga_id', 'comic_id', 'manga_info', 'comic_info', 'is_manga', 'is_comic'])
-  ) {
-    return 'manga';
-  }
-
-  if (hint) return hint;
-  return 'book';
-}
-
 export interface MediaSummary {
-  kind: MediaKind;
+  kind: 'book';
   id: string;
   title: string;
   author?: string;
@@ -251,49 +159,38 @@ export interface MediaSummary {
   read_count?: string;
   read_label?: string;
   status?: string;
-  episode_count?: number;
-  episode_id?: string;
-  duration_seconds?: number;
   source?: string;
   [key: string]: unknown;
 }
 
+function nonNovel(x: JsonObject) {
+  const genre = int(x.genre);
+  return (x.kind && !['book', 'novel', '小说'].includes(text(x.kind))) ||
+    genre === 4 || genre === 205 || (genre === 1 && int(x.genre_type) === 110) ||
+    [x.video_id, x.series_id, x.series_id_str, x.album_id, x.comic_id, x.manga_id]
+      .some(value => !['', '0'].includes(text(value)));
+}
+
 const BOOK_STATUS: Record<number, string> = { 0: 'completed', 1: 'ongoing', 4: 'hiatus' };
-const SERIES_STATUS: Record<number, string> = { 0: 'ongoing', 1: 'completed', 3: 'updated_today', 4: 'hiatus' };
 
 /**
  * Normalize one media card. Mirrors the priority rules of
  * `MediaItem.fromRaw()` closely enough for discovery, while dropping the
  * 150+ tracking/reporting fields that are useless to an MCP client.
  */
-export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): MediaSummary | null {
+export function normalizeMediaItem(rawInput: JsonObject): MediaSummary | null {
   const raw = rawInput;
   const bd = asObject(raw.book_data) ?? raw;
 
-  const kind = detectKind(raw, bd, hint);
-
-  const seriesId = firstText(
-    raw.seriesId,
-    raw.series_id_str,
-    raw.pseries_id,
-    raw.series_id,
-    bd.series_id_str,
-    bd.series_id,
-    Array.isArray(raw.video_data) ? raw.book_id : undefined,
-  );
-  const episodeId = firstText(raw.episodeId, raw.video_id, raw.vid, raw.item_id, raw.id);
-
-  const id =
-    kind === 'video' || kind === 'manju'
-      ? firstText(seriesId, episodeId)
-      : firstText(raw.book_id, bd.book_id, raw.media_id, raw.id, raw.item_id, raw.album_id, raw.audio_book_id);
+  if ([raw, bd].some(nonNovel)) return null;
+  const kind = 'book';
+  const id = firstText(raw.book_id, bd.book_id, raw.id, raw.item_id);
 
   if (!id) return null;
 
   const highlightTitle = text(asRecordOrJson(raw.search_high_light)?.title?.text);
   const title = firstText(
     highlightTitle,
-    raw.series_title,
     raw.title,
     raw.name,
     raw.raw_book_name,
@@ -305,7 +202,6 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
   );
 
   const cover = firstText(
-    raw.series_cover,
     raw.thumb_url,
     raw.cover,
     raw.cover_url,
@@ -320,7 +216,6 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
 
   const author = firstText(raw.author, raw.author_name, bd.author, bd.author_name);
   const abstract = firstText(
-    raw.series_intro,
     raw.intro,
     raw.abstract,
     bd.abstract,
@@ -338,12 +233,9 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
     bd.serial_count,
     bd.content_chapter_number,
     raw.serial_count,
-    bd.episode_cnt,
-    raw.episode_cnt,
   );
   const wordCount = firstInt(bd.word_number, raw.word_number);
-  const statusCode = kind === 'video' || kind === 'manju' ? firstInt(bd.series_status, raw.series_status) : firstInt(bd.creation_status, raw.creation_status);
-  const status = statusCode === null ? 'unknown' : (kind === 'video' || kind === 'manju' ? SERIES_STATUS[statusCode] : BOOK_STATUS[statusCode]) ?? 'unknown';
+const statusCode=firstInt(bd.creation_status,raw.creation_status);const status=statusCode===null?'unknown':BOOK_STATUS[statusCode]??'unknown';
 
   const readCount = firstText(bd.read_count, raw.read_count);
   const readLabel = firstText(
@@ -371,9 +263,6 @@ export function normalizeMediaItem(rawInput: JsonObject, hint?: MediaKind): Medi
     read_count: readCount,
     read_label: readLabel,
     status,
-    episode_count: kind === 'video' || kind === 'manju' ? (firstInt(raw.episode_cnt, bd.episode_cnt, bd.serial_count) ?? undefined) : undefined,
-    episode_id: kind === 'video' || kind === 'manju' ? firstText(raw.episodeId, raw.vid, raw.video_id, bd.vid, bd.video_id) : undefined,
-    duration_seconds: kind === 'video' || kind === 'manju' ? (firstNumber(raw.duration, bd.duration) ?? undefined) : undefined,
     source: firstText(raw.source, bd.source),
   });
 
@@ -386,10 +275,9 @@ function isSearchMediaNode(cell: JsonObject): boolean {
   // Section/community entry cells (e.g. show_type 152 with cell_data/topic_data)
   // put module IDs in `book_id` and section labels in `cell_name`, not media works.
   if (asArray(cell.cell_data).length || asArray(cell.topic_data).length) return false;
-  const idKeys = ['seriesId', 'episodeId', 'book_id', 'video_id', 'vid', 'series_id', 'series_id_str', 'pseries_id', 'manga_id', 'comic_id', 'audio_book_id', 'audio_id', 'id', 'item_id'];
+const idKeys=['book_id','item_id','id'];
   if (!idKeys.some((key) => text(cell[key]) !== '')) return false;
   return firstText(
-    cell.series_title,
     cell.title,
     cell.name,
     cell.raw_book_name,
@@ -401,7 +289,7 @@ function isSearchMediaNode(cell: JsonObject): boolean {
 /**
  * Flatten a `/api/v1/search` tab's `data` list into media summaries.
  * Mirrors `parseSearchTabs` in `lib/models/media_item.dart`: a cell may carry
- * `video_data` / `book_data` arrays, or be a flat media record itself.
+ * `book_data` arrays, or be a flat media record itself.
  */
 function stripEmTags(raw: string): string {
   return raw.replace(/<\/?em>/gi, '').replace(/\s+/g, ' ').trim();
@@ -426,11 +314,11 @@ function extractFulltextMatches(cell: JsonObject): JsonObject[] | undefined {
   return Object.keys(entry).length ? [entry] : undefined;
 }
 
-export function collectSearchItems(data: unknown, hint?: MediaKind, fulltext = false): MediaSummary[] {
+export function collectSearchItems(data: unknown, fulltext = false): MediaSummary[] {
   const out: MediaSummary[] = [];
   const seen = new Set<string>();
   const add = (raw: JsonObject, sourceCell?: JsonObject) => {
-    const item = normalizeMediaItem(raw, hint);
+    const item = normalizeMediaItem(raw);
     if (!item) return;
     if (fulltext) {
       const matches = extractFulltextMatches(sourceCell ?? raw);
@@ -445,17 +333,6 @@ export function collectSearchItems(data: unknown, hint?: MediaKind, fulltext = f
   for (const rawCell of asArray(data)) {
     const cell = asObject(rawCell);
     if (!cell) continue;
-    const videoData = asArray(cell.video_data);
-    if (videoData.length) {
-      for (const child of videoData) {
-        const childObj = asObject(child);
-        if (!childObj) continue;
-        const detail = asObject(childObj.video_detail);
-        const merged: JsonObject = { ...cell, ...(detail ?? {}), ...childObj };
-        add(merged, cell);
-      }
-      continue;
-    }
     const bookData = asArray(cell.book_data);
     if (bookData.length) {
       for (const child of bookData) {
@@ -472,18 +349,18 @@ export function collectSearchItems(data: unknown, hint?: MediaKind, fulltext = f
 
 /**
  * Recursively find media cards in an arbitrary card tree (homepages, rank
- * boards, series feeds). Ported from `parseMediaItems` in media_item.dart.
+ * boards). Ported from `parseMediaItems` in media_item.dart.
  */
-export function collectMediaFromTree(payload: unknown, hint?: MediaKind): MediaSummary[] {
+export function collectMediaFromTree(payload: unknown): MediaSummary[] {
   const out: MediaSummary[] = [];
   const seen = new Set<string>();
 
-  const identityKeys = ['book_id', 'video_id', 'vid', 'series_id', 'series_id_str', 'pseries_id', 'manga_id', 'comic_id', 'audio_book_id', 'audio_id', 'id', 'item_id'];
+const identityKeys=['book_id'];
 
   const add = (raw: JsonObject) => {
     // A tree walk meets plenty of UI-only records that happen to carry an
     // `id`/`item_id`. Requiring a title keeps those out of the media list.
-    const item = normalizeMediaItem(raw, hint);
+    const item = normalizeMediaItem(raw);
     if (!item || !item.title) return;
     const key = `${item.kind}:${item.id}`;
     if (seen.has(key)) return;
@@ -499,16 +376,6 @@ export function collectMediaFromTree(payload: unknown, hint?: MediaKind): MediaS
     }
     const map = asObject(value);
     if (!map) return;
-
-    const videoData = asArray(map.video_data);
-    if (videoData.length) {
-      for (const child of videoData) {
-        const childObj = asObject(child);
-        if (!childObj) continue;
-        const detail = asObject(childObj.video_detail);
-        add({ ...map, ...(detail ?? {}), ...childObj });
-      }
-    }
 
     if (identityKeys.some((key) => text(map[key]) !== '')) {
       // Media cards may be plain records (rank entries, direct book cards).
@@ -550,10 +417,9 @@ export function normalizeSearchResponse(payload: JsonObject, args: {
   const selected = tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && int(tab.tab_type) === tabType)
     ?? tabsRaw.map((e) => asObject(e)).find((tab) => tab !== null && text(tab.title) === SEARCH_TAB_TITLE[tabType]);
 
-  if (!selected) throw new ToolError('tab_unavailable', 'Search tab unavailable', 'Use the all or book tab');
+  if (!selected) throw new ToolError('tab_unavailable', 'Search tab unavailable', 'Use the book tab');
 
-  const hint = SEARCH_TAB_KIND[tabType];
-  const page = collectSearchItems(selected.data, hint, tabType === 5);
+  const page = collectSearchItems(selected.data, tabType === 5);
   const items = page.filter(item =>
     (args.min_word_count === undefined || (item.word_count ?? 0) >= args.min_word_count) &&
     (args.min_score === undefined || (item.score ?? 0) >= args.min_score));
@@ -571,7 +437,7 @@ export function normalizeSearchResponse(payload: JsonObject, args: {
     has_more: more,
     next_offset: more ? next : null,
     ...(canAdvance && !more ? { unfiltered_next_offset: next } : {}),
-    ...(args.include_tabs ? { tabs: tabsRaw.map(entry => {
+    ...(args.include_tabs ? { tabs: tabsRaw.filter(v=>[3,5].includes(Number(asObject(v)?.tab_type))).map(entry => {
       const tab = asObject(entry) ?? {};
       return { tab_type: int(tab.tab_type) ?? 0, title: text(tab.title) };
     }) } : {}),
@@ -579,32 +445,10 @@ export function normalizeSearchResponse(payload: JsonObject, args: {
 }
 
 export const SEARCH_TAB_TITLE: Record<number, string> = {
-  1: '综合',
-  2: '听书',
-  3: '书籍',
-  4: '社区',
-  5: '全文',
-  6: '用户',
-  8: '漫画',
-  11: '短剧',
-  13: '买书',
+3:'书籍',5:'全文',
 };
 
-export const SEARCH_TAB_KIND: Record<number, MediaKind | undefined> = {
-  2: 'audio',
-  3: 'book',
-  8: 'manga',
-  11: 'video',
-};
 
-export const HOMEPAGE_TAB_KIND: Record<number, MediaKind | undefined> = {
-  2: 'book',
-  5: 'audio',
-  8: 'video',
-  9: 'manga',
-  16: 'video',
-  24: 'manju',
-};
 
 function resolveDetailData(payload: JsonObject): JsonObject | null {
   let data = asObject(payload.data) ?? payload;
@@ -616,6 +460,7 @@ function resolveDetailData(payload: JsonObject): JsonObject | null {
 
 export function normalizeBookDetail(payload: JsonObject): JsonObject {
   const data = resolveDetailData(payload) ?? {};
+  if (nonNovel(data)) throw new ToolError('book_unavailable', 'Novel unavailable', 'Use a novel ID from search_works');
   const authorInfo = asObject(data.author_info) ?? {};
   const cats = categoryNames(data.category_schema);
   const tags = splitTags(data.tags);
@@ -1013,153 +858,6 @@ export function anchorPage(full: string, anchor: string, occurrence = 1, context
   };
 }
 
-export interface SubtitleCue {
-  start_ms: number;
-  text: string;
-}
-
-export function parseTimeline(speechText: unknown): SubtitleCue[] {
-  const raw = text(speechText);
-  if (!raw) return [];
-  const cues: SubtitleCue[] = [];
-  for (const line of raw.split('\n')) {
-    const match = /^\[(\d+),\d+\]<\d+,\d+,\d+>(.*)$/.exec(line.trim());
-    if (!match) continue;
-    const start = Number.parseInt(match[1], 10);
-    const cueText = match[2].trim();
-    if (!Number.isFinite(start) || !cueText) continue;
-    cues.push({ start_ms: start, text: cueText });
-  }
-  cues.sort((a, b) => a.start_ms - b.start_ms);
-  return cues;
-}
-
-export function normalizeTones(payload: JsonObject): JsonObject {
-  const data = asObject(payload.data) ?? {};
-  const normalizeTone = (entry: unknown) => {
-    const tone = asObject(entry) ?? {};
-    return compact({
-      id: firstText(tone.id, tone.tone_id),
-      title: firstText(tone.title, tone.name),
-      description: text(tone.description),
-      badge: text(tone.badge),
-      is_multi_tone: tone.is_multi_tone === true ? true : undefined,
-      parent_tone_id: text(tone.parent_tone_id),
-      tone_gender: int(tone.tone_gender) ?? undefined,
-    });
-  };
-  return {
-    tts_tones: asArray(data.tts_tones).map(normalizeTone).filter(t => t.id),
-    audio_tones: asArray(data.audio_tones).map(normalizeTone).filter(t => t.id),
-    offline_tts_tones: asArray(data.offline_tts_tones).map(normalizeTone).filter(t => t.id),
-    recommend_tone: text(data.recommend_tone),
-    novel_book_status: int(data.novel_book_status) ?? undefined,
-  };
-}
-
-export function normalizeAudioSource(payload: JsonObject, bookId: string, itemId: string, toneId: string): JsonObject {
-  const list = asArray(payload.data);
-  const first = asObject(list[0]);
-  if (!first) {
-    return { book_id: bookId, item_id: itemId, tone_id: toneId, available: false, message: text(payload.message) || 'Audio URL unavailable' };
-  }
-  let duration: number | null = null;
-  try {
-    const model = asObject(JSON.parse(text(first.video_model)));
-    duration = numberValue(model?.video_duration) ?? null;
-  } catch {
-    duration = null;
-  }
-  const indate = int(first.indate);
-  return compact({
-    book_id: bookId,
-    item_id: firstText(first.item_id, itemId),
-    tone_id: toneId,
-    available: true,
-    url: text(first.main_url),
-    backup_url: text(first.backup_url),
-    is_encrypt: first.is_encrypt === true,
-    encryption_key: text(first.encryption_key),
-    quality: int(first.quality) ?? undefined,
-    vid: text(first.vid),
-    duration_seconds: duration ?? undefined,
-    url_valid_seconds: indate ?? undefined,
-    note: 'The signed URL expires. Call this tool again to refresh it. Use encryption_key for encrypted audio.',
-  });
-}
-
-function seriesVideoRecord(payload: JsonObject, seriesId: string): JsonObject {
-  const data = asObject(payload.data) ?? {};
-  const direct = asObject(data.video_data);
-  if (direct && (text(direct.series_title) || text(direct.series_id))) return direct;
-  for (const value of Object.values(data)) {
-    const entry = asObject(value);
-    if (!entry) continue;
-    const video = asObject(entry.video_data) ?? entry;
-    if (text(video.series_title) || text(video.series_id)) {
-      const candidateId = firstText(video.series_id_str, video.series_id);
-      if (!seriesId || candidateId === seriesId || Object.keys(data).length <= 2) return video;
-    }
-  }
-  return direct ?? {};
-}
-
-export function normalizeSeriesDetail(payload: JsonObject, seriesId: string): JsonObject {
-  const video = seriesVideoRecord(payload, seriesId);
-  const data = asObject(payload.data) ?? {};
-  const relate = asObject(data.video_relate_book) ?? asObject(video.video_relate_book) ?? {};
-  const relateInfo = asObject(relate.book_info) ?? asObject(relate.book_info);
-  const castRaw = asArray(video.celebrities);
-  const cast = castRaw
-    .map((entry) => {
-      const c = asObject(entry) ?? {};
-      return compact({
-        name: firstText(c.nickname, c.name),
-        role: firstText(c.role_name, c.role),
-        avatar: firstText(c.avatar, c.avatar_url),
-      });
-    })
-    .filter((c) => c.name);
-
-  const episodes = asArray(video.video_list).map((entry) => {
-    const ep = asObject(entry) ?? {};
-    return compact({
-      vid: firstText(ep.vid, ep.video_id),
-      index: firstInt(ep.vid_index, ep.episode_index, ep.index) ?? undefined,
-      // Upstream repeats the full series synopsis as every episode title in
-      // some 漫剧 records; truncate so a 54-episode list stays readable.
-      title: truncate(firstText(ep.title, ep.episode_title), 120),
-      duration_seconds: numberValue(ep.duration) ?? undefined,
-      cover: firstText(ep.episode_cover, ep.cover),
-    });
-  });
-
-  const statusCode = int(video.series_status);
-  return compact({
-    series_id: firstText(video.series_id_str, video.series_id, seriesId),
-    title: text(video.series_title),
-    intro: text(video.series_intro),
-    cover: text(video.series_cover),
-    episode_count: firstInt(video.episode_cnt, episodes.length) ?? undefined,
-    episode_label: text(video.episode_right_text),
-    status: statusCode === null ? 'unknown' : SERIES_STATUS[statusCode] ?? 'unknown',
-    play_count: int(video.series_play_cnt) ?? undefined,
-    follower_count: int(video.followed_cnt) ?? undefined,
-    comment_count: int(video.comment_cnt) ?? undefined,
-    categories: categoryNames(video.category_schema),
-    cast,
-    original_book: relateInfo
-      ? compact({
-          id: firstText(relateInfo.book_id, relate.book_id),
-          title: firstText(relateInfo.book_name, relate.book_name),
-          cover: firstText(relateInfo.thumb_url, relateInfo.cover),
-          author: firstText(relateInfo.author, relate.author),
-        })
-      : undefined,
-    episodes,
-  });
-}
-
 export function normalizeBookComments(payload: JsonObject, count: number, offset: number): JsonObject {
   let data = asObject(payload.data) ?? {};
   if (!Array.isArray(data.comment) && asObject(data.data)) data = asObject(data.data)!;
@@ -1494,168 +1192,6 @@ export function normalizeAuthor(payload: JsonObject): JsonObject {
 }
 
 /** Normalize a `/api/v1/books/{id}/related` payload. */
-export function normalizeRelatedWorks(payload: JsonObject): JsonObject {
-  const data = asObject(payload.data) ?? {};
-  const cellData = asArray(data.cell_data);
-  const works = collectMediaFromTree(cellData);
-  return { count: works.length, items: works };
-}
-
-/** Normalize `/api/v1/audio/books/{id}` audio book detail payload. */
-export function normalizeAudioBookDetail(payload: JsonObject, bookId: string): JsonObject {
-  const data = resolveDetailData(payload) ?? {};
-  const score = numberValue(data.score);
-  const statusCode = int(data.creation_status);
-  const tones = text(data.tones)
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => /^\d+$/.test(s));
-  return compact({
-    book_id: firstText(data.book_id, bookId),
-    title: firstText(data.book_name, data.title),
-    author: text(data.author),
-    cover: firstText(data.audio_thumb_url_hd, data.audio_thumb_uri, data.detail_page_thumb_url, data.thumb_url),
-    abstract: truncate(firstText(data.abstract, data.book_abstract_v2), 400),
-    category: text(data.category),
-    categories: categoryNames(data.category_schema),
-    tags: splitTags(data.tags),
-    score: score !== null && score > 0 && score <= 10 ? score : undefined,
-    status: statusCode === null ? 'unknown' : BOOK_STATUS[statusCode] ?? 'unknown',
-    word_count: firstInt(data.word_number, data.extra_word_number) ?? undefined,
-    chapter_count: firstInt(data.serial_count, data.content_chapter_number) ?? undefined,
-    read_count: text(data.read_count),
-    listen_count: int(data.listen_count) ?? undefined,
-    duration_seconds: int(data.duration) ?? undefined,
-    tone_ids: tones.length ? tones : undefined,
-    first_chapter_title: text(data.first_chapter_title),
-    last_chapter_title: text(data.last_chapter_title),
-    last_update_time: firstInt(data.last_chapter_update_time, data.last_publish_time) ?? undefined,
-  });
-}
-
-/** Normalize `/api/v1/chapters/{id}/timepoints` audio-text alignment points. */
-export function normalizeTimepoints(payload: JsonObject): JsonObject[] {
-  const root = asObject(payload.para_match_data) ?? asObject(asObject(payload.data)?.para_match_data) ?? asObject(payload.data) ?? {};
-  const buckets = asObject(root.text_para_match_data) ?? asObject(root.audio_para_match_data) ?? {};
-  const out: JsonObject[] = [];
-  for (const list of Object.values(buckets)) {
-    for (const raw of asArray(list)) {
-      const p = asObject(raw);
-      if (!p) continue;
-      const startMs = firstInt(p.start_time, p.start_ms, p.time_ms);
-      if (startMs === null) continue;
-      out.push(
-        compact({
-          start_ms: startMs,
-          para_index: firstInt(p.para, p.container_index) ?? undefined,
-          element_index: int(p.element_index) ?? undefined,
-          element_order: int(p.element_order) ?? undefined,
-        }),
-      );
-    }
-  }
-  out.sort((a, b) => Number(a.start_ms) - Number(b.start_ms));
-  return out;
-}
-
-/** Normalize `/api/v1/series/{id}/related` payload. */
-export function normalizeRelatedSeries(payload: JsonObject): MediaSummary[] {
-  return collectMediaFromTree(payload.data, 'video');
-}
-
-/** Normalize WASM series comments, hot comments, replies, and video danmaku. */
-export function normalizeSeriesCommentEntry(raw: unknown): JsonObject | null {
-  const c = asObject(raw);
-  if (!c) return null;
-  const user = asObject(c.user_info) ?? asObject(c.user) ?? {};
-  const body = firstText(c.text, c.content, c.comment_text);
-  if (!body) return null;
-  return compact({
-    id: firstText(c.comment_id, c.reply_id, c.id) || undefined,
-    text: truncate(body, 600),
-    user_name: firstText(user.user_name, user.nickname, user.name, c.user_name) || undefined,
-    commenter_id: firstText(user.user_id, c.user_id) || undefined,
-    digg_count: firstInt(c.digg_count, c.like_count) ?? undefined,
-    reply_count: firstInt(c.reply_count, c.reply_cnt) ?? undefined,
-    created_at: firstInt(c.create_timestamp, c.create_time) ?? undefined,
-  });
-}
-
-export function normalizeSeriesCommentsPayload(
-  payload: JsonObject,
-  mode: 'comments' | 'hot' | 'replies' | 'danmaku',
-): JsonObject {
-  const code = firstInt(payload.code, payload.Code, asObject(payload.BaseResp)?.StatusCode);
-  if (code !== null && code !== 0 && code !== 200) {
-    return {
-      available: false,
-      total: 0,
-      returned: 0,
-      has_more: false,
-      next_cursor: null,
-      ...(mode === 'danmaku' ? { danmaku: [] } : mode === 'replies' ? { replies: [] } : { comments: [] }),
-      message: `Comments unavailable for this series (code ${code}).`,
-    };
-  }
-  const data = asObject(payload.data) ?? payload;
-  const nextCursor = firstText(data.next_cursor, data.cursor) || null;
-  const hasMore = data.has_more === true || data.has_more === 1;
-
-  if (mode === 'danmaku') {
-    const rawList = asArray(data.danmaku_list ?? data.danmaku ?? data.comments ?? data.list);
-    const danmaku = rawList
-      .map((raw): JsonObject | null => {
-        const d = asObject(raw);
-        if (!d) return null;
-        const body = firstText(d.text, d.content);
-        if (!body) return null;
-        return compact({
-          id: firstText(d.danmaku_id, d.id) || undefined,
-          text: truncate(body, 200),
-          offset_ms: firstInt(d.offset_time, d.start_offset_time, d.time_ms) ?? undefined,
-          digg_count: firstInt(d.digg_count, d.like_count) ?? undefined,
-        });
-      })
-      .filter((x): x is JsonObject => x !== null);
-    return {
-      available: true,
-      total: firstInt(data.total, data.count) ?? undefined,
-      returned: danmaku.length,
-      has_more: hasMore && nextCursor !== null,
-      next_cursor: hasMore ? nextCursor : null,
-      danmaku,
-    };
-  }
-
-  if (mode === 'replies') {
-    const rawList = asArray(data.replies ?? data.reply_list ?? data.comments ?? data.list);
-    const replies = rawList
-      .map(normalizeSeriesCommentEntry)
-      .filter((x): x is JsonObject => x !== null);
-    return {
-      available: true,
-      total: firstInt(data.total, data.reply_count, data.count) ?? undefined,
-      returned: replies.length,
-      has_more: hasMore && nextCursor !== null,
-      next_cursor: hasMore ? nextCursor : null,
-      replies,
-    };
-  }
-
-  const rawList = asArray(data.comments ?? data.comment ?? data.hot_comments ?? data.list);
-  const comments = rawList
-    .map(normalizeSeriesCommentEntry)
-    .filter((x): x is JsonObject => x !== null);
-  return {
-    available: true,
-    total: firstInt(data.total, data.comment_count, data.comment_cnt, data.count) ?? undefined,
-    returned: comments.length,
-    has_more: hasMore && nextCursor !== null,
-    next_cursor: hasMore ? nextCursor : null,
-    comments,
-  };
-}
-
 /**
  * Last-resort recursive text lookup, mirroring `_extractChapterText` in
  * api_client.dart (used for legacy text-only chapter responses).

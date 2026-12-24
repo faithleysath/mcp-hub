@@ -1,3 +1,5 @@
+import { start } from "../usage";
+import type { Env } from "../env";
 import { z } from "zod";
 import { boundedBody } from "../../shared/crypto";
 import { failureCode, type FailureCode } from "../../shared/failure";
@@ -131,6 +133,7 @@ export async function transcribe(
   offset: number,
   duration: number,
   parent: AbortSignal,
+  env?: Env,
 ) {
   const body = new FormData();
   body.set("model_id", model);
@@ -145,16 +148,43 @@ export async function transcribe(
   for (const term of terms) body.append("keyterms", term);
   const signal = AbortSignal.any([parent, AbortSignal.timeout(45000)]);
   signal.throwIfAborted();
-  const r = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
-    method: "POST",
-    headers: { "xi-api-key": apiKey },
-    body,
-    signal,
-    redirect: "manual",
+  const finish = await start(env, "elevenlabs", model, "seconds");
+  let r: Response;
+  let raw;
+  try {
+    r = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+      method: "POST",
+      headers: { "xi-api-key": apiKey },
+      body,
+      signal,
+      redirect: "manual",
+    });
+    const payload = await boundedBody(r, 2 * 1024 * 1024);
+    try {
+      raw = JSON.parse(new TextDecoder().decode(payload));
+    } catch {
+      raw = null;
+    }
+  } catch {
+    env?.trace?.onUnknownSpeech?.();
+    await finish("unknown", { meta: { submitted_seconds: duration } });
+    throw new Notice(
+      "INTERRUPTED",
+      "Speech request outcome unknown",
+      undefined,
+      false,
+    );
+  }
+  // Reference estimate: $0.40/hour plus 25% for keyterms, not an invoice.
+  await finish(r.status === 200 ? "ok" : "failed", {
+    request: r.headers.get("request-id"),
+    units: r.status === 200 ? duration : undefined,
+    usd:
+      r.status === 200
+        ? (duration * (terms.length ? 0.5 : 0.4)) / 3600
+        : undefined,
+    meta: { submitted_seconds: duration, keyterms: terms.length },
   });
-  const raw = await boundedBody(r, 2 * 1024 * 1024)
-    .then((b) => JSON.parse(new TextDecoder().decode(b)))
-    .catch(() => null);
   if (r.status !== 200) {
     const status = r.status;
     const code =

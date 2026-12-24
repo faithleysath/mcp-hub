@@ -555,7 +555,7 @@ export function normalizePublicBookList(payload: JsonObject, ranked = false): Js
   for (const entry of rawList) {
     const obj = asObject(entry);
     if (!obj) continue;
-    const item = normalizeMediaItem(obj, 'book');
+    const item = normalizeMediaItem(obj);
     if (!item) continue;
     rank++;
     const first_item_id = text(obj.first_chapter_item_id ?? obj.first_pass_item) || undefined;
@@ -630,102 +630,4 @@ export function normalizeUrgeUpdate(payload: JsonObject): JsonObject | undefined
     urge_update_count: total ?? 0,
     urge_update_text: urgeText ? truncate(urgeText, 120) : undefined,
   });
-}
-
-export function normalizeVideoCategories(payload: JsonObject): JsonObject {
-  const data = asObject(payload.data) ?? {};
-  const categories: JsonObject[] = [];
-  for (const raw of asArray(data.category_list)) {
-    const obj = asObject(raw);
-    if (!obj) continue;
-    const name = text(obj.name ?? obj.category_name);
-    if (!name) continue;
-    categories.push(
-      compact({
-        id: text(obj.category_id ?? obj.id) || undefined,
-        name,
-      }),
-    );
-  }
-  return {
-    available: categories.length > 0,
-    categories,
-  };
-}
-
-// Phase 3 normalizers
-
-export function normalizeMediaItemComments(
-  payload: JsonObject,
-  args: { book_id: string; item_id: string; kind: 'audio' | 'comic'; offset: number; count: number },
-): JsonObject {
-  const data = asObject(payload.data) ?? {};
-  const comments = asArray(data.comment)
-    .map((c) => normalizePublicComment(c, true))
-    .filter((x): x is JsonObject => x !== null);
-  const hasMore = asBool(data.has_more);
-  const nextRaw = int(data.next_offset);
-  const nextOffset =
-    hasMore && nextRaw !== null && nextRaw > args.offset
-      ? nextRaw
-      : hasMore && comments.length > 0
-        ? args.offset + comments.length
-        : null;
-  return {
-    book_id: args.book_id,
-    item_id: args.item_id,
-    kind: args.kind,
-    total: int(data.comment_cnt) ?? undefined,
-    offset: args.offset,
-    returned: comments.length,
-    has_more: nextOffset !== null,
-    next_offset: nextOffset,
-    comments,
-  };
-}
-
-export function normalizeAudioDanmaku(
-  payload: JsonObject,
-  args: { book_id: string; item_id: string; start_time: number; offset: number; limit: number },
-): JsonObject {
-  const data = asObject(payload.data) ?? {};
-  const all = asArray(data.comments)
-    .map((raw): JsonObject | null => {
-      const c = asObject(raw);
-      if (!c) return null;
-      const body = text(c.text);
-      if (!body) return null;
-      const user = asObject(c.user_info) ?? {};
-      return compact({
-        id: text(c.comment_id) || undefined,
-        text: truncate(body, 300),
-        user_name: text(user.user_name ?? user.name) || undefined,
-        commenter_id: text(user.user_id) || undefined,
-        digg_count: int(c.digg_count) ?? undefined,
-        offset_ms: int(c.start_time ?? c.offset_time ?? c.progress) ?? undefined,
-        created_at: int(c.create_timestamp) ?? undefined,
-      });
-    })
-    .filter((x): x is JsonObject => x !== null);
-  const start = Math.max(0, Math.min(args.offset, all.length));
-  const danmaku = all.slice(start, start + args.limit);
-  const end = start + danmaku.length;
-  const moreInWindow = end < all.length;
-  const upstreamMore = asBool(data.has_more);
-  const nextStart = int(data.next_start_time);
-  const nextWindowStart = !moreInWindow && upstreamMore && nextStart !== null ? nextStart : null;
-  return {
-    book_id: args.book_id,
-    item_id: args.item_id,
-    kind: 'audio_danmaku',
-    total: all.length,
-    start_time: args.start_time,
-    cur_end_time: int(data.cur_end_time),
-    next_start_time: nextWindowStart,
-    offset: start,
-    returned: danmaku.length,
-    has_more: moreInWindow || nextWindowStart !== null,
-    next_offset: moreInWindow ? end : null,
-    danmaku,
-  };
 }

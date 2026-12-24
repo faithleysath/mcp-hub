@@ -1,3 +1,4 @@
+import { recorder } from "../logs";
 import { type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 
@@ -21,7 +22,11 @@ export async function rpc(
   e: Entry | typeof hub,
 ) {
   const origin = r.headers.get("Origin");
-  const cors = new Headers({ Vary: "Origin" });
+  const trace = crypto.randomUUID(),
+    log = recorder(env.DB, ctx, new URL(r.url).pathname, trace);
+  let root: ReturnType<typeof log.begin> | undefined,
+    bytes = 0;
+  const cors = new Headers({ "X-Trace-Id": trace, Vary: "Origin" });
   if (origin !== null) {
     const local = /^http:\/\/(localhost|127\.0\.0\.1)(?::(\d{1,5}))?$/.exec(
       origin,
@@ -34,7 +39,7 @@ export async function rpc(
     cors.set("Access-Control-Allow-Origin", origin);
     cors.set(
       "Access-Control-Expose-Headers",
-      "Allow, Retry-After, MCP-Session-Id, WWW-Authenticate",
+      "Allow, Retry-After, MCP-Session-Id, X-Trace-Id, WWW-Authenticate",
     );
   }
   if (r.method === "OPTIONS") {
@@ -47,7 +52,8 @@ export async function rpc(
   }
   const url = new URL(r.url);
   cors.set("Cache-Control", "private, no-store");
-  const finish = (res: Response) => {
+  const finish = async (res: Response) => {
+    if (root || !res.ok) res = await log.annotate(res, root, bytes);
     const headers = new Headers(cors);
     headers.set("Content-Type", "application/json");
     for (const key of [
@@ -134,6 +140,20 @@ export async function rpc(
     if (id == null) return finish(error(400, "Request id required", id));
     if (version === modern && tool === "other")
       return finish(error(400, "Unknown tool", id, undefined, -32602));
+    const auth = {
+      label: principal.label,
+      ...("role" in principal
+        ? { kind: "key", id: principal.id }
+        : { kind: "oauth", id: principal.grantId }),
+    };
+    bytes = body.byteLength;
+    root = log.begin(
+      e.kind === "hub" ? "hub" : e.slug,
+      tool,
+      data.params?.arguments,
+      auth,
+    );
+    const parent = root.call_id;
     const trusted = {
       env,
       ctx,
@@ -149,6 +169,7 @@ export async function rpc(
     if (e.kind === "hub") {
       const { arguments: args = {} } = data.params ?? {};
       let result;
+      let unknownSpeech = false;
       try {
         if (tool === "search_tools") result = success(search(args, access));
         else if (tool === "run_code") {
@@ -164,13 +185,29 @@ export async function rpc(
             result = await run(
               parsed.data.code,
               (entry, name, input, signal) => {
+                const sub = log.begin(entry.slug, name, input, auth, parent);
                 const child = invoke(
                   {
                     ...trusted,
-                    id: 1,
+                    id: sub.call_id,
+                    env: {
+                      ...env,
+                      trace: {
+                        ...sub,
+                        onUnknownSpeech: () => {
+                          unknownSpeech = true;
+                        },
+                      },
+                    },
                     signal,
                   },
                   { e: entry, tool: name, args: input },
+                ).then((res) =>
+                  log.annotate(
+                    res,
+                    sub,
+                    new TextEncoder().encode(JSON.stringify(input)).length,
+                  ),
                 );
                 running.push(child);
                 return child;
@@ -179,6 +216,7 @@ export async function rpc(
               r.signal,
             );
           } finally {
+            // A submitted transcription can settle after QuickJS times out.
             await Promise.allSettled(running);
           }
         } else throw new MetaError("Unknown tool");
@@ -194,12 +232,13 @@ export async function rpc(
                 code: err instanceof MetaError ? err.code : "TOOL_UNAVAILABLE",
                 message,
                 retryable:
+                  !unknownSpeech &&
                   err instanceof MetaError &&
                   ["TIMEOUT", "BUSY", "RATE_LIMITED", "MAINTENANCE"].includes(
                     err.code,
                   ),
                 retry_after_seconds:
-                  err instanceof MetaError
+                  !unknownSpeech && err instanceof MetaError
                     ? err.retry_after_seconds
                     : undefined,
                 receipt: err instanceof MetaError ? err.receipt : undefined,
@@ -221,7 +260,12 @@ export async function rpc(
     }
     return finish(
       await invoke(
-        { ...trusted, direct: wire.call, modern: version === modern },
+        {
+          ...trusted,
+          env: { ...env, trace: root },
+          direct: wire.call,
+          modern: version === modern,
+        },
         { e, tool, args: data.params?.arguments },
       ),
     );

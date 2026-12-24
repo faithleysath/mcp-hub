@@ -40,8 +40,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "mcp-hub",
-      "database_id": "acac6fb0-a66a-4d0b-92b2-7efa653c8191",
+      "database_name": "mcp-hub-solo",
+      "database_id": "6a5c1291-e4e1-4d83-9fb7-f638c94843b5",
       "migrations_dir": "migrations"
     }
   ],

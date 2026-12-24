@@ -13,6 +13,7 @@ export async function authenticate(
   headers: Headers,
   db: D1Database,
   ctx: ExecutionContext,
+  role: "debug" | "mcp" = "mcp",
 ) {
   const auth = headers.get("Authorization"),
     api = headers.get("X-API-Key");
@@ -20,7 +21,8 @@ export async function authenticate(
   const raw = auth === null ? api : /^Bearer (\S+)$/i.exec(auth)?.[1];
   if (
     !raw ||
-    !/^mcp_live_[\w-]{8}_[\w-]{32}$/.test(raw) ||
+    !raw.startsWith(role === "debug" ? "mcp_dbg_" : "mcp_live_") ||
+    !/^mcp_(?:live|dbg)_[\w-]{8}_[\w-]{32}$/.test(raw) ||
     (api !== null && api !== raw)
   )
     return false;
@@ -35,7 +37,7 @@ export async function authenticate(
       role: "mcp" | "debug";
       last_used_at: number | null;
     }>();
-  if (!row) return false;
+  if (!row || row.role !== role) return false;
   const now = Date.now(),
     cutoff = now - 300000;
   if (row.last_used_at === null || row.last_used_at < cutoff)

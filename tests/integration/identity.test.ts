@@ -16,7 +16,7 @@ function setup(owner = "88") {
     DB: {
       prepare(q: string) {
         return {
-          bind(...args: string[]) {
+          bind(...args: (string | number)[]) {
             const s = db.prepare(q);
             return {
               first: async () => s.get(...args),

@@ -12,21 +12,13 @@ export const toolTitles: Record<string, string> = {
   "tomato-novel.get_book_quotes": "划线书摘",
   "tomato-novel.get_chapter_comments": "章评与段评",
   "tomato-novel.get_book_circle": "书圈讨论",
-  "tomato-novel.get_audiobook_voices": "听书音色",
-  "tomato-novel.get_audio_source": "听书音源",
-  "tomato-novel.get_chapter_timeline": "听书字幕",
-  "tomato-novel.get_series_detail": "剧集详情",
-  "tomato-novel.get_manga_images": "漫画图片",
   "tomato-novel.get_book_comments": "书评",
   "tomato-novel.get_chapter_reviews": "段评统计",
   "tomato-novel.get_related_works": "关联作品",
   "tomato-novel.search_characters": "角色搜索",
   "tomato-novel.get_author_profile": "作者主页",
   "tomato-novel.get_chapter_summaries": "章节预览",
-  "tomato-novel.get_media_comments": "媒体评论",
-  "tomato-novel.get_series_comments": "剧评与弹幕",
   "tomato-novel.get_item_info": "章节归属",
-  "tomato-novel.get_book_adaptation": "改编映射",
   "tomato-novel.get_category_results": "分类选书",
   "tomato-novel.resolve_link": "解析书链",
   "tomato-novel.list_read_apis": "模板目录",
@@ -93,11 +85,9 @@ export const toolTitles: Record<string, string> = {
 };
 
 export const toolDescriptions: Record<string, string> = {
-  "tomato-novel.search_works":
-    "搜索小说、短剧、漫剧、漫画和有声书，可按字数或评分筛选。",
+  "tomato-novel.search_works": "搜索小说，可按字数或评分筛选。",
   "tomato-novel.get_homepage": "查看首页频道与推荐作品。",
-  "tomato-novel.list_categories":
-    "浏览小说或剧集分类，选书模式可获取筛选凭据。",
+  "tomato-novel.list_categories": "浏览小说分类，选书模式可获取筛选凭据。",
   "tomato-novel.get_hot_search": "查看热搜榜、热门标签或搜索框推荐词。",
   "tomato-novel.get_rank_catalog": "查询榜单编号、排行算法和分类。",
   "tomato-novel.get_rank_board": "查看巅峰榜、新书榜、完结榜等榜单及作品名次。",
@@ -110,32 +100,21 @@ export const toolDescriptions: Record<string, string> = {
   "tomato-novel.get_book_quotes": "查看全书或指定章节的热门划线与书摘。",
   "tomato-novel.get_chapter_comments": "阅读章评、回复或按段落展示的弹幕。",
   "tomato-novel.get_book_circle": "浏览读者话题和书圈动态。",
-  "tomato-novel.get_audiobook_voices": "查看可选旁白音色、有声书时长和热度。",
-  "tomato-novel.get_audio_source": "获取单章临时音频地址，过期后重新查询。",
-  "tomato-novel.get_chapter_timeline": "查看同步字幕或段落对应的毫秒时间点。",
-  "tomato-novel.get_series_detail":
-    "查看短剧、漫剧的分集信息及关联剧集和小说。",
-  "tomato-novel.get_manga_images": "按阅读顺序列出漫画单章的公开图片。",
   "tomato-novel.get_book_comments": "查看读者书评、评分统计、热门评论和标签。",
   "tomato-novel.get_chapter_reviews":
     "按段落查看评论数量和编号，不含评论正文。",
-  "tomato-novel.get_related_works": "查找原著、改编作品、读者推荐或同榜作品。",
+  "tomato-novel.get_related_works": "查找读者推荐或同榜作品。",
   "tomato-novel.search_characters": "按角色名跨书搜索，结果按作品分组。",
   "tomato-novel.get_author_profile": "查看作者简介、粉丝数和作品列表。",
   "tomato-novel.get_chapter_summaries":
     "批量读取平台提供的章节预览，不生成 AI 梗概。",
-  "tomato-novel.get_media_comments":
-    "查看有声书、漫画章节评论或按时段查看听书弹幕。",
-  "tomato-novel.get_series_comments": "查看剧评、热评、评论回复或单集弹幕。",
   "tomato-novel.get_item_info":
     "从章节编号反查所属作品、标题、字数和发布时间。",
-  "tomato-novel.get_book_adaptation": "查找小说章节对应的短剧或漫剧集数。",
   "tomato-novel.get_category_results":
     "用分类选书凭据筛选作品，不直接传分类编号。",
   "tomato-novel.resolve_link": "从番茄书页、畅读短链或分享文案提取作品编号。",
-  "tomato-novel.list_read_apis": "查看 6 个补充查询模板及各自支持的参数。",
-  "tomato-novel.call_read_api":
-    "按模板编号查询频道、读者故事、分享或剧集信息。",
+  "tomato-novel.list_read_apis": "查看 4 个补充查询模板及各自支持的参数。",
+  "tomato-novel.call_read_api": "按模板编号查询频道、读者故事、小说分享信息。",
   "tomato-novel.get_chapter_digest":
     "生成含剧透的剧情梗概，列出关键事件、人物、设定和章末悬念。",
   "tomato-novel.get_chapter_digests":

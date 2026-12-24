@@ -15,9 +15,8 @@ export const services = [
     slug: "tomato-novel",
     icon: "🍅",
     name: "番茄阅读",
-    summary:
-      "从热门榜单到章节正文，让 AI 帮你找书、读故事，探索漫画和有声世界。",
-    tags: ["小说", "漫画", "听书", "短剧"],
+    summary: "从热门榜单到章节正文，让 AI 帮你找书、读故事，整理章节梗概。",
+    tags: ["小说", "书评", "章节梗概"],
     tier: "global",
     kind: "service",
     binding: "TOMATO_NOVEL",
