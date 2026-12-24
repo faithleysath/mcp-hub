@@ -63,4 +63,32 @@
 - **严禁创建生产 GitHub 测试反馈 Issue**（自检只用 mock）；MCP `submit_feedback` 仅限用户明确同意后独立调用，禁在 `run_code` 内提交。
 - **严禁回显或提交任何机密、Token、Worker Secret 或个人身份信息**；不得放宽鉴权（`mcp-hub` 与 `tomato-novel-mcp` 均禁用 `workers_dev` 和 `preview_urls`，`/admin` 与 `/api/admin/*` 必须经过 Cloudflare Access + Worker JWT 双重校验）。
 - **严禁在仓库内放临时文件**（临时脚本、快照、截图证据统一放 `/tmp`，提交前清理）。
-- **关联个人运维仓**：`git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`），Secrets 来源见 `BITWARDEN.md`，香港 B 站源站运维见 `remote-hosts/hk-vps/sites/bili-origin.isok.dev/README.md`。
+- **公开文档门面边界**：根 `README.md` 与 `servers/*/README.md` 面向开源用户，严禁写入本机路径、个人运维仓引用、VPS 信息、内部绑定/缓存键版本或内部实现黑话；此类信息统一收拢在本文件。
+
+## 5. 运维、发布与内部参数索引
+
+- **关联个人运维仓与入口**：`git@git.isok.dev:faithleysath/personal-ops.git`（本机 `/Users/laysath/Documents/ChatGPT/个人运维`）。
+  - Secrets 来源：`BITWARDEN.md`。
+  - 香港 B 站源站运维：`remote-hosts/hk-vps/sites/bili-origin.isok.dev/README.md`。
+- **B 站香港源站发布与保护**：
+  - Node 24 下运行 `npm run build-bilibili` 构建 `build/bilibili.cjs` 并自动完成离线冒烟（产物位于静态站目录之外）。
+  - `main` 通过 CI 后由 `.github/workflows/ci.yml` 通过受限 SSH 发布到 `/opt/bilibili-mcp/releases/<commit>/bilibili.cjs`，切换 `/opt/bilibili-mcp/current` 后依次重启并验证 `bilibili-media`、`bilibili-mcp`，失败自动回滚。
+  - 香港上游限制：并发 3、间隔 ≥ 350 ms、每分钟 100 次、排队 16、单请求 5 秒、工具 18 秒；60 秒内 3 次风控冷却 300 秒（仍读缓存）；LRU 512 条 / 16 MiB；边缘 `/__bili/v4/` 仅缓存剩余寿命，失败/截断/降级/空列表不写缓存。
+  - 媒体工具（`get_overview`、`get_frames`、`get_transcript`）：串行、排队 2 个、每日读取上限 100 GiB（UTC 零点重置）；导览命中 5 / 新算 50，截帧 80 / 预览图降级 20，字幕 15，ASR 缓存 5 / 新转写 10 + 每分钟 100（按秒折算向上取整）。
+- **账号、OAuth、治理台与 Worker Secrets**：
+  - 网页 `/account` 使用 GitHub 登录，回调 `https://mcp.isok.dev/auth/github/callback`，会话仅存摘要于 D1 `mcp-hub`；写操作校验同源 `Origin` 与 `X-CSRF-Token`。所需 Secrets：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`。
+  - 个人 Key 上限 5 把（`/api/me/keys`），自定义端点上限 10 个（`/api/me/endpoints`，`/mcp/c/<id>` 不接受查询参数，扩大工具集撤销旧授权）。
+  - OAuth 支持动态注册 `/register`、`/.well-known/oauth-authorization-server`、`/.well-known/oauth-protected-resource`、授权码 + S256 + `mcp:use` / `offline_access`；访问令牌 15 分钟，刷新令牌轮换（闲置 30 天 / 授权满 90 天失效，重用撤销整条授权）。
+  - 治理台 `/admin` 与 `/api/admin/*` 双重校验 Cloudflare Access JWT，写操作需同源 `Origin` + `X-Admin-CSRF: 1`；人工充扣 `POST /api/admin/users/:id/credits` 必填 `delta`、`reason`、`idempotencyKey`。所需 Secrets：`ACCESS_ALLOWED_EMAIL`、`ACCESS_ISSUER`、`ACCESS_AUD`、`IP_SALT`（未配置则拒绝访问）。迁移 `0002` 须先于网关发布。
+  - 运行配置按 `gateway/policy/runtime.ts` 顶层字段存 D1 `runtime_config`（JSON 值，实例缓存 20 秒）。自定义域名独立管理，不在应用部署中改写。
+- **观测、防洪、计费与子服务运行常数**：
+  - 统计写入 Workers Analytics Engine `EVENTS`（dataset `mcp_hub`），经 Analytics SQL binding `SQL` 查询；仅记录受控维度、时延、字节数和按日变化的短哈希。
+  - 边缘防洪 `EDGE_IP_GUARD`：1,500 次/分/IP；D1 为同 IP（IPv6 `/64`）匿名与登录请求共享 500 Credits / 5 分钟（1 Credit = `$0.00001`）。普通工具命中默认 1、网易云与番茄免签直连回源默认 5、番茄 WASM 串行回源默认 10、B 站回源默认 15、`list_read_apis`/`resolve_link` 默认 1。AI 免费池默认 9,000 N/日，付费池默认 50,000 N/日（UTC 日重置）；番茄 AI 梗概基础 5 Credits，新生成每章另计 100。
+  - `tomato-novel-mcp`：免签公开工具纯 TS 直连（6s 单请求 / 10s 总时限 / 4 MiB）；WASM 分支单实例串行（排队 ≤ 8、总预算 27s、上游 4 MiB）；输出统一按 48 KiB UTF-8 裁剪。WASM 产物 `servers/tomato-novel/wasm/fqapi_core.wasm` 对应源码与重编译说明见 `servers/tomato-novel/README.md` 折叠段落。
+  - `netease-music`（内联）：单请求 6s / 工具 10s / 上游 4 MiB；输出按 48 KiB 预算裁剪；仅相似歌手使用匿名访客身份（驻留实例内存）。
+  - Code Mode QuickJS 沙盒：代码 32 KiB、堆 16 MiB、栈 256 KiB、60s、中断 10,000 次、最多 16 次调用（并发 ≤ 4）、单工具传入/结果 128 KiB、日志与输出合计 32 KiB；`run_code` 每次 10 Credits（子调用实时计费）。
+  - 意见箱 `/api/feedback`：Turnstile + 规则过滤；每 IP 2 次/分、网页与 MCP 共享每 IP 每日 10 次、60 秒去重；指纹注释 `<!-- mcp-hub-feedback:v1:<hash> -->`（仅匹配最近更新的 30 个非 PR 开放 Issue）；HubLedger 全站 UTC 日限新建 50 单、冷却 15 秒、同 IP 同 Issue 附议间隔 24 小时。
+- **接入第 4 个 MCP 清单**：
+  1. 在 `shared/services.ts` 注册唯一 slug 和宿主类型；在 `servers/<slug>/tools.ts` 用 `defineTool`、`z.strictObject` 和对象输出定义工具（网关扩展用 `defineGatewayTool`）；从 `manifest.ts` 导出 manifest 并登记到 `scripts/catalog.ts`。
+  2. 在 `index.ts` 接入：`inline` 调用 `createExecutor`；`service` 与 `remote` 用 `createRpcHandler` 提供 `GET /health`、`POST /mcp`。`service` 配私有 `wrangler.jsonc` 和网关绑定；`remote` 另建 `main.ts` 与固定回源配置。
+  3. 补齐 `gateway/adapters/index.ts`、`gateway/health.ts`、`shared/policy.ts`、`web/components.ts`（海报可省略）和 `web/copy/tool-titles.zh-CN.ts` / `shared/tool-keywords.ts` 映射，补充测试；执行 `npm run catalog` 与 `npm run verify-mcp-hub`，连同目录快照一并提交。

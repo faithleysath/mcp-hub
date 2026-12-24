@@ -1,39 +1,59 @@
+<p><a href="../../README.md">← 返回 MCP Hub</a></p>
+
 # 网易云音乐 MCP
 
-AGPL-3.0-or-later。网关内联运行，直连地址 `https://mcp.isok.dev/mcp/netease-music`。25 个公开只读工具，另有网关意见箱。直连使用下表短名；跨服务配置使用 `netease-music.search` 等完整标识。
+面向 AI 的网易云音乐公开只读资料工具集，覆盖搜索榜单、歌单专辑、歌词百科、歌手 MV、播客与公开评论，共 **25 个只读业务工具**（直连入口另附 `submit_feedback`）。
 
-| 工具 | 内容或动作 |
-| --- | --- |
-| search | query + type：song / album / artist / playlist / lyric / mv / podcast / voice / user |
-| get_search_discovery | hot_detail / default / suggest / multimatch |
-| resolve_link | 从分享文案、官方页面或 163cn.tv 短链提取资源 ID |
-| get_charts | list / summary / artists |
-| discover_playlists | categories / hot_tags / by_category / highquality |
-| get_playlist | detail / tracks，按完整曲目 ID 列表翻页 |
-| get_songs | 1–50 个 song_ids；include_quality 逐首补查音质规格 |
-| get_lyrics | standard / word_by_word；保留 LRC 或 YRC 时间戳，译文、音译独立分轨 |
-| get_artist | detail / intro / top50 / songs / mvs / similar |
-| get_album | detail / tracks / dynamic |
-| find_similar | songs / playlists / artists |
-| get_comments | song / album / playlist / mv / podcast / video；recommend / hot / latest |
-| get_comment_replies | 资源与父评论 ID 查楼中楼 |
-| get_song_insights | wiki / chorus / red_count / creators |
-| get_new_releases | songs / featured / albums |
-| get_style_catalog | list / detail / songs / albums / artists / playlists |
-| get_podcast | detail / episode_detail / voice_lyric（官方歌词 JSON 地址） |
-| discover_podcasts | categories / hot / toplist / program_toplist |
-| get_mv | detail / stats / similar |
-| discover_mvs | toplist / all / first |
-| list_artists | 地区、类型和首字母 |
-| get_recommended_public | playlists / songs / mvs / programs |
-| get_covers | 歌曲、专辑、歌手、歌单、MV、播客官方封面 |
-| list_read_apis | 列出 16 个补充只读模板 |
-| call_read_api | 使用目录返回的 api_id 和指定参数调用固定路由 |
+| 项目 | 信息 |
+| :--- | :--- |
+| **直连地址** | `https://mcp.isok.dev/mcp/netease-music` |
+| **OAuth 地址** | `https://mcp.isok.dev/mcp/oauth/netease-music` |
+| **服务标识** | `netease-music`（跨服务格式如 `netease-music.search`） |
+| **在线目录** | [mcp.isok.dev/servers/netease-music](https://mcp.isok.dev/servers/netease-music) |
 
-固定模板：`hot_words`、`keyword_matches`、`quality_tags`、`playlist_stats`、`top_artists`、`reward_songs`、`banners`、`radio_categories`、`radio_picks`、`episode_picks`、`radio_sales`、`radio_gifts`、`host_hourly`、`host_new`、`host_popular`、`exclusive_titles`。用 `list_read_apis({})` 查参数，再如 `call_read_api({"api_id":"hot_words"})`，不接受任意路径。
+---
 
-示例：`get_playlist({"playlist_id":"3778678","action":"tracks","offset":50,"limit":10})`。ID 使用字符串；列表看 `items` 和 `returned`，普通列表把非空 `next_offset` 传给 `offset`。评论、楼中楼和精品歌单把非空 `next_cursor` 传给 `cursor`，翻页时保持排序与条数。歌词状态区分 ok、pure_music、no_lyric、uncollected；逐字歌词缺失时查看 format 确认回退。海外节点 st=-100 可能是地域版权限制。
+## 你可以这样问 AI
 
-Worker 使用 node:crypto 和公开协议，不依赖外部回源服务。只有相似歌手使用匿名访客，凭据仅存在边缘实例内存。无用户登录、音视频直链或写入；不提供受限的声音详情。单请求 6 秒、工具 10 秒、上游响应 4 MiB。边缘结果缓存 v4，成功结果带 freshness，按含文本和结构化内容的 48 KiB 预算裁剪；truncated 时缩小批次；歌曲批量详情按 omitted_ids 补查被裁掉的歌曲。错误返回 isError 与错误文本 `{code,message,retryable,retry_after_seconds?}`，不计费。
+- “解析这句网易云分享文案，看看歌单里的前 20 首歌和热评。”
+- “帮我查这首歌的逐字歌词和中文翻译，顺便看看副歌时间点和创作人员。”
+- “按这首歌推荐一批相似曲目和歌单，再查一下它们的官方封面。”
+- “浏览最近的新碟和曲风图谱，找几个值得听的播客排行榜。”
 
-仓库根目录运行 `npm run catalog` 和 `npm run verify-mcp-hub`。单测见 [netease.test.ts](../../tests/unit/netease.test.ts)、[netease-security.test.ts](../../tests/unit/netease-security.test.ts)，运行时及计费测试见 [workerd.test.ts](../../tests/integration/workerd.test.ts)。
+---
+
+## 能力分组一览
+
+| 分组 | 数量 | 工具列表 | 主要用途 |
+| :--- | :---: | :--- | :--- |
+| **搜索与链接解析** | 3 | `search`、`get_search_discovery`、`resolve_link` | 按歌曲/专辑/歌手/歌单/歌词/MV/播客/声音/用户搜索，查看热搜联想与解析分享链接 |
+| **榜单、歌单与精选** | 4 | `get_charts`、`discover_playlists`、`get_playlist`、`get_recommended_public` | 浏览音乐榜单、分类与精品歌单、歌单曲目分页与公开精选 |
+| **歌曲、歌词与百科** | 5 | `get_songs`、`get_lyrics`、`get_song_insights`、`find_similar`、`get_covers` | 批量查歌与音质规格、读取普通或逐字歌词、查百科副歌、相似推荐与官方封面 |
+| **歌手、专辑与新发** | 4 | `get_artist`、`list_artists`、`get_album`、`get_new_releases` | 查询歌手资料与热门曲目、按地区类型筛选歌手、浏览专辑与新歌新碟 |
+| **曲风、播客与 MV** | 5 | `get_style_catalog`、`get_podcast`、`discover_podcasts`、`get_mv`、`discover_mvs` | 探索曲风图谱、播客与声音歌词文件，以及 MV 资料与排行榜 |
+| **公开评论** | 2 | `get_comments`、`get_comment_replies` | 读取推荐/热门/最新评论及楼中楼回复 |
+| **补充查询** | 2 | `list_read_apis`、`call_read_api` | 按 16 个固定只读模板查询热搜词、歌单互动、播客榜单等内容 |
+
+<details>
+<summary>查看 16 个补充查询模板</summary>
+
+`hot_words`、`keyword_matches`、`quality_tags`、`playlist_stats`、`top_artists`、`reward_songs`、`banners`、`radio_categories`、`radio_picks`、`episode_picks`、`radio_sales`、`radio_gifts`、`host_hourly`、`host_new`、`host_popular`、`exclusive_titles`。
+
+先调用 `list_read_apis({})` 查看参数，再通过 `call_read_api({"api_id":"hot_words"})` 调用；不接受任意网址或路径。
+
+</details>
+
+---
+
+## 使用说明
+
+- **公开只读**：仅查询公开音乐资料，无需登录，不提供音视频播放直链、下载或任何账号操作。
+- **编号与封面**：所有 ID 请使用字符串传入；列表结果默认不包含封面图片，需要时按需调用 `get_covers`。
+- **分页与歌词**：普通列表使用 `next_offset` 翻页；评论、楼中楼与精品歌单使用 `next_cursor` 翻页，翻页期间保持排序与条数不变。歌词会区分正常、纯音乐、无歌词与未收录状态，并保留时间戳用于对齐译文和音译。
+- **地域与错误**：部分曲目受地域版权影响可能返回受限状态（`st=-100`）；结果超出大小上限时可缩小批次或按未返回列表补查；失败返回结构化错误（`code`、`message`、`retryable`、`retry_after_seconds`），反馈问题请使用网页意见箱或在用户明确同意后调用 `submit_feedback`。
+
+---
+
+## 许可
+
+本项目主仓库采用 [AGPL-3.0-or-later](../../LICENSE) 开源许可。
