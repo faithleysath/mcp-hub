@@ -3,42 +3,115 @@ import { z } from "zod";
 
 const str = z.string(),
   num = z.number();
+const limit = (max: number, def: number) =>
+  z.int().positive().max(max).default(def);
+const mediaBase = {
+  video: str
+    .trim()
+    .min(1)
+    .max(512)
+    .describe("BV, AV, official video URL or b23.tv share"),
+  part: z
+    .int()
+    .min(1)
+    .max(10000)
+    .optional()
+    .describe("One-based part, inherited from the video link when omitted"),
+};
+const start = z
+  .int()
+  .min(0)
+  .max(7199)
+  .default(0)
+  .describe("Start time in seconds");
+export const mediaInputs = {
+  overview: {
+    ...mediaBase,
+    start,
+    duration: limit(7200, 7200).describe("Analysis window in seconds"),
+    frames: limit(12, 8).describe("Number of representative frames"),
+    include_images: z
+      .boolean()
+      .default(true)
+      .describe("Include a contact sheet"),
+  },
+  transcript: {
+    ...mediaBase,
+    start: z
+      .int()
+      .min(0)
+      .max(3599)
+      .default(0)
+      .describe("Start time in seconds"),
+    duration: z
+      .int()
+      .min(5)
+      .max(60)
+      .default(60)
+      .describe("Transcript window in seconds"),
+    source: z
+      .enum(["auto", "subtitle", "asr"])
+      .default("auto")
+      .describe("Caption or speech recognition strategy"),
+    language: str
+      .regex(/^[a-z]{2}$/)
+      .default("zh")
+      .describe("Two-letter subtitle language code"),
+  },
+  frames: {
+    ...mediaBase,
+    timestamps: z
+      .array(z.int().min(0).max(3599))
+      .min(1)
+      .max(4)
+      .describe("Whole seconds spanning no more than 60 seconds"),
+    quality: z
+      .enum(["360p", "480p"])
+      .default("360p")
+      .describe("Requested frame resolution"),
+  },
+};
+
 export const mediaOutputs = {
-  frames: z.object({
+  frames: z.strictObject({
     freshness: freshnessSchema,
     video: str,
     part: num,
     source: z.enum(["dash", "videoshot_fallback"]),
     frames: z.array(
-      z.object({ requested: num, actual: num, width: num, height: num }),
+      z.strictObject({ requested: num, actual: num, width: num, height: num }),
     ),
   }),
-  overview: z.object({
+  overview: z.strictObject({
     freshness: freshnessSchema,
     video: str,
     part: num,
     duration: num,
     source: z.literal("videoshot"),
-    cached: z.boolean(),
-    coverage: z.object({
+    coverage: z.strictObject({
       start: num,
       end: num,
       complete: z.boolean(),
       next_start_seconds: num.optional(),
     }),
-    sampling: z.object({ count: num, method: z.literal("index") }),
-    segments: z.array(z.object({ start: num, end: num, layout: str })),
-    peaks: z.array(z.object({ time: num, pixel: num, hist: num, score: num })),
-    frames: z.array(z.object({ time: num, edge_density: num })),
+    sampling: z.strictObject({
+      sampled_frames: num,
+      method: z.literal("index"),
+    }),
+    segments: z.array(z.strictObject({ start: num, end: num, layout: str })),
+    peaks: z.array(
+      z.strictObject({ time: num, pixel: num, hist: num, score: num }),
+    ),
+    frames: z.array(z.strictObject({ time: num, edge_density: num })),
   }),
-  transcript: z.object({
+  transcript: z.strictObject({
     freshness: freshnessSchema,
     source: z.enum(["asr", "subtitle"]),
     language: str,
     start: num,
     end: num,
-    cached: z.boolean(),
+    subtitle_kind: z.enum(["human", "ai"]).optional(),
     charged_minutes: num.optional(),
-    segments: z.array(z.object({ start: num, end: num, text: str })),
+    segments: z.array(z.strictObject({ start: num, end: num, text: str })),
   }),
 };

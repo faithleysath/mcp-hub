@@ -2,16 +2,31 @@ import { expect, it, vi } from "vitest";
 import { createRpcHandler, TransportFault } from "../../shared/mcp";
 import { remote } from "../../gateway/adapters/bilibili";
 import { manifest } from "../../servers/bilibili/manifest";
-import { fail } from "../../servers/bilibili/tools";
-import { Fault, type api } from "../../servers/bilibili/upstream";
+import { fail, Fault } from "../../servers/bilibili/upstream/failure";
+import type { Api } from "../../servers/bilibili/upstream/client";
+import { decode } from "../../servers/bilibili/upstream/client";
 import gateway, { type Env } from "../../gateway/router";
 import { creditDB } from "./credit-fixture";
 
-const fetcher = vi.fn<typeof api>();
-const handle = createRpcHandler<typeof api>(manifest, { fail });
+const fetcher = vi.fn<Api>();
+const handle = createRpcHandler<Api>(manifest, { fail });
+function rejected(raw: string) {
+  try {
+    decode(raw, "/test");
+  } catch (e) {
+    return e as Error;
+  }
+  throw Error("expected failure");
+}
 
 it.each([
   [new Fault("Service unavailable", 502), true],
+  ...[412, -352, -500, -1200, -509, -799, -412, 429].map(
+    (code) => [rejected(JSON.stringify({ code })), true] as const,
+  ),
+  [rejected("<html>"), true],
+  [rejected("{"), true],
+  [rejected('{"code":0,"data":{"v_voucher":"x"}}'), true],
   [new TransportFault(429), true],
   [{ error: "Try later", status: 503 }, true],
   [{ error: "Try later", code: 429 }, true],
@@ -35,7 +50,7 @@ it.each([
         if (failure instanceof Error) {
           return handle(
             new Request(url, init),
-            vi.fn<typeof api>().mockRejectedValueOnce(failure),
+            vi.fn<Api>().mockRejectedValueOnce(failure),
           );
         }
         return Response.json(
@@ -71,6 +86,14 @@ it.each([
         await db.prepare("SELECT used FROM ip_windows").all<{ used: number }>()
       ).results[0].used;
       expect(used === 0).toBe(refund);
+      if (failure instanceof Fault && refund) {
+        expect(res.headers.get("X-MCP-Outcome")).toBe("tool_error");
+        const result = (await res.json<any>()).result;
+        expect(JSON.parse(result.content[0].text).retryable).toBe(true);
+        expect(
+          (await db.prepare("SELECT * FROM credit_holds").all()).results,
+        ).toHaveLength(0);
+      }
     } finally {
       origin.mockRestore();
     }
@@ -109,7 +132,7 @@ it("maps typed backpressure, not error message prefixes, to HTTP 429", async () 
   expect((await call("get_popular")).status).toBe(200);
   fetcher.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
   const timeout = await call("get_popular");
-  expect(timeout.headers.get("X-MCP-Outcome")).toBe("timeout");
+  expect(timeout.headers.get("X-MCP-Outcome")).toBe("tool_error");
   expect((await timeout.json<any>()).result).not.toHaveProperty("outcome");
 });
 
@@ -121,7 +144,7 @@ it("forwards Retry-After and busy from the Bilibili RPC handler", async () => {
     method: "tools/call",
     params: { name: tool, arguments: { query: "test" } },
   };
-  fetcher.mockRejectedValueOnce(new TransportFault(429));
+  fetcher.mockRejectedValueOnce(new TransportFault(429, "busy", "BUSY", 247));
   const origin = vi
     .spyOn(globalThis, "fetch")
     .mockImplementation((url, init) => handle(new Request(url, init), fetcher));
@@ -135,7 +158,7 @@ it("forwards Retry-After and busy from the Bilibili RPC handler", async () => {
       miss: async () => {},
     });
     expect(response.status).toBe(429);
-    expect(response.headers.get("Retry-After")).toBe("10");
+    expect(response.headers.get("Retry-After")).toBe("247");
     expect(response.headers.get("X-MCP-Outcome")).toBe("busy");
   } finally {
     origin.mockRestore();

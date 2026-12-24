@@ -1,3 +1,4 @@
+import { models } from "../../gateway/policy/ai";
 import { toToolSchema } from "../../shared/mcp";
 import { Bill } from "../../gateway/policy/credits";
 import { HubLedger } from "../../gateway/policy/ledger";
@@ -151,7 +152,7 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   const meta = {
     start: 63,
     end: 105,
-    videoKey: "9",
+
     video: "BV1xx411c7mD",
     cid: "9",
     language: "zh",
@@ -193,7 +194,7 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
         env,
         1,
         "transcript",
-        {},
+        { video: meta.video, start: meta.start, duration: 42 },
         bill,
         new AbortController().signal,
       )
@@ -214,13 +215,69 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
     new Ajv2020({ strict: false }).validate(schema, a.result.structuredContent),
   ).toBe(true);
   expect(a.result.structuredContent.segments[0].start).toBe(66);
-  expect(JSON.parse((await call()).result.content[0].text).cached).toBe(true);
+  const hit = JSON.parse((await call()).result.content[0].text);
+  expect(hit.freshness).toMatchObject({ cached: true, ttl_sec: 86400 });
+  expect(hit).not.toHaveProperty("cached");
+  expect(
+    new Inference(db).lookup([models.asr + ":bili:v2:9:zh:1"], true)[0]
+      .expires - 86400000,
+  ).toBe(Date.parse(hit.freshness.fetched_at));
   expect(run).toHaveBeenCalledTimes(1);
   expect(new Inference(db).usage().freeDaily).toBe(100);
   expect(finish).toHaveBeenCalledWith(expect.anything(), 31);
   expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
 });
 
+it("uses the original expiry when a concurrent ASR result wins admission", async () => {
+  const fetched = Date.now() - 60000;
+  const slot = vi.fn(async (url: string) =>
+    Response.json(
+      url.endsWith("/lookup")
+        ? []
+        : {
+            hit: {
+              expires: fetched + 86400000,
+              value: [{ start: 1, end: 2, text: "ok" }],
+            },
+          },
+    ),
+  );
+  const env = {
+    LEDGER: { idFromName: () => 1, get: () => ({ fetch: slot }) },
+  } as unknown as Env;
+  const bill = new Bill({} as D1Database, { ipHash: "ip" }, settings.parse({}));
+  vi.spyOn(bill, "take").mockResolvedValue({ free_held: 110 } as any);
+  const finish = vi.spyOn(bill, "finish").mockResolvedValue();
+  const origin = vi.fn(async () =>
+    Response.json({
+      source: "asr",
+      cid: "123",
+      video: "av1",
+      language: "zh",
+      start: 0,
+      end: 60,
+      part: 1,
+    }),
+  );
+  vi.stubGlobal("fetch", origin);
+  const msg = await (
+    await mediaCall(
+      env,
+      1,
+      "transcript",
+      { video: "av1" },
+      bill,
+      AbortSignal.timeout(1000),
+    )
+  ).json<any>();
+  expect(msg.result.structuredContent.freshness).toMatchObject({
+    cached: true,
+    fetched_at: new Date(fetched).toISOString(),
+    ttl_sec: 86400,
+  });
+  expect(origin).toHaveBeenCalledOnce();
+  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
+});
 import { Inference } from "../../gateway/policy/inference";
 it("enforces independent UTC day caps, keeps one ASR lease and never refunds sent calls", () => {
   const ai = new Inference(storage()),

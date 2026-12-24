@@ -2,6 +2,9 @@ import { get } from "node:https";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
+import { headers, decode } from "./upstream/client";
+import { cookie, sign } from "./upstream/session";
+import { isRiskBlocked, Fault } from "./upstream/failure";
 import { media } from "../../shared/policy";
 export class Busy extends Error {}
 export class Invalid extends Error {}
@@ -41,7 +44,13 @@ export function matches(
 export class Reader {
   remaining = Infinity;
   constructor(public deadline: number) {}
-  async read(path: string, max: number, start?: number) {
+  async read(
+    path: string,
+    max: number,
+    start?: number,
+    anon = "",
+    parent?: AbortSignal,
+  ) {
     const url = new URL(path.startsWith("//") ? "https:" + path : path);
     if (
       url.protocol !== "https:" ||
@@ -59,7 +68,7 @@ export class Reader {
     if (max <= 0) throw Error();
     await wait(Math.max(0, next - Date.now()));
     const ms = Math.min(5000, this.deadline - Date.now());
-    if (ms <= 0) throw Error();
+    if (ms <= 0) throw new Busy();
     const day = Math.floor(Date.now() / 86400000);
     const state = existsSync(meter)
       ? JSON.parse(readFileSync(meter, "utf8"))
@@ -75,11 +84,11 @@ export class Reader {
         get(
           url.href,
           {
-            signal: AbortSignal.timeout(ms),
+            signal: parent
+              ? AbortSignal.any([parent, AbortSignal.timeout(ms)])
+              : AbortSignal.timeout(ms),
             headers: {
-              "User-Agent": "Mozilla/5.0",
-              Referer: "https://www.bilibili.com/",
-              "Accept-Encoding": "identity",
+              ...headers(url, url.hostname === "api.bilibili.com" ? anon : ""),
               ...(start === undefined
                 ? {}
                 : { Range: "bytes=" + start + "-" + end }),
@@ -87,6 +96,12 @@ export class Reader {
           },
           async (r) => {
             try {
+              if (
+                r.statusCode === 429 ||
+                r.statusCode === 412 ||
+                r.statusCode === 503
+              )
+                throw new Busy();
               if (
                 start === undefined
                   ? r.statusCode !== 200
@@ -112,7 +127,7 @@ export class Reader {
               reject(e);
             }
           },
-        ).on("error", reject);
+        ).on("error", (e) => reject(e.name === "AbortError" ? new Busy() : e));
       });
     } finally {
       this.remaining -= size;
@@ -120,17 +135,33 @@ export class Reader {
     }
   }
   async api(path: string, query: Record<string, string>) {
-    const b = await this.read(
-      "https://api.bilibili.com/x/" + path + "?" + new URLSearchParams(query),
-      MiB,
-    );
-    const r = JSON.parse(b.toString());
-    if (r.code !== 0) throw Error();
-    return r.data;
+    const signal = AbortSignal.timeout(Math.max(1, this.deadline - Date.now()));
+    const base = "https://api.bilibili.com";
+    const load = async (route: string, parent: AbortSignal) =>
+      decode(
+        (await this.read(base + route, MiB, undefined, "", parent)).toString(),
+        route,
+      );
+    try {
+      const anon = await cookie(load, signal);
+      const url = new URL("/x/" + path, base);
+      url.search = new URLSearchParams(query).toString();
+      if (path.includes("/wbi/")) await sign(url, load, signal);
+      const b = await this.read(url.href, MiB, undefined, anon, signal);
+      return decode(b.toString(), url.pathname);
+    } catch (e) {
+      if (
+        signal.aborted ||
+        isRiskBlocked(e) ||
+        (e instanceof Fault && e.code === "BUSY") ||
+        (e instanceof Error && e.name === "TimeoutError")
+      )
+        throw new Busy();
+      throw e;
+    }
   }
 }
 export type Page = {
-  videoKey: string;
   bvid: string;
   cid: string;
   duration: number;

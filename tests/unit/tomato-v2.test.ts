@@ -49,8 +49,8 @@ afterEach(() => {
   clearWorkerCaches();
 });
 
-it("catalog exposes 34 tomato tools / 74 total with zero Promise<unknown> and universal freshness", () => {
-  expect(toolsCatalog).toHaveLength(74);
+it("catalog exposes 34 tomato tools / 91 total with zero Promise<unknown> and universal freshness", () => {
+  expect(toolsCatalog).toHaveLength(91);
   const tomato = toolsCatalog.filter((t) => t.service === "tomato-novel");
   expect(tomato).toHaveLength(34);
   for (const t of tomato) {
@@ -66,7 +66,7 @@ it("catalog exposes 34 tomato tools / 74 total with zero Promise<unknown> and un
     allSigs.push(...page.items.map((x) => x.signature));
     cursor = page.next_cursor ?? undefined;
   } while (cursor);
-  expect(allSigs).toHaveLength(74);
+  expect(allSigs).toHaveLength(91);
   expect(allSigs.filter((s) => s.includes("Promise<unknown>"))).toEqual([]);
 });
 

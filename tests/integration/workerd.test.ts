@@ -135,8 +135,7 @@ async function fixture(interrupt?: {
           return Response.json({
             video,
             source: "asr",
-            videoKey: video,
-            cid: "9",
+            cid: video.slice(2),
             part: 1,
             start: 30,
             end: video === "av99" ? 90 : 60,
@@ -437,7 +436,7 @@ const routes = [
     "resolve_link",
     { url: "https://fanqienovel.com/page/7663395604340411416" },
   ],
-  ["/mcp/bilibili", 16, "resolve_link", { input: "av170001" }],
+  ["/mcp/bilibili", 33, "resolve_link", { input: "av170001" }],
   ["/mcp/netease-music", 26, "get_charts", {}],
 ] as const;
 it("workerd: hub feedback remains available during full maintenance", async () => {
@@ -670,7 +669,7 @@ it.each(routes)(
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
         if (count === 3) {
-          expect(value.total).toBe(custom ? 1 : 74);
+          expect(value.total).toBe(custom ? 1 : 91);
           expect(value.next_cursor).toBe(
             custom ? null : String(value.items.length),
           );

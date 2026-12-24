@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { z } from "zod";
-import { mediaTools, resolve } from "./tools";
+import { mediaTools } from "./tools";
+import { resolve } from "./resolve";
 import { Busy, Invalid, MiB, Reader, dash, type Page } from "./stream";
 import {
   timeline,
@@ -16,9 +17,14 @@ const cache = new Map<string, { data: any; until: number; size: number }>();
 let total = 0;
 async function memo(key: string, minutes: number, load: () => Promise<any>) {
   const old = cache.get(key);
-  if (old && old.until > Date.now()) return old.data;
-  const data = await load(),
-    size = Buffer.byteLength(JSON.stringify(data));
+  if (old && old.until > Date.now()) {
+    cache.delete(key);
+    cache.set(key, old);
+    return old.data;
+  }
+  const data = await load();
+  if (data?.structuredContent?.coverage?.complete === false) return data;
+  const size = Buffer.byteLength(JSON.stringify(data));
   total += size - (old?.size ?? 0);
   cache.set(key, { data, until: Date.now() + minutes * 60000, size });
   while (total > 24 * MiB || cache.size > 1024) {
@@ -54,7 +60,9 @@ async function page(
       })),
     };
   });
-  const p = v.pages[a.part - 1];
+  if (id.part && a.part && id.part !== a.part) throw new Invalid();
+  const part = a.part ?? id.part ?? 1;
+  const p = v.pages[part - 1];
   if (
     !p ||
     !/^\d+$/.test(p.cid) ||
@@ -62,7 +70,7 @@ async function page(
     p.duration < 1
   )
     throw new Invalid();
-  return { ...p, bvid: v.bvid, part: a.part, videoKey: v.pages[0].cid };
+  return { ...p, bvid: v.bvid, part };
 }
 const query = (p: Page) => ({
   [p.bvid.startsWith("av") ? "aid" : "bvid"]: p.bvid.replace(/^av/, ""),
@@ -178,7 +186,7 @@ async function overview(r: Reader, p: Page, a: any) {
       duration: p.duration,
       source: "videoshot",
       coverage,
-      sampling: { count: frames.length, method: "index" },
+      sampling: { sampled_frames: frames.length, method: "index" },
       segments,
       peaks,
       frames: chosen.map((x) => ({
@@ -250,47 +258,84 @@ async function frames(r: Reader, p: Page, a: any) {
     },
   };
 }
-async function transcript(r: Reader, p: Page, a: any) {
+export async function transcript(r: Reader, p: Page, a: any) {
   const { language, start, source } = a,
     end = Math.min(start + a.duration, p.duration);
   if (source !== "asr") {
-    try {
-      const subs = await memo(
-        "sub:" + p.cid,
-        30,
-        async () => (await r.api("player/v2", query(p))).subtitle.subtitles,
-      );
-      const sub = subs.find(
-        (x: any) => x.lan?.replace(/^ai-/, "").split("-")[0] === language,
-      );
-      if (sub) {
-        const rows = JSON.parse(
-          (await r.read(sub.subtitle_url, MiB)).toString(),
-        ).body;
-        const segments = rows
-          .filter((s: any) => s.to > start && s.from < end)
-          .map((s: any) => ({
-            start: +s.from,
-            end: +s.to,
-            text: String(s.content),
-          }));
-        return {
-          source: "subtitle",
-          start,
-          end,
+    const info = await r.api("player/wbi/v2", query(p));
+    const subs = info.subtitle;
+    if (
+      !info.need_login_subtitle &&
+      !subs?.need_login_subtitle &&
+      Array.isArray(subs?.subtitles)
+    ) {
+      const tracks = subs.subtitles
+        .filter(
+          (x: any) =>
+            x.subtitle_url &&
+            x.lan?.replace(/^ai-/, "").split("-")[0] === language,
+        )
+        .sort(
+          (x: any, y: any) =>
+            Number(x.lan.startsWith("ai-")) - Number(y.lan.startsWith("ai-")),
+        );
+      for (const track of tracks) {
+        const key = JSON.stringify([
+          "subbody",
+          p.cid,
+          track.id_str ?? track.id ?? track.lan,
           language,
-          segments,
-          cached: false,
-        };
+        ]);
+        const cached = (cache.get(key)?.until ?? 0) > Date.now();
+        try {
+          const body = await memo(key, 30, async () => {
+            const raw = JSON.parse(
+              (await r.read(track.subtitle_url, MiB)).toString(),
+            );
+            const rows = raw.body
+              .filter(
+                (s: any) =>
+                  Number.isFinite(s.from) &&
+                  Number.isFinite(s.to) &&
+                  s.to > s.from &&
+                  typeof s.content === "string" &&
+                  s.content.trim(),
+              )
+              .map((s: any) => ({
+                start: s.from,
+                end: s.to,
+                text: s.content.trim(),
+              }));
+            if (!rows.length) throw Error();
+            return { rows, fetched_at: new Date().toISOString() };
+          });
+          const segments = body.rows.filter(
+            (s: any) => s.end > start && s.start < end,
+          );
+          if (!segments.length)
+            return { code: "NOT_FOUND", window_empty: true };
+          return {
+            source: "subtitle",
+            subtitle_kind: track.lan.startsWith("ai-") ? "ai" : "human",
+            start,
+            end,
+            language,
+            segments,
+            cached,
+            fetched_at: body.fetched_at,
+          };
+        } catch (e) {
+          if (e instanceof Busy || Date.now() + 1500 >= r.deadline)
+            throw new Busy();
+        }
       }
-    } catch (e) {
-      if (e instanceof Busy) throw e;
     }
-    if (source === "subtitle") throw new Invalid();
+    if (source === "subtitle") return { code: "NOT_FOUND" };
   }
+  if (Date.now() + 1500 >= r.deadline) throw new Busy();
   return {
-    source:"asr",video: p.bvid,
-    videoKey: p.videoKey,
+    source: "asr",
+    video: p.bvid,
     part: p.part,
     cid: p.cid,
     language,
@@ -298,13 +343,13 @@ async function transcript(r: Reader, p: Page, a: any) {
     end,
   };
 }
-const schemas = {
+export const schemas = {
   overview: mediaTools.overview.inputSchemaObj,
   frames: mediaTools.frames.inputSchemaObj,
   transcript: mediaTools.transcript.inputSchemaObj,
   audio: z.strictObject({
     video: z.string().regex(/^(BV[0-9A-Za-z]{10}|av[1-9]\d{0,23})$/),
-    part: mediaTools.transcript.inputSchemaObj.shape.part,
+    part: mediaTools.transcript.inputSchemaObj.shape.part.unwrap(),
     start: z.int().min(0).max(3599).multipleOf(60),
   }),
 };
@@ -321,13 +366,14 @@ async function processTask(tool: keyof typeof schemas, a: any) {
   if (tool === "frames") return frames(r, p, a);
   const key = JSON.stringify([p.cid, a.start, a.duration, a.frames]);
   const cached = (cache.get(key)?.until ?? 0) > Date.now();
-  const result = await memo(key, 360, () =>
-    overview(r, p, { ...a, include_images: true }),
-  );
+  const result = await memo(key, 360, async () => ({
+    ...(await overview(r, p, { ...a, include_images: true })),
+    fetched_at: new Date().toISOString(),
+  }));
   return {
     ...result,
     content: a.include_images ? result.content : result.content.slice(0, 1),
-    structuredContent: { ...result.structuredContent, cached },
+    cached,
   };
 }
 const jobs = new Map<string, Promise<any>>();

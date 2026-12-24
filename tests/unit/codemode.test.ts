@@ -137,7 +137,13 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
     search({ query: "搜索", detail: true, cursor: page.next_cursor }).items.map(
       (t) => t.name,
     ),
-  ).toEqual(["search", "get_hot_search", "search", "get_search_discovery"]);
+  ).toEqual([
+    "search",
+    "get_search_suggestions",
+    "get_hot_search",
+    "search",
+    "get_search_discovery",
+  ]);
   expect(search({ query: "bilibili" })).toEqual(
     search({ service: "bilibili" }),
   );
@@ -159,7 +165,7 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
       e.tools.map((t) => "hub." + e.slug.replaceAll("-", "_") + "." + t.name),
     ),
   );
-  for (const cursor of ["", "00", "-1", "75", " 1", "2.5", "1e3", 1])
+  for (const cursor of ["", "00", "-1", "92", " 1", "2.5", "1e3", 1])
     expect(() => search({ cursor })).toThrow(/cursor/);
   for (const limit of [0, 51, 1.1, "1"])
     expect(() => search({ limit })).toThrow(/limit/);
@@ -199,15 +205,15 @@ it("discovers compact definitions and limits attachments", () => {
   let cursor: string | undefined;
   do {
     const page = search({ detail: true, limit: 50, cursor });
-    expect(page.total).toBe(74);
+    expect(page.total).toBe(91);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
     expect(page.items.length).toBeGreaterThan(0);
     found.push(...page.items);
     cursor = page.next_cursor ?? undefined;
     if (cursor) expect(cursor).toBe(String(found.length));
   } while (cursor);
-  expect(found).toHaveLength(74);
-  expect(new Set(found.map((t) => t.id)).size).toBe(74);
+  expect(found).toHaveLength(91);
+  expect(new Set(found.map((t) => t.id)).size).toBe(91);
   expect(search({ tool: "bilibili.search" }).items.map((t) => t.id)).toEqual([
     "bilibili.search",
   ]);
@@ -221,7 +227,7 @@ it("discovers compact definitions and limits attachments", () => {
   );
   expect(
     search({ tool: "bilibili.resolve_link" }).items[0].signature,
-  ).toContain("input:string|number");
+  ).toContain("input:string");
   expect(search({ query: "zzzz_missing" }).notice).toContain("service enum");
   expect(
     search({ query: "get_chapter_digests", detail: true }).items,
@@ -273,9 +279,9 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
     part: 1,
     duration: 30,
     source: "videoshot",
-    cached: false,
+
     coverage: { start: 0, end: 30, complete: true },
-    sampling: { count: 1, method: "index" },
+    sampling: { sampled_frames: 1, method: "index" },
     segments: [{ start: 0, end: 30, layout: "A" }],
     peaks: [],
     frames: [{ time: 0, edge_density: 0 }],
@@ -283,6 +289,8 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   const origin = vi.fn(async () =>
     Response.json({
       structuredContent: overview,
+      cached: false,
+      fetched_at: new Date().toISOString(),
       content: [{ type: "image", mimeType: "image/jpeg", data: "PIXELS" }],
     }),
   );
@@ -321,7 +329,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   const validate = new Ajv().compile(listed[0].outputSchema!);
   for (const detail of [false, true]) {
     const result = search({ detail });
-    expect(result.total).toBe(74);
+    expect(result.total).toBe(91);
     expect(result.next_cursor).toBe(String(result.items.length));
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
@@ -370,7 +378,7 @@ it("SDK handshake, shared IP pipeline, images, notification and feedback isolati
   }
   limit.mockClear();
   const result = await invoke(
-    "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','get_overview',{})",
+    "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','get_overview',{video:'av123'})",
   );
   expect(result.content).toEqual([
     {

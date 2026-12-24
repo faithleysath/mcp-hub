@@ -1,35 +1,47 @@
 # 哔哩哔哩只读 MCP
 
-入口 https://mcp.isok.dev/mcp/bilibili 。无需登录，不设置或转发 Cookie，不跟短链，不提供流媒体、下载或写入。
-跨服务配置使用 `bilibili.search` 等完整标识。直连先用 `resolve_link` 解析链接，再按业务 ID 调用。编号优先传字符串，安全范围内的正整数也可。
+入口 https://mcp.isok.dev/mcp/bilibili 。32 个只读工具，另附意见箱。无需登录；不转发用户 Cookie，只有官方业务请求使用匿名设备标识。跨服务标识如 `bilibili.search`。ID 使用字符串，时间单位为秒。
 
-| 工具 | 参数 |
-| --- | --- |
-| resolve_link | input：BV、AV、UID、CID、EP、SS、MD、直播间、收藏夹或完整链接，最多 512 字符；支持分 P |
-| search | query、type（video/user/live），仅首页 |
-| get_hot_search | 热搜词 |
-| get_popular | 热门视频首页 |
-| get_video | video（BV 或 AV）、include_tags（默认关闭），分 P 默认 20、最多 50 |
-| get_related | video |
-| get_comments | aid，一级评论首页 |
-| get_danmaku | cid、start（秒）、duration（默认 60、最多 300），默认 50 条、最多 100 |
-| get_user | uid，include_stats 和 include_profile 按需开启 |
-| get_season | ss 或 ep，offset 从 0 开始 |
-| list_live_areas | offset 从 0 开始 |
-| get_live_room | room，include_master 按需开启 |
-| get_overview | video、part、start、duration、frames（默认 8，最多 12）、include_images（默认 true） |
-| get_transcript | video、part、start、duration（5–60 秒）、source（auto/subtitle/asr）、language（默认 zh） |
-| get_frames | video、part、timestamps（1–4 个整数秒，跨度 ≤60 秒）、quality（360p/480p） |
+| 工具 | 业务参数 | 用途 |
+| --- | --- | --- |
+| resolve_link | input | 从编号、完整链接或含哔哩哔哩短链的分享文案识别资源和分P。 |
+| search | query、type、order、duration、region_id | 搜索视频、用户、番剧、影视、直播间或专栏；仅视频支持排序、时长和分区筛选。 |
+| get_search_suggestions | query、limit | 按输入的关键词补全搜索词。 |
+| get_hot_search | source、limit | 选择趋势榜或热词榜，查看当前热门搜索词。 |
+| get_popular | — | 分页查看当前热门视频及播放量。 |
+| get_ranking | region_id | 浏览全站或指定分区的视频排名。 |
+| list_weekly_issues | — | 查看每周必看的期号和主题。 |
+| get_weekly_videos | issue | 按期号查看推荐视频和推荐理由，省略期号查看最新一期。 |
+| get_essentials | — | 浏览入站必刷精选视频。 |
+| get_video | video、part | 查看作品、作者、统计、标签、合集摘要和指定分P，并分页浏览分P。 |
+| get_related | video | 按视频编号查看相关推荐。 |
+| get_online | video、cid | 查看指定视频分P的实时在看指标。 |
+| get_comments | aid、order、cursor | 按热度或时间整页读取一级评论，受限预览会标明。 |
+| get_comment_replies | aid、root_rpid | 分页查看指定一级评论下的回复。 |
+| get_danmaku | cid、start、duration、query | 在最长300秒的窗口内按字面关键词筛选弹幕。 |
+| get_user | uid | 查看昵称、简介、等级、粉丝与关注数。 |
+| list_user_collections | uid、kind | 分别查看合集或系列，系列仅提供目录信息。 |
+| list_collection_videos | uid、collection_id、sort | 按原顺序或倒序浏览用户合集内的视频。 |
+| list_user_articles | uid、sort | 按发布时间或阅读量浏览用户发表的专栏。 |
+| get_article | cv | 查看标题、摘要、作者与统计，不含正文。 |
+| list_fav_folders | uid | 查看用户公开的收藏夹和资源数量。 |
+| list_fav_items | fid、query | 分页浏览或在收藏夹内搜索，标出失效条目。 |
+| get_season | md、ss、ep（三选一） | 按媒体、季度或单集编号查看剧集资料和分集列表。 |
+| list_season_filters | type | 查看指定类别可用的筛选条件及取值。 |
+| discover_seasons | type、order、area、style_id、year、is_finish | 筛选番剧、电影、纪录片、国创或电视剧。 |
+| get_season_timeline | type、before、after | 按天查看番剧或国创的更新安排。 |
+| get_season_ranking | type、day | 查看各类别近三天或七天的榜单。 |
+| list_live_areas | parent_id | 浏览直播子分区，可限定上级分区。 |
+| get_live_room | room | 查看直播间开播状态、人气、分区和主播编号。 |
+| get_overview | video、part、start、duration、frames、include_images | 分析最长两小时的单个分P，返回画面变化、代表帧与覆盖范围。 |
+| get_frames | video、part、timestamps、quality | 在60秒内截取最多四帧，解码失败时可能返回预览图。 |
+| get_transcript | video、part、start、duration、language、source | 优先读取人工字幕，也可按最长60秒的窗口转写语音。 |
 
-视频工具接受 BV、av 或完整链接，part 默认 1。导览按上游索引采样，橙线表示画面变化、蓝线表示边缘密度，布局标签不代表语义。单 P 最长 120 分钟，覆盖不全把 `coverage.next_start_seconds` 传给 `start` 继续；索引缓存 30 分钟，导览缓存 6 小时。每 IP 3 次/分、30 次/日，全站 300 次/日。
-截帧和转写单 P 最长 60 分钟。截帧每 IP 5 次/日、全站 50 次/日；局部解码不可用时以 videoshot_fallback 标识预览图，时间以 actual 为准。
-转写优先公开字幕；无字幕时将短音频送至 Cloudflare Whisper Turbo。按视频、分 P、语言和整分钟缓存 24 小时，跨整分可能涉及两个块，命中收 5 Credits；charged_minutes 为本请求新增分块数。新转写按实际秒数折算，安全阀按每块 50 Neurons 预占，并发 1。只返回文字。
-香港媒体请求串行、排队最多 2 个，间隔至少 1 秒，媒体流量每日 100 GiB。以下普通工具限额另计。
+列表通过 offset、limit 翻页，按 next_offset 继续；候选词只有 limit。评论按 aid 和 order 绑定 cursor，若 degraded 为真则仅有受限预览，不推断后续页。普通结果含 freshness，双份 JSON 合计最多 48 KiB。错误通过 isError 与文本内的 code、message、retryable、retry_after_seconds 返回。
 
-列表 limit 默认 10、最多 20；本地分页默认 20、最多 50。列表读取 `items`、`returned`，可分页时把非空 `next_offset` 传给 `offset`。成功结果带 `freshness`；失败看 `isError`，文本错误为 `{code,message,retryable,retry_after_seconds?}`。
-上游并发 3、间隔至少 350 ms、每分钟 100 次、最多等待 16 个请求。单请求 5 秒，单工具 18 秒。
-出现 412 或 -352 时不重试，连续三次冷却五分钟。429 时请稍后再试。后端 LRU 为 512 条、16 MiB、30 秒；WBI 参数缓存 30 分钟。
-网关边缘结果缓存 v3（ASR 分块键不变），仅缓存成功的热门、热搜、分区结果 60 秒，视频、相关、番剧、直播间结果 30 秒；不缓存 JSON-RPC 请求 ID。
+resolve_link 在网关执行，支持 BV、av、uid、cid、ep、ss、md、room、fid、cv、官方 URL 和分享文案；仅展开 HTTPS b23.tv 短链，最多三跳，编号映射缓存一天。普通工具回源默认 15 Credits，命中 1。香港上游并发 3、间隔至少 350 ms、每分钟 100 次、排队 16、单请求 5 秒、工具 18 秒。60 秒内三次风控冷却 300 秒，仍可读取缓存。香港 LRU 512 条、16 MiB，边缘 /__bili/v4/ 只缓存剩余寿命；失败、截断、降级或空列表不写缓存。
+
+媒体工具支持链接分 P，显式 part 与 URL 不一致会拒绝，均省略时选第一 P。单 P 导览最长 7200 秒，完整导览缓存 6 小时，未覆盖部分按 coverage.next_start_seconds 继续；截帧和转写单 P 最长 3600 秒，起点不超过 3599。截帧以 actual 为准。人工字幕优先于 AI 字幕，正文缓存 30 分钟。auto 仅在无有效字幕时尝试 ASR；有效字幕窗口无对白返回 NOT_FOUND，不计费。可显式选 asr；按模型、cid、语言和整分钟缓存 24 小时，charged_minutes 表示新转写的分钟块数。媒体串行、排队 2 个、每日 100 GiB。
 
 Node 24 下运行 `npm ci --ignore-scripts && npm run build-bilibili`，自动启动单文件产物做离线冒烟。
 main 通过 CI 后由 `.github/workflows/ci.yml` 受限 SSH 发布到香港 `/opt/bilibili-mcp/releases/<commit>/bilibili.cjs`，

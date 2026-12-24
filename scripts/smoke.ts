@@ -339,6 +339,7 @@ export async function smoke() {
           assert.ok(result.structuredContent.freshness.ttl_sec > 0);
         }
         if (entry.slug === "bilibili") {
+          assert.equal(entry.tools.length, 32);
           const response = await fetch(base + "/mcp/bilibili", {
             method: "POST",
             headers: {
@@ -352,14 +353,14 @@ export async function smoke() {
               id: 2,
               params: {
                 name: "resolve_link",
-                arguments: { input: "av170001" },
+                arguments: { input: "av170001?p=2" },
               },
             }),
           });
-          assert.equal(
-            ((await response.json()) as any).result.structuredContent.aid,
-            "170001",
-          );
+          const d = ((await response.json()) as any).result.structuredContent;
+          assert.equal(d.aid, "170001");
+          assert.equal(d.part, 2);
+          assert.equal(d.freshness.ttl_sec, 0);
         }
         assert.deepEqual(
           result.tools.map((t) => t.name).sort(),

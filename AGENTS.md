@@ -24,10 +24,10 @@
   - **聚合网关**：`/mcp`（Code Mode）、`/mcp/c/<id>`（用户专属端点）、`/mcp/oauth[/<slug>]`（主动触发 OAuth）。
   - **`tomato-novel`（`kind: "service"`）**：独立 Worker `tomato-novel-mcp`（`servers/tomato-novel/wrangler.jsonc`），经 Service Binding `TOMATO_NOVEL` 调用，含纯 TS 直连与 WASM 串行分支；AI 章节梗概由 `gateway/features/digest.ts` 承担。
   - **`netease-music`（`kind: "inline"`）**：网关内联运行，经 `gateway/adapters/netease.ts` 调用 `servers/netease-music/`。
-  - **`bilibili`（`kind: "remote"`）**：香港 VPS 双进程回源（`bilibili-media`、`bilibili-mcp`，固定源站 `https://bili-origin.isok.dev` + `BILIBILI_ORIGIN_KEY`，路径 `/opt/bilibili-mcp/current` -> `releases/<commit>/bilibili.cjs`）；`get_overview`、`get_transcript`、`get_frames` 由 `gateway/features/media.ts` 编排。
-- **工具规模**：`catalog/tools.json` 共 **74 个业务工具**（`tomato-novel` 34、`netease-music` 25、`bilibili` 15）。单服务直连各附网关 `submit_feedback`；Hub 另提供 `search_tools`、`run_code`、`submit_feedback`。
+  - **`bilibili`（`kind: "remote"`）**：`resolve_link` 网关本地执行，28 个普通工具及 3 个媒体工具由香港 VPS 双进程回源（`bilibili-media`、`bilibili-mcp`，固定源站 `https://bili-origin.isok.dev` + `BILIBILI_ORIGIN_KEY`，路径 `/opt/bilibili-mcp/current` -> `releases/<commit>/bilibili.cjs`）；`get_overview`、`get_transcript`、`get_frames` 由 `gateway/features/media.ts` 编排。
+- **工具规模**：`catalog/tools.json` 共 **91 个业务工具**（`tomato-novel` 34、`netease-music` 25、`bilibili` 32）。单服务直连各附网关 `submit_feedback`；Hub 另提供 `search_tools`、`run_code`、`submit_feedback`。
 - **统一机器契约**：
-  - 全英文 MCP 协议与工具定义；门户独立的 74 个中文短标题/描述在 `web/copy/tool-titles.zh-CN.ts`。
+  - 全英文 MCP 协议与工具定义；门户独立的 91 个中文短标题/描述在 `web/copy/tool-titles.zh-CN.ts`。
   - 跨服务目录、端点配置、定价与门户统一使用 `service.tool`（如 `bilibili.search`）；单服务直连使用动词短名（如 `search`）。
   - 业务参数与输出统一 `snake_case`、`z.strictObject` 与对象输出，禁别名、禁 `count`（统一用 `limit`）。
   - 成功结果共享 `Freshness`（`shared/contracts.ts`：`{ cached, age_sec, ttl_sec, fetched_at }`）；失败统一 `isError: true` + `ToolFailure`（`shared/failure.ts`：`{ code, message, retryable, retry_after_seconds? }`）；分页统一 `offset`/`next_offset` 或 `cursor`/`next_cursor`。
@@ -54,7 +54,7 @@
 - **边缘缓存版本提醒**：变更输出契约时同步升缓存键前缀，直接换键、不双读不回填。当前版本：
   - 番茄：`gateway/adapters/tomato.ts`（`/_tomato/v4/`）
   - 网易云：`servers/netease-music/index.ts`（`/_cache/netease/v4/`）
-  - B 站：`gateway/adapters/bilibili.ts`（`/__bili/v3/`）
+  - B 站：`gateway/adapters/bilibili.ts`（`/__bili/v4/`）
   - AI 章节梗概：`gateway/features/digest.ts`（`models.digest + ":v5:"`）
 - **前端现状**：`web/` 当前为干净中间态，非必要不做大重构；未来成熟后按原计划走原型重构。
 

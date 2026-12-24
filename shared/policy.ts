@@ -18,7 +18,7 @@ export const protection: Record<ServiceSlug, string> = {
   "tomato-novel":
     "免签公开接口直连（单请求 6 秒、工具总时限 10 秒、4 MiB）；正文/目录等 WASM 请求单实例串行，最多排队 8 个，含排队 27 秒；单次输出上限 48 KiB UTF-8。AI 梗概 16,000 字内直出全章，超长章分段合并仍按 1 章计费，批量最多 20 章（默认生成 3 章，上限 5 章，单章失败隔离不扣费）。",
   bilibili:
-    "香港出口并发 3，发起间隔至少 350 ms，每分钟最多 100 次，排队上限 16。部分成功结果缓存 30–60 秒，触发风控后冷却 5 分钟。" +
+    "香港出口并发 3，发起间隔至少 350 ms，每分钟最多 100 次，排队上限 16。按工具缓存有效结果，触发风控后冷却 5 分钟。" +
     mediaSummary,
 };
 
@@ -79,9 +79,14 @@ export const NETEASE_LOCAL_TOOLS: readonly string[] = [
   "netease-music.list_read_apis",
   "netease-music.resolve_link",
 ];
+export const BILIBILI_LOCAL_TOOLS: readonly string[] = [
+  "bilibili.resolve_link",
+];
 export function originPrice(c: Config, slug: ServiceSlug, tool: string) {
   if (c.overrides[slug + "." + tool] !== undefined)
     return c.overrides[slug + "." + tool];
+  if (slug === "bilibili" && BILIBILI_LOCAL_TOOLS.includes(slug + "." + tool))
+    return c.prices.hit;
   if (slug === "tomato-novel") {
     if (TOMATO_LOCAL_TOOLS.includes(slug + "." + tool)) return c.prices.hit;
     if (TOMATO_PUBLIC_TOOLS.includes(slug + "." + tool))

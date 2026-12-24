@@ -171,7 +171,7 @@ it("uses the deployed edge budgets and static routes", async () => {
       'href="https://github.com/faithleysath/mcp-hub">GitHub 源码 · AGPL-3.0-or-later',
     );
   expect(files["servers/bilibili.html"].match(/class="tool"/g)).toHaveLength(
-    15,
+    32,
   );
   expect(files["servers/bilibili.html"]).toContain("转写并发 1");
   expect(files["servers/bilibili.html"]).toContain("100 GiB");

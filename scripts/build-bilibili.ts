@@ -47,17 +47,20 @@ for (const media of ["0", "1"]) {
           jsonrpc: "2.0",
           id: 1,
           method,
-          params: { name: "resolve_link", arguments: { input: "av170001" } },
+          params: { name: "get_video", arguments: { video: "invalid" } },
         }),
       });
       const { result } = (await res.json()) as any;
       if (method === "initialize")
         assert.equal(result.protocolVersion, "2025-11-25");
-      if (method === "tools/list") assert.equal(result.tools.length, 15);
+      if (method === "tools/list") assert.equal(result.tools.length, 32);
       if (method === "tools/call")
-        assert.equal(result.structuredContent.aid, "170001");
+        assert.equal(
+          JSON.parse(result.content[0].text).code,
+          "INVALID_ARGUMENTS",
+        );
     }
-    console.log("bundle offline smoke OK: 15 tools, resolve_link");
+    console.log("bundle offline smoke OK: 32 tools, argument validation");
   } finally {
     app.kill();
   }

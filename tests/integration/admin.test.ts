@@ -102,7 +102,7 @@ it("ships only external scripts and styles on all pages", async () => {
       /<style\b|<script(?![^>]* src=)|\s(?:style|on\w+)=/i,
     );
   expect(files["index.html"]).not.toContain("data-id=");
-  expect(files["account.html"].match(/data-id=/g)).toHaveLength(74);
+  expect(files["account.html"].match(/data-id=/g)).toHaveLength(91);
   expect(files["servers/index.html"].match(/class="tile"/g)).toHaveLength(3);
   expect(panel.headers.get("content-security-policy")).not.toContain(
     "unsafe-inline",

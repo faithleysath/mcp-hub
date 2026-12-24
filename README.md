@@ -79,7 +79,7 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 
 ## 番茄阅读：35 个工具（34 个只读 + 意见箱）
 
-直连和 Code Mode（全站 74 个业务工具）共用网关缓存（番茄 v4、网易云 v4、B 站 v3，直接换键，不双读或回填），并统一在成功结果中返回 `freshness: { cached, age_sec, ttl_sec, fetched_at }`。搜索、榜单内容、首页、热搜、分类选书、角色搜索缓存 150 秒；书详、目录、书内全文搜、书评/章评/划线/书圈/多媒体与短剧评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时；Worker 隔离内另缓存整目录（600 秒）与整章正文（3600 秒）。不缓存通用 API、时效音频地址（`get_audio_source`）和本地接口目录。
+直连和 Code Mode（全站 91 个业务工具）共用网关缓存（番茄 v4、网易云 v4、B 站 v4，直接换键，不双读或回填），并统一在成功结果中返回 `freshness: { cached, age_sec, ttl_sec, fetched_at }`。搜索、榜单内容、首页、热搜、分类选书、角色搜索缓存 150 秒；书详、目录、书内全文搜、书评/章评/划线/书圈/多媒体与短剧评论等缓存 900 秒；正文、批量预览、章节反查和链接解析缓存 6 小时；Worker 隔离内另缓存整目录（600 秒）与整章正文（3600 秒）。不缓存通用 API、时效音频地址（`get_audio_source`）和本地接口目录。
 
 - 章节梗概：`get_chapter_digest({ item_id, book_id? })` 用 GLM 4.7 Flash（v5 缓存键）高密度提炼剧情推进、人物关系、伏笔线索与真实章末悬念。约 16,000 字内直出全章（`coverage: "full"`）；超长章按正文顺序分 2–3 段提炼再合并（仍只收 1 章 AI Credits）；极端超长时分别传入开头和结尾采样，无法生成时返回原文摘录（`coverage: "sampled" | "excerpt"`）。AI 成功结果缓存 30 天，基础 5 Credits，每新生成章另计 100，缓存与降级只收基础费。
 
@@ -99,13 +99,13 @@ npx wrangler dev -c gateway/wrangler.jsonc -c servers/tomato-novel/wrangler.json
 
 优先使用具名工具。`list_read_apis({})` 在本地列出 6 个固定模板及参数：`recommend_channels`、`ugc_stories`、`book_share`、`ugc_story_detail`、`series_share`、`video_playback`。按目录传扁平参数，例如 `call_read_api({"api_id":"book_share","book_id":"7143038691944959011"})`。不接受自定义路径、查询对象或别名。
 
-## 哔哩哔哩：16 个工具（15 个只读 + 意见箱）
+## 哔哩哔哩：33 个工具（32 个只读 + 意见箱）
 
-香港媒体读取每日上限 100 GiB，UTC 零点重置。
+`resolve_link` 由网关解析，支持 b23.tv，默认 1 Credit。28 个普通工具覆盖六类搜索、榜单、视频与互动、创作者、公开收藏、剧集和直播。另有 3 个媒体工具，香港媒体读取每日上限 100 GiB，UTC 零点重置。
 
-B 站导览命中 5、新算 50；截帧 80、预览图降级 20。官字 15，ASR 缓存 5，新转写 10 + 每分钟 100（按秒折算向上取整）。AI 预占只退不补，先退余额再退同窗免费额；推理失败不收 AI 增量，已发出推理仍计 Neurons。
+B 站导览命中 5、新算 50；截帧 80、预览图降级 20。字幕 15，ASR 缓存 5，新转写 10 + 每分钟 100（按秒折算向上取整）。AI 预占只退不补，先退余额再退同窗免费额；推理失败不收 AI 增量，已发出推理仍计 Neurons。
 
-[工具、参数和部署](servers/bilibili/README.md)。无需登录，不携带 Cookie。使用 `npm run build-bilibili` 构建并离线冒烟，产物在静态站目录之外。
+[工具、参数和部署](servers/bilibili/README.md)。无需登录，不转发用户 Cookie，仅在官方业务域使用匿名设备标识。使用 `npm run build-bilibili` 构建并离线冒烟，产物在静态站目录之外。
 
 ## 网易云音乐
 

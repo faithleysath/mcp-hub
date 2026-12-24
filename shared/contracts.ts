@@ -16,10 +16,9 @@ export function makeFreshness(
   nowMs = Date.now(),
 ): Freshness {
   const parsed = Date.parse(fetchedAt);
-  const age =
-    cached && Number.isFinite(parsed)
-      ? Math.max(0, Math.floor((nowMs - parsed) / 1000))
-      : 0;
+  const age = Number.isFinite(parsed)
+    ? Math.max(0, Math.floor((nowMs - parsed) / 1000))
+    : 0;
   return {
     cached,
     age_sec: age,

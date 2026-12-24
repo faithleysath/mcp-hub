@@ -19,8 +19,8 @@ it("unions services and qualified names, subtracts exclusions before maintenance
     tools: ["tomato-novel.get_hot_search"],
     exclude: ["bilibili.get_frames"],
   };
-  expect(scope(f).allowed.size).toBe(15);
-  expect(scope({ exclude: ["bilibili.get_frames"] }).allowed.size).toBe(73);
+  expect(scope(f).allowed.size).toBe(32);
+  expect(scope({ exclude: ["bilibili.get_frames"] }).allowed.size).toBe(90);
   const a = scope(f, {
     bilibili: { enabled: false, maintenanceMessage: "offline" },
   });

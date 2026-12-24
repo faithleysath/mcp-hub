@@ -8057,39 +8057,22 @@
     "service": "bilibili",
     "name": "resolve_link",
     "title": "Resolve Bilibili IDs",
-    "description": "Extract string IDs and part number from a full Bilibili URL or code. Short links are unsupported.",
+    "description": "Extract resource IDs and video part from codes, official links or b23.tv shares.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": false
+      "openWorldHint": true
     },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "input": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^[1-9]\\d{0,23}$"
-                },
-                {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                }
-              ]
-            }
-          ],
-          "description": "Full link or BV/AV/UID/CID/EP/SS/MD/room/fid code; bare numbers mean aid"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "Resource code, official URL or shared text including a b23.tv link"
         }
       },
       "required": [
@@ -8101,512 +8084,50 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "bvid": {
-          "type": "string"
-        },
         "aid": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
         },
         "uid": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
         },
         "cid": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
         },
         "ep": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
         },
         "ss": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
         },
         "md": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
         },
         "room": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
         },
         "fid": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "cv": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "bvid": {
+          "type": "string",
+          "pattern": "^BV[0-9A-Za-z]{10}$"
         },
         "part": {
-          "type": "number"
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "freshness"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "bilibili.search",
-    "service": "bilibili",
-    "name": "search",
-    "title": "Search Bilibili",
-    "description": "Search videos, users or live rooms by keyword and return the first matches with IDs, titles and authors.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "query": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80,
-          "description": "Search keywords"
-        },
-        "type": {
-          "default": "video",
-          "description": "Search target",
-          "type": "string",
-          "enum": [
-            "video",
-            "user",
-            "live"
-          ]
-        },
-        "limit": {
-          "default": 10,
-          "description": "Number of results to return",
           "type": "integer",
           "minimum": 1,
-          "maximum": 20
-        }
-      },
-      "required": [
-        "query"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "author": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "title",
-              "author"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "type": {
-          "type": "string",
-          "enum": [
-            "video",
-            "user",
-            "live"
-          ]
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "returned": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "number"
-        },
-        "next_offset": {
-          "type": "null"
-        }
-      },
-      "required": [
-        "items",
-        "type",
-        "freshness",
-        "returned",
-        "limit",
-        "offset",
-        "next_offset"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "bilibili.get_hot_search",
-    "service": "bilibili",
-    "name": "get_hot_search",
-    "title": "Trending searches",
-    "description": "List current search terms for query suggestions.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "limit": {
-          "default": 10,
-          "description": "Number of results to return",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 20
-        }
-      },
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "returned": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "number"
-        },
-        "next_offset": {
-          "type": "null"
-        }
-      },
-      "required": [
-        "items",
-        "freshness",
-        "returned",
-        "limit",
-        "offset",
-        "next_offset"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "bilibili.get_popular",
-    "service": "bilibili",
-    "name": "get_popular",
-    "title": "Popular videos",
-    "description": "List popular videos with BV and AV IDs, titles, creators and views.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "limit": {
-          "default": 10,
-          "description": "Number of results to return",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 20
-        }
-      },
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "bvid": {
-                "type": "string"
-              },
-              "aid": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "author": {
-                "type": "string"
-              },
-              "views": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "bvid",
-              "aid",
-              "title",
-              "author",
-              "views"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "returned": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "number"
-        },
-        "next_offset": {
-          "type": "null"
-        }
-      },
-      "required": [
-        "items",
-        "freshness",
-        "returned",
-        "limit",
-        "offset",
-        "next_offset"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "id": "bilibili.get_video",
-    "service": "bilibili",
-    "name": "get_video",
-    "title": "Video details and parts",
-    "description": "Read metadata and part IDs by BV or AV, optionally with tags. Use each cid for danmaku.",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
-    },
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "video": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^BV[0-9A-Za-z]{10}$"
-            },
-            {
-              "type": "string",
-              "pattern": "^av[1-9]\\d{0,23}$"
-            },
-            {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^[1-9]\\d{0,23}$"
-                },
-                {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                }
-              ]
-            }
-          ],
-          "description": "BV or AV code, or numeric aid"
-        },
-        "include_tags": {
-          "default": false,
-          "description": "Include video tags",
-          "type": "boolean"
-        },
-        "limit": {
-          "default": 20,
-          "description": "Number of results to return",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50
-        }
-      },
-      "required": [
-        "video"
-      ],
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "bvid": {
-          "type": "string"
-        },
-        "aid": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "author": {
-          "type": "string"
-        },
-        "views": {
-          "type": "number"
-        },
-        "pages": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "cid": {
-                "type": "string"
-              },
-              "part": {
-                "type": "number"
-              },
-              "title": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "cid",
-              "part",
-              "title"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "maximum": 10000
         },
         "freshness": {
           "type": "object",
@@ -8638,13 +8159,6 @@
         }
       },
       "required": [
-        "bvid",
-        "aid",
-        "title",
-        "author",
-        "views",
-        "pages",
-        "tags",
         "freshness"
       ],
       "additionalProperties": false
@@ -8655,7 +8169,7 @@
     "service": "bilibili",
     "name": "get_overview",
     "title": "Visual video overview",
-    "description": "Segment video by scene changes and return time coverage, peaks and keyframes. Set include_images=false to skip the contact sheet.",
+    "description": "For parts up to two hours, segment video by scene changes and return time coverage, peaks and keyframes. Set include_images=false to skip the contact sheet.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8670,11 +8184,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
-          "description": "BV or AV code or full Bilibili URL"
+          "description": "BV, AV, official video URL or b23.tv share"
         },
         "part": {
-          "default": 1,
-          "description": "One-based video part",
+          "description": "One-based part, inherited from the video link when omitted",
           "type": "integer",
           "minimum": 1,
           "maximum": 10000
@@ -8690,14 +8203,14 @@
           "default": 7200,
           "description": "Analysis window in seconds",
           "type": "integer",
-          "minimum": 1,
+          "exclusiveMinimum": 0,
           "maximum": 7200
         },
         "frames": {
           "default": 8,
           "description": "Number of representative frames",
           "type": "integer",
-          "minimum": 1,
+          "exclusiveMinimum": 0,
           "maximum": 12
         },
         "include_images": {
@@ -8756,9 +8269,6 @@
           "type": "string",
           "const": "videoshot"
         },
-        "cached": {
-          "type": "boolean"
-        },
         "coverage": {
           "type": "object",
           "properties": {
@@ -8785,7 +8295,7 @@
         "sampling": {
           "type": "object",
           "properties": {
-            "count": {
+            "sampled_frames": {
               "type": "number"
             },
             "method": {
@@ -8794,7 +8304,7 @@
             }
           },
           "required": [
-            "count",
+            "sampled_frames",
             "method"
           ],
           "additionalProperties": false
@@ -8875,7 +8385,6 @@
         "part",
         "duration",
         "source",
-        "cached",
         "coverage",
         "sampling",
         "segments",
@@ -8890,7 +8399,7 @@
     "service": "bilibili",
     "name": "get_transcript",
     "title": "Subtitles and transcription",
-    "description": "Read captions in a language or transcribe speech in windows of up to 60 seconds. Auto mode uses ASR if captions are absent.",
+    "description": "For parts up to one hour, prefer human over AI captions. Auto uses speech recognition only without usable captions, not for silent windows.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8905,11 +8414,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
-          "description": "BV or AV code or full Bilibili URL"
+          "description": "BV, AV, official video URL or b23.tv share"
         },
         "part": {
-          "default": 1,
-          "description": "One-based video part",
+          "description": "One-based part, inherited from the video link when omitted",
           "type": "integer",
           "minimum": 1,
           "maximum": 10000
@@ -8919,7 +8427,7 @@
           "description": "Start time in seconds",
           "type": "integer",
           "minimum": 0,
-          "maximum": 7199
+          "maximum": 3599
         },
         "duration": {
           "default": 60,
@@ -8998,8 +8506,12 @@
         "end": {
           "type": "number"
         },
-        "cached": {
-          "type": "boolean"
+        "subtitle_kind": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai"
+          ]
         },
         "charged_minutes": {
           "type": "number"
@@ -9034,7 +8546,6 @@
         "language",
         "start",
         "end",
-        "cached",
         "segments"
       ],
       "additionalProperties": false
@@ -9045,7 +8556,7 @@
     "service": "bilibili",
     "name": "get_frames",
     "title": "Video frames",
-    "description": "Capture up to four frames within 60 seconds. Preview images may replace failed decodes; actual gives capture time.",
+    "description": "Capture up to four frames within 60 seconds from parts up to one hour. Preview images may replace failed decodes; actual gives capture time.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9060,11 +8571,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
-          "description": "BV or AV code or full Bilibili URL"
+          "description": "BV, AV, official video URL or b23.tv share"
         },
         "part": {
-          "default": 1,
-          "description": "One-based video part",
+          "description": "One-based part, inherited from the video link when omitted",
           "type": "integer",
           "minimum": 1,
           "maximum": 10000
@@ -9180,11 +8690,1335 @@
     }
   },
   {
-    "id": "bilibili.get_related",
+    "id": "bilibili.search",
     "service": "bilibili",
-    "name": "get_related",
-    "title": "Related videos",
-    "description": "Find recommended videos and view counts by BV or AV.",
+    "name": "search",
+    "title": "Search Bilibili",
+    "description": "Find videos, creators, animation, films, live rooms or articles. Only video supports ordering, duration and region filters.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Search keywords"
+        },
+        "type": {
+          "default": "video",
+          "description": "Resource category",
+          "type": "string",
+          "enum": [
+            "video",
+            "user",
+            "bangumi",
+            "film",
+            "live_room",
+            "article"
+          ]
+        },
+        "order": {
+          "description": "Video relevance, views, publication, danmaku or favorites",
+          "type": "string",
+          "enum": [
+            "totalrank",
+            "click",
+            "pubdate",
+            "dm",
+            "stow"
+          ]
+        },
+        "duration": {
+          "description": "Video length buckets: any, under ten, ten to thirty, thirty to sixty, longer (minutes)",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "region_id": {
+          "description": "Video region number",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "video"
+                  },
+                  "aid": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "bvid": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "uid": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "author": {
+                    "type": "string"
+                  },
+                  "views": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "type",
+                  "aid",
+                  "bvid",
+                  "title",
+                  "uid",
+                  "author",
+                  "views"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "user"
+                  },
+                  "uid": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "followers": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "type",
+                  "uid",
+                  "name",
+                  "followers"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "live_room"
+                  },
+                  "room": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "uid": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "author": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "online": {
+                    "type": "number"
+                  },
+                  "live_status": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "type",
+                  "room",
+                  "uid",
+                  "author",
+                  "title",
+                  "online",
+                  "live_status"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "article"
+                  },
+                  "cv": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "uid": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "views": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "type",
+                  "cv",
+                  "uid",
+                  "title",
+                  "summary",
+                  "views"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "bangumi",
+                      "film"
+                    ]
+                  },
+                  "md": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "ss": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,23}$"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "styles": {
+                    "type": "string"
+                  },
+                  "rating": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "type",
+                  "md",
+                  "ss",
+                  "title",
+                  "styles"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_search_suggestions",
+    "service": "bilibili",
+    "name": "get_search_suggestions",
+    "title": "Search suggestions",
+    "description": "Complete a search phrase with a bounded set of suggested queries.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Search keywords"
+        },
+        "limit": {
+          "default": 10,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "limit",
+        "returned",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_hot_search",
+    "service": "bilibili",
+    "name": "get_hot_search",
+    "title": "Trending searches",
+    "description": "Read a bounded list from the selected trending or hot keyword feed.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "source": {
+          "default": "trending",
+          "description": "Trending searches or hot keywords",
+          "type": "string",
+          "enum": [
+            "trending",
+            "hotword"
+          ]
+        },
+        "limit": {
+          "default": 10,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "limit",
+        "returned",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_popular",
+    "service": "bilibili",
+    "name": "get_popular",
+    "title": "Popular videos",
+    "description": "Page through the current popular video feed.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "aid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "bvid": {
+                "type": "string",
+                "pattern": "^BV[0-9A-Za-z]{10}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "views": {
+                "type": "number"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "aid",
+              "bvid",
+              "title",
+              "author",
+              "uid",
+              "views",
+              "cover",
+              "duration"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_ranking",
+    "service": "bilibili",
+    "name": "get_ranking",
+    "title": "Video ranking",
+    "description": "Browse the overall chart or a single region in rank order.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "region_id": {
+          "default": 0,
+          "description": "Video region number; zero includes all regions",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "aid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "bvid": {
+                "type": "string",
+                "pattern": "^BV[0-9A-Za-z]{10}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "views": {
+                "type": "number"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "aid",
+              "bvid",
+              "title",
+              "author",
+              "uid",
+              "views",
+              "cover",
+              "duration"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.list_weekly_issues",
+    "service": "bilibili",
+    "name": "list_weekly_issues",
+    "title": "Weekly issues",
+    "description": "List weekly recommendation issues and their numbers.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "issue": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "issue",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_weekly_videos",
+    "service": "bilibili",
+    "name": "get_weekly_videos",
+    "title": "Weekly picks",
+    "description": "Read an issue of weekly video picks and recommendation reasons.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "issue": {
+          "description": "Weekly issue number; omit for the latest",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "aid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "bvid": {
+                "type": "string",
+                "pattern": "^BV[0-9A-Za-z]{10}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "views": {
+                "type": "number"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "aid",
+              "bvid",
+              "title",
+              "author",
+              "uid",
+              "views",
+              "cover",
+              "duration",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "issue": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items",
+        "issue"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_essentials",
+    "service": "bilibili",
+    "name": "get_essentials",
+    "title": "Essential videos",
+    "description": "Browse the curated collection of classic videos.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "aid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "bvid": {
+                "type": "string",
+                "pattern": "^BV[0-9A-Za-z]{10}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "views": {
+                "type": "number"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "aid",
+              "bvid",
+              "title",
+              "author",
+              "uid",
+              "views",
+              "cover",
+              "duration"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items",
+        "title"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_video",
+    "service": "bilibili",
+    "name": "get_video",
+    "title": "Video details and parts",
+    "description": "Read metadata, statistics, tags and a page of parts. The selected part is returned independently of pagination.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9196,33 +10030,300 @@
       "type": "object",
       "properties": {
         "video": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^BV[0-9A-Za-z]{10}$"
-            },
-            {
-              "type": "string",
-              "pattern": "^av[1-9]\\d{0,23}$"
-            },
-            {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^[1-9]\\d{0,23}$"
-                },
-                {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                }
-              ]
-            }
-          ],
-          "description": "BV or AV code, or numeric aid"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "BV, AV or full video URL"
+        },
+        "part": {
+          "description": "One-based part; defaults to the URL selection or 1",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
         },
         "limit": {
-          "default": 10,
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "video"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "aid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "bvid": {
+          "type": "string",
+          "pattern": "^BV[0-9A-Za-z]{10}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "views": {
+          "type": "number"
+        },
+        "cover": {
+          "type": "string"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "description": {
+          "type": "string"
+        },
+        "published_at": {
+          "type": "number"
+        },
+        "likes": {
+          "type": "number"
+        },
+        "coins": {
+          "type": "number"
+        },
+        "favorites": {
+          "type": "number"
+        },
+        "shares": {
+          "type": "number"
+        },
+        "danmaku": {
+          "type": "number"
+        },
+        "replies": {
+          "type": "number"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "collection": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[1-9]\\d{0,23}$"
+            },
+            "title": {
+              "type": "string"
+            },
+            "total": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "total"
+          ],
+          "additionalProperties": false
+        },
+        "selected_part": {
+          "type": "object",
+          "properties": {
+            "cid": {
+              "type": "string",
+              "pattern": "^[1-9]\\d{0,23}$"
+            },
+            "part": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "title": {
+              "type": "string"
+            },
+            "duration": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "cid",
+            "part",
+            "title",
+            "duration"
+          ],
+          "additionalProperties": false
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "cid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "part": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "title": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "cid",
+              "part",
+              "title",
+              "duration"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "aid",
+        "bvid",
+        "title",
+        "author",
+        "uid",
+        "views",
+        "cover",
+        "duration",
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "description",
+        "published_at",
+        "likes",
+        "coins",
+        "favorites",
+        "shares",
+        "danmaku",
+        "replies",
+        "tags",
+        "selected_part",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_related",
+    "service": "bilibili",
+    "name": "get_related",
+    "title": "Related videos",
+    "description": "Page through video recommendations for a BV or AV identifier.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "video": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "BV, AV or full video URL"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
           "description": "Number of results to return",
           "type": "integer",
           "minimum": 1,
@@ -9238,37 +10339,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "bvid": {
-                "type": "string"
-              },
-              "aid": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "author": {
-                "type": "string"
-              },
-              "views": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "bvid",
-              "aid",
-              "title",
-              "author",
-              "views"
-            ],
-            "additionalProperties": false
-          }
-        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -9297,26 +10367,184 @@
           ],
           "additionalProperties": false
         },
-        "returned": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
+        "truncated": {
+          "type": "boolean"
         },
         "offset": {
-          "type": "number"
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
         "next_offset": {
-          "type": "null"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "aid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "bvid": {
+                "type": "string",
+                "pattern": "^BV[0-9A-Za-z]{10}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "views": {
+                "type": "number"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "aid",
+              "bvid",
+              "title",
+              "author",
+              "uid",
+              "views",
+              "cover",
+              "duration"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
-        "items",
         "freshness",
-        "returned",
-        "limit",
         "offset",
-        "next_offset"
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_online",
+    "service": "bilibili",
+    "name": "get_online",
+    "title": "Current viewers",
+    "description": "Read live viewer indicators for one video part. Values may be rounded.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "video": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "BV, AV or full video URL"
+        },
+        "cid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Video part ID"
+        }
+      },
+      "required": [
+        "video",
+        "cid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "cid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "total": {
+          "type": "string"
+        },
+        "web_online": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "freshness",
+        "cid",
+        "total",
+        "web_online"
       ],
       "additionalProperties": false
     }
@@ -9326,7 +10554,7 @@
     "service": "bilibili",
     "name": "get_comments",
     "title": "Video comments",
-    "description": "Read the first top-level comments with author UIDs and text by video aid.",
+    "description": "Read a full native page of top-level video comments. Follow next_cursor with the same aid and order.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9338,25 +10566,24 @@
       "type": "object",
       "properties": {
         "aid": {
-          "description": "Numeric video ID",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[1-9]\\d{0,23}$"
-            },
-            {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Video AV number"
+        },
+        "order": {
+          "default": "hot",
+          "description": "Comment ordering",
+          "type": "string",
+          "enum": [
+            "hot",
+            "latest"
           ]
         },
-        "limit": {
-          "default": 10,
-          "description": "Number of results to return",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 20
+        "cursor": {
+          "description": "Continuation for the same video and order",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
         }
       },
       "required": [
@@ -9368,34 +10595,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "rpid": {
-                "type": "string"
-              },
-              "uid": {
-                "type": "string"
-              },
-              "author": {
-                "type": "string"
-              },
-              "text": {
-                "type": "string",
-                "maxLength": 1000
-              }
-            },
-            "required": [
-              "rpid",
-              "uid",
-              "author",
-              "text"
-            ],
-            "additionalProperties": false
-          }
-        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -9424,26 +10623,240 @@
           ],
           "additionalProperties": false
         },
+        "truncated": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rpid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "author": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "likes": {
+                "type": "number"
+              },
+              "replies": {
+                "type": "number"
+              },
+              "published_at": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "rpid",
+              "uid",
+              "author",
+              "text",
+              "likes",
+              "replies",
+              "published_at"
+            ],
+            "additionalProperties": false
+          }
+        },
         "returned": {
-          "type": "number"
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
-        "limit": {
-          "type": "number"
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "offset": {
-          "type": "number"
+        "degraded": {
+          "type": "boolean"
         },
-        "next_offset": {
-          "type": "null"
+        "notice": {
+          "type": "string"
         }
       },
       "required": [
-        "items",
         "freshness",
+        "items",
         "returned",
-        "limit",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_comment_replies",
+    "service": "bilibili",
+    "name": "get_comment_replies",
+    "title": "Comment replies",
+    "description": "Page through replies to one top-level video comment.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "aid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Video AV number"
+        },
+        "root_rpid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Top-level comment ID"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "aid",
+        "root_rpid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rpid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "author": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "likes": {
+                "type": "number"
+              },
+              "replies": {
+                "type": "number"
+              },
+              "published_at": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "rpid",
+              "uid",
+              "author",
+              "text",
+              "likes",
+              "replies",
+              "published_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
         "offset",
-        "next_offset"
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
       ],
       "additionalProperties": false
     }
@@ -9453,7 +10866,7 @@
     "service": "bilibili",
     "name": "get_danmaku",
     "title": "Timed danmaku",
-    "description": "Read scrolling comments for a part by cid and time window, with timestamps in seconds.",
+    "description": "Filter a part’s scrolling comments by time and literal text, then page in chronological order.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9465,18 +10878,9 @@
       "type": "object",
       "properties": {
         "cid": {
-          "description": "Video part ID from get_video",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[1-9]\\d{0,23}$"
-            },
-            {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Part ID"
         },
         "start": {
           "default": 0,
@@ -9491,6 +10895,19 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 300
+        },
+        "query": {
+          "description": "Literal substring",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
         },
         "limit": {
           "default": 50,
@@ -9509,6 +10926,69 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
         "items": {
           "type": "array",
           "items": {
@@ -9527,55 +11007,15 @@
             ],
             "additionalProperties": false
           }
-        },
-        "freshness": {
-          "type": "object",
-          "properties": {
-            "cached": {
-              "type": "boolean"
-            },
-            "age_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "ttl_sec": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "fetched_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "cached",
-            "age_sec",
-            "ttl_sec",
-            "fetched_at"
-          ],
-          "additionalProperties": false
-        },
-        "returned": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
-        },
-        "offset": {
-          "type": "number"
-        },
-        "next_offset": {
-          "type": "null"
         }
       },
       "required": [
-        "items",
         "freshness",
-        "returned",
-        "limit",
         "offset",
-        "next_offset"
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
       ],
       "additionalProperties": false
     }
@@ -9584,8 +11024,8 @@
     "id": "bilibili.get_user",
     "service": "bilibili",
     "name": "get_user",
-    "title": "User profile",
-    "description": "Look up nickname, bio and followers by UID, optionally including following count and level.",
+    "title": "Creator profile",
+    "description": "Read public profile information, follower and following totals, and publication statistics.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9597,28 +11037,9 @@
       "type": "object",
       "properties": {
         "uid": {
-          "description": "User ID",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[1-9]\\d{0,23}$"
-            },
-            {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "include_stats": {
-          "default": false,
-          "description": "Include following count",
-          "type": "boolean"
-        },
-        "include_profile": {
-          "default": false,
-          "description": "Include user level",
-          "type": "boolean"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Creator UID"
         }
       },
       "required": [
@@ -9630,24 +11051,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "sign": {
-          "type": "string"
-        },
-        "followers": {
-          "type": "number"
-        },
-        "following": {
-          "type": "number"
-        },
-        "level": {
-          "type": "number"
-        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -9675,24 +11078,60 @@
             "fetched_at"
           ],
           "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sign": {
+          "type": "string"
+        },
+        "face": {
+          "type": "string"
+        },
+        "level": {
+          "type": "number"
+        },
+        "followers": {
+          "type": "number"
+        },
+        "following": {
+          "type": "number"
+        },
+        "videos": {
+          "type": "number"
+        },
+        "articles": {
+          "type": "number"
         }
       },
       "required": [
+        "freshness",
         "uid",
         "name",
         "sign",
+        "face",
+        "level",
         "followers",
-        "freshness"
+        "following",
+        "videos",
+        "articles"
       ],
       "additionalProperties": false
     }
   },
   {
-    "id": "bilibili.get_season",
+    "id": "bilibili.list_user_collections",
     "service": "bilibili",
-    "name": "get_season",
-    "title": "Bangumi seasons and episodes",
-    "description": "Supply either ss or ep to page through an anime or series season with title, episode count and IDs.",
+    "name": "list_user_collections",
+    "title": "Creator collections",
+    "description": "Page through one collection kind. Only seasons can be opened with list_collection_videos.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9703,32 +11142,18 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "ss": {
-          "description": "Season ID instead of ep",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[1-9]\\d{0,23}$"
-            },
-            {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Creator UID"
         },
-        "ep": {
-          "description": "Episode ID instead of ss",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[1-9]\\d{0,23}$"
-            },
-            {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
+        "kind": {
+          "default": "season",
+          "description": "Readable seasons or metadata-only series",
+          "type": "string",
+          "enum": [
+            "season",
+            "series"
           ]
         },
         "offset": {
@@ -9736,54 +11161,25 @@
           "description": "Zero-based result offset",
           "type": "integer",
           "minimum": 0,
-          "maximum": 9007199254740991
+          "maximum": 10000000
         },
         "limit": {
           "default": 20,
           "description": "Number of results to return",
           "type": "integer",
           "minimum": 1,
-          "maximum": 50
+          "maximum": 20
         }
       },
+      "required": [
+        "uid"
+      ],
       "additionalProperties": false
     },
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "ss": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "total": {
-          "type": "number"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "ep": {
-                "type": "string"
-              },
-              "cid": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "ep",
-              "cid",
-              "title"
-            ],
-            "additionalProperties": false
-          }
-        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -9812,32 +11208,1703 @@
           ],
           "additionalProperties": false
         },
-        "returned": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
+        "truncated": {
+          "type": "boolean"
         },
         "offset": {
-          "type": "number"
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
         "next_offset": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
           ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "season",
+                  "series"
+                ]
+              },
+              "collection_id": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "readable": {
+                "type": "boolean"
+              },
+              "videos": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "collection_id",
+              "title",
+              "readable",
+              "videos"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
-        "ss",
-        "title",
-        "total",
-        "items",
         "freshness",
-        "returned",
-        "limit",
         "offset",
-        "next_offset"
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.list_collection_videos",
+    "service": "bilibili",
+    "name": "list_collection_videos",
+    "title": "Collection videos",
+    "description": "Read a creator’s season collection in original or reverse order.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Creator UID"
+        },
+        "collection_id": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Readable collection ID"
+        },
+        "sort": {
+          "default": "default",
+          "description": "Original or reverse sequence",
+          "type": "string",
+          "enum": [
+            "default",
+            "reverse"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "uid",
+        "collection_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "aid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "bvid": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              },
+              "views": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "aid",
+              "bvid",
+              "title",
+              "cover",
+              "duration",
+              "views"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.list_user_articles",
+    "service": "bilibili",
+    "name": "list_user_articles",
+    "title": "Creator articles",
+    "description": "Browse published articles by date or views.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Creator UID"
+        },
+        "sort": {
+          "default": "publish_time",
+          "description": "Sort by release time or views",
+          "type": "string",
+          "enum": [
+            "publish_time",
+            "view"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "uid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "cv": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "views": {
+                "type": "number"
+              },
+              "published_at": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "cv",
+              "title",
+              "summary",
+              "views",
+              "published_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_article",
+    "service": "bilibili",
+    "name": "get_article",
+    "title": "Article metadata",
+    "description": "Read title, summary, creator and statistics, not the article body.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "cv": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Article number without the cv prefix"
+        }
+      },
+      "required": [
+        "cv"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "cv": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "author": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "banner": {
+          "type": "string"
+        },
+        "views": {
+          "type": "number"
+        },
+        "likes": {
+          "type": "number"
+        },
+        "favorites": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "freshness",
+        "cv",
+        "title",
+        "uid",
+        "author",
+        "summary",
+        "banner",
+        "views",
+        "likes",
+        "favorites"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.list_fav_folders",
+    "service": "bilibili",
+    "name": "list_fav_folders",
+    "title": "Public favorite folders",
+    "description": "List visible favorite folders and their resource totals.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Creator UID"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "uid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "resources": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "fid",
+              "title",
+              "resources"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.list_fav_items",
+    "service": "bilibili",
+    "name": "list_fav_items",
+    "title": "Favorite folder items",
+    "description": "Browse a public folder or search within it. Unavailable entries retain their position.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "fid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Public folder ID"
+        },
+        "query": {
+          "description": "Keywords within this folder",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "fid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "resource_id": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "resource_type": {
+                "type": "number"
+              },
+              "title": {
+                "type": "string"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "bvid": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              }
+            },
+            "required": [
+              "resource_id",
+              "resource_type",
+              "title",
+              "available"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_season",
+    "service": "bilibili",
+    "name": "get_season",
+    "title": "Season and episodes",
+    "description": "Supply exactly one media, season or episode ID to read season metadata and page through episodes.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "md": {
+          "description": "Media ID",
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "ss": {
+          "description": "Season ID",
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "ep": {
+          "description": "Episode ID",
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ep": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "cid": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "bvid": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ep",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ss": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "md": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "views": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items",
+        "ss",
+        "md",
+        "title",
+        "description",
+        "views"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.list_season_filters",
+    "service": "bilibili",
+    "name": "list_season_filters",
+    "title": "Season filters",
+    "description": "List field names, labels and values accepted by discover_seasons for a category.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "default": "bangumi",
+          "description": "Season category",
+          "type": "string",
+          "enum": [
+            "bangumi",
+            "film",
+            "documentary",
+            "chinese_animation",
+            "tv"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "order",
+                  "area",
+                  "style_id",
+                  "year",
+                  "is_finish"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.discover_seasons",
+    "service": "bilibili",
+    "name": "discover_seasons",
+    "title": "Season directory",
+    "description": "Browse animation, films, documentaries and TV shows. Use filter values from list_season_filters for the same category.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "default": "bangumi",
+          "description": "Season category",
+          "type": "string",
+          "enum": [
+            "bangumi",
+            "film",
+            "documentary",
+            "chinese_animation",
+            "tv"
+          ]
+        },
+        "order": {
+          "description": "Sort code",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[0-9,.:\\[\\]() -]+$"
+        },
+        "area": {
+          "description": "Production area code",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[0-9,.:\\[\\]() -]+$"
+        },
+        "style_id": {
+          "description": "Genre code",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[0-9,.:\\[\\]() -]+$"
+        },
+        "year": {
+          "description": "Release year token",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[0-9,.:\\[\\]() -]+$"
+        },
+        "is_finish": {
+          "description": "Completion status code",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[0-9,.:\\[\\]() -]+$"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "ss": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "md": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "rating": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "title",
+              "cover",
+              "ss"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_season_timeline",
+    "service": "bilibili",
+    "name": "get_season_timeline",
+    "title": "Release calendar",
+    "description": "List animation releases grouped by day around today.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "default": "bangumi",
+          "description": "Animation category",
+          "type": "string",
+          "enum": [
+            "bangumi",
+            "chinese_animation"
+          ]
+        },
+        "before": {
+          "default": 3,
+          "description": "Days before today",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "after": {
+          "default": 3,
+          "description": "Days after today",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "date": {
+                "type": "string"
+              },
+              "day_of_week": {
+                "type": "number"
+              },
+              "is_today": {
+                "type": "boolean"
+              },
+              "episodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "ss": {
+                      "type": "string",
+                      "pattern": "^[1-9]\\d{0,23}$"
+                    },
+                    "ep": {
+                      "type": "string",
+                      "pattern": "^[1-9]\\d{0,23}$"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "publish_time": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ss",
+                    "title",
+                    "publish_time"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "date",
+              "day_of_week",
+              "is_today",
+              "episodes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "bilibili.get_season_ranking",
+    "service": "bilibili",
+    "name": "get_season_ranking",
+    "title": "Season ranking",
+    "description": "Read the three-day or seven-day chart for a season category.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": {
+          "default": "bangumi",
+          "description": "Season category",
+          "type": "string",
+          "enum": [
+            "bangumi",
+            "film",
+            "documentary",
+            "chinese_animation",
+            "tv"
+          ]
+        },
+        "day": {
+          "default": 3,
+          "description": "Ranking period in days",
+          "type": "number",
+          "enum": [
+            3,
+            7
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based result offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "default": 20,
+          "description": "Number of results to return",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "ss": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "md": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "rating": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "title",
+              "cover",
+              "ss"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "offset",
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
       ],
       "additionalProperties": false
     }
@@ -9847,7 +12914,7 @@
     "service": "bilibili",
     "name": "list_live_areas",
     "title": "Live categories",
-    "description": "Page through live streaming categories with IDs, names and parent categories.",
+    "description": "Browse live streaming areas, optionally within one parent category.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9858,19 +12925,24 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "parent_id": {
+          "description": "Restrict to one parent area",
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
         "offset": {
           "default": 0,
           "description": "Zero-based result offset",
           "type": "integer",
           "minimum": 0,
-          "maximum": 9007199254740991
+          "maximum": 10000000
         },
         "limit": {
           "default": 20,
           "description": "Number of results to return",
           "type": "integer",
           "minimum": 1,
-          "maximum": 50
+          "maximum": 20
         }
       },
       "additionalProperties": false
@@ -9879,32 +12951,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "total": {
-          "type": "number"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "parent": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "parent",
-              "name"
-            ],
-            "additionalProperties": false
-          }
-        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -9933,30 +12979,78 @@
           ],
           "additionalProperties": false
         },
-        "returned": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
+        "truncated": {
+          "type": "boolean"
         },
         "offset": {
-          "type": "number"
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
         "next_offset": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
           ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "area_id": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "parent_id": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,23}$"
+              },
+              "parent": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "area_id",
+              "name",
+              "parent_id",
+              "parent"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
-        "total",
-        "items",
         "freshness",
-        "returned",
-        "limit",
         "offset",
-        "next_offset"
+        "limit",
+        "returned",
+        "next_offset",
+        "items"
       ],
       "additionalProperties": false
     }
@@ -9966,7 +13060,7 @@
     "service": "bilibili",
     "name": "get_live_room",
     "title": "Live room",
-    "description": "Read streaming status, audience and host UID by room ID, optionally including host name.",
+    "description": "Resolve a room number and read status, audience and category. Use get_user for its host.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -9978,23 +13072,9 @@
       "type": "object",
       "properties": {
         "room": {
-          "description": "Live room ID",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[1-9]\\d{0,23}$"
-            },
-            {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
-          ]
-        },
-        "include_master": {
-          "default": false,
-          "description": "Include host name",
-          "type": "boolean"
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$",
+          "description": "Full or short live room ID"
         }
       },
       "required": [
@@ -10006,33 +13086,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "room": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "uid": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "live",
-            "offline",
-            "replay",
-            "unknown"
-          ]
-        },
-        "online": {
-          "type": "number"
-        },
-        "master": {
-          "type": "string"
-        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -10060,16 +13113,56 @@
             "fetched_at"
           ],
           "additionalProperties": false
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "room": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "short_id": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^[1-9]\\d{0,23}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "offline",
+            "live",
+            "replay"
+          ]
+        },
+        "online": {
+          "type": "number"
+        },
+        "area": {
+          "type": "string"
+        },
+        "live_time": {
+          "type": "string"
         }
       },
       "required": [
+        "freshness",
         "room",
-        "title",
         "uid",
+        "title",
         "description",
         "status",
         "online",
-        "freshness"
+        "area",
+        "live_time"
       ],
       "additionalProperties": false
     }

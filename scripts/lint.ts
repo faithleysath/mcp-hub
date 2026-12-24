@@ -109,6 +109,16 @@ export function lint(api: API, path: string, src: string) {
     const local = id.startsWith("."),
       target = local ? join(dirname(path), id) : id;
     const [top, server] = target.split("/");
+    // Close the Worker-safe Bilibili subgraph over pure modules and shared/.
+    const pure = /^servers\/bilibili\/(contracts|resolve|shared)(\.ts)?$/;
+    if (
+      (layer === "gateway" || pure.test(path)) &&
+      top === "servers" &&
+      server === "bilibili" &&
+      !pure.test(target)
+    )
+      errors.add("import");
+    if (pure.test(path) && !local && id !== "zod") errors.add("import");
     if (
       (layer === "shared" && !((local && top === "shared") || id === "zod")) ||
       ["build", "dist", "scripts"].includes(top) ||

@@ -56,6 +56,7 @@ export class TransportFault extends Error {
     readonly status: number,
     message = String(status),
     readonly reason: "BUSY" | "RATE_LIMITED" = "BUSY",
+    readonly retryAfter = 10,
   ) {
     super(message);
   }
@@ -148,9 +149,10 @@ export function createRpcHandler<C>(
       message: string,
       status = 200,
       outcome = "error",
+      retryAfter = 10,
     ) => {
       headers.set("X-MCP-Outcome", outcome);
-      if (status === 429) headers.set("Retry-After", "10");
+      if (status === 429) headers.set("Retry-After", String(retryAfter));
       return Response.json(
         {
           jsonrpc: "2.0",
@@ -162,7 +164,7 @@ export function createRpcHandler<C>(
               status === 429 ? outcome : status,
               message,
               status === 429 || status >= 500,
-              status === 429 ? 10 : undefined,
+              status === 429 ? retryAfter : undefined,
             ),
           },
         },
@@ -212,7 +214,13 @@ export function createRpcHandler<C>(
               : status === 504
                 ? "timeout"
                 : "error";
-          return error(-32000, outcome, status, outcome);
+          return error(
+            -32000,
+            outcome,
+            status,
+            outcome,
+            e instanceof TransportFault ? e.retryAfter : undefined,
+          );
         }
         break;
       }

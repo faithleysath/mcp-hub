@@ -3,7 +3,7 @@ import { base, connect } from "./connect";
 import { api } from "./account";
 import type { States } from "./ui";
 import { TOMATO_LOCAL_TOOLS, TOMATO_PUBLIC_TOOLS } from "../../shared/tomato";
-import { NETEASE_LOCAL_TOOLS } from "../../shared/policy";
+import { NETEASE_LOCAL_TOOLS, BILIBILI_LOCAL_TOOLS } from "../../shared/policy";
 export async function market(states: States) {
   const grid = $("#wall"),
     search = $<HTMLInputElement>("input[type=search]"),
@@ -49,6 +49,7 @@ export async function market(states: States) {
         (id.startsWith("tomato-novel.get_chapter_digest")
           ? "基础 " + p.digest + " + 每新生成一章 " + p.chapter
           : (slug === "tomato-novel" && TOMATO_LOCAL_TOOLS.includes(id)) ||
+              BILIBILI_LOCAL_TOOLS.includes(id) ||
               (slug === "netease-music" && NETEASE_LOCAL_TOOLS.includes(id))
             ? String(overrides[id] ?? p.hit)
             : "命中 " +
