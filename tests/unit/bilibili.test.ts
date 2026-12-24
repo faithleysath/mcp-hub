@@ -229,6 +229,33 @@ it.each([
     }
   },
 );
+it.each([0, "8.5", 8.5])(
+  "filters season score %s across search, directory, ranking and detail",
+  async (score) => {
+    const item = { ...season, rating: { score }, media_score: { score } };
+    for (const [name, args, response] of [
+      [
+        "search",
+        { query: "test", type: "bangumi" },
+        { result: [item], numResults: 1, numPages: 1 },
+      ],
+      ["discover_seasons", { type: "film" }, { list: [item], total: 1 }],
+      [
+        "get_season_ranking",
+        { day: 7 },
+        { list: [{ ...season, score: { score } }] },
+      ],
+      ["get_season", { ss: "1" }, item],
+    ] as const) {
+      const result = await invoke(name, args, async () => response);
+      const data = JSON.parse(result.content[0].text);
+      const row = name === "get_season" ? data : data.items[0];
+      expect(row.ss).toBe(String(season.season_id));
+      if (score === 8.5) expect(row.rating).toBe(score);
+      else expect(row).not.toHaveProperty("rating");
+    }
+  },
+);
 it("stops on a zero season mapping instead of requesting an undefined episode", async () => {
   const load = vi.fn(async () => ({ media: { season_id: 0 } }));
   const result = await invoke("get_season", { md: "1" }, load);
@@ -521,7 +548,12 @@ it("local IDs and bounded short links without credentials", async () => {
     "https://u@b23.tv/a",
     "https://127.0.0.1/a",
     "http://b23.tv/a",
-    "https://b23.tv/a?x=1",
+    "https://b23.tv.evil.test/a?x=1",
+    "https://b23.tv@127.0.0.1/a?x=1",
+    "https://u@b23.tv/a?x=1",
+    "https://b23.tv:8443/a?x=1",
+    "http://b23.tv/a?x=1",
+    "file://b23.tv/a?x=1",
     "https://b23.tv/a/b",
     "av1?p=0",
     "https://www.bilibili.com/video/av1?aid=2",
@@ -542,7 +574,15 @@ it("local IDs and bounded short links without credentials", async () => {
     expect(
       (
         await (
-          await call("resolve_link", { input: "分享 https://b23.tv/abc" }, "")
+          await call(
+            "resolve_link",
+            {
+              input: i
+                ? "https://b23.tv/abc"
+                : "分享 https://b23.tv/abc?share_source=copy&p=9",
+            },
+            "",
+          )
         ).json<any>()
       ).result.structuredContent,
     ).toMatchObject({
@@ -631,7 +671,7 @@ it("normalizes defaults and preserves remaining HK lifetime", async () => {
     );
   }
   expect(origin).toHaveBeenCalledOnce();
-  expect([...map.keys()][0]).toContain("/__bili/v4/get_video/");
+  expect([...map.keys()][0]).toContain("/__bili/v5/get_video/");
   expect([...map.values()][0].headers.get("Cache-Control")).toBe(
     "public, max-age=70",
   );

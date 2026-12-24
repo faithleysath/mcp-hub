@@ -3,6 +3,9 @@ import { z } from "zod";
 import { inputs, outputs } from "../contracts";
 import type { Api } from "../upstream/client";
 import { malformed } from "../upstream/failure";
+export function rating(score: unknown) {
+  return typeof score === "number" && score > 0 ? { rating: score } : {};
+}
 export function rows(value: any): any[] {
   if (!Array.isArray(value)) throw malformed();
   return value;

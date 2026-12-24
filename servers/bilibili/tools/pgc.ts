@@ -1,5 +1,5 @@
 import { Fault } from "../upstream/failure";
-import { ordinary, rows } from "./ordinary";
+import { ordinary, rating, rows } from "./ordinary";
 import { filter } from "../contracts";
 import { pages, snapshot } from "../pagination";
 const types = {
@@ -14,7 +14,7 @@ const season = (x: any) => ({
   md: x.media_id ? String(x.media_id) : undefined,
   title: x.title,
   cover: x.cover,
-  rating: x.rating?.score ?? x.score?.score,
+  ...rating(x.rating?.score ?? x.score?.score),
 });
 export const pgcTools = [
   ordinary(
@@ -36,7 +36,7 @@ export const pgcTools = [
         md: String(d.media_id),
         title: d.title,
         description: d.evaluate ?? "",
-        rating: d.rating?.score,
+        ...rating(d.rating?.score),
         views: d.stat.views,
         ...snapshot(
           rows(d.episodes).map((e) => ({

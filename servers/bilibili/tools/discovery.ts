@@ -1,4 +1,4 @@
-import { ordinary, rows } from "./ordinary";
+import { ordinary, rating, rows } from "./ordinary";
 import { card } from "./video";
 import { pages, snapshot } from "../pagination";
 import { Fault } from "../upstream/failure";
@@ -61,7 +61,7 @@ function match(type: keyof typeof categories, x: any) {
         ss: String(x.season_id),
         title: clean(x.title),
         styles: x.styles ?? "",
-        rating: x.media_score?.score,
+        ...rating(x.media_score?.score),
       };
   }
 }

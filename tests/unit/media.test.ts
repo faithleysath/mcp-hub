@@ -148,7 +148,7 @@ it("counts the overflowing chunk, stops the stream and refuses further reads", a
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { tools } from "../../servers/bilibili/tools";
 const schemas = tools.map(toToolSchema);
-it("coordinates bounded audio, singleflight, refunds and absolute aligned cached segments", async () => {
+function asrFixture() {
   const meta = {
     start: 63,
     end: 105,
@@ -162,7 +162,8 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   expect(blocks({ ...meta, end: 121 })).toEqual([60, 120]);
   const db = storage(),
     run = vi.fn(async () => ({
-      transcription_info: { duration: 12.5 },
+      text: "你好",
+      transcription_info: { duration: 12.5, duration_after_vad: 4 },
       segments: [{ start: 6, end: 10, text: "你好" }],
     }));
   const env = {
@@ -179,7 +180,7 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
   const bill = new Bill({} as D1Database, { ipHash: "ip" }, settings.parse({}));
   vi.spyOn(bill, "take").mockResolvedValue({ free_held: 110 } as any);
   const finish = vi.spyOn(bill, "finish").mockResolvedValue();
-  let fail = true;
+  let fail = false;
   vi.stubGlobal("fetch", async (url: string) =>
     url.endsWith("/audio")
       ? new Response(new Uint8Array([1]), {
@@ -199,12 +200,86 @@ it("coordinates bounded audio, singleflight, refunds and absolute aligned cached
         new AbortController().signal,
       )
     ).json<any>();
-  expect((await call()).result.isError).toBe(true);
-  fail = false;
+  return {
+    meta,
+    db,
+    run,
+    finish,
+    call,
+    audioFailure: (failed: boolean) => (fail = failed),
+  };
+}
+it("bills both transcribed blocks even when no segment overlaps the window", async () => {
+  const { meta, call, finish, run } = asrFixture();
+  meta.start = 20;
+  meta.end = 62;
+  expect((await call()).result.structuredContent).toMatchObject({
+    source: "asr",
+    segments: [],
+    charged_minutes: 2,
+    freshness: { cached: false },
+  });
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 52);
+});
+it.each([
+  { text: "你好", duration: 60 },
+  { text: "", duration: 0 },
+])(
+  "refunds inconsistent empty Whisper output %o",
+  async ({ text, duration }) => {
+    const { call, finish, run, db } = asrFixture();
+    run.mockResolvedValueOnce({
+      text,
+      transcription_info: { duration, duration_after_vad: 0 },
+      segments: [],
+    });
+    expect((await call()).result.isError).toBe(true);
+    expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
+    expect(
+      new Inference(db).lookup([models.asr + ":bili:v2:9:zh:1"], true),
+    ).toEqual([]);
+  },
+);
+it("stores a silent minute and charges only a cache hit on repeat", async () => {
+  const { call, finish, run, db } = asrFixture();
+  run.mockResolvedValueOnce({
+    text: "",
+    transcription_info: { duration: 60, duration_after_vad: 0 },
+    segments: [],
+  });
+  expect((await call()).result.structuredContent).toMatchObject({
+    segments: [],
+    charged_minutes: 1,
+    freshness: { cached: false },
+  });
+  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 110);
+  expect(
+    new Inference(db).lookup([models.asr + ":bili:v2:9:zh:1"], true)[0].value,
+  ).toEqual([]);
+  expect((await call()).result.structuredContent).toMatchObject({
+    segments: [],
+    charged_minutes: 0,
+    freshness: { cached: true },
+  });
+  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 5);
+  expect(run).toHaveBeenCalledOnce();
+});
+it("coordinates bounded audio, singleflight, refunds and absolute aligned cached segments", async () => {
+  const { call, finish, run, db, audioFailure } = asrFixture();
+  const expectRefund = async () => {
+    expect((await call()).result.isError).toBe(true);
+    expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
+    expect(
+      new Inference(db).lookup([models.asr + ":bili:v2:9:zh:1"], true),
+    ).toEqual([]);
+  };
+  audioFailure(true);
+  await expectRefund();
+  audioFailure(false);
   expect(new Inference(db).usage().freeDaily).toBe(0);
   run.mockRejectedValueOnce(Error("timeout"));
-  expect((await call()).result.isError).toBe(true);
-  expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
+  await expectRefund();
   run.mockClear();
   const [a] = await Promise.all([call(), call()]);
   expect(a.result.structuredContent).toEqual(

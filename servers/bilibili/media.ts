@@ -312,8 +312,6 @@ export async function transcript(r: Reader, p: Page, a: any) {
           const segments = body.rows.filter(
             (s: any) => s.end > start && s.start < end,
           );
-          if (!segments.length)
-            return { code: "NOT_FOUND", window_empty: true };
           return {
             source: "subtitle",
             subtitle_kind: track.lan.startsWith("ai-") ? "ai" : "human",

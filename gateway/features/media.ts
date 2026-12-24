@@ -123,17 +123,26 @@ async function infer(
       { audio: btoa(binary), language: m.language, vad_filter: true },
       { signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]) },
     );
-    const segments: Segment[] = output.segments
-      .map((s: any) => ({
-        start: offset + Math.max(0, +s.start),
-        end: offset + Math.min(60, +s.end),
-        text: String(s.text).trim(),
+    const rows = z
+      .array(z.object({ start: z.number(), end: z.number(), text: z.string() }))
+      .parse(output.segments);
+    const segments = rows
+      .map((s) => ({
+        start: offset + Math.max(0, s.start),
+        end: offset + Math.min(60, s.end),
+        text: s.text.trim(),
       }))
-      .filter((s: Segment) => s.text && s.end > s.start);
+      .filter((s) => s.text && s.end > s.start);
     const data = JSON.stringify(segments);
     if (new TextEncoder().encode(data).length > 26000) throw Error();
 
-    if (!segments.length) throw Error();
+    if (!segments.length) {
+      if (rows.length || output.text?.trim()) throw Error();
+      z.number()
+        .positive()
+        .optional()
+        .parse(output.transcription_info?.duration);
+    }
     const duration = Number(output.transcription_info?.duration);
     value = segments;
     return {
@@ -179,12 +188,7 @@ export async function mediaCall(
     );
     const reply = json(await origin(env, { tool, args: request }, signal));
     if (reply.code === "NOT_FOUND")
-      throw new Notice(
-        "NOT_FOUND",
-        reply.window_empty
-          ? 'No subtitles in this window; use source="asr" to transcribe speech'
-          : "No public subtitles in this language",
-      );
+      throw new Notice("NOT_FOUND", "No public subtitles in this language");
     let data = transcript ? reply : reply.structuredContent;
     let freshness =
       tool === "overview"
@@ -269,11 +273,6 @@ export async function mediaCall(
             Number.isFinite(fetched) ? fetched : Date.now(),
           ).toISOString(),
         );
-        if (!data.segments.length)
-          throw new Notice(
-            "NOT_FOUND",
-            "Speech not found; try another segment",
-          );
         price = seconds
           ? p.asrBase + Math.ceil((seconds * p.minute) / 60)
           : p.asrHit;

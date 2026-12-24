@@ -54,7 +54,7 @@
 - **边缘缓存版本提醒**：变更输出契约时同步升缓存键前缀，直接换键、不双读不回填。当前版本：
   - 番茄：`gateway/adapters/tomato.ts`（`/_tomato/v4/`）
   - 网易云：`servers/netease-music/index.ts`（`/_cache/netease/v4/`）
-  - B 站：`gateway/adapters/bilibili.ts`（`/__bili/v4/`）
+  - B 站：`gateway/adapters/bilibili.ts`（`/__bili/v5/`）
   - AI 章节梗概：`gateway/features/digest.ts`（`models.digest + ":v5:"`）
 - **前端现状**：`web/` 当前为干净中间态，非必要不做大重构；未来成熟后按原计划走原型重构。
 
@@ -73,7 +73,7 @@
 - **B 站香港源站发布与保护**：
   - Node 24 下运行 `npm run build-bilibili` 构建 `build/bilibili.cjs` 并自动完成离线冒烟（产物位于静态站目录之外）。
   - `main` 通过 CI 后由 `.github/workflows/ci.yml` 通过受限 SSH 发布到 `/opt/bilibili-mcp/releases/<commit>/bilibili.cjs`，切换 `/opt/bilibili-mcp/current` 后依次重启并验证 `bilibili-media`、`bilibili-mcp`，失败自动回滚。
-  - 香港上游限制：并发 3、间隔 ≥ 350 ms、每分钟 100 次、排队 16、单请求 5 秒、工具 18 秒；60 秒内 3 次风控冷却 300 秒（仍读缓存）；LRU 512 条 / 16 MiB；边缘 `/__bili/v4/` 仅缓存剩余寿命，失败/截断/降级/空列表不写缓存。
+  - 香港上游限制：并发 3、间隔 ≥ 350 ms、每分钟 100 次、排队 16、单请求 5 秒、工具 18 秒；60 秒内 3 次风控冷却 300 秒（仍读缓存）；LRU 512 条 / 16 MiB；边缘 `/__bili/v5/` 仅缓存剩余寿命，失败/截断/降级/空列表不写缓存。
   - 媒体工具（`get_overview`、`get_frames`、`get_transcript`）：串行、排队 2 个、每日读取上限 100 GiB（UTC 零点重置）；导览命中 5 / 新算 50，截帧 80 / 预览图降级 20，字幕 15，ASR 缓存 5 / 新转写 10 + 每分钟 100（按秒折算向上取整）。
 - **账号、OAuth、治理台与 Worker Secrets**：
   - 网页 `/account` 使用 GitHub 登录，回调 `https://mcp.isok.dev/auth/github/callback`，会话仅存摘要于 D1 `mcp-hub`；写操作校验同源 `Origin` 与 `X-CSRF-Token`。所需 Secrets：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`。

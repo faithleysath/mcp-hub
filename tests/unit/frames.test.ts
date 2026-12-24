@@ -77,9 +77,11 @@ it("prefers human tracks, distinguishes silent windows and skips empty bodies", 
   });
   expect(read.mock.calls[0][0]).toBe("human");
   expect(await transcript(r, p, a)).toMatchObject({ cached: true });
-  expect(await transcript(r, p, { ...a, start: 20 })).toEqual({
-    code: "NOT_FOUND",
-    window_empty: true,
+  expect(await transcript(r, p, { ...a, start: 20 })).toMatchObject({
+    source: "subtitle",
+    start: 20,
+    end: 30,
+    segments: [],
   });
   expect(read).toHaveBeenCalledOnce();
   read.mockResolvedValue(Buffer.from('{"body":[]}'));
@@ -93,24 +95,19 @@ it("prefers human tracks, distinguishes silent windows and skips empty bodies", 
   expect(read).toHaveBeenCalledTimes(5);
   vi.restoreAllMocks();
 });
-it("does not start inference or charge for silent subtitle windows, and forwards track freshness", async () => {
-  const fetcher = vi
-    .fn()
-    .mockResolvedValueOnce(
-      Response.json({ code: "NOT_FOUND", window_empty: true }),
-    )
-    .mockResolvedValueOnce(
-      Response.json({
-        source: "subtitle",
-        language: "zh",
-        subtitle_kind: "human",
-        cached: true,
-        fetched_at: new Date(Date.now() - 50000).toISOString(),
-        start: 1,
-        end: 15,
-        segments: [{ start: 3, end: 8, text: "Hello" }],
-      }),
-    );
+it("bills silent windows as subtitles without inference and forwards freshness", async () => {
+  const fetcher = vi.fn(async () =>
+    Response.json({
+      source: "subtitle",
+      language: "zh",
+      subtitle_kind: "human",
+      cached: true,
+      fetched_at: new Date(Date.now() - 50000).toISOString(),
+      start: 1,
+      end: 15,
+      segments: [],
+    }),
+  );
   vi.stubGlobal("fetch", fetcher);
   try {
     const bill = new Bill(creditDB(), { ipHash: "ip" }, settings.parse({}));
@@ -126,17 +123,14 @@ it("does not start inference or charge for silent subtitle windows, and forwards
           AbortSignal.timeout(1000),
         )
       ).json<any>();
-    const result = (await call()).result;
-    expect(JSON.parse(result.content[0].text)).toMatchObject({
-      code: "NOT_FOUND",
-      retryable: false,
-    });
-    expect(finish).toHaveBeenLastCalledWith(expect.anything(), 0);
     expect((await call()).result.structuredContent).toMatchObject({
+      source: "subtitle",
       subtitle_kind: "human",
+      segments: [],
       freshness: { cached: true, age_sec: 50, ttl_sec: 1800 },
     });
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(finish).toHaveBeenLastCalledWith(expect.anything(), 15);
+    expect(fetcher).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();
   }

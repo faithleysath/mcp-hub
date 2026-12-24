@@ -37,7 +37,7 @@ function sorted(_: string, value: any) {
 }
 async function edgeKey(name: string, args: object) {
   return (
-    "https://mcp.isok.dev/__bili/v4/" +
+    "https://mcp.isok.dev/__bili/v5/" +
     name +
     "/" +
     (await sha256Hex(JSON.stringify(args, sorted)))

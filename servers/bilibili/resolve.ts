@@ -4,9 +4,11 @@ export function invalid(): never {
   throw new ToolFault("Invalid or conflicting Bilibili ID, link or part");
 }
 export function link(input: string) {
-  return (
-    input.match(/https?:\/\/[^\s<>"'，。！？、【】（）]+/i)?.[0] ?? input.trim()
-  );
+  const url =
+    input.match(/https?:\/\/[^\s<>"'，。！？、【】（）]+/i)?.[0] ??
+    input.trim();
+  const [base] = url.split("?", 1);
+  return short.test(base) ? base : url;
 }
 export const short = /^https:\/\/b23\.tv\/[A-Za-z0-9_-]{1,64}$/;
 export function resolve(raw: string) {
