@@ -26,6 +26,8 @@ export class HubLedger {
         return Response.json(this.ai.usage());
       case "/lookup":
         return Response.json(this.ai.lookup(data.keys, data.asr));
+      case "/asr":
+        return Response.json(this.ai.startAsr(data.blocks, data.paid));
       case "/start":
         return Response.json(this.ai.start(data));
       case "/finish":

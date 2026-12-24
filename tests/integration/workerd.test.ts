@@ -30,11 +30,18 @@ async function fixture(interrupt?: {
  if(new URL(r.url).pathname==="/fixture/neurons")return env.LEDGER.get(env.LEDGER.idFromName("global")).fetch("https://internal/neurons");
  const guard={limit:async()=>({success:true})};if(r.headers.has("X-Test-IP")){r=new Request(r);r.headers.set("CF-Connecting-IP",r.headers.get("X-Test-IP"))}
  const ledger=env.LEDGER.get(env.LEDGER.idFromName("global"));
+ if(new URL(r.url).pathname==="/fixture/seed")return (async()=>{
+ const post=async(path,data)=>(await ledger.fetch("https://internal/"+path,{method:"POST",body:JSON.stringify(data)})).json();
+ const slot=await post("start",{key:"digest",n:200,paid:false,config:{freeDaily:240}});
+ await post("finish",{token:slot.token,sent:true});
+ const batch=await post("asr",{blocks:[{key:"asr",n:2100}],paid:false});
+ return Response.json(await post("finish",{token:batch.jobs[0].token,sent:true}));
+ })();
  if(r.headers.has("X-Fail-Second")){
  let starts=0;
  env={...env,LEDGER:{idFromName:()=>1,get:()=>({fetch:(url,init)=>url.endsWith("/start")&&++starts===2?Response.json(null,{status:503}):ledger.fetch(url,init)})}};
  }
- return gateway.fetch(r,{...env,AI:{run:async(model)=>model.includes("whisper")?{segments:[{start:0,end:60,text:"测试"}]}:({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],terms:[],cliffhanger:null}})},FEEDBACK_GITHUB_TOKEN:"fixture",FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
+ return gateway.fetch(r,{...env,ELEVENLABS_API_KEY:"fixture",AI:{run:async()=>({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],terms:[],cliffhanger:null}})},FEEDBACK_GITHUB_TOKEN:"fixture",FEEDBACK_MINUTE:guard,IP_SALT:"local",LOGIN_MINUTE:guard,EDGE_IP_GUARD:guard,EVENTS:{writeDataPoint(){}}},ctx)
  }}`,
       resolveDir: process.cwd(),
     },
@@ -128,6 +135,19 @@ async function fixture(interrupt?: {
                 )
               : { number: 7 },
           );
+        if (r.url === "https://api.elevenlabs.io/v1/speech-to-text") {
+          const body = await r.formData();
+          if (
+            body.get("model_id") !== "scribe_v3" ||
+            body.get("tag_audio_events") !== "false" ||
+            !body.has("file")
+          )
+            return new Response(null, { status: 400 });
+          return Response.json({
+            text: "测试",
+            words: [{ type: "word", text: "测试", start: 0, end: 60 }],
+          });
+        }
         if (r.url.endsWith("/internal/media")) {
           const {
             args: { video },
@@ -138,6 +158,7 @@ async function fixture(interrupt?: {
             cid: video.slice(2),
             part: 1,
             start: 30,
+            duration: 120,
             end: video === "av99" ? 90 : 60,
             language: "zh",
           });
@@ -1344,7 +1365,6 @@ it("workerd: failed second digest retains sent Neurons but refunds the batch and
   }
 });
 it.each([
-  ["asr", 250],
   ["digest", 240],
   ["asr", 200],
   ["digest", 200],
@@ -1362,17 +1382,9 @@ it.each([
         (await (
           await mf.dispatchFetch(origin + "/fixture/neurons")
         ).json()) as any;
-      for (let i = 1; i <= 4; i++) {
-        const res = await rpc(
-          "/mcp/bilibili",
-          { "X-Test-IP": "192.0.2." + i },
-          "get_transcript",
-          { video: "av" + i },
-        );
-        expect(
-          ((await res.json()) as any).result.structuredContent.charged_minutes,
-        ).toBe(1);
-      }
+      expect(
+        await (await mf.dispatchFetch(origin + "/fixture/seed")).json(),
+      ).toBe(true);
       expect((await usage()).freeDaily).toBe(200);
       const res =
         kind === "asr"
@@ -1388,14 +1400,14 @@ it.each([
       ).toBe(2);
       const after = await usage();
       expect(after.freeDaily).toBe(200);
-      if (kind === "asr") expect(after.paidDaily).toBe(100);
+      if (kind === "asr") expect(after.paidDaily).toBe(0);
       else expect(after.paidDaily).toBeGreaterThan(40);
       expect(
         await db.prepare("SELECT balance FROM users").first("balance"),
       ).toBe(kind === "asr" ? 90 : 95);
       expect(
         await db.prepare("SELECT sum(used) n FROM ip_windows").first("n"),
-      ).toBe(440);
+      ).toBe(0);
     } finally {
       await mf.dispose();
     }
@@ -1456,7 +1468,7 @@ it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
     }
   },
 );
-it("workerd: one free Credit keeps the entire inference in the free pool", async () => {
+it("workerd: mixed ASR Credits leave both Neurons pools untouched", async () => {
   const { db, rpc, mf } = await fixture();
   try {
     const auth = await member(db, 1, 250);
@@ -1468,7 +1480,7 @@ it("workerd: one free Credit keeps the entire inference in the free pool", async
     });
     expect(
       await (await mf.dispatchFetch(origin + "/fixture/neurons")).json(),
-    ).toEqual({ freeDaily: 50, paidDaily: 0 });
+    ).toEqual({ freeDaily: 0, paidDaily: 0 });
     expect(await db.prepare("SELECT balance FROM users").first("balance")).toBe(
       141,
     );

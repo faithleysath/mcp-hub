@@ -10,7 +10,7 @@ import { creditDB } from "./credit-fixture";
 import { strip } from "../../gateway/codemode";
 import type { Env } from "../../gateway/env";
 import { canvas } from "../../servers/bilibili/vision";
-import { Reader } from "../../servers/bilibili/stream";
+import { Reader, audioTracks, dash, Busy } from "../../servers/bilibili/stream";
 import {
   schemas as internal,
   transcript,
@@ -54,6 +54,48 @@ it("enforces part and start boundaries before reserving credits", async () => {
   ).toBe("INVALID_ARGUMENTS");
   expect(take).not.toHaveBeenCalled();
 });
+it("prefers 128k, falls back once on bad index but not on throttling", async () => {
+  const track = (bandwidth: number) => ({
+    bandwidth,
+    baseUrl: String(bandwidth),
+    SegmentBase: { Initialization: "0-7", indexRange: "8-51" },
+  });
+  const audio = [64000, 192000, 128000, 96000].map(track);
+  expect(audioTracks(audio).map((t) => t.bandwidth)).toEqual([128000, 96000]);
+  expect(audioTracks([track(144000), track(112000)])[0].bandwidth).toBe(112000);
+  const r = new Reader(Date.now() + 10000);
+  vi.spyOn(r, "api").mockResolvedValue({ dash: { audio } });
+  const read = vi.spyOn(r, "read").mockResolvedValue(Buffer.alloc(52));
+  const call = () =>
+    dash(r, { bvid: "av1", cid: "1", part: 1, duration: 60 }, [0]);
+  await expect(call()).rejects.toThrow();
+  expect(read.mock.calls.map((c) => c[0])).toEqual(["128000", "96000"]);
+  read.mockClear().mockRejectedValue(new Busy());
+  await expect(call()).rejects.toThrow(Busy);
+  expect(read).toHaveBeenCalledOnce();
+});
+it.each(["zh", "en", "ja", "ko"])(
+  "prefers matching %s subtitles over paid speech",
+  async (language) => {
+    const args = internal.transcript.parse({ video: "av1", language });
+    const r = new Reader(Date.now() + 10000);
+    vi.spyOn(r, "api").mockResolvedValue({
+      subtitle: { subtitles: [{ lan: language, subtitle_url: "human" }] },
+    });
+    vi.spyOn(r, "read").mockResolvedValue(
+      Buffer.from(
+        JSON.stringify({ body: [{ from: 0, to: 1, content: "ok" }] }),
+      ),
+    );
+    expect(
+      await transcript(
+        r,
+        { bvid: "av1", cid: "87", part: 1, duration: 60 },
+        args,
+      ),
+    ).toMatchObject({ source: "subtitle", language });
+  },
+);
 it("prefers human tracks, distinguishes silent windows and skips empty bodies", async () => {
   const p = { bvid: "av1", cid: "42", part: 1, duration: 60 };
   const a = { source: "auto", start: 0, duration: 10, language: "zh" };
@@ -201,7 +243,7 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
     if (path === "player/pagelist")
       return [
         { duration: 90, cid: 1 },
-        { duration: 90, cid: 2 },
+        { duration: 90, cid: 2, part: "Scribe API" },
       ];
     if (path === "player/videoshot")
       return {
@@ -229,6 +271,18 @@ it("returns real atlas time and marks degraded frames after Range failure", asyn
         get: () => ({ fetch: () => Response.json({ ok: true }) }),
       },
     } as unknown as Env;
+    const metadata = await fetch("http://localhost/internal/media", {
+      method: "POST",
+      body: JSON.stringify({
+        tool: "transcript",
+        args: { video: "av123", part: 2, source: "asr" },
+      }),
+    });
+    expect(await metadata.json()).toMatchObject({
+      duration: 90,
+      title: "Scribe API",
+      language: "auto",
+    });
     let first: string | undefined;
     for (const tool of ["frames", "overview", "overview"] as const) {
       const args =

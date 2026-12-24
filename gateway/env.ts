@@ -12,6 +12,7 @@ export interface Env extends AdminEnv {
   GITHUB_CLIENT_SECRET: string;
   LEDGER: DurableObjectNamespace;
   AI: Ai;
+  ELEVENLABS_API_KEY?: string;
   FEEDBACK_MINUTE: RateLimit;
   FEEDBACK_GITHUB_TOKEN: string;
   TURNSTILE_SECRET: string;

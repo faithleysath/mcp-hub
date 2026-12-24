@@ -165,6 +165,7 @@ export type Page = {
   bvid: string;
   cid: string;
   duration: number;
+  title?: string;
   part: number;
 };
 export function sidx(buf: Buffer, index: number) {
@@ -202,6 +203,24 @@ function span(s: string) {
   if (!/^\d+-\d+$/.test(s)) throw Error();
   return s.split("-").map(Number);
 }
+export function audioTracks(tracks: any[]) {
+  const sorted = tracks
+    .filter(
+      (t) =>
+        Number.isFinite(t?.bandwidth) &&
+        t.bandwidth > 0 &&
+        (t.baseUrl ?? t.base_url) &&
+        (t.SegmentBase ?? t.segment_base),
+    )
+    .sort(
+      (a, b) =>
+        Math.abs(a.bandwidth - 128000) - Math.abs(b.bandwidth - 128000) ||
+        a.bandwidth - b.bandwidth,
+    );
+  const first = sorted[0];
+  const lower = sorted.find((t) => t.bandwidth < first.bandwidth);
+  return lower ? [first, lower] : sorted.slice(0, 1);
+}
 export async function dash(
   r: Reader,
   p: Page,
@@ -216,31 +235,53 @@ export async function dash(
     qn: quality === "480p" ? "32" : "16",
     fourk: "0",
   });
-  const track = audio
-    ? dash.audio.sort((a: any, b: any) => a.bandwidth - b.bandwidth)[0]
-    : dash.video
-        .filter((v: any) => v.id === (quality === "480p" ? 32 : 16))
-        .sort(
-          (a: any, b: any) => Number(b.codecid === 7) - Number(a.codecid === 7),
-        )[0];
-  const base = track.SegmentBase ?? track.segment_base,
-    url = track.baseUrl ?? track.base_url;
-  const [zero, initEnd] = span(base.Initialization ?? base.initialization),
-    [index, end] = span(base.indexRange ?? base.index_range);
-  if (zero !== 0 || initEnd >= index || end > 131071 || index > end)
-    throw Error();
-  const head = await r.read(url, end + 1, 0);
-  const start = Math.min(...times),
-    last = audio
+  const tracks = audio
+    ? audioTracks(dash.audio)
+    : [
+        dash.video
+          .filter((v: any) => v.id === (quality === "480p" ? 32 : 16))
+          .sort(
+            (a: any, b: any) =>
+              Number(b.codecid === 7) - Number(a.codecid === 7),
+          )[0],
+      ];
+  const start = Math.min(...times);
+  async function readTrack(track: any) {
+    const base = track.SegmentBase ?? track.segment_base,
+      url = track.baseUrl ?? track.base_url;
+    const [zero, initEnd] = span(base.Initialization ?? base.initialization),
+      [index, end] = span(base.indexRange ?? base.index_range);
+    if (zero !== 0 || initEnd >= index || end > 131071 || index > end)
+      throw Error();
+    const head = await r.read(url, end + 1, 0);
+    const last = audio
       ? Math.min(start + 60, p.duration) - 0.001
       : Math.max(...times);
-  const parts = sidx(head, index).filter(
-    (s) => s.end > start && s.time <= last,
-  );
-  if (!parts.length) throw Error();
-  const length = parts.reduce((n, s) => n + s.length, 0);
-  const body = await r.read(url, length, parts[0].offset);
-  const input = Buffer.concat([head.subarray(0, initEnd + 1), body]);
+    const parts = sidx(head, index).filter(
+      (s) => s.end > start && s.time <= last,
+    );
+    if (!parts.length) throw Error();
+    const length = parts.reduce((n, s) => n + s.length, 0);
+    const body = await r.read(url, length, parts[0].offset);
+    const input = Buffer.concat([head.subarray(0, initEnd + 1), body]);
+    return { input, parts };
+  }
+  let selected;
+  for (const track of tracks) {
+    try {
+      selected = await readTrack(track);
+      break;
+    } catch (e) {
+      if (
+        e instanceof Busy ||
+        Date.now() >= r.deadline ||
+        track === tracks.at(-1)
+      )
+        throw e;
+    }
+  }
+  if (!selected) throw Error();
+  const { input, parts } = selected;
   const deadline = Math.min(Date.now() + 8000, r.deadline);
   const run = (time: number, opts: string[], max: number) => {
     const timeout = deadline - Date.now();

@@ -1,6 +1,5 @@
 export const models = {
   digest: "@cf/zai-org/glm-4.7-flash",
-  asr: "@cf/openai/whisper-large-v3-turbo",
 } as const;
 export const generation = {
   temperature: 0,

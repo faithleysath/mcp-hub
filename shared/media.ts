@@ -54,9 +54,14 @@ export const mediaInputs = {
       .default("auto")
       .describe("Caption or speech recognition strategy"),
     language: str
-      .regex(/^[a-z]{2}$/)
-      .default("zh")
-      .describe("Two-letter subtitle language code"),
+      // ISO 639-1: https://www.loc.gov/standards/iso639-2/ISO-639-2_utf-8.txt
+      .regex(
+        /^(auto|a[abefkmnrsvyz]|b[aegimnors]|c[aehorsuvy]|d[aevz]|e[elnostu]|f[afijory]|g[adlnuv]|h[aeiortuyz]|i[adegikostu]|j[av]|k[agijklmnorsuvwy]|l[abginotuv]|m[ghiklnrsty]|n[abdeglnorvy]|o[cjmrs]|p[ailst]|qu|r[mnouw]|s[acdegiklmnoqrstuvw]|t[aeghiklnorstwy]|u[gkrz]|v[eio]|w[ao]|xh|y[io]|z[ahu])$/,
+      )
+      .default("auto")
+      .describe(
+        "ISO 639-1; auto selects Chinese subtitles and detects speech language",
+      ),
   },
   frames: {
     ...mediaBase,

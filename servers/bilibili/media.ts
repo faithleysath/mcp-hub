@@ -57,6 +57,7 @@ async function page(
       pages: pages.map((x: any) => ({
         cid: String(x.cid),
         duration: x.duration,
+        title: typeof x.part === "string" ? x.part.slice(0, 256) : "",
       })),
     };
   });
@@ -259,7 +260,8 @@ async function frames(r: Reader, p: Page, a: any) {
   };
 }
 export async function transcript(r: Reader, p: Page, a: any) {
-  const { language, start, source } = a,
+  const { start, source } = a,
+    language = a.language === "auto" ? "zh" : a.language,
     end = Math.min(start + a.duration, p.duration);
   if (source !== "asr") {
     const info = await r.api("player/wbi/v2", query(p));
@@ -336,7 +338,9 @@ export async function transcript(r: Reader, p: Page, a: any) {
     video: p.bvid,
     part: p.part,
     cid: p.cid,
-    language,
+    title: p.title,
+    duration: p.duration,
+    language: a.language,
     start,
     end,
   };

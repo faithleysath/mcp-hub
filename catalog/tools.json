@@ -8447,10 +8447,10 @@
           ]
         },
         "language": {
-          "default": "zh",
-          "description": "Two-letter subtitle language code",
+          "default": "auto",
+          "description": "ISO 639-1; auto selects Chinese subtitles and detects speech language",
           "type": "string",
-          "pattern": "^[a-z]{2}$"
+          "pattern": "^(auto|a[abefkmnrsvyz]|b[aegimnors]|c[aehorsuvy]|d[aevz]|e[elnostu]|f[afijory]|g[adlnuv]|h[aeiortuyz]|i[adegikostu]|j[av]|k[agijklmnorsuvwy]|l[abginotuv]|m[ghiklnrsty]|n[abdeglnorvy]|o[cjmrs]|p[ailst]|qu|r[mnouw]|s[acdegiklmnoqrstuvw]|t[aeghiklnorstwy]|u[gkrz]|v[eio]|w[ao]|xh|y[io]|z[ahu])$"
         }
       },
       "required": [

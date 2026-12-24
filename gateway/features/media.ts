@@ -1,24 +1,14 @@
 import { makeFreshness } from "../../shared/contracts";
-import { toolFailure, type FailureCode } from "../../shared/failure";
+import { toolFailure } from "../../shared/failure";
 import { z } from "zod";
-import { mediaVideo } from "../adapters/bilibili";
+import { mediaVideo, cachedVideo } from "../adapters/bilibili";
 import { ToolFault } from "../../shared/mcp";
 import { mediaOutputs, mediaInputs } from "../../shared/media";
-import { models, runAI } from "../policy/ai";
-import { media } from "../../shared/policy";
+import { keyterms, model, transcribe, Notice, type Segment } from "./scribe";
 import { boundedBody } from "../../shared/crypto";
 import type { Env } from "../env";
 import { Bill, Limited } from "../policy/credits";
 import { Meter, ask, lookup } from "../policy/inference";
-class Notice extends Error {
-  constructor(
-    readonly code: FailureCode,
-    message: string,
-    readonly retry?: number,
-  ) {
-    super(message);
-  }
-}
 async function origin(
   env: Env,
   body: object,
@@ -71,90 +61,19 @@ const transcriptReply = z.discriminatedUnion("source", [
 
     part: z.int().positive(),
     cid: z.string(),
-    language: z.string(),
+    duration: z.int().positive().max(3600),
+    title: z.string().optional(),
+    language: mediaInputs.transcript.language,
     start: z.number(),
     end: z.number(),
   }),
 ]);
-type Meta = Extract<z.infer<typeof transcriptReply>, { source: "asr" }>;
-type Segment = { start: number; end: number; text: string };
-export function blocks({ start, end }: Omit<Meta, "source">) {
+export function blocks({ start, end }: { start: number; end: number }) {
   const offsets = [Math.floor(start / 60) * 60];
   if (end > offsets[0] + 60) offsets.push(offsets[0] + 60);
   return offsets;
 }
 
-async function infer(
-  env: Env,
-  m: Meta,
-  offset: number,
-  key: string,
-  meter: Meter,
-  signal: AbortSignal,
-) {
-  const slot = await meter.start(key, media.asr.perMinute, true);
-  if (slot?.hit)
-    return {
-      segments: slot.hit.value as Segment[],
-      seconds: 0,
-      expires: slot.hit.expires,
-    };
-  if (slot?.busy) throw new Notice("BUSY", "Transcription busy; retry later");
-  if (!slot?.token)
-    throw new Notice("BUDGET_EXHAUSTED", "AI quota exhausted; retry later");
-  let sent = false,
-    value: Segment[] | undefined;
-  try {
-    const bytes = await origin(
-      env,
-      { video: m.video, part: m.part, start: offset },
-      signal,
-      true,
-    );
-    if (!bytes.length || !env.AI) throw Error();
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 8192)
-      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    signal.throwIfAborted();
-    sent = true;
-    const output: any = await runAI(
-      env,
-      models.asr,
-      { audio: btoa(binary), language: m.language, vad_filter: true },
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]) },
-    );
-    const rows = z
-      .array(z.object({ start: z.number(), end: z.number(), text: z.string() }))
-      .parse(output.segments);
-    const segments = rows
-      .map((s) => ({
-        start: offset + Math.max(0, s.start),
-        end: offset + Math.min(60, s.end),
-        text: s.text.trim(),
-      }))
-      .filter((s) => s.text && s.end > s.start);
-    const data = JSON.stringify(segments);
-    if (new TextEncoder().encode(data).length > 26000) throw Error();
-
-    if (!segments.length) {
-      if (rows.length || output.text?.trim()) throw Error();
-      z.number()
-        .positive()
-        .optional()
-        .parse(output.transcription_info?.duration);
-    }
-    const duration = Number(output.transcription_info?.duration);
-    value = segments;
-    return {
-      segments,
-      expires: undefined,
-      seconds:
-        Number.isFinite(duration) && duration > 0 ? Math.min(60, duration) : 60,
-    };
-  } finally {
-    await ask(env, "finish", { token: slot.token, sent, value });
-  }
-}
 export async function mediaCall(
   env: Env,
   id: number | string,
@@ -224,7 +143,9 @@ export async function mediaCall(
           throw new Notice("NOT_FOUND", "No public subtitles");
         const offsets = blocks(m);
         const keys = offsets.map((o) =>
-          [models.asr, "bili", "v2", m.cid, m.language, o / 60].join(":"),
+          ["elevenlabs", model, "bili", "v3", m.cid, m.language, o / 60].join(
+            ":",
+          ),
         );
         const hits = new Map(
           (await lookup<Segment[]>(env, keys, true)).map((h) => [h.key, h]),
@@ -238,24 +159,99 @@ export async function mediaCall(
           meter = undefined;
           await reserve(max);
         }
-        if (missing > 1) meter!.batchEstimate = missing * media.asr.perMinute;
         const segments: Segment[] = [];
         let fetched = Infinity;
         let seconds = 0,
           charged_minutes = 0;
-        for (const [i, key] of keys.entries()) {
-          const hit = hits.get(key);
-          if (hit) {
-            segments.push(...hit.value);
-            fetched = Math.min(fetched, hit.expires - 86400000);
-            continue;
+        if (missing) {
+          const apiKey = env.ELEVENLABS_API_KEY;
+          if (!apiKey?.trim())
+            throw new Notice(
+              "TOOL_UNAVAILABLE",
+              "Speech recognition is not configured",
+              undefined,
+              false,
+            );
+          const info = await cachedVideo(m.video, m.part, m.cid).catch(
+            () => undefined,
+          );
+          const terms = keyterms(
+            [m.title ?? "", info?.title ?? "", info?.part ?? ""],
+            info ? [...info.tags, info.author] : [],
+          );
+          const pending = keys.flatMap((key, i) => {
+            if (hits.has(key)) return [];
+            const offset = offsets[i],
+              duration = Math.min(60, m.duration - offset);
+            if (duration <= 0) throw Error();
+            return [
+              {
+                key,
+                offset,
+                duration,
+                n: Math.ceil(duration * (terms.length ? 1.25 : 1)),
+              },
+            ];
+          });
+          const slot = await meter!.startAsr(pending);
+          if (slot.busy)
+            throw new Notice("BUSY", "Transcription busy; retry later");
+          if (!slot.jobs)
+            throw new Notice(
+              "BUDGET_EXHAUSTED",
+              "Transcription quota exhausted; retry later",
+            );
+          for (const hit of slot.hits) hits.set(hit.key, hit);
+          const jobs = slot.jobs.map((job) => ({
+            ...job,
+            sent: false,
+            value: undefined as Segment[] | undefined,
+          }));
+          try {
+            for (const job of jobs) {
+              const { offset, duration } = pending.find(
+                (b) => b.key === job.key,
+              )!;
+              const bytes = await origin(
+                env,
+                { video: m.video, part: m.part, start: offset },
+                signal,
+                true,
+              );
+              if (!bytes.length) throw Error();
+              job.value = await transcribe(
+                apiKey,
+                bytes,
+                m.language,
+                terms,
+                offset,
+                duration,
+                signal,
+                () => {
+                  job.sent = true;
+                },
+              );
+              hits.set(job.key, {
+                key: job.key,
+                value: job.value,
+                expires: Date.now() + 86400000,
+              });
+              seconds += duration;
+              charged_minutes++;
+            }
+          } finally {
+            await Promise.all(
+              jobs.map(({ token, sent, value }) => {
+                if (value) return meter!.stage(token, value);
+                return ask(env, "finish", { token, sent });
+              }),
+            );
           }
-          const block = await infer(env, m, offsets[i], key, meter!, signal);
-          segments.push(...block.segments);
-          if (block.expires)
-            fetched = Math.min(fetched, block.expires - 86400000);
-          seconds += block.seconds;
-          if (block.seconds) charged_minutes++;
+        }
+        for (const key of keys) {
+          const hit = hits.get(key)!;
+          segments.push(...hit.value);
+          fetched = Math.min(fetched, hit.expires - 86400000);
         }
         data = {
           source: "asr",
@@ -318,12 +314,7 @@ export async function mediaCall(
                 e instanceof ToolFault
                   ? toolFailure("INVALID_ARGUMENTS", e.message, false)
                   : e instanceof Notice
-                    ? toolFailure(
-                        e.code,
-                        e.message,
-                        !["NOT_FOUND", "INVALID_ARGUMENTS"].includes(e.code),
-                        e.retry,
-                      )
+                    ? toolFailure(e.code, e.message, e.retryable, e.retry)
                     : toolFailure(
                         "REQUEST_FAILED",
                         "Media service unavailable; retry later",

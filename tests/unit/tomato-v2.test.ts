@@ -734,12 +734,7 @@ it("P1-1: defers single-chapter digest cache until settlement succeeds, extends 
   const bill = new Bill(baseDb, { ipHash: "198.51.100.13" }, cfg);
   const meter = new Meter(env, bill, "get_chapter_digest", 105);
   await meter.reserve();
-  const slot = await meter.start(
-    "expired-key",
-    10,
-    false,
-    LONG_CHAPTER_LEASE_MS,
-  );
+  const slot = await meter.start("expired-key", 10, LONG_CHAPTER_LEASE_MS);
   expect(slot?.token).toBeTruthy();
   db.prepare("DELETE FROM jobs WHERE token=?").run(slot!.token!);
   meter.stage(slot!.token!, { item_id: "920003" }, 10);

@@ -294,7 +294,7 @@ export async function generate(
   const chunks = resolveChunks(chapter);
   const estimated = estimateDigest(chapter);
   const leaseMs = chunks.length > 1 ? LONG_CHAPTER_LEASE_MS : undefined;
-  const slot = await meter.start(key, estimated, false, leaseMs);
+  const slot = await meter.start(key, estimated, leaseMs);
   if (slot?.hit) return hydrateCached(slot.hit.value, slot.hit.expires);
   if (slot?.busy) {
     for (let i = 0; i < 4; i++) {

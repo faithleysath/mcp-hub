@@ -10,7 +10,10 @@ export const feedback = {
   issues: 50,
   cooldown: 15,
 };
-export const media = { bytes: 100 * 1024 ** 3, asr: { perMinute: 50 } };
+export const media = {
+  bytes: 100 * 1024 ** 3,
+  asr: { freeDaily: 2160, freeMonthly: 64800, paidDaily: 7200 },
+};
 export const mediaSummary = "香港媒体每日 100 GiB，UTC 零点重置。转写并发 1。";
 export const protection: Record<ServiceSlug, string> = {
   "netease-music":

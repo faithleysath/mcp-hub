@@ -1,11 +1,10 @@
-import type { Config } from "../../shared/policy";
+import { media, type Config } from "../../shared/policy";
 import type { Env } from "../env";
 import { skipFreePool, type Bill, type Hold } from "./credits";
 
 type Pool = "freeDaily" | "paidDaily";
 type RequestSlot = {
   key: string;
-  asr: boolean;
   n: number;
   paid: boolean;
   batchEstimate?: number;
@@ -16,6 +15,19 @@ type RequestSlot = {
 type Slot = { token: string; pool: Pool };
 const day = 86400000;
 const midnight = (time: number) => (Math.floor(time / day) + 1) * day;
+type AsrBlock = { key: string; n: number };
+const periods = (paid: boolean, now: number) => {
+  const date = new Date(now);
+  return paid
+    ? ([{ pool: "paidDaily", expires: midnight(now) }] as const)
+    : ([
+        { pool: "freeDaily", expires: midnight(now) },
+        {
+          pool: "freeMonthly",
+          expires: Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1),
+        },
+      ] as const);
+};
 export class Inference {
   constructor(private store: DurableObjectStorage) {
     const sql = store.sql;
@@ -33,6 +45,9 @@ export class Inference {
           table +
           "(expires)",
       );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS asr_usage (pool TEXT PRIMARY KEY,n INTEGER NOT NULL,expires INTEGER NOT NULL)",
+    );
     sql.exec(
       "CREATE TABLE IF NOT EXISTS neurons (pool TEXT PRIMARY KEY,n INTEGER NOT NULL,expires INTEGER NOT NULL)",
     );
@@ -72,33 +87,69 @@ export class Inference {
         expires: r.expires,
       }));
   }
+  startAsr(blocks: AsrBlock[], paid: boolean, now = Date.now()) {
+    return this.store.transactionSync(() => {
+      const sql = this.store.sql;
+      sql.exec("DELETE FROM jobs WHERE expires<=?", now);
+      const hits = this.lookup(
+        blocks.map((b) => b.key),
+        true,
+      );
+      const missing = blocks.filter((b) => !hits.some((h) => h.key === b.key));
+      if (!missing.length) return { hits, jobs: [] };
+      if (sql.exec("SELECT 1 FROM jobs WHERE asr=1").toArray().length)
+        return { busy: true };
+      const total = missing.reduce((sum, b) => sum + b.n, 0);
+      const counters = periods(paid, now).map(({ pool, expires }) => {
+        const used =
+          sql
+            .exec<{ n: number }>(
+              "SELECT n FROM asr_usage WHERE pool=? AND expires=?",
+              pool,
+              expires,
+            )
+            .toArray()[0]?.n ?? 0;
+        return { pool, expires, n: used + total };
+      });
+      if (
+        missing.some((b) => !Number.isSafeInteger(b.n) || b.n < 1) ||
+        counters.some((c) => c.n > media.asr[c.pool])
+      )
+        return { denied: true };
+      for (const c of counters)
+        sql.exec(
+          "INSERT OR REPLACE INTO asr_usage VALUES(?,?,?)",
+          c.pool,
+          c.n,
+          c.expires,
+        );
+      const jobs = missing.map(({ key, n }) => {
+        const token = crypto.randomUUID();
+        sql.exec(
+          "INSERT INTO jobs VALUES(?,?,?,?,?,?,?)",
+          key,
+          token,
+          1,
+          paid ? "paidDaily" : "freeDaily",
+          n,
+          now,
+          now + 75000 * missing.length,
+        );
+        return { key, token };
+      });
+      return { hits, jobs };
+    });
+  }
   start(
-    {
-      key,
-      asr,
-      n,
-      paid,
-      batchEstimate,
-      batch,
-      leaseMs,
-      config: c,
-    }: RequestSlot,
+    { key, n, paid, batchEstimate, batch, leaseMs, config: c }: RequestSlot,
     now = Date.now(),
   ) {
     return this.store.transactionSync(() => {
       const sql = this.store.sql;
       sql.exec("DELETE FROM jobs WHERE expires<=?", now);
-      const [hit] = this.lookup([key], asr);
+      const [hit] = this.lookup([key], false);
       if (hit) return { hit };
-      if (
-        sql
-          .exec(
-            "SELECT 1 FROM jobs WHERE k=? OR (asr=1 AND ?=1)",
-            key,
-            Number(asr),
-          )
-          .toArray().length
-      )
+      if (sql.exec("SELECT 1 FROM jobs WHERE k=?", key).toArray().length)
         return { busy: true };
       const pool: Pool = paid ? "paidDaily" : "freeDaily";
       const used = this.used(pool, now);
@@ -106,7 +157,7 @@ export class Inference {
       if (n < 1 || used + Math.max(n, batchEstimate ?? 0) > c[pool])
         return { denied: true };
       const token = crypto.randomUUID();
-      const baseLease = asr ? 75000 : batch ? 180000 : 30000;
+      const baseLease = batch ? 180000 : 30000;
       const lease = Math.min(180000, Math.max(baseLease, leaseMs ?? 0));
       sql.exec(
         "INSERT OR REPLACE INTO neurons VALUES(?,?,?)",
@@ -118,7 +169,7 @@ export class Inference {
         "INSERT INTO jobs VALUES(?,?,?,?,?,?,?)",
         key,
         token,
-        Number(asr),
+        0,
         pool,
         n,
         now,
@@ -157,7 +208,20 @@ export class Inference {
           ? Math.max(0, Math.min(row.n, Math.ceil(used)))
           : row.n;
       const refund = row.n - kept;
-      if (refund > 0) {
+      if (row.asr) {
+        if (!sent)
+          for (const { pool, expires } of periods(
+            row.pool === "paidDaily",
+            row.started,
+          )) {
+            sql.exec(
+              "UPDATE asr_usage SET n=MAX(0,n-?) WHERE pool=? AND expires=?",
+              row.n,
+              pool,
+              expires,
+            );
+          }
+      } else if (refund > 0) {
         sql.exec(
           "UPDATE neurons SET n=MAX(0, n-?) WHERE pool=? AND expires=?",
           refund,
@@ -219,7 +283,24 @@ export class Meter {
   async reserve() {
     this.hold = await this.bill.take(this.tool, this.max, true);
   }
-  async start(key: string, n: number, asr = false, leaseMs?: number) {
+  async startAsr(blocks: AsrBlock[]) {
+    const hold = this.hold;
+    if (!hold) throw Error();
+    const request = () =>
+      ask<ReturnType<Inference["startAsr"]>>(this.env, "asr", {
+        blocks,
+        paid: hold.free_held === 0,
+      });
+    const result = await request();
+    if (
+      result.denied &&
+      hold.free_held > 0 &&
+      (await skipFreePool(this.bill.db, hold))
+    )
+      return request();
+    return result;
+  }
+  async start(key: string, n: number, leaseMs?: number) {
     // Serialize slot admission, not inference: never switch funding after dispatch.
     const task = this.queue.then(async () => {
       if (!this.hold) return;
@@ -233,7 +314,6 @@ export class Meter {
         >(this.env, "start", {
           key,
           n,
-          asr,
           leaseMs,
           config: this.bill.config,
           batchEstimate: this.attempted ? 0 : this.batchEstimate,
