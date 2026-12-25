@@ -182,6 +182,10 @@ it("preloads the same display font before CSS on public and consent pages", asyn
     /prefers-reduced-motion: reduce[^}]+\*::after[^}]+animation: none !important/,
   );
   expect(css).toMatch(/button > \.face\s*\{[^}]*position: absolute/);
+  expect(css).toMatch(/\.cat,\s*\.cat:active\s*\{[^}]*opacity:\s*1/);
+  expect(css).toMatch(
+    /\.heart\s*\{[^}]*fill:\s*var\(--heart\)[^}]*stroke:\s*var\(--ink\)/,
+  );
   const font = css.match(/url\("([^"]+\.woff2)"\)/)![1];
   expect(build.files.has(font)).toBe(true);
   expect(generated).toBe(renderConsentPage(build.url));

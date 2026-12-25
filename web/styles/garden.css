@@ -96,6 +96,10 @@ body.space {
   .flower {
     outline: none;
   }
+  .cat,
+  .cat:active {
+    opacity: 1;
+  }
   .cat:focus-visible,
   .flower:focus-visible .hit {
     outline: 2px dashed var(--blue);
@@ -119,6 +123,12 @@ body.space {
   .heart,
   .closed {
     opacity: 0;
+  }
+  .heart {
+    fill: var(--heart);
+    stroke: var(--ink);
+    stroke-width: 2.8px;
+    paint-order: stroke;
   }
   .tail {
     transform-origin: 48px -14px;

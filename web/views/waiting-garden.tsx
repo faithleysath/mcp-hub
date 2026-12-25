@@ -131,7 +131,7 @@ export const WaitingGarden = () => (
         <path
           class="heart"
           d="M0 9C-30-5-7-22 0-10C9-24 28-4 0 9"
-          fill="#ff5935"
+          fill="#d64170"
         />
       </g>
     </g>
