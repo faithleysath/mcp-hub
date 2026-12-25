@@ -461,11 +461,9 @@ body.space {
     font-weight: 770;
     line-height: 1.2;
   }
-  @media (min-width: 761px) {
-    dialog[data-long] h2 {
-      font-size: 16px;
-      line-height: 1.25;
-    }
+  dialog[data-long] h2 {
+    font-size: 16px;
+    line-height: 1.25;
   }
   small {
     font-size: 13px;
@@ -601,6 +599,7 @@ body.space {
       row-gap: 5px;
     }
     header .brand {
+      min-height: 44px;
       font-size: 31px;
       margin-left: -4px;
     }
@@ -727,6 +726,9 @@ body.space {
       max-height: 90dvh;
       overflow: auto;
       overscroll-behavior: contain;
+    }
+    dialog[data-long] dl {
+      margin-block: 12px;
     }
     dialog::backdrop {
       background: rgb(22 21 18/0.32);

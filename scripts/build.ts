@@ -130,7 +130,7 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
       throw Error(e.slug + " 工具目录不完整");
     const image = posters[i];
     const poster = `<div class="poster poster${image.id}"><img width="420" height="${image.height}" src="/${image.file}" alt=""></div>`;
-    const badge = '<span class="tag status">待核对</span>';
+    const badge = '<span class="tag status">需认证</span>';
     const searchTerms = (t: (typeof tools)[number]) =>
       [
         t.id,

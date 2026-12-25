@@ -1,4 +1,4 @@
-import { draw, type Flower } from "./drawing";
+import { flowerKind, draw, type Flower } from "./drawing";
 import { $, problem } from "./ui";
 type Grant = {
   id: string;
@@ -54,6 +54,7 @@ export async function account() {
     $("#seed").hidden = guest || !!deadline;
     $("#pair").hidden = !deadline;
     $("#seed span").textContent = count ? "种一朵新花" : "种下第一朵花";
+    $("#summary").classList.add("sr-only");
     $("#summary").textContent = deadline ? "已开启 10 分钟单次配对" : "";
     const total = Math.max(
       1,
@@ -260,12 +261,12 @@ export async function account() {
       const born =
         clients.length < rows.length && pollUntil ? rows.at(-1)?.id : undefined;
       const next = rows.map(
-        ({ id, name, created_at: first, last_used_at: last }, i) => ({
+        ({ id, name, created_at: first, last_used_at: last }) => ({
           id,
           name,
           first,
           last,
-          kind: i % 6,
+          kind: flowerKind(name, id),
           quiet: Date.now() - (last ?? first) > 864000000,
         }),
       );
@@ -385,26 +386,25 @@ export async function account() {
     location.reload();
   });
   mobile.addEventListener("change", () => {
-    if ($("#retry").hidden) render();
-    else draw(garden, mobile.matches, [], false, true);
+    if (!$("#auth").hidden) render();
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && $("#retry").hidden)
       refresh().catch(() => note("花园刷新失败，请稍后重试"));
   });
-  draw(garden, mobile.matches, [], false, true);
+  void Promise.allSettled([
+    document.fonts.load("730 18px Bricolage"),
+    document.fonts.load('16px "IBM Plex Mono"'),
+  ]);
   try {
     const me = await api<{ csrf: string }>("/api/me");
     csrf = me.csrf;
     guest = false;
-    await Promise.allSettled([
-      document.fonts.load("730 18px Bricolage"),
-      document.fonts.load('16px "IBM Plex Mono"'),
-    ]);
     await refresh();
   } catch {
     if (!guest || $("#auth").hidden) {
       note("花园读取失败，请重新加载");
+      $("#summary").classList.add("sr-only");
       $("#summary").textContent = "花园读取失败";
       $("#retry").hidden = false;
     }

@@ -1,8 +1,9 @@
 import { close, title, entries, address, setup } from "../components";
+import { toolCount } from "../../catalog";
 import { I } from "../shell";
 
 export function home() {
-  return `<div class="wrap"><section class="hero"><div class="headline"><div class="live" data-count="${entries.length}" data-total="${entries.reduce((n, e) => n + e.tools.length, 0)}" role="status">服务状态待核对</div><h1>MCP Hub<svg viewBox="0 0 60 54" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" d="M6 26 11 5M25 32 43 12 M35 49 55 44"/></svg></h1><h2>一个入口，接通日常。</h2></div>
+  return `<div class="wrap"><section class="hero"><div class="headline"><div class="live"><i></i>${entries.length} 个服务<em>/</em>${toolCount} 个工具</div><h1>MCP Hub<svg viewBox="0 0 60 54" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" d="M6 26 11 5M25 32 43 12 M35 49 55 44"/></svg></h1><h2>一个入口，接通日常。</h2></div>
 <div class="garden"><img width="724" height="531" src="/garden.svg" alt="黑猫拖着插头尾巴，跳过视频、阅读和音乐三朵花。">${entries
     .slice(0, 3)
     .map(

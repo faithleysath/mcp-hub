@@ -1,5 +1,4 @@
-import "./jitless";
-import { $, all, el, copy, problem, on, showDialog } from "./ui.js";
+import { $, all, copy, problem, on, showDialog } from "./ui.js";
 import { account } from "./account";
 import { base, connect } from "./connect";
 import { market } from "./market";
@@ -10,18 +9,16 @@ async function init() {
   if ($("#guide")) {
     connect($("#help .connect"), base);
     on($("#guide"), (trigger) => showDialog($("#help"), trigger));
-    const live = $<HTMLElement>(".live").dataset;
-    $(".live").replaceChildren(
-      el("i"),
-      live.count + " 个服务",
-      el("em", "/"),
-      live.total + " 个工具",
-    );
   }
   if ($("#wall,.detail")) market();
-  if ($("#garden")) await account();
+  if ($("#garden")) {
+    addEventListener("pagehide", (e) => {
+      if (e.persisted) document.body.hidden = true;
+    });
+    addEventListener("pageshow", (e) => {
+      if (e.persisted) location.reload();
+    });
+    await account();
+  }
 }
-addEventListener("pageshow", (e) => {
-  if (e.persisted) location.reload();
-});
 init().catch(problem);

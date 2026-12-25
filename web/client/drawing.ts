@@ -7,6 +7,22 @@ export type Flower = {
   last: number | null;
   quiet: boolean;
 };
+export function flowerKind(name: string, id: string) {
+  const lower = name.toLowerCase();
+  const kind = [
+    "claude",
+    "cursor",
+    "chatgpt",
+    "gemini",
+    "opencode",
+    "codex",
+  ].findIndex((key) => lower.includes(key));
+  if (kind !== -1) return kind;
+  let hash = 0;
+  for (let i = 0; i < id.length; i++)
+    hash = (31 * hash + id.charCodeAt(i)) >>> 0;
+  return hash % 6;
+}
 type Slot = [
   number,
   number,
@@ -746,35 +762,42 @@ export function draw(
       "font-size": small ? 14.7 : 18.5,
       fill: c.quiet ? "#53544d" : ink,
     });
-    txt.textContent = c.name;
-    const limit = small ? 109 : 180;
-    let span = txt.getComputedTextLength();
-    if (span > limit) {
-      const chars = Array.from(c.name);
-      let lo = 0,
-        hi = chars.length;
-      while (lo + 1 < hi) {
-        const mid = Math.floor((hi + lo) / 2);
-        txt.textContent = chars.slice(0, mid).join("") + "…";
-        if (txt.getComputedTextLength() > limit) hi = mid;
-        else lo = mid;
+    function fit() {
+      txt.textContent = c.name;
+      const limit = small ? 109 : 180;
+      let span = txt.getComputedTextLength();
+      if (span > limit) {
+        const chars = Array.from(c.name);
+        let lo = 0,
+          hi = chars.length;
+        while (lo + 1 < hi) {
+          const mid = Math.floor((hi + lo) / 2);
+          txt.textContent = chars.slice(0, mid).join("") + "…";
+          if (txt.getComputedTextLength() > limit) hi = mid;
+          else lo = mid;
+        }
+        txt.textContent = chars.slice(0, lo).join("") + "…";
+        span = txt.getComputedTextLength();
       }
-      txt.textContent = chars.slice(0, lo).join("") + "…";
-      span = txt.getComputedTextLength();
+      const dx = 6 - span / 2 - (small ? 9 : 12);
+      const offset = Math.max(-x - dx + 7, Math.min(0, w - x - span / 2 - 12));
+      label.setAttribute(
+        "transform",
+        `translate(${offset} ${-r - (small ? 17 : 22)})`,
+      );
+      return dx;
     }
-    const dx = 6 - span / 2 - (small ? 9 : 12);
-    const offset = Math.max(-x - dx + 7, Math.min(0, w - x - span / 2 - 12));
-    label.setAttribute(
-      "transform",
-      `translate(${offset} ${-r - (small ? 17 : 22)})`,
-    );
     const mark = dot(
       label,
-      dx,
+      fit(),
       0,
       small ? 3 : 3.6,
       c.quiet ? white : "#258152",
     );
+    if (!document.fonts.check("730 18px Bricolage"))
+      void document.fonts.ready.then(() => {
+        if (txt.isConnected) mark.setAttribute("cx", String(fit()));
+      });
     if (c.quiet) {
       mark.setAttribute("stroke", "#63645b");
       mark.setAttribute("stroke-width", "1.5");

@@ -19,6 +19,8 @@ afterAll(() => {
 });
 it.each([
   ["shared/x.ts", "import 'node:fs'", "import 'zod'", "import"],
+  ["web/client/x.ts", "import 'zod'", "import './ui'", "web-zod"],
+  ["web/x.ts", "export * from 'zod/v4'", "export * from './ui'", "web-zod"],
   ["servers/a/a.ts", "import '../b/x'", "import './x'", "import"],
   [
     "servers/a/a.ts",
@@ -127,7 +129,9 @@ it.each([
     'import S = require("@modelcontextprotocol/sdk")',
   ])
     expect(lint(api, path, code)).toContain("no-mcp-sdk");
-  expect(lint(api, path, 'import "zod"')).toEqual([]);
+  expect(lint(api, path, 'import "zod"')).toEqual(
+    path.startsWith("web/") ? ["web-zod"] : [],
+  );
 });
 it.each([
   'const x={jsonrpc:"2.0"}',

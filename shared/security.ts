@@ -6,11 +6,11 @@ export const headers =
   "/*\n  Content-Security-Policy: " +
   publicCsp +
   "\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n" +
-  ["/", "/servers", "/servers/*", "/account", "/404"]
+  ["/", "/servers", "/servers/*", "/account"]
     .map(
       (path) =>
-        path +
-        "\n  Cache-Control: public, no-transform, max-age=0, must-revalidate\n",
+        path + "\n  Cache-Control: public, max-age=0, must-revalidate\n",
     )
     .join("") +
+  "/404\n  Cache-Control: public, no-transform, max-age=0, must-revalidate\n" +
   "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n";

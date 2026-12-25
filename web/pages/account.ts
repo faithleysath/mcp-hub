@@ -1,7 +1,6 @@
 export function account() {
   return `
     <h1 class="sr-only">接线花园</h1>
-    <p id="summary" class="sr-only" role="status">正在读取花园…</p>
 
     <div id="stage">
       <svg
@@ -14,6 +13,7 @@ export function account() {
       ></svg>
     </div>
     <div class="actions">
+      <p id="summary" role="status">正在读取花园…</p>
       <button id="retry" class="primary" hidden>重新加载</button>
       <div id="pages" hidden>
         <button id="prev" aria-label="上一页">‹</button>

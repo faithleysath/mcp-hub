@@ -132,6 +132,7 @@ export function lint(
       /^@modelcontextprotocol\/sdk(?:\/|$)/.test(id)
     )
       errors.add("no-mcp-sdk");
+    if (layer === "web" && /^zod(?:\/|$)/.test(id)) errors.add("web-zod");
     const local = id.startsWith("."),
       target = local ? join(dirname(path), id) : id;
     if (local && runtime) edges.push(target.replace(/\.js$/, ".ts"));

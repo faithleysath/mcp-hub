@@ -4,7 +4,7 @@ import { assets, pages, checkAssets } from "../../scripts/build";
 import { headers } from "../../shared/security";
 import { consent } from "../../web/pages/consent";
 import { consent as generated } from "#oauth-consent";
-import { catalog } from "../../catalog";
+import { catalog, toolCount } from "../../catalog";
 import { toolTitles } from "../../web/copy/tool-titles.zh-CN";
 import { title } from "../../web/components";
 
@@ -39,23 +39,29 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
       "Cache-Control: public, max-age=31536000, immutable",
     ]);
   }
-  for (const path of ["/", "/servers", "/servers/bilibili", "/account", "/404"])
+  for (const path of ["/", "/servers", "/servers/bilibili", "/account"])
     expect(cacheRules(path)).toEqual([
-      "Cache-Control: public, no-transform, max-age=0, must-revalidate",
+      "Cache-Control: public, max-age=0, must-revalidate",
     ]);
+  expect(cacheRules("/404")).toEqual([
+    "Cache-Control: public, no-transform, max-age=0, must-revalidate",
+  ]);
 });
 
 it("keeps pricing off the market and preserves service titles", async () => {
   const html = await pages(await assets());
   const market = html["servers/index.html"];
-  expect(html["index.html"]).toContain("服务状态待核对");
+  expect(html["index.html"]).toContain(
+    `${catalog.length} 个服务<em>/</em>${toolCount} 个工具`,
+  );
   expect(html["account.html"]).toContain('id="garden"');
   expect(html["account.html"]).toContain('id="pair"');
-  expect(market.match(/class="tag status">待核对/g)).toHaveLength(
+  expect(market.match(/class="tag status">需认证/g)).toHaveLength(
     catalog.length,
   );
   const detail = html["servers/bilibili.html"];
-  expect(detail).toContain('id="connect" disabled');
+  expect(detail).toContain('class="tag status">需认证');
+  expect(detail).toContain('id="connect">');
   for (const entry of catalog)
     expect(
       html["servers/" + entry.slug + ".html"].match(/class="tool"/g),
@@ -86,12 +92,12 @@ it("keeps pricing off the market and preserves service titles", async () => {
     );
 });
 
-it("preloads the same optional font before CSS on public and consent pages", async () => {
+it("preloads the same display font before CSS on public and consent pages", async () => {
   const build = await assets();
   const css = Buffer.from(
     [...build.files].find(([url]) => url.startsWith("/assets/style."))![1],
   ).toString();
-  expect(css).toContain("font-display: optional");
+  expect(css.match(/font-display: swap/g)).toHaveLength(2);
   expect(css).toMatch(
     /prefers-reduced-motion: reduce[^}]+\*::after[^}]+animation: none !important/,
   );

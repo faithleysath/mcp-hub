@@ -3,7 +3,16 @@
   src: url("./files/bricolage-grotesque-latin-wght-normal.woff2")
     format("woff2");
   font-weight: 200 800;
-  font-display: optional;
+  font-display: swap;
+}
+/* Match the display face's cap position and width during a slow font swap. */
+@font-face {
+  font-family: "Bricolage Fallback";
+  src: local("Arial Bold");
+  font-weight: 800;
+  size-adjust: 102.4%;
+  ascent-override: 91%;
+  descent-override: 26%;
 }
 :root {
   --paper: #fbf9ef;
@@ -16,8 +25,8 @@
   --danger: #ac3123;
   --green: #117346;
   --font-cjk: "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-display: Bricolage, var(--font-cjk);
-  --font-body: Bricolage, var(--font-cjk);
+  --font-display: Bricolage, "Bricolage Fallback", Arial, var(--font-cjk);
+  --font-body: Bricolage, Arial, var(--font-cjk);
   --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
 }
 * {
@@ -37,7 +46,7 @@ body {
 }
 body:after {
   content: "";
-  position: fixed;
+  position: absolute;
   inset: 0;
   background: url("./ink.png");
   opacity: 0.036;
@@ -306,14 +315,11 @@ footer span {
 body {
   position: relative;
 }
-body:after {
-  position: absolute;
-}
 @font-face {
   font-family: "IBM Plex Mono";
   src: url("./files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
   font-weight: 400;
-  font-display: optional;
+  font-display: swap;
 }
 header .brand,
 .hero h1 {

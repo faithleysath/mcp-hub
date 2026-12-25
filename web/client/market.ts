@@ -20,18 +20,6 @@ export function market() {
       return !n.hidden;
     });
     empty.hidden = !!visible.length;
-    if (!grid) return;
-    const cols = Array.from(
-      {
-        length: innerWidth < 650 ? 1 : innerWidth < 980 ? 2 : 3,
-      },
-      () => el("div", "", "column"),
-    );
-    grid.replaceChildren(...cols);
-    for (const n of visible)
-      cols
-        .reduce((a, b) => (a.offsetHeight <= b.offsetHeight ? a : b))
-        .append(n);
   }
   function clearSearch() {
     search.value = "";
@@ -59,15 +47,9 @@ export function market() {
     search.focus();
   });
   search.addEventListener("input", layout);
-  for (const card of grid ? nodes : [detail])
-    $(".status", card).textContent = "需认证";
   if (detail) {
-    $<HTMLButtonElement>("#connect").disabled = false;
     connect($(".connect"), base + "/" + detail.dataset.slug);
     on($("#connect"), (trigger) => showDialog($("#setup"), trigger));
-    layout();
-    return;
   }
-  addEventListener("resize", layout);
   layout();
 }
