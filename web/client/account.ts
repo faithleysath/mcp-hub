@@ -1,4 +1,4 @@
-import { drawing, type Flower } from "./drawing";
+import { draw, type Flower } from "./drawing";
 import { $, problem } from "./ui";
 type Grant = {
   id: string;
@@ -8,9 +8,8 @@ type Grant = {
 };
 export async function account() {
   const garden = document.querySelector<SVGSVGElement>("#garden")!,
-    art = drawing(garden),
     card = $<HTMLDialogElement>("#card"),
-    mobile = matchMedia("(max-width:700px)"),
+    mobile = matchMedia("(max-width:760px)"),
     still = matchMedia("(prefers-reduced-motion:reduce)");
   let clients: Flower[] = [],
     guest = true,
@@ -22,14 +21,14 @@ export async function account() {
     pollUntil = 0,
     refreshing = false,
     revision = 0;
-  let noticeTimer: number, wagTimer: number, petTimer: number;
+  let noticeTimer: number, petTimer: number;
   const pageSize = 6;
   function note(message: string) {
     if (card.open) return;
     clearTimeout(noticeTimer);
-    $("#note span").textContent = message;
-    $("#note").hidden = false;
-    noticeTimer = setTimeout(() => ($("#note").hidden = true), 3000);
+    $("#notice").textContent = message;
+    $("#notice").hidden = false;
+    noticeTimer = setTimeout(() => ($("#notice").hidden = true), 3000);
   }
   const pad = (n: number) => String(n).padStart(2, "0");
   function date(t: number) {
@@ -55,9 +54,7 @@ export async function account() {
     $("#seed").hidden = guest || !!deadline;
     $("#pair").hidden = !deadline;
     $("#seed span").textContent = count ? "种一朵新花" : "种下第一朵花";
-    $("#summary").textContent = deadline
-      ? "10 分钟内仅限 1 个新客户端，接入后自动关闭。"
-      : "";
+    $("#summary").textContent = deadline ? "已开启 10 分钟单次配对" : "";
     const total = Math.max(
       1,
       Math.ceil((count + Number(!!deadline)) / pageSize),
@@ -67,49 +64,73 @@ export async function account() {
     $("#pages span").textContent = `${page + 1} / ${total}`;
     $<HTMLButtonElement>("#prev").disabled = !page;
     $<HTMLButtonElement>("#next").disabled = page === total - 1;
-    art.draw(
-      clients.slice(page * pageSize, (page + 1) * pageSize),
+    draw(
+      garden,
       mobile.matches,
+      clients.slice(page * pageSize, (page + 1) * pageSize),
       !!deadline,
       guest,
       born,
     );
-  }
-  function wag() {
-    const el = $(".keeper");
-    if (el.classList.contains("curious")) return;
-    el.classList.add("curious");
-    clearTimeout(wagTimer);
-    wagTimer = setTimeout(() => el.classList.remove("curious"), 960);
-  }
-  function look(x: number, y: number) {
-    if (still.matches || card.open) return;
-    const rect = $(".face").getBoundingClientRect();
-    const dx = x - rect.left - rect.width / 2,
-      dy = y - rect.top - rect.height / 2;
-    const scale = Math.max(75, Math.hypot(dx, dy));
-    document
-      .querySelectorAll(".pupil")
-      .forEach((el) =>
-        el.setAttribute(
-          "transform",
-          `translate(${(dx / scale) * 11} ${(dy / scale) * 5})`,
-        ),
-      );
+    if (card.open && chosen) {
+      garden
+        .querySelector('[data-client="' + CSS.escape(chosen.id) + '"] .flower')
+        ?.classList.add("selected");
+      position();
+    }
   }
   function pet() {
-    const el = $(".cat");
-    el.classList.add("happy");
-    wag();
     clearTimeout(petTimer);
-    petTimer = setTimeout(() => el.classList.remove("happy"), 910);
+    const cat = $(".cat");
+    cat.classList.add("happy");
+    petTimer = setTimeout(() => cat.classList.remove("happy"), 1000);
   }
   document.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "mouse") look(e.clientX, e.clientY);
+    if (still.matches || card.open || e.pointerType !== "mouse" || !$(".head"))
+      return;
+    const b = $(".head").getBoundingClientRect(),
+      x = e.clientX - b.left - b.width / 2,
+      y = e.clientY - b.top - b.height / 2;
+    const f = Math.max(85, Math.hypot(x, y));
+    garden
+      .querySelectorAll(".pupil")
+      .forEach((o) =>
+        o.setAttribute("transform", `translate(${(x * 7) / f} ${(y * 4) / f})`),
+      );
   });
-  garden.addEventListener("pointerover", (e) => {
-    if ((e.target as Element).closest(".flower,.keeper")) wag();
-  });
+  function position() {
+    if (!card.open || mobile.matches) return;
+    const target = $(".selected .hit");
+    if (!target) return;
+    const flower = target.getBoundingClientRect();
+    const head = $(".head").getBoundingClientRect();
+    const cx = flower.left + flower.width / 2;
+    const cy = flower.top + flower.height / 2;
+    const west = cx < innerWidth / 2;
+    const width = card.offsetWidth;
+    const height = card.offsetHeight;
+    const gutter = 16;
+    const gap = 20;
+    const edge = west ? flower.left - gap - width : flower.right + gap;
+    const outside = edge >= gutter && edge + width <= innerWidth - gutter;
+    const below = flower.bottom + gap + height <= innerHeight - gutter;
+    // Keep the inner flowers on the outside edge; the outer blooms point down to their cards.
+    const side =
+      outside &&
+      (!below || (west ? cx > head.left - 70 : cx < head.right + 70));
+    const aligned = west
+      ? Math.min(cx - width / 2, head.left - gap - width)
+      : Math.max(cx - width / 2, head.right + gap);
+    const clamp = (value: number, max: number) =>
+      Math.round(Math.max(gutter, Math.min(value, max - gutter)));
+    const x = clamp(side ? edge : aligned, innerWidth - width);
+    const y = clamp(side ? cy - 37 : flower.bottom + gap, innerHeight - height);
+    card.dataset.placement = side ? (west ? "left" : "right") : "below";
+    card.dataset.x = String(x);
+    card.dataset.y = String(y);
+    card.dataset.tip = String(Math.round(side ? cy - y : cx - x));
+  }
+  window.addEventListener("resize", position);
   garden.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
       e.preventDefault();
@@ -119,43 +140,26 @@ export async function account() {
   garden.addEventListener("click", (e) => {
     const flower = (e.target as Element).closest<SVGGElement>(".flower");
     if (!flower) {
-      if ((e.target as Element).closest(".keeper")) pet();
+      if ((e.target as Element).closest(".cat")) pet();
       return;
     }
-    const data = clients.find((c) => c.id === flower.parentElement!.dataset.id);
-    if (busy || !data || card.open || $(".leaving")) return;
+    const data = clients.find(
+      (c) => c.id === flower.parentElement!.dataset.client,
+    );
+    if (busy || !data || card.open) return;
     clearTimeout(noticeTimer);
-    $("#note").hidden = true;
+    $("#notice").hidden = true;
     chosen = data;
-    const {
-      e: x,
-      f: y,
-      a,
-      b,
-    } = flower.querySelector<SVGGElement>(".crown")!.getScreenCTM()!;
-    look(x, y);
-    wag();
     flower.focus({ preventScroll: true });
-    $(".selected")?.classList.remove("selected");
-    flower.parentElement!.classList.add("selected");
-    const slot = flower.parentElement!.dataset.slot!;
-    card.dataset.slot = slot;
-    // Allow space for the petals, the paper tip and the viewport gutter.
-    const clearance = 264 + 26 + 84 * Math.hypot(a, b);
-    const above = y >= clearance,
-      below = innerHeight - y >= clearance;
-    const topRow = slot === "2" || slot === "3";
-    if (slot !== "5" && above && (topRow || !below))
-      card.dataset.placement = "above";
-    else if (slot !== "5" && below) card.dataset.placement = "below";
-    else card.dataset.placement = x < innerWidth / 2 ? "right" : "left";
-
+    flower.classList.add("selected");
     $("#info").hidden = false;
     $("#confirm").hidden = true;
-    document.querySelector<SVGSVGElement>("#sample")!.removeAttribute("hidden");
-    document.querySelector<SVGSVGElement>("#sample")!.replaceChildren();
-    art.bloom(document.querySelector<SVGSVGElement>("#sample")!, data.kind);
+    const sample = flower.querySelector("use")!.cloneNode() as SVGUseElement;
+    sample.removeAttribute("transform");
+    $("#sample").replaceChildren(sample);
+    $("#status").classList.toggle("quiet", data.quiet);
     $("#detailTitle").textContent = data.name;
+    card.toggleAttribute("data-long", data.name.length > 24);
     $("#first").textContent = date(data.first);
     $("#recent").textContent = data.last ? ago(data.last) : "暂无调用";
     $("#recent").title = data.last ? date(data.last) : "";
@@ -163,6 +167,7 @@ export async function account() {
       ? "已授权 · 休眠中"
       : "已授权 · 活跃中";
     card.showModal();
+    position();
   });
   $("#close").addEventListener("click", () => card.close());
   card.addEventListener("close", () => {
@@ -282,7 +287,7 @@ export async function account() {
       tick();
       render(born);
       if (born) {
-        wag();
+        pet();
         pollUntil = deadline;
         note("新客户端已授权");
       }
@@ -294,6 +299,8 @@ export async function account() {
     const button = $<HTMLButtonElement>(id);
     button.addEventListener("click", async () => {
       if (busy) return;
+      $("#problem")?.remove();
+      $("#notice").hidden = true;
       busy = button.disabled = true;
       revision++;
       try {
@@ -311,13 +318,17 @@ export async function account() {
     if (!data) return;
     await api("/api/me/grants/" + encodeURIComponent(data.id), "DELETE");
     card.close();
-    const plant = garden.querySelector(
-      '[data-id="' + CSS.escape(data.id) + '"]',
+    const [stem, crown] = garden.querySelectorAll(
+      '[data-client="' + CSS.escape(data.id) + '"]',
     );
-    plant?.classList.add("leaving");
-    plant?.querySelector(".flower")?.setAttribute("tabindex", "-1");
+    stem?.classList.add("fall");
+    const flower = crown?.querySelector(".flower");
+    flower?.classList.add("fade");
+    flower?.setAttribute("tabindex", "-1");
     if (!still.matches)
-      await new Promise((resolve) => setTimeout(resolve, 690));
+      await Promise.allSettled(
+        garden.getAnimations({ subtree: true }).map((a) => a.finished),
+      );
     clients = clients.filter((c) => c !== data);
     render();
     note("已撤销该客户端的授权");
@@ -355,10 +366,12 @@ export async function account() {
     }
   });
   $("#prev").addEventListener("click", () => {
+    if (busy) return;
     page--;
     render();
   });
   $("#next").addEventListener("click", () => {
+    if (busy) return;
     page++;
     render();
   });
@@ -373,20 +386,25 @@ export async function account() {
   });
   mobile.addEventListener("change", () => {
     if ($("#retry").hidden) render();
-    else art.draw([], mobile.matches, false, true);
+    else draw(garden, mobile.matches, [], false, true);
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && $("#retry").hidden)
       refresh().catch(() => note("花园刷新失败，请稍后重试"));
   });
-  art.draw([], mobile.matches, false, true);
+  draw(garden, mobile.matches, [], false, true);
   try {
     const me = await api<{ csrf: string }>("/api/me");
     csrf = me.csrf;
     guest = false;
+    await Promise.allSettled([
+      document.fonts.load("730 18px Bricolage"),
+      document.fonts.load('16px "IBM Plex Mono"'),
+    ]);
     await refresh();
   } catch {
     if (!guest || $("#auth").hidden) {
+      note("花园读取失败，请重新加载");
       $("#summary").textContent = "花园读取失败";
       $("#retry").hidden = false;
     }
