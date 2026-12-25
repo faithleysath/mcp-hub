@@ -11,9 +11,9 @@
   color: var(--dim);
   max-width: 100%;
 }
-.search:focus-within {
+.search:has(input:focus-visible) {
   border-color: var(--blue);
-  box-shadow: 0 0 0 2px #3156fa22;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--blue) 13%, transparent);
 }
 .search input::-webkit-search-cancel-button {
   appearance: none;
@@ -101,12 +101,14 @@
   width: 100%;
   transition: transform 0.32s cubic-bezier(0.18, 0.6, 0.32, 1);
 }
-a.tile:hover img {
-  transform: scale(1.06) rotate(-3deg);
-}
-a.tile:hover h2,
-a.tile:hover .caption svg {
-  color: var(--blue);
+@media (hover: hover) and (pointer: fine) {
+  a.tile:hover img {
+    transform: scale(1.06) rotate(-3deg);
+  }
+  a.tile:hover h2,
+  a.tile:hover .caption svg {
+    color: var(--blue);
+  }
 }
 .caption {
   padding: 24px 24px 26px;
@@ -187,6 +189,24 @@ aside button.soft {
 details {
   border-top: 1px solid var(--line);
 }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) and
+    (transition-behavior: allow-discrete) {
+    details.tool::details-content {
+      interpolate-size: allow-keywords;
+      contain: layout;
+      overflow: clip;
+      height: 0;
+      transition:
+        height 0.2s ease-out,
+        content-visibility 0.2s;
+      transition-behavior: allow-discrete;
+    }
+    details.tool[open]::details-content {
+      height: auto;
+    }
+  }
+}
 details:last-child {
   border-bottom: 1px solid var(--line);
 }
@@ -210,7 +230,11 @@ summary span {
   font-size: 15px;
   color: var(--dim);
 }
-summary:hover,
+@media (hover: hover) and (pointer: fine) {
+  summary:hover {
+    color: var(--blue);
+  }
+}
 details[open] summary {
   color: var(--blue);
 }

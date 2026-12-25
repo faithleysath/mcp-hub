@@ -138,6 +138,17 @@ async function authorize(
 async function consent(client_id: string, extra: Record<string, string> = {}) {
   const res = await authorize(client_id, extra);
   expect(res.headers.get("Cache-Control")).toContain("no-transform");
+  expect(res.headers.get("Content-Security-Policy")).toContain(
+    "require-trusted-types-for 'script'",
+  );
+  expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(res.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
+  expect(res.headers.get("Cross-Origin-Opener-Policy")).toBe(
+    "same-origin-allow-popups",
+  );
+  expect(res.headers.get("Permissions-Policy")).toBe(
+    "camera=(), geolocation=(), microphone=()",
+  );
   expect(res.status).toBe(200);
   expect(res.headers.get("Content-Security-Policy")).toContain(
     "form-action 'none'",

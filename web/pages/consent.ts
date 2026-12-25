@@ -2,6 +2,7 @@ export const consent = `<!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <meta name="theme-color" content="#fbf9ef" />
     <meta
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"

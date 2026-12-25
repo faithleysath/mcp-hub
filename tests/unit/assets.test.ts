@@ -30,6 +30,19 @@ function cacheRules(url: string) {
   return values;
 }
 
+it("protects static pages without allowing inline scripts", () => {
+  expect(headers).toContain("require-trusted-types-for 'script'");
+  expect(headers).not.toContain("unsafe-inline");
+  expect(headers).toContain("X-Frame-Options: DENY");
+  expect(headers).toContain("Cross-Origin-Resource-Policy: same-origin");
+  expect(headers).toContain(
+    "Cross-Origin-Opener-Policy: same-origin-allow-popups",
+  );
+  expect(headers).toContain(
+    "Permissions-Policy: camera=(), geolocation=(), microphone=()",
+  );
+});
+
 it("fingerprints the final bytes and applies exactly one cache policy", async () => {
   const { files } = await assets();
   for (const [url, bytes] of files) {
@@ -63,12 +76,21 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(html["account.html"]).toContain('class="cat"');
   expect(html["account.html"]).toContain('class="bell"');
   expect(html["account.html"]).not.toContain("正在读取花园");
+  expect(market).not.toContain('fetchpriority="high"');
+  expect(html["index.html"].match(/fetchpriority="high"/g)).toHaveLength(1);
+  expect(html["index.html"]).not.toMatch(/<a class="flower [^>]+ title=/);
   expect(market.match(/class="column"/g)).toHaveLength(3);
   expect(html["account.html"]).toContain('id="pair"');
   expect(market.match(/class="tag status">需认证/g)).toHaveLength(
     catalog.length,
   );
   const detail = html["servers/bilibili.html"];
+  for (const page of [market, detail])
+    expect(page).toContain('<search class="search">');
+  for (const entry of catalog)
+    expect(
+      html[`servers/${entry.slug}.html`].match(/fetchpriority="high"/g),
+    ).toHaveLength(1);
   expect(detail).toContain('class="tag status">需认证');
   expect(detail).toContain('id="connect">');
   for (const id of ["plus", "copy"]) {
@@ -125,6 +147,8 @@ it("preloads the same display font before CSS on public and consent pages", asyn
     'href="/account" aria-current="page"',
   );
   for (const html of [...Object.values(publicPages), generated]) {
+    expect(html).toContain('name="theme-color" content="#fbf9ef"');
+    expect(html).toContain("viewport-fit=cover");
     const preload = html.indexOf(
       '<link rel="preload" as="font" type="font/woff2" crossorigin href="' +
         font +

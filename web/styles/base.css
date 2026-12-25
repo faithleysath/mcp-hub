@@ -15,11 +15,13 @@
   descent-override: 26%;
 }
 :root {
+  color-scheme: light;
   --paper: #fbf9ef;
   --ink: #191a18;
   --dim: #61625c;
   --line: #dfdfd4;
   --blue: #294de4;
+  --yellow: #ffcf20;
   --muted: #efefe6;
   --white: #fffef9;
   --danger: #ac3123;
@@ -31,6 +33,23 @@
 }
 * {
   box-sizing: border-box;
+}
+::selection {
+  background-color: color-mix(in oklab, var(--yellow) 45%, var(--paper));
+  color: var(--ink);
+}
+html:not(:has(body.space, body.consent-page)) {
+  scrollbar-gutter: stable;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+.caption p,
+aside p,
+dialog p {
+  text-wrap: pretty;
 }
 html {
   color: var(--ink);
@@ -57,6 +76,13 @@ body:after {
 main {
   flex: 1;
 }
+img,
+.poster,
+svg {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
 img {
   height: auto;
 }
@@ -76,9 +102,19 @@ a {
 }
 button,
 summary,
-a {
+a,
+[role="button"] {
   cursor: pointer;
+}
+:is(a, button, summary, input, [role="button"]) {
+  -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+}
+button,
+nav a,
+[role="button"] {
+  -webkit-user-select: none;
+  user-select: none;
 }
 button,
 summary {
@@ -100,6 +136,15 @@ button:disabled {
 button:not(:disabled):active,
 .primary:active {
   transform: scale(0.97);
+}
+a:active,
+summary:active,
+[role="button"]:active,
+button:enabled:active {
+  opacity: 0.76;
+}
+:focus:not(:focus-visible) {
+  outline: none;
 }
 :focus-visible {
   outline: 3px solid #305ee7;
@@ -229,11 +274,13 @@ nav a[aria-current]:after {
   border-top: 3px solid;
   transform: rotate(-3deg);
 }
-nav a:hover,
-.plain:hover,
-.crumb:hover,
-footer a:hover {
-  color: var(--blue);
+@media (hover: hover) and (pointer: fine) {
+  nav a:hover,
+  .plain:hover,
+  .crumb:hover,
+  footer a:hover {
+    color: var(--blue);
+  }
 }
 .login,
 .soft,
@@ -250,10 +297,12 @@ footer a:hover {
 .login[aria-current] {
   color: var(--blue);
 }
-.login:hover,
-.soft:hover {
-  background: var(--ink);
-  color: white;
+@media (hover: hover) and (pointer: fine) {
+  .login:hover,
+  .soft:hover {
+    background: var(--ink);
+    color: white;
+  }
 }
 .soft {
   background: var(--muted);
@@ -264,8 +313,10 @@ footer a:hover {
   color: white;
   min-height: 50px;
 }
-.primary:hover {
-  background: #1538b9;
+@media (hover: hover) and (pointer: fine) {
+  .primary:hover {
+    background: #1538b9;
+  }
 }
 .danger {
   background: var(--danger);
@@ -279,9 +330,11 @@ footer a:hover {
   border-radius: 50%;
   flex: none;
 }
-.icon:hover {
-  background: #e3ebff;
-  color: var(--blue);
+@media (hover: hover) and (pointer: fine) {
+  .icon:hover {
+    background: #e3ebff;
+    color: var(--blue);
+  }
 }
 .empty .plain {
   margin-left: 16px;

@@ -2,7 +2,6 @@ body.space {
   --hair: #d6d5ca;
   --red: #af321d;
   line-height: 1.45;
-  -webkit-tap-highlight-color: transparent;
   header .wrap,
   footer .wrap {
     display: contents;
@@ -154,7 +153,6 @@ body.space {
     width: min(100%, 1250px);
     height: 100%;
     overflow: visible;
-    user-select: none;
   }
   .caption {
     font-weight: 730;
@@ -165,10 +163,7 @@ body.space {
     stroke: var(--paper);
     stroke-width: 5px;
   }
-  .cat,
   .flower {
-    cursor: pointer;
-    touch-action: manipulation;
     outline: none;
   }
   .cat:focus-visible,
@@ -414,12 +409,11 @@ body.space {
     padding: 23px 22px 19px;
     overflow: visible;
     color: inherit;
+    top: 20%;
+    left: calc(50% - 164px);
     top: attr(data-y px, 20%);
     left: attr(data-x px, calc(50% - 164px));
     --tip: attr(data-tip px, 37px);
-  }
-  dialog[open] {
-    animation: appear 0.2s ease-out;
   }
   dialog::before {
     content: "";
@@ -449,7 +443,7 @@ body.space {
     border-radius: inherit;
   }
   dialog::backdrop {
-    background: rgb(24 22 13/0.09);
+    background: color-mix(in oklab, var(--ink) 9%, transparent);
   }
   @keyframes appear {
     from {
@@ -552,7 +546,7 @@ body.space {
     font-size: 14px;
     animation: appear 0.2s ease-out;
   }
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     nav a:hover,
     .account button:hover,
     footer a:hover,
@@ -608,6 +602,7 @@ body.space {
       width: 100%;
       grid-template-rows: auto minmax(0, 1fr) auto;
       min-height: 716px;
+      padding-bottom: 0;
       padding-inline: 0;
     }
     header {
@@ -739,7 +734,7 @@ body.space {
       max-width: 100%;
       border-radius: 26px 26px 0 0;
       border: 0;
-      box-shadow: 0 -6px 40px #191a1820;
+      box-shadow: 0 -6px 40px color-mix(in oklab, var(--ink) 13%, transparent);
       padding: 32px 24px max(23px, env(safe-area-inset-bottom));
       max-height: 90dvh;
       overflow: auto;
@@ -749,10 +744,13 @@ body.space {
       margin-block: 12px;
     }
     dialog::backdrop {
-      background: rgb(22 21 18/0.32);
+      background: color-mix(in oklab, var(--ink) 32%, transparent);
     }
-    dialog[open] {
-      animation: sheet 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+    @media (prefers-reduced-motion: no-preference) {
+      dialog[open] {
+        --entry-y: 100%;
+        transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
     }
     dialog::before {
       display: none;
@@ -769,11 +767,6 @@ body.space {
     #close {
       top: 18px;
       right: 16px;
-    }
-    @keyframes sheet {
-      from {
-        transform: translateY(100%);
-      }
     }
     &:has(dialog[open]) {
       overflow: hidden;
@@ -804,9 +797,14 @@ body.space {
     .happy .heart {
       opacity: 1;
     }
-    .flower:hover .corolla,
+    @media (hover: hover) and (pointer: fine) {
+      .flower:hover .corolla,
+      .cat:hover .tail {
+        transform: none;
+      }
+    }
+    .flower:focus-visible .corolla,
     .selected .corolla,
-    .cat:hover .tail,
     .happy .head,
     .happy .tail {
       transform: none;

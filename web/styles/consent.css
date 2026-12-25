@@ -209,7 +209,6 @@ body.consent-page {
       background-color 0.16s,
       color 0.16s,
       transform 0.16s;
-    touch-action: manipulation;
   }
   button[value="allow"] {
     background: var(--blue);
@@ -224,7 +223,7 @@ body.consent-page {
     outline: 3px solid var(--blue);
     outline-offset: 5px;
   }
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     button[value="deny"]:enabled:hover {
       background: var(--ink);
       color: white;

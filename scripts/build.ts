@@ -84,7 +84,7 @@ export function compactHtml(html: string) {
   // Only strip indentation before structural tags in our generated markup.
   return html
     .replace(
-      /<(pre|code|textarea)\b[^>]*>[\s\S]*?<\/\1>|>\n *(?=<\/?(?:html|head|body|meta|link|title|script|header|main|footer|section|aside|div|dialog|svg|g|path|circle|ellipse|rect)\b)/gi,
+      /<(pre|code|textarea)\b[^>]*>[\s\S]*?<\/\1>|>\n *(?=<\/?(?:html|head|body|meta|link|title|script|header|main|footer|section|aside|search|div|dialog|svg|g|path|circle|ellipse|rect)\b)/gi,
       (match, literal) => (literal ? match : ">"),
     )
     .trim();
@@ -157,7 +157,8 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     if (tools.length !== e.tools.length)
       throw Error(e.slug + " 工具目录不完整");
     const image = posters[i];
-    const poster = `<div class="poster poster${image.id}"><img width="420" height="${image.height}" src="/${image.file}" alt=""></div>`;
+    const poster = (priority = false) =>
+      `<div class="poster poster${image.id}"><img width="420" height="${image.height}" src="/${image.file}"${priority ? ' fetchpriority="high"' : ""} alt=""></div>`;
     const badge = '<span class="tag status">需认证</span>';
     const searchTerms = (t: (typeof tools)[number]) =>
       [
@@ -177,10 +178,10 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     page(
       "servers/" + e.slug,
       title(e),
-      detail(e, i, poster, badge, tools, toolIcons(docs)),
+      detail(e, i, poster(true), badge, tools, toolIcons(docs)),
       "servers",
     );
-    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map(searchTerms).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 </strong></div></a>`;
+    return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map(searchTerms).join(" "))}">${poster()}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 </strong></div></a>`;
   });
   page("servers/index", "服务目录", servers(cards), "servers");
   page("account", "我的空间", account());

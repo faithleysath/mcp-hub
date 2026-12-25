@@ -1,5 +1,5 @@
 import { flowerKind, draw, type Flower } from "./drawing";
-import { $, problem } from "./ui";
+import { $, problem, showDialog } from "./ui";
 type Grant = {
   id: string;
   name: string;
@@ -150,7 +150,6 @@ export async function account() {
     clearTimeout(noticeTimer);
     $("#notice").hidden = true;
     chosen = data;
-    flower.focus({ preventScroll: true });
     flower.classList.add("selected");
     $("#info").hidden = false;
     $("#confirm").hidden = true;
@@ -166,23 +165,12 @@ export async function account() {
     $("#status").textContent = data.quiet
       ? "已授权 · 休眠中"
       : "已授权 · 活跃中";
-    card.showModal();
+    showDialog(card, flower);
     position();
   });
   $("#close").addEventListener("click", () => card.close());
   card.addEventListener("close", () => {
     if (!card.open) $(".selected")?.classList.remove("selected");
-  });
-  card.addEventListener("click", (e) => {
-    if (e.target !== card) return;
-    const r = card.getBoundingClientRect();
-    if (
-      e.clientX < r.left ||
-      e.clientX > r.right ||
-      e.clientY < r.top ||
-      e.clientY > r.bottom
-    )
-      card.close();
   });
   let touchY: number | null = null;
   card.addEventListener(

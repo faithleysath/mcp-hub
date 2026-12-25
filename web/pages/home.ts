@@ -4,11 +4,11 @@ import { I } from "../shell";
 
 export function home() {
   return `<div class="wrap"><section class="hero"><div class="headline"><div class="live"><i></i>${entries.length} 个服务<em>/</em>${toolCount} 个工具</div><h1>MCP Hub<svg viewBox="0 0 60 54" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" d="M6 26 11 5M25 32 43 12 M35 49 55 44"/></svg></h1><h2>一个入口，接通日常。</h2></div>
-<div class="garden"><img width="724" height="531" src="/garden.svg" alt="黑猫拖着插头尾巴，跳过视频、阅读和音乐三朵花。">${entries
+<div class="garden"><img fetchpriority="high" width="724" height="531" src="/garden.svg" alt="黑猫拖着插头尾巴，跳过视频、阅读和音乐三朵花。">${entries
     .slice(0, 3)
     .map(
       ({ slug }, i) =>
-        `<a class="flower f${i}" data-count="${entries[i].tools.length}" aria-label="查看${title(entries[i])}" title="${title(entries[i])}" href="/servers/${slug}"></a>`,
+        `<a class="flower f${i}" data-count="${entries[i].tools.length}" aria-label="查看${title(entries[i])}" data-label="${title(entries[i])}" href="/servers/${slug}"></a>`,
     )
     .join("")}</div>
 <div class="intro"><p>视频、小说、音乐、临时文件和 AI 工具。<br>复制地址，在客户端授权即可。</p>

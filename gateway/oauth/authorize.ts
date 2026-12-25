@@ -1,6 +1,6 @@
 import { services } from "../../shared/services";
 import { consent } from "#oauth-consent";
-import { consentCsp } from "../../shared/security";
+import { consentCsp, pageHeaders } from "../../shared/security";
 import { sha256Hex } from "../../shared/crypto";
 import { login, session, origin, redirect, deny } from "../account/identity";
 import { randomId } from "../../shared/crypto";
@@ -17,6 +17,7 @@ function page(values?: Record<string, string>) {
     status: values ? 200 : 400,
     headers: {
       "Content-Type": "text/html;charset=utf-8",
+      ...pageHeaders,
       "Content-Security-Policy": consentCsp,
     },
   });

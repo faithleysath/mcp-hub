@@ -69,7 +69,10 @@ export function button(
 ) {
   return on(el("button", label, cls), fn);
 }
-export function showDialog(box: HTMLDialogElement, trigger: HTMLElement) {
+export function showDialog(
+  box: HTMLDialogElement,
+  trigger: HTMLElement | SVGElement,
+) {
   if (box.open) return;
   const outside = (e: PointerEvent) => {
     const r = box.getBoundingClientRect();

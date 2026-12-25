@@ -63,7 +63,7 @@ export function address(value: string) {
   return `<div class="addr"><code>${escape(value)}</code><button class="icon copy" aria-label="复制">${I("copy")}</button></div>`;
 }
 export const search = (hint: string) =>
-  `<div class="search">${I("search")}<input type="search" aria-label="${hint}" placeholder="${hint}" aria-keyshortcuts="/"><button class="clear-search icon" type="button" aria-label="清空搜索" hidden>${I("x", 16)}</button></div>`;
+  `<search class="search">${I("search")}<input type="search" aria-label="${hint}" placeholder="${hint}" aria-keyshortcuts="/"><button class="clear-search icon" type="button" aria-label="清空搜索" hidden>${I("x", 16)}</button></search>`;
 export function parameters(schema: any, prefix = ""): string {
   const rows = Object.entries<any>(schema.properties ?? {}).map(([key, p]) => {
     const info = [

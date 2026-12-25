@@ -142,8 +142,18 @@ main:has(.hero) {
   left: 76%;
   top: 27%;
 }
-.garden .flower:is(:hover, :focus-visible):before {
-  content: attr(title);
+.garden .flower:active {
+  background: color-mix(in oklab, var(--ink) 10%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .garden .flower:hover::before {
+    content: attr(data-label);
+  }
+}
+.garden .flower:focus-visible::before {
+  content: attr(data-label);
+}
+.garden .flower::before {
   position: absolute;
   top: 88%;
   left: 50%;
@@ -182,20 +192,30 @@ dialog {
   width: min(500px, 94vw);
   max-height: 90dvh;
   border-radius: 25px;
-  box-shadow: 0 15px 60px #20201830;
+  box-shadow: 0 15px 60px color-mix(in oklab, var(--ink) 19%, transparent);
   overflow-wrap: anywhere;
 }
 dialog::backdrop {
-  background: #11131863;
+  background: color-mix(in oklab, var(--ink) 39%, transparent);
   backdrop-filter: blur(4px);
 }
-dialog[open] {
-  animation: open 0.2s ease-out;
-}
-@keyframes open {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    transition:
+      opacity 0.2s ease-out,
+      transform 0.2s ease-out;
+  }
+  dialog[open]::backdrop {
+    transition: opacity 0.2s ease-out;
+  }
+  @starting-style {
+    dialog[open],
+    dialog[open]::backdrop {
+      opacity: 0;
+    }
+    dialog[open] {
+      transform: translateY(var(--entry-y, 10px));
+    }
   }
 }
 dialog h3 {
@@ -788,11 +808,13 @@ button > .face {
 .connect .clients:has(button:nth-child(3):last-child) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.clients button:hover {
-  color: var(--blue);
-}
-.clients [aria-pressed="true"]:hover {
-  color: var(--white);
+@media (hover: hover) and (pointer: fine) {
+  .clients button:hover {
+    color: var(--blue);
+  }
+  .clients [aria-pressed="true"]:hover {
+    color: var(--white);
+  }
 }
 .connect .command code {
   white-space: pre-wrap;
