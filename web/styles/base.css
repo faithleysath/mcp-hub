@@ -60,8 +60,19 @@ html {
 body {
   margin: 0;
   min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+}
+body:not(.space, .consent-page) {
+  /* Reserve the footer before parsing: border, padding and one line. */
+  --footer-min: calc(51px + 1lh);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr minmax(var(--footer-min), auto);
+  @media (max-width: 740px) {
+    --footer-min: calc(51px + 44px);
+  }
+  @media (max-width: 520px) {
+    --footer-min: calc(51px + 44px + 4px + 14px * 1.55);
+  }
 }
 body:after {
   content: "";
@@ -72,9 +83,6 @@ body:after {
   pointer-events: none;
   mix-blend-mode: multiply;
   z-index: 10;
-}
-main {
-  flex: 1;
 }
 img,
 .poster,
