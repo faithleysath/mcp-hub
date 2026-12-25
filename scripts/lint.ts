@@ -46,13 +46,25 @@ export function serverContract(
   read = (file: string) => readFileSync(file, "utf8"),
 ) {
   const base = "servers/" + slug + "/";
-  const required = ["manifest.ts", "tools.ts", "index.ts"];
+  const required = ["manifest.ts", "tools.ts"];
+  if (kind === "inline") {
+    if (
+      ["index.ts", "main.ts", "wrangler.jsonc"].some((name) =>
+        exists(base + name),
+      )
+    )
+      return ["server-contract"];
+  } else required.push("index.ts");
   if (kind === "remote") required.push("main.ts");
   if (kind === "service") required.push("wrangler.jsonc");
   if (required.some((name) => !exists(base + name))) return ["server-contract"];
   if (kind === "service") {
     const w = JSON.parse(read(base + "wrangler.jsonc"));
-    if (w.workers_dev !== false || w.preview_urls !== false)
+    if (
+      w.main !== "index.ts" ||
+      w.workers_dev !== false ||
+      w.preview_urls !== false
+    )
       return ["server-contract"];
   }
   return [];

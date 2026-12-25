@@ -1,7 +1,7 @@
 import { it, expect, afterAll } from "vitest";
 import { API } from "typescript/sync";
 import { lint, artifact, configErrors, serverContract } from "../scripts/lint";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { buildCatalog, manifests } from "../scripts/catalog";
 import {
   lintAllPrompts,
@@ -143,7 +143,7 @@ it("guards server files, private workers and host-specific fetch", () => {
   for (const service of services) {
     expect(serverContract(service)).toEqual([]);
     for (const f of [
-      "index.ts",
+      ...(service.kind === "inline" ? [] : ["index.ts"]),
       "manifest.ts",
       "tools.ts",
       ...(service.kind === "remote"
@@ -155,14 +155,23 @@ it("guards server files, private workers and host-specific fetch", () => {
       expect(
         serverContract(service, (p) => !String(p).endsWith("/" + f)),
       ).toContain("server-contract");
+    if (service.kind === "inline")
+      for (const f of ["index.ts", "main.ts", "wrangler.jsonc"])
+        expect(
+          serverContract(
+            service,
+            (p) => String(p).endsWith("/" + f) || existsSync(p),
+          ),
+        ).toContain("server-contract");
     if (service.kind === "service")
-      for (const key of ["workers_dev", "preview_urls"])
+      for (const key of ["main", "workers_dev", "preview_urls"])
         expect(
           serverContract(
             service,
             () => true,
             () =>
               JSON.stringify({
+                main: "index.ts",
                 workers_dev: false,
                 preview_urls: false,
                 [key]: true,

@@ -1,15 +1,4 @@
-import { invoke } from "../../servers/netease-music";
-import { client } from "../../servers/netease-music/client";
-let musicProbe: { until: number; result: boolean } | undefined;
-export async function musicHealth(signal: AbortSignal) {
-  if (!musicProbe || musicProbe.until <= Date.now()) {
-    const result = await client(signal)("search/defaultkeyword/get")
-      .then(({ data }) => Boolean(data?.showKeyword || data?.realkeyword))
-      .catch(() => false);
-    musicProbe = { until: Date.now() + 60000, result };
-  }
-  return Response.json({ ok: musicProbe.result });
-}
+import { invoke } from "../../servers/netease-music/invoke";
 export async function netease(
   id: string | number,
   name: string,

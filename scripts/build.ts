@@ -1,12 +1,14 @@
 import { keywords } from "../shared/tool-keywords";
 import { toolTitles, toolDescriptions } from "../web/copy/tool-titles.zh-CN";
-import { basename } from "node:path";
+import { basename, relative, join, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
+import { readdir, mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
 import { build as bundle } from "esbuild";
 import {
   descriptions,
   posters,
+  displayFont,
+  staticAssets,
   entries,
   title,
   parameters,
@@ -30,16 +32,7 @@ export async function assets() {
     files.set(url, bytes);
     urls.set("/" + name, url);
   }
-  const font = "files/bricolage-grotesque-latin-wght-normal.woff2";
-  const images = [...new Set(posters)].map((i) => "files/" + i + ".svg");
-  for (const name of [
-    font,
-    "files/ibm-plex-mono-latin-400-normal.woff2",
-    ...images,
-    "cat.svg",
-    "garden.svg",
-    "ink.png",
-  ])
+  for (const name of staticAssets)
     add(name, await readFile("web/assets/" + name));
   {
     const name = "style.css";
@@ -80,7 +73,7 @@ export async function assets() {
       .replace(
         '<link rel="stylesheet"',
         '<link rel="preload" as="font" type="font/woff2" crossorigin href="' +
-          urls.get("/" + font) +
+          urls.get("/" + displayFont) +
           '">\n<link rel="stylesheet"',
       );
   }
@@ -136,7 +129,7 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     if (tools.length !== e.tools.length)
       throw Error(e.slug + " 工具目录不完整");
     const image = posters[i];
-    const poster = `<div class="poster poster${image}"><img width="420" height="${[350, 225, 262, 252, 275][image]}" src="/files/${image}.svg" alt=""></div>`;
+    const poster = `<div class="poster poster${image.id}"><img width="420" height="${image.height}" src="/${image.file}" alt=""></div>`;
     const badge = '<span class="tag status">待核对</span>';
     const searchTerms = (t: (typeof tools)[number]) =>
       [
@@ -177,9 +170,38 @@ export async function consentHtml(authorize: string) {
     "export const consent=" + JSON.stringify(authorize) + ";\n",
   );
 }
+export function checkAssets(path: string, body: string, files: Set<string>) {
+  const base = new URL(path, "https://local.invalid");
+  const refs: string[] = [];
+  if (path.endsWith(".css")) {
+    for (const [, url] of body.matchAll(
+      /(?:url\(\s*|@import\s+)(?!url\()['"]?([^'"\s)]+)['"]?/gi,
+    ))
+      refs.push(url);
+  } else {
+    for (const [tag] of body.matchAll(
+      /<(?:script|img|link|source|video|audio|image)\b[^>]*>/gi,
+    )) {
+      for (const [, attr, value] of tag.matchAll(
+        /\s(src|href|poster|srcset)\s*=\s*["']([^"']+)["']/gi,
+      )) {
+        if (attr.toLowerCase() === "srcset")
+          refs.push(...value.split(",").map((x) => x.trim().split(/\s+/)[0]));
+        else refs.push(value);
+      }
+    }
+  }
+  for (const ref of refs) {
+    if (ref.startsWith("#")) continue;
+    const url = new URL(ref, base);
+    if (url.origin === base.origin && !files.has(url.pathname))
+      throw Error(path + ": missing asset " + url.pathname);
+  }
+}
 if (import.meta.main) {
   const build = await assets();
-  await consentHtml(build.render(consent));
+  const authorization = build.render(consent);
+  await consentHtml(authorization);
   if (!process.argv.includes("--consent")) {
     const files = await pages(build);
     await rm("dist", { recursive: true, force: true });
@@ -192,5 +214,18 @@ if (import.meta.main) {
     for (const name of ["LICENSE", "IBM-Plex-Mono-LICENSE"])
       await cp("web/assets/files/" + name, "dist/files/" + name);
     await writeFile("dist/_headers", headers);
+    const output = new Set(
+      (await readdir("dist", { recursive: true, withFileTypes: true }))
+        .filter((f) => f.isFile())
+        .map(
+          (f) =>
+            "/" +
+            relative("dist", join(f.parentPath, f.name)).split(sep).join("/"),
+        ),
+    );
+    checkAssets("/authorize", authorization, output);
+    for (const path of output)
+      if (/\.(html|css)$/.test(path))
+        checkAssets(path, await readFile("dist" + path, "utf8"), output);
   }
 }

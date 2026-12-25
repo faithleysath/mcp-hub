@@ -1,6 +1,6 @@
 # 模型与算法
 
-本人通过 OAuth 或普通 MCP Key 连接 `https://mcp.isok.dev/mcp/ai`。先用 `list_models` 查看已启用能力。只提交允许由对应供应商处理的资料。
+本人通过 OAuth 连接 `https://mcp.isok.dev/mcp/ai`。先用 `list_models` 查看当前可用任务、模型和供应商。只提交允许由对应供应商处理的资料。
 
 - `summarize_text` 接收 48 KiB 以内文本或 12 万字以内的私人文本文件。可选 concise、structured、narrative（剧情梗概）。
 - `describe_image` 识别 4 MiB 内 JPEG、PNG 或 WebP，可传 file_id 或当前 Code Mode 运行中的 media_handle。

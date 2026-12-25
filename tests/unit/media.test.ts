@@ -1,3 +1,5 @@
+import { ai } from "../../gateway/features/ai";
+import type { Env } from "../../gateway/env";
 import { segments } from "../../gateway/features/scribe";
 import { toToolSchema } from "../../shared/mcp";
 import { fixture } from "./db";
@@ -23,6 +25,19 @@ import {
 import { adapters } from "../../gateway/adapters";
 import { audioFixture } from "./private-audio";
 
+it("rejects unknown AI tools without invoking a model", async () => {
+  const run = vi.fn();
+  await expect(
+    ai(
+      { AI: { run } } as unknown as Env,
+      "unknown",
+      {},
+      [],
+      AbortSignal.timeout(1000),
+    ),
+  ).rejects.toMatchObject({ code: "TOOL_NOT_ALLOWED" });
+  expect(run).not.toHaveBeenCalled();
+});
 vi.mock("node:https", () => ({ get: vi.fn() }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();

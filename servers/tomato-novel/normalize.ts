@@ -1190,34 +1190,3 @@ export function normalizeAuthor(payload: JsonObject): JsonObject {
     works,
   });
 }
-
-/** Normalize a `/api/v1/books/{id}/related` payload. */
-/**
- * Last-resort recursive text lookup, mirroring `_extractChapterText` in
- * api_client.dart (used for legacy text-only chapter responses).
- */
-export function extractTextFromAny(payload: unknown): string {
-  const visit = (value: unknown, depth: number): string => {
-    if (depth > 7 || value === null || value === undefined) return '';
-    const map = asObject(value);
-    if (map) {
-      for (const key of ['content', 'text', 'article_content', 'body']) {
-        const candidate = map[key];
-        if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
-      }
-      for (const child of Object.values(map)) {
-        const found = visit(child, depth + 1);
-        if (found) return found;
-      }
-      return '';
-    }
-    if (Array.isArray(value)) {
-      for (const child of value) {
-        const found = visit(child, depth + 1);
-        if (found) return found;
-      }
-    }
-    return '';
-  };
-  return visit(payload, 0);
-}

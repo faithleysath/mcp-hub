@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { it, expect } from "vitest";
-import { assets, pages } from "../../scripts/build";
+import { assets, pages, checkAssets } from "../../scripts/build";
 import { headers } from "../../shared/security";
 import { consent } from "../../web/pages/consent";
 import { consent as generated } from "#oauth-consent";
@@ -8,6 +8,14 @@ import { catalog } from "../../catalog";
 import { toolTitles } from "../../web/copy/tool-titles.zh-CN";
 import { title } from "../../web/components";
 
+it("rejects missing local resources in pages, consent and CSS", () => {
+  for (const [path, body] of [
+    ["/servers/x.html", '<img src="../missing.svg">'],
+    ["/authorize", '<script src="/main.js"></script>'],
+    ["/assets/style.css", "url('font.woff2?v=1')"],
+  ])
+    expect(() => checkAssets(path, body, new Set())).toThrow("missing asset");
+});
 function cacheRules(url: string) {
   let matches = false;
   const values = [];
@@ -43,13 +51,15 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(html["index.html"]).toContain("服务状态待核对");
   expect(html["account.html"]).toContain('id="garden"');
   expect(html["account.html"]).toContain('id="pair"');
-  expect(market.match(/class="tag status">待核对/g)).toHaveLength(5);
+  expect(market.match(/class="tag status">待核对/g)).toHaveLength(
+    catalog.length,
+  );
   const detail = html["servers/bilibili.html"];
   expect(detail).toContain('id="connect" disabled');
-  expect(detail.match(/class="tool"/g)).toHaveLength(34);
-  expect(html["servers/tomato-novel.html"].match(/class="tool"/g)).toHaveLength(
-    24,
-  );
+  for (const entry of catalog)
+    expect(
+      html["servers/" + entry.slug + ".html"].match(/class="tool"/g),
+    ).toHaveLength(entry.tools.length);
   for (const page of [...Object.values(html), consent])
     expect(page).not.toMatch(
       /<style\b|<script\b(?![^>]*\ssrc=)|\s(?:style|on\w+)=|submit_feedback/i,

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
-import { invoke, valid } from "../../servers/netease-music";
+import { invoke, valid } from "../../servers/netease-music/invoke";
 import {
   eapi,
   eapiResDecrypt,

@@ -1,3 +1,4 @@
+import { policy } from "../../shared/policy";
 import { summarize } from "../../gateway/features/digest";
 import { fixture, oauth } from "./db";
 const auth = oauth("/mcp/tomato-novel");
@@ -197,13 +198,19 @@ it("merges narrative sections, filters invented terms and rejects fictional char
   const env = { AI: { run } } as unknown as Env;
   const text = "小王归家。".repeat(5000);
   expect(
-    await summarize(env, "model", text, "narrative", AbortSignal.timeout(5000)),
+    await summarize(
+      env,
+      policy.models.summary,
+      text,
+      "narrative",
+      AbortSignal.timeout(5000),
+    ),
   ).toMatchObject({ terms: [], characters: ["小王"] });
   expect(run).toHaveBeenCalledTimes(3);
   await expect(
     summarize(
       env,
-      "model",
+      policy.models.summary,
       "不存在的角色",
       "narrative",
       AbortSignal.timeout(5000),

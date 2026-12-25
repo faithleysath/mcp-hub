@@ -46,13 +46,6 @@ export async function measured<T>(
   });
   return result;
 }
-export function storage(db: D1Database) {
-  return db
-    .prepare(
-      "SELECT count(*) file_count,coalesce(sum(max_bytes),0) used_bytes,10737418240 max_bytes,2000 max_files FROM files",
-    )
-    .first();
-}
 export type Row = z.output<typeof file> & {
   id: string;
   object_key: string;

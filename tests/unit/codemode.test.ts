@@ -10,7 +10,7 @@ import gateway, { type Env } from "../../gateway/router";
 import { run as execute, search, strip } from "../../gateway/codemode";
 import { scope } from "../../gateway/mcp/scope";
 import { quickjs } from "../../gateway/codemode/quickjs";
-import { catalog } from "../../catalog";
+import { catalog, toolCount } from "../../catalog";
 
 vi.mock("../../gateway/codemode/wasm", () => ({
   default: Reflect.construct(WebAssembly.Module, [
@@ -185,15 +185,15 @@ it("discovers compact definitions and limits attachments", () => {
   let cursor: string | undefined;
   do {
     const page = search({ detail: true, limit: 50, cursor });
-    expect(page.total).toBe(100);
+    expect(page.total).toBe(toolCount);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
     expect(page.items.length).toBeGreaterThan(0);
     found.push(...page.items);
     cursor = page.next_cursor ?? undefined;
     if (cursor) expect(cursor).toBe(String(found.length));
   } while (cursor);
-  expect(found).toHaveLength(100);
-  expect(new Set(found.map((t) => t.id)).size).toBe(100);
+  expect(found).toHaveLength(toolCount);
+  expect(new Set(found.map((t) => t.id)).size).toBe(toolCount);
   expect(search({ tool: "bilibili.search" }).items.map((t) => t.id)).toEqual([
     "bilibili.search",
   ]);
@@ -302,7 +302,7 @@ it("SDK handshake, images and notification", async () => {
   const validate = new Ajv().compile(listed[0].outputSchema!);
   for (const detail of [false, true]) {
     const result = search({ detail });
-    expect(result.total).toBe(100);
+    expect(result.total).toBe(toolCount);
     expect(result.next_cursor).toBe(String(result.items.length));
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);

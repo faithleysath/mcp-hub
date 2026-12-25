@@ -1,7 +1,7 @@
 {
   "^gateway/(account|oauth|migrations)/": "npm test -- tests/integration",
   "^gateway/(mcp|codemode|adapters)/|^servers/": "npm run catalog:check && npm test -- tests/unit tests/integration/workerd.test.ts",
-  "^gateway/(policy|features|logs|usage)/|^shared/": "npm test -- tests/unit tests/integration",
-  "^web/|^gateway/health": "npm test -- tests/unit/connect.test.ts tests/unit/health.test.ts tests/unit/assets.test.ts web/client tests/integration/oauth.test.ts && npm run build",
+  "^gateway/((policy|features)/|logs|usage|download|router|worker)|^shared/": "npm test -- tests/unit tests/integration",
+  "^web/": "npm test -- tests/unit/connect.test.ts tests/unit/assets.test.ts web/client tests/integration/oauth.test.ts && npm run build",
   "^scripts/|^catalog/|^tests/|^gateway/wrangler|^package|^\\.github": "npm run verify-mcp-hub"
 }

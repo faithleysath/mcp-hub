@@ -1,3 +1,4 @@
+import type { WorkerModel } from "../../shared/models";
 import { start } from "../usage";
 import type { Env } from "../env";
 export const generation = {
@@ -10,14 +11,14 @@ export function output(result: any) {
 }
 export async function runAI(
   env: Env,
-  model: string,
+  model: WorkerModel,
   input: unknown,
   options?: AiOptions,
 ) {
-  const finish = await start(env, "workers_ai", model, "tokens");
+  const finish = await start(env, model.provider, model.id, "tokens");
   try {
     const result: any = await env.AI.run(
-      model,
+      model.id as string,
       input as Record<string, unknown>,
       options,
     );

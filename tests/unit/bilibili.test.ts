@@ -19,9 +19,8 @@ import { remote } from "../../gateway/adapters/bilibili";
 const schemas = tools.map(toToolSchema);
 import { decode, nonemptyPage } from "../../servers/bilibili/upstream/client";
 import { ttl, inputs } from "../../servers/bilibili/contracts";
-it("exposes exactly the 34 named typed contracts", () => {
+it("exposes the named typed contracts", () => {
   expect(schemas.map((t) => t.name).sort()).toEqual(Object.keys(ttl).sort());
-  expect(schemas).toHaveLength(34);
   for (const s of schemas) {
     expect(s.inputSchema.additionalProperties).toBe(false);
     expect(s.outputSchema.additionalProperties).toBe(false);

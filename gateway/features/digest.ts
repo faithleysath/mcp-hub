@@ -1,3 +1,4 @@
+import type { Config } from "../../shared/policy";
 import { runAI, generation, output } from "../policy/ai";
 import { z } from "zod";
 import { plot } from "../../shared/tools";
@@ -115,7 +116,7 @@ function sanitizeTerms(
 
 async function callAndParse(
   env: Env,
-  model: string,
+  model: Config["models"]["summary"],
   input: ChatCompletionsInput,
   verifyText: string,
   signal: AbortSignal,
@@ -139,7 +140,7 @@ async function callAndParse(
 }
 export async function summarize(
   env: Env,
-  model: string,
+  model: Config["models"]["summary"],
   text: string,
   mode: string,
   signal: AbortSignal,

@@ -8,7 +8,9 @@ import { tools as aiTools } from "../../servers/ai/tools";
 import { mediaTools } from "../../shared/bili-media";
 import { tools as musicTools } from "../../servers/netease-music/tools";
 import { files, imageMime } from "../features/files";
-import { ai, bili, deliver, deliveryGuard } from "../features/media";
+import { ai } from "../features/ai";
+import { bili } from "../features/media";
+import { deliver, deliveryGuard } from "../features/delivery";
 import { policy } from "../../shared/policy";
 import { Fault } from "../policy/dependencies";
 import { Busy } from "../policy/cache";
@@ -110,66 +112,64 @@ async function inline(
     );
   }
 }
-export const adapters: Record<ServiceSlug, (c: Call) => Promise<ToolResponse>> =
-  {
-    files: (c) =>
-      inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i, c.signal)),
-    ai: (c) => inline(c, aiTools, (a, i) => ai(c.env, c.tool, a, i, c.signal)),
-    "tomato-novel": ({ env, ctx, headers, signal, id, tool, data, body }) =>
-      tomato(env, ctx, headers, signal, id, tool, data.params.arguments, body),
-    bilibili: (c) => {
-      const { signal, env, data, body, id, tool, ctx } = c;
-      const entries = Object.values(mediaTools);
-      if (!entries.some((t) => t.name === tool))
-        return remote(signal, env.BILIBILI_ORIGIN_KEY, {
-          data,
-          body,
-          id,
-          tool,
-          ctx,
-        });
-      return inline(c, entries, (a, i) =>
-        bili(env, tool.slice(4), a, i, signal),
-      );
-    },
-    "netease-music": (c) => {
-      const { id, tool, data, ctx, signal, env } = c;
-      if (tool !== "get_covers")
-        return netease(id, tool, data.params.arguments ?? {}, ctx, signal);
-      return inline(c, musicTools, async ({ delivery, ...a }, images) => {
-        const config = policy;
-        deliveryGuard(env, config, delivery);
-        const res = await netease(id, tool, a, ctx, signal),
-          msg = await res.clone().json<any>();
-        if (msg.result?.isError) return res;
-        const value = msg.result.structuredContent;
-        const url = new URL(value.url);
-        if (
-          url.protocol !== "https:" ||
-          url.port ||
-          url.username ||
-          url.password ||
-          !/^p\d+\.music\.126\.net$/.test(url.hostname)
-        )
-          throw new Fault("INVALID_RESPONSE");
-        const r = await fetch(url, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
-          redirect: "manual",
-        });
-        if (!r.ok) throw new Fault("REQUEST_FAILED");
-        const bytes = await boundedBody(r, 4194304);
-        images.push({ bytes, mime: imageMime(bytes) });
-        return {
-          ...value,
-          ...(await deliver(
-            env,
-            config,
-            delivery,
-            images,
-            "netease-music",
-            signal,
-          )),
-        };
+type Adapter = (c: Call) => Promise<ToolResponse>;
+export const adapters: Record<ServiceSlug, Adapter> = {
+  files: (c) =>
+    inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i, c.signal)),
+  ai: (c) => inline(c, aiTools, (a, i) => ai(c.env, c.tool, a, i, c.signal)),
+  "tomato-novel": ({ env, ctx, headers, signal, id, tool, data, body }) =>
+    tomato(env, ctx, headers, signal, id, tool, data.params.arguments, body),
+  bilibili: (c) => {
+    const { signal, env, data, body, id, tool, ctx } = c;
+    const entries = Object.values(mediaTools);
+    if (!entries.some((t) => t.name === tool))
+      return remote(signal, env.BILIBILI_ORIGIN_KEY, {
+        data,
+        body,
+        id,
+        tool,
+        ctx,
       });
-    },
-  };
+    return inline(c, entries, (a, i) => bili(env, tool.slice(4), a, i, signal));
+  },
+  "netease-music": (c) => {
+    const { id, tool, data, ctx, signal, env } = c;
+    if (tool !== "get_covers")
+      return netease(id, tool, data.params.arguments ?? {}, ctx, signal);
+    return inline(c, musicTools, async ({ delivery, ...a }, images) => {
+      const config = policy;
+      deliveryGuard(env, config, delivery);
+      const res = await netease(id, tool, a, ctx, signal),
+        msg = await res.clone().json<any>();
+      if (msg.result?.isError) return res;
+      const value = msg.result.structuredContent;
+      const url = new URL(value.url);
+      if (
+        url.protocol !== "https:" ||
+        url.port ||
+        url.username ||
+        url.password ||
+        !/^p\d+\.music\.126\.net$/.test(url.hostname)
+      )
+        throw new Fault("INVALID_RESPONSE");
+      const r = await fetch(url, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        redirect: "manual",
+      });
+      if (!r.ok) throw new Fault("REQUEST_FAILED");
+      const bytes = await boundedBody(r, 4194304);
+      images.push({ bytes, mime: imageMime(bytes) });
+      return {
+        ...value,
+        ...(await deliver(
+          env,
+          config,
+          delivery,
+          images,
+          "netease-music",
+          signal,
+        )),
+      };
+    });
+  },
+};

@@ -1,4 +1,5 @@
 import { it, expect } from "vitest";
+import { models, upstreams } from "../../shared/models";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 it("upgrades history without counting completed events twice", () => {
@@ -17,6 +18,22 @@ it("upgrades history without counting completed events twice", () => {
   migrate("0002_phase3");
   migrate("0003_garden_cleanup");
   expect(rows()).toEqual(before);
+  const ddl = String(
+    db.prepare("SELECT sql FROM sqlite_master WHERE name='usage_events'").get()
+      ?.sql,
+  );
+  const allowed = /CHECK\s*\(\s*provider\s+IN\s*\(([^)]+)\)/i.exec(ddl)?.[1];
+  expect(
+    allowed
+      ?.split(",")
+      .map((x) => x.trim().slice(1, -1))
+      .sort(),
+  ).toEqual([...upstreams].sort());
+  for (const [task, entries] of Object.entries(models))
+    for (const model of entries) {
+      expect(model.task).toBe(task);
+      expect(upstreams).toContain(model.provider);
+    }
   expect(
     db
       .prepare(

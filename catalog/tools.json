@@ -1978,13 +1978,7 @@
         },
         "source": {
           "type": "string",
-          "enum": [
-            "novel",
-            "legacy_text"
-          ]
-        },
-        "note": {
-          "type": "string"
+          "const": "novel"
         },
         "format": {
           "type": "string",

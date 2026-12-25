@@ -1,3 +1,4 @@
+import { policy } from "../../shared/policy";
 import { readFileSync } from "node:fs";
 vi.mock("../../gateway/codemode/wasm", () => ({
   default: Reflect.construct(WebAssembly.Module, [
@@ -108,8 +109,8 @@ it("persists started before speech submission and does not retry unknown outcome
   expect(
     db.prepare("SELECT status,units FROM usage_events").get(),
   ).toMatchObject({ status: "unknown", units: null });
-  await runAI(env, "model", {});
-  await runAI(env, "model", {});
+  await runAI(env, policy.models.summary, {});
+  await runAI(env, policy.models.summary, {});
   expect(
     db.prepare("SELECT * FROM usage_daily WHERE provider='workers_ai'").get(),
   ).toMatchObject({

@@ -20,7 +20,7 @@ export function canonical(args: unknown) {
       : v,
   );
 }
-const prefix = "https://mcp.isok.dev/_tomato/v5/";
+const prefix = "https://mcp.isok.dev/_tomato/v6/";
 async function read(key: string) {
   try {
     return await (await caches.default.match(key))?.json<any>();
@@ -50,7 +50,7 @@ function save(
 function valid(tool: string, result: any) {
   if (!result || result.isError || result.content?.[0]?.type !== "text")
     return false;
-  const v = result.structuredContent ?? JSON.parse(result.content[0].text);
+  const v = result.structuredContent;
   if (
     !v ||
     v.error ||

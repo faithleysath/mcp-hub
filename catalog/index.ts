@@ -6,6 +6,7 @@ export const meta: Record<
 > = metadata;
 import { services, type Service } from "../shared/services.ts";
 import tools from "./tools.json" with { type: "json" };
+export const toolCount = tools.length;
 export type Entry = Service & { tools: { name: string; title: string }[] };
 export const catalog: Entry[] = services.map((e) => ({
   ...e,

@@ -248,7 +248,7 @@ resolve_link: z.strictObject({ kind: z.literal('book'), book_id: z.string().rege
   }),
   get_chapter_content: z.object({
     item_id: z.string(), title: str.optional(), content_decrypted: bool.optional(),
-    source: z.enum(['novel', 'legacy_text']), note: str.optional(),
+    source: z.literal('novel'),
     format: z.enum(['text', 'html']), content: z.string(), offset: z.int(),
     returned_chars: z.int(), total_chars: z.int(),
     anchor_matched: bool.optional(), anchor_offset: z.int().optional(),
@@ -491,48 +491,14 @@ async function fetchChapterNovelPayload(
   itemId: string,
 ) {
   const ttl = TOMATO_TTL.get_chapter_content;
-  const cacheKey = itemId;
-  if (client.cacheEnabled) {
-    const cached = chapterCache.get(cacheKey);
-    if (cached) {
-      return { ...cached.value, freshness: makeFreshness(ttl, true, cached.fetchedAt) };
-    }
-  }
-  const encoded = encodeURIComponent(itemId);
-  let primaryError: unknown = null;
-  try {
-    const payload = await client.getObject(`/api/v1/chapters/${encoded}/novel`);
-    const data = N.asObject(payload.data) ?? {};
-    if (data.content_decrypted !== true || !N.text(data.content)) {
-      primaryError = new Error('Illustrated chapter not decrypted (content_decrypted != true)');
-    } else {
-      const entry = { source: 'novel' as const, payload };
-      const now = Date.now();
-      if (client.cacheEnabled) {
-        chapterCache.set(cacheKey, entry, CHAPTER_TTL_MS, utf8Bytes(JSON.stringify(payload)), now);
-      }
-      return { ...entry, freshness: makeFreshness(ttl, false, new Date(now).toISOString()) };
-    }
-  } catch (error) {
-    primaryError = error;
-  }
-
-  // Fallback: legacy text-only chapter route (the app does the same).
-  try {
-    const fallback = await client.getObject(`/api/v1/chapters/${encoded}`);
-    const raw = N.extractTextFromAny(fallback);
-    if (raw) {
-      const entry = { source: 'legacy_text' as const, payload: { raw } };
-      const now = Date.now();
-      if (client.cacheEnabled) {
-        chapterCache.set(cacheKey, entry, CHAPTER_TTL_MS, utf8Bytes(raw), now);
-      }
-      return { ...entry, freshness: makeFreshness(ttl, false, new Date(now).toISOString()) };
-    }
-  } catch {
-    // Report the primary illustrated-content error below.
-  }
-  throw primaryError instanceof Error ? primaryError : new Error(String(primaryError ?? 'Chapter read failed'));
+  const cached = client.cacheEnabled && chapterCache.get(itemId);
+  if (cached) return { payload: cached.value, freshness: makeFreshness(ttl, true, cached.fetchedAt) };
+  const payload = await client.getObject(`/api/v1/chapters/${encodeURIComponent(itemId)}/novel`);
+  const data = N.asObject(payload.data) ?? {};
+  if (data.content_decrypted !== true || typeof data.content !== 'string' || !data.content.trim()) throw new UpstreamError('Chapter content unavailable');
+  const now = Date.now();
+  if (client.cacheEnabled) chapterCache.set(itemId, payload, CHAPTER_TTL_MS, utf8Bytes(JSON.stringify(payload)), now);
+  return { payload, freshness: makeFreshness(ttl, false, new Date(now).toISOString()) };
 }
 
 export function fail(error: unknown) {
@@ -886,37 +852,20 @@ offset:z.int().nonnegative(),session:str.max(1024),
     handler: (args, client: NovelSoundReader) =>
       run('get_chapter_content', async () => {
         const fetched = await fetchChapterNovelPayload(client, args.item_id);
-        let pageObj: N.JsonObject;
-        if (fetched.source === 'novel') {
-          const data = N.asObject(fetched.payload.data) ?? {};
-          const raw = N.text(data.content);
-          const full = args.format === 'html' ? raw : N.htmlToText(raw, args.include_images);
-          const slice = args.anchor
-            ? N.anchorPage(full, args.anchor, args.occurrence, args.context_chars)
-            : N.contentPage(full, args.offset, args.max_chars);
-          pageObj = {
-            source: 'novel',
-            item_id: N.text(data.item_id) || args.item_id,
-            title: N.text(data.title),
-            content_decrypted: data.content_decrypted === true,
-            format: args.format,
-            ...slice,
-          };
-        } else {
-          const raw = N.text(fetched.payload.raw);
-          const slice = args.anchor
-            ? N.anchorPage(raw, args.anchor, args.occurrence, args.context_chars)
-            : N.contentPage(raw, args.offset, args.max_chars);
-          pageObj = {
-            source: 'legacy_text',
-            item_id: args.item_id,
-            title: '',
-            content_decrypted: true,
-            format: 'text',
-            ...slice,
-            note: 'Illustrated chapter unavailable. Showing text only.',
-          };
-        }
+        const data = N.asObject(fetched.payload.data) ?? {};
+        const raw = N.text(data.content);
+        const full = args.format === 'html' ? raw : N.htmlToText(raw, args.include_images);
+        const slice = args.anchor
+          ? N.anchorPage(full, args.anchor, args.occurrence, args.context_chars)
+          : N.contentPage(full, args.offset, args.max_chars);
+        const pageObj: N.JsonObject = {
+          source: 'novel',
+          item_id: N.text(data.item_id) || args.item_id,
+          title: N.text(data.title),
+          content_decrypted: data.content_decrypted === true,
+          format: args.format,
+          ...slice,
+        };
         if (args.include_nav && args.book_id) {
           try {
             const { payload: dirPayload } = await fetchDirectoryPayload(client, args.book_id);

@@ -1,3 +1,4 @@
+import { policy } from "../../shared/policy";
 import { start } from "../usage";
 import type { Env } from "../env";
 import { z } from "zod";
@@ -15,7 +16,6 @@ export class Notice extends Error {
   }
 }
 export type Segment = { start: number; end: number; text: string };
-export const model = "scribe_v3";
 
 const response = z.object({
   text: z.string(),
@@ -103,7 +103,8 @@ export async function transcribe(
   env?: Env,
 ) {
   const body = new FormData();
-  body.set("model_id", model);
+  const model = policy.models.transcription;
+  body.set("model_id", model.id);
   body.set(
     "file",
     new File([bytes.slice().buffer], "chunk.mp3", { type: "audio/mpeg" }),
@@ -115,7 +116,7 @@ export async function transcribe(
   for (const term of terms) body.append("keyterms", term);
   const signal = AbortSignal.any([parent, AbortSignal.timeout(45000)]);
   signal.throwIfAborted();
-  const finish = await start(env, "elevenlabs", model, "seconds");
+  const finish = await start(env, model.provider, model.id, "seconds");
   let r: Response;
   let raw;
   try {

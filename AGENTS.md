@@ -9,25 +9,25 @@
 
 ## 架构与契约
 
-- shared/services.ts 唯一服务清单。/mcp 仅 search_tools 和 run_code，/mcp/:slug 单服务短名。跨服务一律 service.tool。目录共 100 个业务工具。
-- tomato-novel 24（只提供小说查询）；TOMATO_NOVEL Service Binding，公开接口 TS 直连，WASM 串行。补充查询限 4 个模板。边缘键 /_tomato/v5/。
-- netease-music 25，内联执行，补充查询 16 个模板。bilibili 34，resolve_link 本地执行，香港双进程负责普通与媒体请求。普通并发 3、间隔至少 350 ms、每分钟 100、排队 16、风控冷却；媒体串行、排队 2、UTC 每日 100 GiB 底层保护不动。普通 /health、媒体 /internal/health 经各自进程验证。
+- shared/services.ts 唯一服务清单。/mcp 仅 search_tools 和 run_code，/mcp/:slug 单服务短名。跨服务一律 service.tool。业务工具总数从 catalog/index.ts 的 toolCount 读取，目录由各 manifest 生成。gateway/adapters/index.ts 是唯一 Record<ServiceSlug, Adapter>；/health 仅存活检查，不聚合探活。
+- tomato-novel 24（只提供小说查询）；TOMATO_NOVEL Service Binding，公开接口 TS 直连，WASM 串行。补充查询限 4 个模板。章节只接收 /novel 的已确认正文，边缘键 /_tomato/v6/，缓存只认 structuredContent。
+- netease-music 25，invoke.ts 内联执行，补充查询 16 个模板。bilibili 34，resolve_link 本地执行，香港双进程负责普通与媒体请求。普通并发 3、间隔至少 350 ms、每分钟 100、排队 16、风控冷却；媒体串行、排队 2、UTC 每日 100 GiB 底层保护不动。普通 /health、媒体 /internal/health 经各自进程验证。
 - files 9、ai 8，内联执行。跨服务 delivery 副作用前检查开关。run_code 可写、可删除；只导出返回值引用的本次运行图片句柄，收集 16 项/4 MiB，导出 8 项/2 MiB。
-- 网关 gateway/mcp/http.ts 认证和协议协商，兼容 2026-07-28 与 2025-11-25 至 2024-10-07。QuickJS 最多 16 次调用、并发 4、60 秒。gateway/features/digest.ts 与 media.ts 编排梗概、导览、截帧和字幕转写。只允许 gateway/policy/ai.ts 调用 AI.run。
+- 网关 gateway/mcp/http.ts 认证，gateway/mcp/protocol.ts 负责外部协议协商，兼容 2026-07-28 与 2025-11-25 至 2024-10-07。QuickJS 最多 16 次调用、并发 4、60 秒。gateway/features/ai.ts 显式分发，digest.ts 生成摘要，media.ts 编排导览、截帧及转写，scribe.ts 调用语音服务，delivery.ts 校验并交付，gateway/adapters/hk-media.ts 处理媒体请求和私有文件签名。只允许 gateway/policy/ai.ts 调用 AI.run。
 - 全英文机器契约、snake_case、z.strictObject、对象输出、limit、offset/next_offset 或 cursor/next_cursor。成功含 Freshness；ToolFailure 按 code 分类，不解析错误文本。门户中文文案独立。变更输出直接升对应缓存版本。
-- shared 只引本地或 zod，servers 禁跨服务和 SDK；gateway 不引 web，只有 adapters 可引 servers 或访问 caches.default。Worker fetch 必传 signal。web 禁内联脚本、样式、事件属性和危险 DOM；scripts/build.ts 指纹化资源，#oauth-consent 独立生成，严格 form-action 'none'。
+- shared 只引本地或 zod，servers 禁跨服务和 SDK；gateway 不引 web，只有 adapters 可引 servers 或访问 caches.default。Worker fetch 必传 signal。web 禁内联脚本、样式、事件属性和危险 DOM；web/styles 下 base、catalog、components、consent、garden 五模块；web/components.ts 统一海报与资源表，scripts/build.ts 指纹化并核对输出 HTML、CSS 和授权页本地引用，#oauth-consent 独立生成，严格 form-action 'none'。
 
 ## 会话、API 与 D1
 
-- GitHub 回调 https://mcp.isok.dev/auth/github/callback；Web Session 仅存摘要。/api/me 及 logs、usage、keys、clients、grants、pairing、services、config、files、file-links 限本人会话，写操作必须校验同源 Origin 和 X-CSRF-Token。DCR 窗口 10 分钟或一次成功注册。普通 mcp_live_ 仅调用 MCP；mcp_dbg_ 不能调用 MCP 或管理 API。
-- GET /api/debug/calls、/api/debug/traces/:id（trace_id 或 call_id）、/api/debug/health（live=1 刷新）仅限本人会话或 Bearer 调试 Key。禁止输出任何密钥、Cookie、令牌、签名链接、正文或代码。
-- D1 按序加载 gateway/migrations/0001_init.sql 与 0002_phase3.sql（追加 files、file_links）：web_sessions、api_keys、runtime_config、oauth_clients、oauth_requests、oauth_grants、oauth_tokens、ai_cache、leases、call_logs、usage_events、usage_daily。
+- GitHub 回调 https://mcp.isok.dev/auth/github/callback；Web Session 仅存摘要。/api/me 及 clients、grants、pairing、files、file-links 子路由限本人会话，写操作校验同源 Origin 和 X-CSRF-Token。MCP 只用对应资源的 OAuth 令牌，无 API Key、调试接口、运行时配置表或旧后台。
+- /account 接线花园按客户端归并有效授权；超过 10 天未活跃显示休眠，确认剪断后撤销该客户端全部授权。DCR 窗口 10 分钟、手动关闭或一次注册成功即止。/authorize 使用独立授权页，核对回调主机、资源和期限。
+- D1 顺序执行 gateway/migrations/0001_init.sql、0002_phase3.sql、0003_garden_cleanup.sql，已执行迁移不可改。最终 12 表：web_sessions、oauth_clients、oauth_requests、oauth_grants、oauth_tokens、oauth_pairing、leases、call_logs、usage_events、usage_daily、files、file_links。
 - 每个 MCP 响应 X-Trace-Id。run_code 父子共享 trace，各有独立 ID；仅白名单参数预览，waitUntil 批写。Workers AI 只采信返回 usage；香港按请求体和响应体计字节；ElevenLabs 发送前 started，中断 unknown 不重试。每日 UTC 同事务汇总，不是账单；Cron 17 * * * * 每批清理 2000 条，明细 30 天、日表 365 天。
-- 服务与上游开关、文件 TTL 见 shared/policy.ts；模型注册表见 shared/models.ts。文件和外链每小时清理，不受开关影响。R2 签名密钥仅网关 Secret 持有，香港媒体仅接收短期签名 URL。GitHub、ElevenLabs、香港源站凭证一律以 Secret 管理，禁止读取 .env、回显或提交机密与个人信息。不得创建生产测试 Issue。
+- 服务与上游开关、文件 TTL 见 shared/policy.ts；shared/models.ts 注册 id、task、provider 和视觉参数，shared/policy.ts 选择执行条目；tests/unit/migrations.test.ts 对照最终 usage_events.provider CHECK 与四路供应商。文件和外链每小时清理，不受开关影响。R2 签名密钥仅网关 Secret 持有，香港媒体仅接收短期签名 URL。GitHub、ElevenLabs、香港源站凭证一律以 Secret 管理，禁止读取 .env、回显或提交机密与个人信息。不得创建生产测试 Issue。
 
 ## 验收、发布与文档
 
 - Node 24，npm ci --ignore-scripts。按 .agents/skills/verify-mcp-hub/SKILL.md 增量验证，终验 npm run verify-mcp-hub、git diff --check、gitleaks dir --redact . 和 gitleaks git --redact --log-opts=--all。临时文件只放 /tmp。
 - 工具、instructions 或服务变更后 npm run catalog，一并审查 catalog/tools.json 与 catalog/meta.json。提交前按 .githooks/pre-commit 要求签字 CATALOG_REVIEWED=<hash8>；严禁 --no-verify。
-- 本地验证不等同上线授权。未经明确批准不提交、推送、合并、迁移线上 D1、修改线上资源或密钥。上线前完成代码与视觉双审、确认全新 D1 及绑定、回滚点、香港媒体路由和认证配置；按 CI 发布香港源站、D1、番茄 Worker、网关，再验收认证与工具清单。禁止 workers_dev 与 preview_urls。不得在应用发布时改写域名。
-- 根与服务 README 只写开源用户可用的功能和接入说明；不写本机路径、个人运维仓、VPS、绑定或内部缓存版本。新增服务同步适配器、探活、配置、目录、中文文案、关键词和测试。
+- 本地验证不等同上线授权。未经明确批准不提交、推送、合并、迁移线上 D1、修改线上资源或密钥。上线前完成代码与视觉双审、核对 D1 迁移状态及绑定、回滚点、香港媒体路由和认证配置；按 CI 发布香港源站、番茄 Worker、D1、网关，再验收认证与工具清单。禁止 workers_dev 与 preview_urls。不得在应用发布时改写域名。
+- 根与服务 README 只写开源用户可用的功能和接入说明；不写本机路径、个人运维仓、VPS、绑定或内部缓存版本。新增服务同步适配器、策略、目录、中文文案、关键词和测试。各服务必备 manifest.ts、tools.ts；inline 不设独立入口，service 需 index.ts 和私有 wrangler.jsonc，remote 需 index.ts、main.ts。

@@ -6,7 +6,7 @@ import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
-import { fit, invoke } from "../../servers/netease-music";
+import { fit, invoke } from "../../servers/netease-music/invoke";
 import { tools } from "../../servers/netease-music/tools";
 const schemas = tools.map(toToolSchema);
 import { catalog, endpoint } from "../../catalog";
@@ -516,7 +516,7 @@ it("negotiates official SDK Streamable HTTP and calls through the gateway", asyn
   );
   try {
     const { tools: music } = await client.listTools();
-    expect(music).toHaveLength(25);
+    expect(music).toHaveLength(entry.tools.length);
     for (const t of music) {
       expect(t.title).toMatch(/^[ -~]+$/);
       expect(t.annotations).toMatchObject({

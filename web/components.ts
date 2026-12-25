@@ -11,32 +11,32 @@ import { I } from "./shell.ts";
 
 const cards: Record<
   ServiceSlug,
-  { order: number; description: string; title?: string; poster?: number }
+  { order: number; description: string; title?: string; height: number }
 > = {
   files: {
     order: 3,
-    poster: 3,
+    height: 252,
     description: "暂存文件、预览内容，随时撤销下载短链。",
   },
   ai: {
     order: 4,
-    poster: 4,
+    height: 275,
     description: "读图、转写、生成摘要，提取视频画面。",
   },
   bilibili: {
     order: 0,
-    poster: 0,
+    height: 350,
     description: "搜视频、读弹幕，按时间截帧或转写语音。",
   },
   "tomato-novel": {
     order: 1,
-    poster: 1,
+    height: 225,
     title: "番茄小说",
     description: "从榜单找书，按章节阅读正文和书评。",
   },
   "netease-music": {
     order: 2,
-    poster: 2,
+    height: 262,
     description: "从一首歌找到相似曲目、歌词和热门评论。",
   },
 };
@@ -45,7 +45,19 @@ export const entries = catalog.toSorted(
 );
 export const title = (e: Entry) => escape(cards[e.slug].title ?? e.name);
 export const descriptions = entries.map((e) => cards[e.slug].description);
-export const posters = entries.map((e) => cards[e.slug].poster ?? 0);
+export const posters = entries.map(({ slug }) => {
+  const { order: id, height } = cards[slug];
+  return { id, height, file: "files/" + id + ".svg" };
+});
+export const displayFont = "files/bricolage-grotesque-latin-wght-normal.woff2";
+export const staticAssets = [
+  displayFont,
+  "files/ibm-plex-mono-latin-400-normal.woff2",
+  "cat.svg",
+  "garden.svg",
+  "ink.png",
+  ...posters.map((p) => p.file),
+];
 export const close = `<button class="icon close" type="button" aria-label="关闭">${I("x")}</button>`;
 export function address(value: string) {
   return `<div class="addr"><code>${escape(value)}</code><button class="icon copy" aria-label="复制">${I("copy")}</button></div>`;

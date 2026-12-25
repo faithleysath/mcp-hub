@@ -1,3 +1,4 @@
+import type { Provider } from "../shared/models";
 import type { Env } from "./env";
 type Metric = {
   units?: number;
@@ -7,7 +8,7 @@ type Metric = {
 };
 export async function start(
   env: Env | undefined,
-  provider: "workers_ai" | "hk_media" | "elevenlabs" | "r2",
+  provider: Provider,
   op: string,
   type: "tokens" | "seconds" | "bytes" | "ops",
 ) {

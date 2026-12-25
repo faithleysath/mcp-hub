@@ -72,8 +72,8 @@ export async function mediaVideo(
   if ((!id.bvid && !id.aid) || (id.part && part && id.part !== part)) invalid();
   return { video: id.bvid ?? "av" + id.aid, part: part ?? id.part ?? 1 };
 }
-export async function remote(signal: AbortSignal, key: string, call?: Call) {
-  const id = call?.id ?? null;
+export async function remote(signal: AbortSignal, key: string, call: Call) {
+  const id = call.id;
   const fail = (
     status: number,
     message: string,
@@ -103,15 +103,15 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
         },
       },
     );
-  const timeout = AbortSignal.timeout(call ? 22000 : 5000);
+  const timeout = AbortSignal.timeout(22000);
   const deadline = AbortSignal.any([signal, timeout]);
   try {
-    const name = call?.data.method === "tools/call" ? call.tool : "";
+    const name = call.data.method === "tools/call" ? call.tool : "";
     const local = name === "resolve_link";
     if (!local && !key) return fail(503, "Service unavailable");
     const parsed = schemas
       .get(name)
-      ?.safeParse(call?.data.params.arguments ?? {});
+      ?.safeParse(call.data.params.arguments ?? {});
     if (name && !parsed?.success) invalid();
     const args: any = parsed?.data ?? {};
     if (local) args.input = link(args.input);
@@ -165,7 +165,7 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
       const remaining = Math.floor(
         Math.min(ttl, (Date.parse(fetched) + ttl * 1000 - Date.now()) / 1000),
       );
-      if (cacheKey && call && remaining > 0 && valid(data))
+      if (cacheKey && remaining > 0 && valid(data))
         call.ctx.waitUntil(
           caches.default
             .put(
@@ -184,13 +184,13 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
         : resolve(args.input);
       return deliver(ids.parse(d), false, new Date().toISOString(), seconds);
     }
-    const res = await fetch(origin + (call ? "/mcp" : "/health"), {
-      method: call ? "POST" : "GET",
+    const res = await fetch(origin + "/mcp", {
+      method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: "Basic " + btoa("gateway:" + key),
       },
-      body: call?.body,
+      body: call.body,
       redirect: "manual",
       signal: deadline,
     });
@@ -209,11 +209,10 @@ export async function remote(signal: AbortSignal, key: string, call?: Call) {
         Number(res.headers.get("Retry-After")) || undefined,
       );
     }
-    if (call && res.status === 202) return new Response(null, { status: 202 });
+    if (res.status === 202) return new Response(null, { status: 202 });
     const msg = JSON.parse(
       new TextDecoder().decode(await boundedBody(res, 512 * 1024)),
     );
-    if (!call) return Response.json({ ok: msg.ok === true });
     if (msg.jsonrpc !== "2.0" || msg.id !== id || (!msg.result && !msg.error))
       return fail(502, "Invalid origin response");
     const outcome = res.headers.get("X-MCP-Outcome") ?? "ok";

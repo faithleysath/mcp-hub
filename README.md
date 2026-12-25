@@ -64,7 +64,11 @@
 
 ## 快速接入
 
-默认推荐接入统一入口 `https://mcp.isok.dev/mcp`。以下地址仅限该站维护者使用；自行部署请替换为自己的域名。首次使用 OAuth 动态注册前，在「我的空间 → 接线花园」开启配对窗口。
+默认推荐接入统一入口 `https://mcp.isok.dev/mcp`。以下地址仅限该站维护者使用；自行部署请替换为自己的域名。
+
+1. 部署者用 GitHub 登录[我的空间](https://mcp.isok.dev/account)，在接线花园开启配对。
+2. 在客户端添加下方地址并发起 OAuth 登录。配对窗口开放 10 分钟，首次动态注册成功即关闭。
+3. 在授权页核对应用名、回调主机、工具范围和有效期，再允许连接。每个入口单独授权。
 
 **Claude Code**
 
@@ -94,7 +98,7 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 <summary>单服务直连、OAuth 登录与配对</summary>
 
 - **单服务直连**：把地址替换为上表中的任一单服务地址即可。直连调用使用工具短名（如 `search`），跨服务目录与配置使用 `service.tool`（如 `bilibili.search`）。
-- **OAuth 授权**：直接使用上表地址。配对窗口开放 10 分钟，首次注册成功即关闭。在[我的空间](https://mcp.isok.dev/account)点花查看最近活跃时间，确认剪断接线即可撤销该客户端的全部授权。
+- **OAuth 授权**：直接使用上表地址。在[我的空间](https://mcp.isok.dev/account)点花查看最近活跃时间，确认剪断接线即可撤销该客户端的全部授权。
 
 </details>
 
@@ -105,7 +109,7 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 聚合入口只暴露 2 个精简工具，帮助 AI 用更少的上下文完成跨服务查询：
 
 - **`search_tools`**：按关键词或服务查找可用工具与参数签名，支持分页和完整定义查询。
-- **`run_code`**：在受限的异步脚本环境中串联多次调用（例如 `return await hub.bilibili.get_hot_search({})`），并可通过 `hub.api()` 查阅工具目录、在返回值中保留需要导出的图片句柄。每次运行最多收集 16 张、4 MiB，导出 8 张、2 MiB。`media_handle` 仅限本次运行。
+- **`run_code`**：在受限的异步脚本环境中串联多次调用（例如 `return await hub.bilibili.get_hot_search({})`），并可通过 `hub.api()` 查阅工具目录、在返回值中保留需要导出的图片句柄。单次最多调用 16 次、并发 4 次、运行 60 秒。每次运行最多收集 16 张、4 MiB，导出 8 张、2 MiB。`media_handle` 仅限本次运行。
 
 ---
 
@@ -131,4 +135,4 @@ npm run build
 
 - `servers/tomato-novel`：部分代码改编自 `fq-mcp`（[MIT](servers/tomato-novel/LICENSE)）；分类组件来自 [novel-sound PR #648](https://github.com/ch6vip/novel-sound/pull/648)（[GPL-3.0](servers/tomato-novel/wasm/LICENSE-GPL-3.0.txt)），对应源码说明见 [番茄阅读文档](servers/tomato-novel/README.md)。
 - `servers/bilibili`：接口选型参考 [qwerprog/bili-tools](https://github.com/qwerprog/bili-tools)（MIT）。
-- 站点字体：`Bricolage Grotesque`（[SIL OFL 1.1](web/assets/files/LICENSE)）。
+- 站点字体：[Bricolage Grotesque](web/assets/files/LICENSE)、[IBM Plex Mono](web/assets/files/IBM-Plex-Mono-LICENSE)（SIL OFL 1.1）。

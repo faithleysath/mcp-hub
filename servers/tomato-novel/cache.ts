@@ -69,7 +69,7 @@ export class IsolateCache<T = JsonObject> {
 }
 
 export const directoryCache = new IsolateCache<JsonObject>(48, 12 * 1024 * 1024);
-export const chapterCache = new IsolateCache<{ source: 'novel' | 'legacy_text'; payload: JsonObject }>(64, 8 * 1024 * 1024);
+export const chapterCache = new IsolateCache<JsonObject>(64, 8 * 1024 * 1024);
 
 export function clearWorkerCaches(): void {
   directoryCache.clear();

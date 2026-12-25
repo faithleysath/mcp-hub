@@ -176,7 +176,19 @@ it("checks business codes, continuation failures, semantic tabs and bounded raw 
   ])
     await call("get_book_directory", args, true);
 });
-it("pages local collections and both chapter sources", async ({
+it("rejects unconfirmed chapter content without another upstream read", async ({
+  onTestFinished,
+}) => {
+  const { client, call } = await connect();
+  onTestFinished(() => client.close());
+  const before = mock.mock.calls.length;
+  reply({ data: { content_decrypted: false, content: "unconfirmed" } });
+  await call("get_chapter_content", { item_id: "9371" }, true);
+  expect(mock.mock.calls.slice(before).map(([path]) => path)).toEqual([
+    "/api/v1/chapters/9371/novel",
+  ]);
+});
+it("pages local collections and chapter content", async ({
   onTestFinished,
 }) => {
   const { client, call } = await connect();
@@ -219,17 +231,14 @@ it("pages local collections and both chapter sources", async ({
   });
   expect(escaped.next_offset).toBe(escaped.content.length);
   expect(escaped.has_more).toBe(true);
-  for (const legacy of [false, true]) {
-    if (legacy) reply({}, 500);
-    reply({ data: { content_decrypted: true, content: "abcdef" } });
-    expect(
-      await call("get_chapter_content", {
-        item_id: 1,
-        offset: 2,
-        max_chars: 2,
-      }),
-    ).toMatchObject({ content: "cd", total_chars: 6, next_offset: 4 });
-  }
+  reply({ data: { content_decrypted: true, content: "abcdef" } });
+  expect(
+    await call("get_chapter_content", {
+      item_id: 1,
+      offset: 2,
+      max_chars: 2,
+    }),
+  ).toMatchObject({ content: "cd", total_chars: 6, next_offset: 4 });
 });
 
 it("links chapter previews and item lookup to existing tools", async ({

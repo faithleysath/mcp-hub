@@ -319,20 +319,24 @@ const metadata = {
   [prefix + "protocolVersion"]: modern,
   [prefix + "clientCapabilities"]: {},
 };
+import { catalog, toolCount } from "../../catalog";
 const routes = [
-  ["/mcp", 2, "search_tools", {}],
+  ["/mcp", "search_tools", {}],
   [
     "/mcp/tomato-novel",
-    24,
     "resolve_link",
     { url: "https://fanqienovel.com/page/7663395604340411416" },
   ],
-  ["/mcp/bilibili", 34, "resolve_link", { input: "av170001" }],
-  ["/mcp/netease-music", 25, "get_charts", {}],
+  ["/mcp/bilibili", "resolve_link", { input: "av170001" }],
+  ["/mcp/netease-music", "get_charts", {}],
 ] as const;
 it.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
-  async (path, count, name, args) => {
+  async (path, name, args) => {
+    const count =
+      path === "/mcp"
+        ? 2
+        : catalog.find((e) => e.slug === path.slice(5))!.tools.length;
     const { mf, oauth } = await fixture();
     const auth = oauth(path);
     try {
@@ -437,7 +441,7 @@ it.each(routes)(
         if (!current) expect(hello.serverInfo.name).toBe(serverName);
         if (serverName === "tomato-novel")
           expect(hello.instructions).not.toContain("tomato-novel-mcp");
-        if (count === 2)
+        if (path === "/mcp")
           expect(hello.instructions).toMatch(/search_tools.*run_code/);
         if (current)
           expect(hello).toMatchObject({
@@ -452,7 +456,7 @@ it.each(routes)(
         const tools = (await call("tools/list")).tools;
         expect(tools).toHaveLength(count);
         const structured = v >= "2025-06-18";
-        if (count === 2) {
+        if (path === "/mcp") {
           if (structured)
             expect(tools[0].outputSchema.required).toEqual([
               "items",
@@ -474,14 +478,14 @@ it.each(routes)(
         const result = await call("tools/call", { name, arguments: args });
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
-        if (count === 2) {
-          expect(value.total).toBe(100);
+        if (path === "/mcp") {
+          expect(value.total).toBe(toolCount);
           expect(value.next_cursor).toBe(String(value.items.length));
           expect(value).not.toHaveProperty("limits");
         }
         if (structured) expect(result.structuredContent).toEqual(value);
         else expect(result).not.toHaveProperty("structuredContent");
-        if (count === 2) {
+        if (path === "/mcp") {
           const script = await call("tools/call", {
             name: "run_code",
             arguments: {
