@@ -55,17 +55,9 @@ export async function account() {
     $("#seed").hidden = guest || !!deadline;
     $("#pair").hidden = !deadline;
     $("#seed span").textContent = count ? "种一朵新花" : "种下第一朵花";
-    const summary = $("#summary");
-    if (guest) summary.textContent = "黑猫在等你。登录后查看你的接线花园。";
-    else if (deadline)
-      summary.textContent = "10 分钟内仅限 1 个新客户端，接入后自动关闭。";
-    else if (!count)
-      summary.textContent = "还没有授权，种下第一朵花来连接客户端。";
-    else {
-      const b = document.createElement("b");
-      b.textContent = String(count);
-      summary.replaceChildren("已授权 ", b, " 个客户端 · 点花查看详情");
-    }
+    $("#summary").textContent = deadline
+      ? "10 分钟内仅限 1 个新客户端，接入后自动关闭。"
+      : "";
     const total = Math.max(
       1,
       Math.ceil((count + Number(!!deadline)) / pageSize),

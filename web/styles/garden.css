@@ -1,15 +1,23 @@
 body.space {
+  min-height: 100dvh;
   padding-top: env(safe-area-inset-top);
+}
+.space #problem {
+  top: max(16px, env(safe-area-inset-top));
+  bottom: auto;
+  width: max-content;
 }
 #space {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 18px 0 38px;
+  padding: 0 0 12px;
+  --scene-width: min(91vw, 1260px, 150dvh);
   text-align: center;
 }
 .garden-status {
+  min-height: 24px;
   position: relative;
   z-index: 1;
   pointer-events: none;
@@ -27,14 +35,13 @@ body.space {
   font-size: 16px;
   line-height: 1.5;
 }
-#summary b {
-  color: var(--blue);
-  font-size: 1.14em;
+#space:has(#pages:not([hidden])) {
+  --scene-width: min(91vw, 1260px, 150dvh - 120px);
 }
 .scene {
   position: relative;
-  width: min(91%, 1260px, 157svh);
-  margin: 24px auto 16px;
+  width: var(--scene-width);
+  margin: clamp(8px, 6dvh - 36px, 20px) auto 12px;
 }
 #garden {
   width: 100%;
@@ -521,8 +528,7 @@ body.space:has(dialog[open]) {
 }
 @media (max-width: 1000px) {
   .scene {
-    width: 96%;
-    margin: 32px 0 20px;
+    width: min(96%, 150dvh);
   }
   #garden text {
     font-size: 23px;
@@ -542,9 +548,9 @@ body.space:has(dialog[open]) {
     max-height: calc(100dvh - 40px);
     padding: 0;
     overflow: visible;
-    --width: min(91vw, 1260px, 157svh);
+    --width: var(--scene-width);
     --x: calc(50vw + (var(--cx) - 600) * var(--width) / 1200);
-    --y: calc(50vh + 22px + (var(--cy) - 230) * var(--width) / 1200);
+    --y: calc(50dvh - 12px + (var(--cy) - 230) * var(--width) / 1200);
     --dx: 157px;
     --tip: var(--dx);
     left: clamp(18px, calc(var(--x) - var(--dx)), 100vw - 336px);
@@ -567,12 +573,13 @@ body.space:has(dialog[open]) {
     --cx: 277;
     --cy: 261;
     --r: 74;
+    --dx: 184px;
   }
   #card[data-slot="2"] {
     --cx: 405;
     --cy: 127;
     --r: 81;
-    --dx: 250px;
+    --dx: 278px;
   }
   #card[data-slot="3"] {
     --cx: 923;
@@ -589,7 +596,8 @@ body.space:has(dialog[open]) {
   #card[data-slot="5"] {
     --cx: 594;
     --cy: 95;
-    --r: 60;
+    --r: 90;
+    --side-tip: min(230px, 28dvh);
   }
   #card[data-placement="below"] {
     --offset: calc(15px + var(--r) * var(--width) / 1200);
@@ -599,7 +607,7 @@ body.space:has(dialog[open]) {
   }
   #card[data-placement="right"],
   #card[data-placement="left"] {
-    --offset: -78px;
+    --offset: calc(-1 * var(--side-tip, 78px));
     --gap: calc(18px + var(--r) * var(--width) / 1200);
     --dx: calc(-1 * var(--gap));
   }
@@ -624,7 +632,7 @@ body.space:has(dialog[open]) {
     transform: rotate(225deg);
   }
   #card[data-placement="right"]::after {
-    top: 68px;
+    top: calc(var(--side-tip, 78px) - 10px);
     left: -9px;
     transform: rotate(-45deg);
   }
