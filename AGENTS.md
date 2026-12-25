@@ -15,7 +15,7 @@
 - files 9、ai 8，内联执行。跨服务 delivery 副作用前检查开关。run_code 可写、可删除；只导出返回值引用的本次运行图片句柄，收集 16 项/4 MiB，导出 8 项/2 MiB。
 - 网关 gateway/mcp/http.ts 认证，gateway/mcp/protocol.ts 负责外部协议协商，兼容 2026-07-28 与 2025-11-25 至 2024-10-07。QuickJS 最多 16 次调用、并发 4、60 秒。gateway/features/ai.ts 显式分发，digest.ts 生成摘要，media.ts 编排导览、截帧及转写，scribe.ts 调用语音服务，delivery.ts 校验并交付，gateway/adapters/hk-media.ts 处理媒体请求和私有文件签名。只允许 gateway/policy/ai.ts 调用 AI.run。
 - 全英文机器契约、snake_case、z.strictObject、对象输出、limit、offset/next_offset 或 cursor/next_cursor。成功含 Freshness；ToolFailure 按 code 分类，不解析错误文本。门户中文文案独立。变更输出直接升对应缓存版本。
-- shared 只引本地或 zod，servers 禁跨服务和 SDK；gateway 不引 web，只有 adapters 可引 servers 或访问 caches.default。Worker fetch 必传 signal。web 禁内联脚本、样式、事件属性和危险 DOM；web/styles 下 base、catalog、components、consent、garden 五模块；web/components.ts 统一海报与资源表，scripts/build.ts 指纹化并核对输出 HTML、CSS 和授权页本地引用，#oauth-consent 独立生成，严格 form-action 'none'。
+- shared 只引本地或 zod，servers 禁跨服务和 SDK；gateway 不引 web，只有 adapters 可引 servers 或访问 caches.default。Worker fetch 必传 signal。web 禁内联脚本、样式、事件属性和危险 DOM；web/styles 下 base、catalog、components、consent、garden 五模块；web/ 根层不放源码。web/content 按 ServiceSlug 管理海报、资源和文案；web/views/render.tsx 是构建视图唯一出口，使用 web/jsx 同步转义运行时，禁止 JSX spread、key、动态 raw 和 React 别名。web/client 只引同层纯 TS（测试可引 vitest）；scripts/build.ts 通过 metafile 锁定浏览器输入、指纹化并核对输出 HTML、CSS 和授权页本地引用。#oauth-consent 独立生成，Worker 只消费字符串和七个双引号 data-* 占位符，严格 form-action 'none'。
 
 ## 会话、API 与 D1
 

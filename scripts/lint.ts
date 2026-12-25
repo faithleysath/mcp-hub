@@ -7,7 +7,9 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { services, type Service } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
-import { consent } from "../web/pages/consent";
+import { renderConsentPage } from "../web/views/render";
+import { validTag, validAttribute } from "../web/jsx/types";
+import { localScript } from "#jsx/jsx-runtime";
 import { assets, pages } from "./build";
 import { lintAllPrompts } from "./prompt-lint";
 import meta from "../catalog/meta.json";
@@ -84,9 +86,13 @@ export function cycles(graph: Map<string, string[]>) {
     if (done.has(path)) return;
     stack.push(path);
     for (const edge of graph.get(path) ?? []) {
-      const target = [edge, edge + ".ts", edge + "/index.ts"].find((p) =>
-        graph.has(p),
-      );
+      const target = [
+        edge,
+        edge + ".ts",
+        edge + ".tsx",
+        edge + "/index.ts",
+        edge + "/index.tsx",
+      ].find((p) => graph.has(p));
       if (target) walk(target);
     }
     stack.pop();
@@ -124,6 +130,20 @@ export function lint(
       layer === "gateway" ||
       (layer === "servers" &&
         services.find((s) => s.slug === sub)?.kind !== "remote");
+  const views = path.startsWith("web/views/");
+  if (
+    layer === "web" &&
+    (!/^web\/(jsx|content|views|client)\//.test(path) ||
+      (!views && path.endsWith(".tsx")))
+  )
+    errors.add("web-layer");
+  if (
+    path.endsWith(".tsx") &&
+    !views &&
+    ["gateway", "servers", "catalog", "shared"].includes(layer)
+  )
+    errors.add("import");
+  const rawNames = new Set(["raw"]);
   const vars = new Map<string, Node>();
   function dependency(id: string, runtime = true) {
     if (
@@ -135,7 +155,31 @@ export function lint(
     if (layer === "web" && /^zod(?:\/|$)/.test(id)) errors.add("web-zod");
     const local = id.startsWith("."),
       target = local ? join(dirname(path), id) : id;
-    if (local && runtime) edges.push(target.replace(/\.js$/, ".ts"));
+    const jsx = /^#jsx\/jsx-(dev-)?runtime$/.test(id);
+    if (jsx && runtime) edges.push("web/jsx/jsx-runtime.ts");
+    if (local && runtime) edges.push(target.replace(/\.jsx?$/, ""));
+    if (
+      (id.startsWith("#jsx/") && (!jsx || !views)) ||
+      (id === "#oauth-consent" && path !== "gateway/oauth/authorize.ts")
+    )
+      errors.add("import");
+    if (layer === "web") {
+      const own = local && target.startsWith("web/" + sub + "/");
+      const data = local && /^(shared|catalog)(\/|$)/.test(target);
+      const allowed =
+        own ||
+        (sub === "content" && data) ||
+        (views &&
+          (data || jsx || (local && /^web\/(jsx|content)\//.test(target)))) ||
+        (client && path.endsWith(".test.ts") && id === "vitest");
+      if (!allowed) errors.add("import");
+    }
+    if (
+      path === "scripts/build.ts" &&
+      target.startsWith("web/") &&
+      !/^web\/(views\/render(\.tsx)?$|content\/)/.test(target)
+    )
+      errors.add("import");
     const [top, server] = target.split("/");
     // Close the Worker-safe Bilibili subgraph over pure modules and shared/.
     const pure = /^servers\/bilibili\/(contracts|resolve|shared)(\.ts)?$/;
@@ -180,6 +224,61 @@ export function lint(
     );
   }
   function visit(n: Node) {
+    if (
+      layer === "web" &&
+      !client &&
+      ast.isIdentifier(n) &&
+      ["document", "window"].includes(raw(n))
+    )
+      errors.add("dom");
+    if (
+      views &&
+      ast.isImportSpecifier(n) &&
+      n.propertyName &&
+      raw(n.propertyName) === "raw"
+    )
+      rawNames.add(raw(n.name));
+    if (
+      ast.isJsxElement(n) &&
+      raw(n.openingElement.tagName) === "script" &&
+      n.children.length
+    )
+      errors.add("jsx");
+    if (ast.isJsxOpeningElement(n) || ast.isJsxSelfClosingElement(n)) {
+      const tag = raw(n.tagName),
+        intrinsic = /^[a-z]/.test(tag);
+      if (intrinsic && !validTag(tag)) errors.add("jsx");
+      let module = false,
+        src = false;
+      for (const attr of n.attributes.properties) {
+        if (ast.isJsxSpreadAttribute(attr)) {
+          errors.add("jsx");
+          continue;
+        }
+        const name = raw(attr.name);
+        if (
+          /^(on|(?:style|dangerouslySetInnerHTML|srcdoc|className|htmlFor|key|children)$)/i.test(
+            name,
+          ) ||
+          ((intrinsic || name.includes("-")) && !validAttribute(tag, name))
+        )
+          errors.add("jsx");
+        if (tag === "script" && attr.initializer) {
+          const init = attr.initializer;
+          const value = ast.isJsxExpression(init) ? init.expression : init;
+          if (name === "type")
+            module =
+              !!value &&
+              ast.isStringLiteralLikeNode(value) &&
+              value.text === "module";
+          if (name === "src" && value)
+            src = ast.isStringLiteralLikeNode(value)
+              ? localScript(value.text)
+              : ast.isCallExpression(value) && raw(value.expression) === "url";
+        }
+      }
+      if (tag === "script" && (!module || !src)) errors.add("jsx");
+    }
     if (
       layer === "servers" &&
       ((ast.isStringLiteralLikeNode(n) && n.text === "jsonrpc") ||
@@ -230,6 +329,12 @@ export function lint(
     if (ast.isCallExpression(n) || ast.isNewExpression(n)) {
       const fn = prop(n.expression),
         args = n.arguments ?? [];
+      if (
+        views &&
+        (rawNames.has(fn) || fn.endsWith(".raw")) &&
+        (args.length !== 1 || !ast.isStringLiteralLikeNode(args[0]))
+      )
+        errors.add("raw");
       if (fn === "import" || fn === "require") {
         if (args[0] && ast.isStringLiteralLikeNode(args[0]))
           dependency(args[0].text);
@@ -369,13 +474,18 @@ if (import.meta.main) {
         readFileSync("scripts/catalog.ts", "utf8"),
       ),
     );
+    const buildPath = "scripts/build.ts";
+    const source = readFileSync(buildPath, "utf8");
+    check(buildPath, lint(api, buildPath, source, graph));
+    if (!(await formatted(source, { filepath: buildPath })))
+      failures.push(buildPath + ": prettier");
     for (const dir of ["gateway", "web", "servers", "shared", "catalog"])
       for (const file of readdirSync(dir, {
         recursive: true,
         encoding: "utf8",
       })) {
         if (
-          !file.endsWith(".ts") ||
+          !/\.tsx?$/.test(file) ||
           file.includes("node_modules/") ||
           file.includes(".wrangler/")
         )
@@ -404,7 +514,7 @@ if (import.meta.main) {
   const build = await assets();
   for (const [p, src] of Object.entries(await pages(build)))
     check(p, artifact("dist/" + p, src));
-  check("consent", artifact("consent.html", build.render(consent)));
+  check("consent", artifact("consent.html", renderConsentPage(build.url)));
   check("_headers", artifact("_headers", headers));
   for (const p of [
     "dist/_headers",

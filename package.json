@@ -37,6 +37,8 @@
   },
   "packageManager": "npm@11.19.0",
   "imports": {
+    "#jsx/jsx-runtime": "./web/jsx/jsx-runtime.ts",
+    "#jsx/jsx-dev-runtime": "./web/jsx/jsx-runtime.ts",
     "#oauth-consent": "./build/oauth-consent.ts"
   }
 }

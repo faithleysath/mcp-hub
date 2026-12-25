@@ -1,5 +1,7 @@
 {
   "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "#jsx",
     "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "bundler",
@@ -12,5 +14,15 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["servers", "gateway", "catalog", "shared", "scripts", "tests"]
+  "include": [
+    "servers",
+    "gateway",
+    "catalog",
+    "shared",
+    "scripts",
+    "tests",
+    "web/jsx",
+    "web/content",
+    "web/views"
+  ]
 }

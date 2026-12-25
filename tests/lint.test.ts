@@ -20,7 +20,12 @@ afterAll(() => {
 it.each([
   ["shared/x.ts", "import 'node:fs'", "import 'zod'", "import"],
   ["web/client/x.ts", "import 'zod'", "import './ui'", "web-zod"],
-  ["web/x.ts", "export * from 'zod/v4'", "export * from './ui'", "web-zod"],
+  [
+    "web/content/x.ts",
+    "export * from 'zod/v4'",
+    "export * from './ui'",
+    "web-zod",
+  ],
   ["servers/a/a.ts", "import '../b/x'", "import './x'", "import"],
   [
     "servers/a/a.ts",
@@ -35,12 +40,7 @@ it.each([
     "import",
   ],
   ["gateway/mcp/x.ts", "import '../worker'", "import '../env'", "import"],
-  [
-    "web/client/x.ts",
-    "import '../../gateway/x'",
-    "import '../../shared/x'",
-    "import",
-  ],
+  ["web/client/x.ts", "import '../../gateway/x'", "import './x'", "import"],
   ...["build", "dist", "scripts"].map((n) => [
     "gateway/x.ts",
     "import '../" + n + "/x'",
@@ -116,7 +116,7 @@ it.each([
   "servers/a/index.ts",
   "gateway/x.ts",
   "shared/x.ts",
-  "web/x.ts",
+  "web/content/x.ts",
   "catalog/index.ts",
   "scripts/catalog.ts",
 ])("no-mcp-sdk: %s", (path) => {
@@ -130,7 +130,7 @@ it.each([
   ])
     expect(lint(api, path, code)).toContain("no-mcp-sdk");
   expect(lint(api, path, 'import "zod"')).toEqual(
-    path.startsWith("web/") ? ["web-zod"] : [],
+    path.startsWith("web/") ? ["web-zod", "import"] : [],
   );
 });
 it.each([
@@ -423,6 +423,110 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
   expect(errs.some((e) => e.includes("forbidden-term (DO SQLite)"))).toBe(true);
 });
 
+it.each([
+  "web/x.ts",
+  "web/x.tsx",
+  "web/client/x.tsx",
+  "web/jsx/x.tsx",
+  "web/content/x.tsx",
+])("rejects misplaced %s", (path) =>
+  expect(lint(api, path, "")).toContain("web-layer"),
+);
+it.each([
+  [
+    "web/client/x.ts",
+    [
+      "../jsx/types",
+      "../views/render",
+      "../content/portal",
+      "../../shared/services",
+      "../../catalog",
+      "react",
+      "vue",
+      "preact",
+      "svelte",
+      "vitest",
+    ],
+  ],
+  ["web/content/x.ts", ["../jsx/types", "../views/render", "../client/main"]],
+  [
+    "web/jsx/x.ts",
+    [
+      "../content/portal",
+      "../views/render",
+      "../client/main",
+      "../../shared/services",
+      "zod",
+    ],
+  ],
+  [
+    "web/views/x.tsx",
+    ["../client/main", "../../gateway/router", "../../servers/a"],
+  ],
+] as const)("enforces imports for %s", (path, ids) => {
+  for (const id of [
+    ...ids,
+    "node:fs",
+    "#oauth-consent",
+    ...(path.includes("/views/") ? [] : ["#jsx/jsx-runtime"]),
+  ])
+    for (const src of ["import type {A} from ", "export * from ", "import("])
+      expect(
+        lint(
+          api,
+          path,
+          src + JSON.stringify(id) + (src === "import(" ? ")" : ""),
+        ),
+        id,
+      ).toContain("import");
+});
+it("limits package aliases and build imports", () => {
+  for (const dir of ["gateway", "shared", "catalog", "servers/a", "scripts"])
+    expect(lint(api, dir + "/x.ts", "import '#jsx/jsx-dev-runtime'")).toContain(
+      "import",
+    );
+  expect(
+    lint(api, "scripts/build.ts", "import '../web/views/pages/home'"),
+  ).toContain("import");
+  expect(lint(api, "gateway/x.tsx", "<div/>")).toContain("import");
+  expect(lint(api, "web/views/x.tsx", "document.title")).toContain("dom");
+  expect(lint(api, "web/views/x.tsx", "import '#jsx/jsx-dev-runtime'")).toEqual(
+    [],
+  );
+});
+it.each([
+  '<script type="module" src="/x.js" children="bad"/>',
+  "<style/>",
+  "<script/>",
+  '<script type="module" src="/a.js">x</script>',
+  '<script type="module" src="//x"/>',
+  "<div {...props}/>",
+  '<X key="x"/>',
+  ...[
+    "style",
+    "oNclick",
+    "srcdoc",
+    "dangerouslySetInnerHTML",
+    "className",
+    "htmlFor",
+    "bad-name",
+    "aria-fake",
+  ].map((a) => "<div " + a + '="x"/>'),
+])("rejects JSX %s", (code) =>
+  expect(lint(api, "web/views/x.tsx", code)).toContain("jsx"),
+);
+it("checks raw literals and TSX cycles", () => {
+  for (const code of [
+    "raw(x)",
+    "html.raw(x)",
+    "import {raw as r} from '#jsx/jsx-runtime';r(x)",
+  ])
+    expect(lint(api, "web/views/a.tsx", code)).toContain("raw");
+  const graph = new Map<string, string[]>();
+  lint(api, "web/views/a.tsx", "export * from './b'", graph);
+  lint(api, "web/views/b/index.tsx", "import '../a'", graph);
+  expect(cycles(graph)).toHaveLength(1);
+});
 import { cycles } from "../scripts/lint";
 it("finds runtime cycles through re-exports but not type-only imports", () => {
   const graph = new Map<string, string[]>();

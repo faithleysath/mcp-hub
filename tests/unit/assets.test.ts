@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { it, expect } from "vitest";
-import { assets, pages, checkAssets, compactHtml } from "../../scripts/build";
+import { assets, pages, checkAssets } from "../../scripts/build";
 import { headers } from "../../shared/security";
-import { consent } from "../../web/pages/consent";
+import { renderConsentPage } from "../../web/views/render";
 import { consent as generated } from "#oauth-consent";
 import { catalog, toolCount } from "../../catalog";
-import { toolTitles } from "../../web/copy/tool-titles.zh-CN";
-import { title } from "../../web/components";
+import { toolTitles } from "../../web/content/tool-titles.zh-CN";
+import { title } from "../../web/content/portal";
 
 it("rejects missing local resources in pages, consent and CSS", () => {
   for (const [path, body] of [
@@ -58,16 +58,44 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
     ]);
 });
 
-it("keeps literal whitespace and inline word separators when compacting pages", () => {
-  const literal =
-    "<pre><b>a</b>\n  <div>b</div></pre><code> a  b </code><textarea>\n c </textarea><span>a</span>\n  <span>b</span>";
-  expect(compactHtml("<main>\n  <div>" + literal + "</div>\n</main>")).toBe(
-    "<main><div>" + literal + "</div></main>",
-  );
+it("keeps browser bundles client-only and pages within pre-TSX byte budgets", async () => {
+  const build = await assets();
+  expect(() => build.url("/missing")).toThrow();
+  const scripts = [...build.files].filter(([path]) => path.endsWith(".js"));
+  expect(scripts).toHaveLength(2);
+  for (const [, bytes] of scripts)
+    expect(Buffer.from(bytes).toString()).not.toMatch(
+      /jsx-runtime|react-dom|preact|svelte|vue\.runtime/i,
+    );
+  const site = await pages(build);
+  for (const [path, limit] of Object.entries({
+    "index.html": 5604,
+    "servers/index.html": 28670,
+    "servers/bilibili.html": 51976,
+    "account.html": 11755,
+    "404.html": 2813,
+  })) {
+    const html = site[path];
+    expect(Buffer.byteLength(html), path).toBeLessThanOrEqual(limit);
+    expect(html).toMatch(/^<!doctype html><html/);
+    expect(html).toContain("<header>");
+    expect(html).toContain("<footer>");
+    expect(html).toMatch(
+      /<script type="module" src="\/assets\/main\.[a-f0-9]+\.js"><\/script>/,
+    );
+  }
+  expect(site["index.html"]).toContain('<dialog id="help"');
+  expect(site["servers/bilibili.html"]).toContain('<details class="tool"');
+  expect(
+    [...generated.matchAll(/data-(?:nonce|value)="\{\{(\w+)\}\}"/g)].map(
+      (m) => m[1],
+    ),
+  ).toEqual(["nonce", "app", "host", "resource", "prefix", "amount", "unit"]);
+  expect(generated).toContain('</code> <span id="unit"');
 });
-
 it("keeps pricing off the market and preserves service titles", async () => {
   const html = await pages(await assets());
+  const consent = generated;
   const market = html["servers/index.html"];
   expect(html["index.html"]).toContain(
     `${catalog.length} 个服务<em>/</em>${toolCount} 个工具`,
@@ -153,7 +181,7 @@ it("preloads the same display font before CSS on public and consent pages", asyn
   expect(css).toMatch(/button > \.face\s*\{[^}]*position: absolute/);
   const font = css.match(/url\("([^"]+\.woff2)"\)/)![1];
   expect(build.files.has(font)).toBe(true);
-  expect(generated).toBe(build.render(consent));
+  expect(generated).toBe(renderConsentPage(build.url));
   const publicPages = await pages(build);
   expect(publicPages["account.html"]).toContain(
     'href="/account" aria-current="page"',
