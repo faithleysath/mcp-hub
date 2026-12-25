@@ -38,7 +38,7 @@
   background-color: color-mix(in oklab, var(--yellow) 45%, var(--paper));
   color: var(--ink);
 }
-html:not(:has(body.space, body.consent-page)) {
+html:not(:has(body.consent-page)) {
   scrollbar-gutter: stable;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -235,9 +235,16 @@ code {
   flex-wrap: wrap;
 }
 header .wrap {
-  height: 96px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  height: clamp(80px, 11vh, 100px);
+  line-height: 1.55;
+}
+header .login {
+  justify-self: end;
 }
 header .brand {
+  justify-self: start;
   display: flex;
   align-items: center;
   font-weight: 800;
@@ -257,7 +264,11 @@ nav {
   display: flex;
   gap: 44px;
   align-items: center;
-  margin-left: -32px;
+  justify-self: center;
+}
+/* Reserve the same space for GitHub ↗ and 我的空间. */
+nav a:last-child {
+  width: 4.6em;
 }
 nav a {
   position: relative;

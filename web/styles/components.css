@@ -270,12 +270,8 @@ dialog .addr code {
   .wrap {
     width: 91%;
   }
-  header .wrap {
-    height: 82px;
-  }
   nav {
     gap: 26px;
-    margin-left: 0;
   }
   .hero {
     grid-template-columns: 49% 51%;
@@ -327,20 +323,6 @@ dialog .addr code {
   }
 }
 @media (max-width: 740px) {
-  header .brand {
-    font-size: 29px;
-    margin: 0;
-  }
-  header .brand img {
-    width: 38px;
-    margin-right: 3px;
-  }
-  nav {
-    gap: 17px;
-  }
-  nav a {
-    font-size: 14px;
-  }
   .login {
     padding: 0 13px;
     font-size: 14px;
@@ -482,16 +464,21 @@ dialog .addr code {
     font-size: 14px;
   }
 }
-@media (max-width: 520px) {
-  .wrap {
-    width: 89%;
-  }
+@media (max-width: 760px) {
   header .wrap {
-    display: grid;
     grid-template-columns: 1fr auto;
     height: auto;
-    gap: 10px;
-    padding-top: 17px;
+    row-gap: 5px;
+    padding-top: 12px;
+  }
+  header .brand {
+    min-height: 44px;
+    font-size: 31px;
+    margin-left: -4px;
+  }
+  header .brand img {
+    width: 43px;
+    margin-right: 4px;
   }
   nav {
     grid-column: 1/3;
@@ -501,6 +488,11 @@ dialog .addr code {
   }
   nav a {
     font-size: 15px;
+  }
+}
+@media (max-width: 520px) {
+  .wrap {
+    width: 89%;
   }
   .live {
     font-size: 13px;
@@ -660,7 +652,6 @@ main > #problem {
   font-weight: 650;
 }
 @media (max-width: 740px) {
-  header .brand,
   footer a,
   .crumb,
   dialog a,
