@@ -121,11 +121,6 @@ function plates(p: SVGElement) {
     );
   });
   oval(twig, 19, -99, 5, 12, ink, 27);
-  const plug = svg(defs, "g", { id: "plug" });
-  line(plug, "M-6-23v-12M6-23v-12", 4.5);
-  shape(plug, "M-3 1v-6Q-13-5-13-15v-10h26v10Q13-5 3-5v6Z", blue, ink, 3.4);
-  line(plug, "M-14-25h28", 5);
-  line(plug, "M-7-18h13M-6-14h9", 1.7, white);
   for (let k = 0; k < 6; k++) flower(svg(defs, "g", { id: "bloom" + k }), k);
 }
 function flower(p: SVGElement, k: number) {
@@ -233,89 +228,20 @@ function butterfly(p: SVGElement, x: number, y: number, s: number) {
   }
   oval(b, 0, 5, 2.5, 9);
 }
-function cat(p: SVGElement, x: number, y: number, s: number, locked: boolean) {
-  const a = group(p, move(x, y, s), "cat");
-  const tail = group(a, "", "tail");
-  line(
-    tail,
-    "M47-13C132 2 145-64 119-72C91-81 89-25 122-40C156-56 159-89 140-112",
-    12,
-  );
-  use(tail, "plug", 141, -111, 1.04, -20);
-  shape(
-    a,
-    "M-61-2C-93-7-77-64-56-70L-40-131H39L53-69C86-62 87-9 61-4Q8 5-61-2Z",
-  );
-  shape(a, "M-69-2Q-75-20-55-21L-24-19H51Q77-20 68-1Q6 8-69-2");
-  line(
-    a,
-    "M-48-20Q-41-39-59-45M-47-16Q-55-12-51-5M-58-14Q-64-11-61-6M50-21Q45-36 59-43M52-15Q46-11 49-5M62-15Q57-12 59-6M-28-47L-25-20Q-39-19-34-4M-22-16Q-28-12-25-5M-14-15Q-19-10-16-5M0-4L1-53M29-48L25-20Q40-20 36-4M23-15Q17-11 20-4M13-14Q9-10 11-4",
-    2.2,
-    white,
-  );
-  repeat(7, (i) =>
-    line(
-      a,
-      `M${-61 - i * 1.7} ${-53 + 3 * i}l4 -6M${41 - i * 2} ${-75 + i * 3}l3 -5`,
-      0.85,
-      "#a4a48f",
-    ),
-  );
-  shape(a, "M-50-108Q-4-87 51-107L48-93Q-4-71-48-94Z", red);
-  if (locked) {
-    line(a, "M-9-82v-6a9 9 0 0 1 18 0v6", 5, gold);
-    svg(a, "rect", {
-      x: -16,
-      y: -83,
-      width: 32,
-      height: 24,
-      rx: 5,
-      fill: gold,
-    });
-    dot(a, 0, -74, 4);
-    line(a, "M0-74v8", 3);
-  } else {
-    dot(a, 0, -82, 13, gold);
-    line(a, "M-11-83Q0-87 11-83M0-84v7", 1.8);
-    dot(a, 0, -77, 3);
-    dot(a, -5, -89, 2, white);
-  }
-  const h = group(a, "translate(0 -157) rotate(-5)");
-  const head = group(h, "", "head");
-  shape(
-    head,
-    "M-80-19Q-77-64-67-87Q-65-93-59-89L-21-61Q2-66 27-59L66-85Q73-90 74-82L81-22C106 48 61 64 1 64C-60 64-105 45-80-19Z",
-  );
-  shape(head, "M-68-46L-63-75L-43-55ZM47-54L66-71L69-43Z", "#ff9068");
-  for (const side of [-1, 1]) {
-    const g = group(head, `scale(${side} 1)`);
-    repeat(6, (i) =>
-      shape(g, `M${49 + i * 3} ${-49 + i}l${3 - i} -8l${-1 + i} 9`, ink),
-    );
-    line(g, "M57 18L108 7M55 25L113 27M55 32L100 46", 2.6);
-    line(g, "M57 18L85 12M55 25L86 26M55 32L81 40", 2.25, white);
-    repeat(6, (i) =>
-      line(g, `M${54 + i * 3} ${-22 + i * 2}l3 6`, 0.95, "#919082"),
-    );
-    const e = group(head, move(side * 33, 0, 1), "eyes");
-    oval(e, 0, 0, 22.5, 29, white);
-    const pupil = group(e, "", "pupil");
-    oval(pupil, 1, -3.5, 11.8, 21);
-    dot(pupil, -3, -14, 3.6, white);
-    line(
-      group(head, "", "closed"),
-      `M${side * 17} 4q${side * 16} -21 ${side * 31} 0`,
-      4,
-      white,
-    );
-  }
-  shape(head, "M-8 22Q0 20 8 22L0 29Z", pink);
-  line(head, "M-16 32Q-9 41 0 29Q7 41 16 32", 2.8, white);
-  const heart = group(a, "translate(80 -254)");
-  shape(group(heart, "", "heart"), "M0 9C-30-5-7-22 0-10C9-24 28-4 0 9", red);
-  a.setAttribute("role", "button");
-  a.setAttribute("tabindex", "0");
-  a.setAttribute("aria-label", "摸摸黑猫");
+function lockCat(cat: SVGGElement) {
+  const bell = cat.querySelector<SVGGElement>(".bell")!;
+  bell.replaceChildren();
+  line(bell, "M-9-82v-6a9 9 0 0 1 18 0v6", 5, gold);
+  svg(bell, "rect", {
+    x: -16,
+    y: -83,
+    width: 32,
+    height: 24,
+    rx: 5,
+    fill: gold,
+  });
+  dot(bell, 0, -74, 4);
+  line(bell, "M0-74v8", 3);
 }
 function ground(
   p: SVGElement,
@@ -562,6 +488,9 @@ export function draw(
   guest: boolean,
   born?: string,
 ) {
+  const cat = p.querySelector<SVGGElement>(".cat")!;
+  const arrival = p.hasAttribute("aria-busy");
+  p.removeAttribute("aria-busy");
   p.replaceChildren();
   p.classList.toggle("solo", !rows.length);
   plates(p);
@@ -715,7 +644,8 @@ export function draw(
             ],
           ]
         : slot;
-    const stem = group(bed, "", c.id === born ? "growing" : "");
+    const opening = arrival || c.id === born;
+    const stem = group(bed, "", opening ? "growing" : "");
     stem.dataset.client = c.id;
     const curve = line(
       stem,
@@ -739,7 +669,7 @@ export function draw(
     const btn = group(
       wrapper,
       "",
-      "flower" + (c.id === born ? " opening" : "") + (c.quiet ? " quiet" : ""),
+      "flower" + (opening ? " opening" : "") + (c.quiet ? " quiet" : ""),
     );
     btn.setAttribute("role", "button");
     btn.setAttribute("tabindex", "0");
@@ -810,11 +740,11 @@ export function draw(
       y,
       small ? 0.73 : 1.07,
     );
-  cat(
-    front,
-    w / 2 - (small ? 7 : 0),
-    y,
-    solo ? (small ? 0.82 : guest ? 1.07 : 1.2) : scale,
-    guest,
-  );
+  const size = solo ? (small ? 0.82 : guest ? 1.07 : 1.2) : scale;
+  cat.setAttribute("transform", move(w / 2 - (small ? 7 : 0), y, size));
+  cat.setAttribute("role", "button");
+  cat.setAttribute("tabindex", "0");
+  cat.setAttribute("aria-label", "摸摸黑猫");
+  if (guest) lockCat(cat);
+  front.append(cat);
 }

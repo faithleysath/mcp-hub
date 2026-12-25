@@ -237,7 +237,7 @@ dialog .addr code {
     padding: 20px;
   }
   #wall {
-    gap: 18px;
+    --gutter: 18px;
   }
   .library .bar {
     gap: 8px;

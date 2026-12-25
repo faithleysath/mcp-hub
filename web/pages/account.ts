@@ -1,3 +1,5 @@
+import { waitingGarden } from "./waiting-garden";
+
 export function account() {
   return `
     <h1 class="sr-only">接线花园</h1>
@@ -5,15 +7,16 @@ export function account() {
     <div id="stage">
       <svg
         id="garden"
-        viewBox="0 0 1100 470"
+        viewBox="0 0 460 464"
+        aria-busy="true"
         role="group"
         aria-label="已授权的客户端"
         stroke-linejoin="round"
         stroke-linecap="round"
-      ></svg>
+      >${waitingGarden}</svg>
     </div>
     <div class="actions">
-      <p id="summary" role="status">正在读取花园…</p>
+      <p id="summary" class="sr-only" role="status"></p>
       <button id="retry" class="primary" hidden>重新加载</button>
       <div id="pages" hidden>
         <button id="prev" aria-label="上一页">‹</button>

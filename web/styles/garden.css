@@ -198,6 +198,19 @@ body.space {
   .tail {
     transform-origin: 48px -14px;
   }
+  #garden[aria-busy] .head {
+    animation: breathe 3.2s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    50% {
+      transform: translateY(-3px) rotate(1deg);
+    }
+  }
+  #seed,
+  #signIn,
+  #retry {
+    animation: appear 0.32s ease-out;
+  }
   .happy .head {
     transform: translateY(5px) rotate(5deg);
   }
@@ -520,6 +533,11 @@ body.space {
   #revoke {
     background: var(--red);
     color: white;
+  }
+  @media (min-width: 761px) {
+    &:has(#retry:not([hidden])) #notice {
+      top: calc(clamp(80px, 11vh, 100px) + env(safe-area-inset-top));
+    }
   }
   #notice {
     position: fixed;

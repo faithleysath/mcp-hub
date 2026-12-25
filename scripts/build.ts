@@ -80,6 +80,32 @@ export async function assets() {
   return { files, render };
 }
 
+export function compactHtml(html: string) {
+  // Only strip indentation before structural tags in our generated markup.
+  return html
+    .replace(
+      /<(pre|code|textarea)\b[^>]*>[\s\S]*?<\/\1>|>\n *(?=<\/?(?:html|head|body|meta|link|title|script|header|main|footer|section|aside|div|dialog|svg|g|path|circle|ellipse|rect)\b)/gi,
+      (match, literal) => (literal ? match : ">"),
+    )
+    .trim();
+}
+
+function toolIcons(docs: string) {
+  let defs = "";
+  for (const id of ["plus", "copy"]) {
+    const icon = I(id);
+    defs += icon.replace("<svg ", `<svg id="tool-${id}" `);
+    docs = docs.replaceAll(
+      icon,
+      `<svg aria-hidden="true" width="20" height="20"><use href="#tool-${id}"/></svg>`,
+    );
+  }
+  return (
+    `<svg width="0" height="0" aria-hidden="true"><defs>${defs}</defs></svg>` +
+    docs
+  );
+}
+
 export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   const { render } = build ?? (await assets());
   const discovery: {
@@ -110,17 +136,19 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   const html = await readFile("web/index.html", "utf8");
   const files: Record<string, string> = {};
   function page(path: string, name: string, main: string, active = path) {
-    files[path + ".html"] = render(
-      (path === "account"
-        ? html
-            .replace("<body>", '<body class="space">')
-            .replace("<main>", '<main id="space">')
-        : html
-      )
-        .replace("<!--title-->", () => name)
-        .replace("<!--nav-->", () => nav(active))
-        .replace("<!--main-->", () => main)
-        .replace("<!--footer-->", () => footer),
+    files[path + ".html"] = compactHtml(
+      render(
+        (path === "account"
+          ? html
+              .replace("<body>", '<body class="space">')
+              .replace("<main>", '<main id="space">')
+          : html
+        )
+          .replace("<!--title-->", () => name)
+          .replace("<!--nav-->", () => nav(active))
+          .replace("<!--main-->", () => main)
+          .replace("<!--footer-->", () => footer),
+      ),
     );
   }
   page("index", "接线花园", home());
@@ -143,13 +171,13 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
     const docs = tools
       .map(
         (t) =>
-          `<details class="tool" data-tool="${escape(t.id)}" data-search="${escape(searchTerms(t))}"><summary><b>${escape(t.name)}</b><span>${escape(toolTitles[t.id])}</span>${I("plus")}</summary><div class="params"><p>${escape(toolDescriptions[t.id])}</p>${parameters(t.inputSchema)}${address(t.id)}</div></details>`,
+          `<details class="tool" data-search="${escape([t.title, keywords[t.id], t.description].join(" "))}"><summary><b>${escape(t.name)}</b><span>${escape(toolTitles[t.id])}</span>${I("plus")}</summary><div class="params"><p>${escape(toolDescriptions[t.id])}</p>${parameters(t.inputSchema)}${address(t.id)}</div></details>`,
       )
       .join("");
     page(
       "servers/" + e.slug,
       title(e),
-      detail(e, i, poster, badge, tools, docs),
+      detail(e, i, poster, badge, tools, toolIcons(docs)),
       "servers",
     );
     return `<a class="tile" href="/servers/${e.slug}" data-tags="${escape(e.tags.join(" "))}" data-slug="${e.slug}" data-search="${escape(tools.map(searchTerms).join(" "))}">${poster}<div class="caption"><div class="row"><h2>${title(e)}</h2>${badge}${I("up", 24)}</div><p>${descriptions[i]}</p><strong>${tools.length} 个工具 </strong></div></a>`;

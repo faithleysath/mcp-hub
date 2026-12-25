@@ -54,7 +54,6 @@ export async function account() {
     $("#seed").hidden = guest || !!deadline;
     $("#pair").hidden = !deadline;
     $("#seed span").textContent = count ? "种一朵新花" : "种下第一朵花";
-    $("#summary").classList.add("sr-only");
     $("#summary").textContent = deadline ? "已开启 10 分钟单次配对" : "";
     const total = Math.max(
       1,
@@ -404,7 +403,6 @@ export async function account() {
   } catch {
     if (!guest || $("#auth").hidden) {
       note("花园读取失败，请重新加载");
-      $("#summary").classList.add("sr-only");
       $("#summary").textContent = "花园读取失败";
       $("#retry").hidden = false;
     }

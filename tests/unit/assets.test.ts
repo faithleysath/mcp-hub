@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { it, expect } from "vitest";
-import { assets, pages, checkAssets } from "../../scripts/build";
+import { assets, pages, checkAssets, compactHtml } from "../../scripts/build";
 import { headers } from "../../shared/security";
 import { consent } from "../../web/pages/consent";
 import { consent as generated } from "#oauth-consent";
@@ -39,13 +39,18 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
       "Cache-Control: public, max-age=31536000, immutable",
     ]);
   }
-  for (const path of ["/", "/servers", "/servers/bilibili", "/account"])
+  for (const path of ["/", "/servers", "/servers/bilibili", "/account", "/404"])
     expect(cacheRules(path)).toEqual([
-      "Cache-Control: public, max-age=0, must-revalidate",
+      "Cache-Control: public, no-transform, max-age=0, must-revalidate",
     ]);
-  expect(cacheRules("/404")).toEqual([
-    "Cache-Control: public, no-transform, max-age=0, must-revalidate",
-  ]);
+});
+
+it("keeps literal whitespace and inline word separators when compacting pages", () => {
+  const literal =
+    "<pre><b>a</b>\n  <div>b</div></pre><code> a  b </code><textarea>\n c </textarea><span>a</span>\n  <span>b</span>";
+  expect(compactHtml("<main>\n  <div>" + literal + "</div>\n</main>")).toBe(
+    "<main><div>" + literal + "</div></main>",
+  );
 });
 
 it("keeps pricing off the market and preserves service titles", async () => {
@@ -55,6 +60,10 @@ it("keeps pricing off the market and preserves service titles", async () => {
     `${catalog.length} 个服务<em>/</em>${toolCount} 个工具`,
   );
   expect(html["account.html"]).toContain('id="garden"');
+  expect(html["account.html"]).toContain('class="cat"');
+  expect(html["account.html"]).toContain('class="bell"');
+  expect(html["account.html"]).not.toContain("正在读取花园");
+  expect(market.match(/class="column"/g)).toHaveLength(3);
   expect(html["account.html"]).toContain('id="pair"');
   expect(market.match(/class="tag status">需认证/g)).toHaveLength(
     catalog.length,
@@ -62,6 +71,12 @@ it("keeps pricing off the market and preserves service titles", async () => {
   const detail = html["servers/bilibili.html"];
   expect(detail).toContain('class="tag status">需认证');
   expect(detail).toContain('id="connect">');
+  for (const id of ["plus", "copy"]) {
+    expect(detail.split(`id="tool-${id}"`)).toHaveLength(2);
+    expect(detail.split(`href="#tool-${id}"`)).toHaveLength(
+      catalog.find((entry) => entry.slug === "bilibili")!.tools.length + 1,
+    );
+  }
   for (const entry of catalog)
     expect(
       html["servers/" + entry.slug + ".html"].match(/class="tool"/g),
