@@ -49,8 +49,10 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
         setAttribute: vi.fn(),
         removeAttribute: vi.fn(),
         querySelector: vi.fn(),
+        closest: () => null,
         childNodes: [],
-        classList: { add: vi.fn() },
+        replaceChildren: vi.fn(),
+        classList: { add: vi.fn(), remove: vi.fn() },
       });
       if (tag === "button") buttons.push(n as unknown as HTMLButtonElement);
       return n;
@@ -74,13 +76,15 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
     append: vi.fn(),
     replaceChildren: vi.fn(),
     querySelector: (s: string): unknown =>
-      s === ".address"
-        ? { querySelector: () => address, append: vi.fn() }
-        : s === "code"
-          ? code
-          : s === "a"
-            ? link
-            : root,
+      s === ".action-error"
+        ? null
+        : s === ".address"
+          ? { querySelector: () => address, append: vi.fn() }
+          : s === "code"
+            ? code
+            : s === "a"
+              ? link
+              : root,
   };
   const click = (label: string) =>
     buttons

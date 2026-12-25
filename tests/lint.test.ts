@@ -1,6 +1,12 @@
 import { it, expect, afterAll } from "vitest";
 import { API } from "typescript/sync";
-import { lint, artifact, configErrors, serverContract } from "../scripts/lint";
+import {
+  styleLint,
+  lint,
+  artifact,
+  configErrors,
+  serverContract,
+} from "../scripts/lint";
 import { readFileSync, existsSync } from "node:fs";
 import { buildCatalog, manifests } from "../scripts/catalog";
 import {
@@ -14,6 +20,24 @@ import tools from "../catalog/tools.json";
 import { services } from "../shared/services";
 import { z } from "zod";
 const api = new API();
+it("keeps animation definitions at stylesheet root", () => {
+  const frames = "@keyframes pet { to {opacity: 1} }";
+  expect(styleLint("garden.css", frames)).toEqual([]);
+  for (const parent of [
+    "body.space",
+    "@media (width <= 760px)",
+    ".cat { & .head",
+  ]) {
+    expect(styleLint("garden.css", parent + "{" + frames + "}")).toContain(
+      "style-keyframes",
+    );
+  }
+});
+it("limits the generated error module to the GET error responder", () => {
+  const src = 'import { errors } from "#auth-error"';
+  expect(lint(api, "gateway/oauth/error.ts", src)).toEqual([]);
+  expect(lint(api, "gateway/router.ts", src)).toContain("import");
+});
 afterAll(() => {
   api.close();
 });
@@ -95,7 +119,11 @@ it.each([
   "unsafe-inline",
   "unsafe-eval",
 ])("rejects %s", (s) => {
-  for (const p of ["dist/index.html", "build/oauth-consent.ts"]) {
+  for (const p of [
+    "dist/index.html",
+    "build/oauth-consent.ts",
+    "build/auth-error.ts",
+  ]) {
     expect(artifact(p, s)).not.toEqual([]);
     expect(artifact(p, '<script src="/x.js"></script>')).toEqual([]);
   }
@@ -468,6 +496,7 @@ it.each([
     ...ids,
     "node:fs",
     "#oauth-consent",
+    "#auth-error",
     ...(path.includes("/views/") ? [] : ["#jsx/jsx-runtime"]),
   ])
     for (const src of ["import type {A} from ", "export * from ", "import("])

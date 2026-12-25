@@ -39,6 +39,7 @@
   "imports": {
     "#jsx/jsx-runtime": "./web/jsx/jsx-runtime.ts",
     "#jsx/jsx-dev-runtime": "./web/jsx/jsx-runtime.ts",
+    "#auth-error": "./build/auth-error.ts",
     "#oauth-consent": "./build/oauth-consent.ts"
   }
 }

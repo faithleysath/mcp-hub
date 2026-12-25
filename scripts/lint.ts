@@ -7,7 +7,7 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { services, type Service } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
-import { renderConsentPage } from "../web/views/render";
+import { renderConsentPage, renderErrorPages } from "../web/views/render";
 import { validTag, validAttribute } from "../web/jsx/types";
 import { localScript } from "#jsx/jsx-runtime";
 import { assets, pages } from "./build";
@@ -17,7 +17,7 @@ export function artifact(path: string, src: string) {
   const errors: string[] = [];
   if (/unsafe-(inline|eval)/i.test(src)) errors.push("unsafe");
   if (
-    /\.html$|oauth-consent\.ts$/.test(path) &&
+    /\.html$|(?:oauth-consent|auth-error)\.ts$/.test(path) &&
     /<style\b|<script\b(?![^>]*\ssrc\s*=)|\s(?:on\w+|style)\s*=/i.test(src)
   )
     errors.push("inline");
@@ -160,6 +160,7 @@ export function lint(
     if (local && runtime) edges.push(target.replace(/\.jsx?$/, ""));
     if (
       (id.startsWith("#jsx/") && (!jsx || !views)) ||
+      (id === "#auth-error" && path !== "gateway/oauth/error.ts") ||
       (id === "#oauth-consent" && path !== "gateway/oauth/authorize.ts")
     )
       errors.add("import");
@@ -408,6 +409,8 @@ export function styleLint(path: string, src: string) {
   for (const [, raw, end] of css.matchAll(/([^{};]*)([{};])/g)) {
     const part = raw.trim();
     if (end === "{") {
+      if (stack.length && /^@(?:-webkit-)?keyframes\b/i.test(part))
+        errors.add("style-keyframes");
       if (/^@media\b/i.test(part)) {
         if (/\bwidth\b/i.test(part.replace(width, "")))
           errors.add("style-width");
@@ -514,11 +517,14 @@ if (import.meta.main) {
   const build = await assets();
   for (const [p, src] of Object.entries(await pages(build)))
     check(p, artifact("dist/" + p, src));
+  for (const html of Object.values(renderErrorPages(build.url)))
+    check("auth-error", artifact("auth-error.html", html));
   check("consent", artifact("consent.html", renderConsentPage(build.url)));
   check("_headers", artifact("_headers", headers));
   for (const p of [
     "dist/_headers",
     "build/oauth-consent.ts",
+    "build/auth-error.ts",
     ...(existsSync("dist")
       ? readdirSync("dist", { recursive: true, encoding: "utf8" })
           .filter((f) => f.endsWith(".html"))

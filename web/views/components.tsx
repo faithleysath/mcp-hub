@@ -1,6 +1,8 @@
 import { Icon, ToolIconUse } from "./icons";
 import {
   cards,
+  entries,
+  title,
   posterFile,
   type ParameterSchema,
   type AssetUrl,
@@ -24,7 +26,7 @@ export function Poster({
         height={image.height}
         src={url("/" + posterFile(slug))}
         fetchpriority={priority ? "high" : undefined}
-        alt=""
+        alt={title(entries[image.order])}
       />
     </div>
   );
@@ -85,7 +87,7 @@ export function ConnectBox({ slug = "hub" }: { slug?: ServiceSlug | "hub" }) {
           <code></code>
         </div>
       </div>
-      <a href="/account">首次注册请到我的空间开启 10 分钟配对窗口 ↗</a>
+      <a href="/account">首次注册请到我的空间开启 10 分钟配对窗口 ↗</a>
     </section>
   );
 }
@@ -119,7 +121,20 @@ export function Parameters({
       <>
         <tr>
           <th scope="row">
-            <code>{prefix + key}</code>
+            <code>
+              {prefix ? (
+                <span class="prefix">
+                  {prefix}
+                  <wbr />
+                </span>
+              ) : null}
+              {key.split(/(?<=_)/).map((part, i) => (
+                <>
+                  {i ? <wbr /> : null}
+                  {part}
+                </>
+              ))}
+            </code>
           </th>
           <td>
             <span class="type">{type}</span>{" "}

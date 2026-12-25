@@ -1,3 +1,4 @@
+import { busyButton } from "./loading";
 import { flowerKind, draw, type Flower } from "./drawing";
 import { $, problem, showDialog } from "./ui";
 type Grant = {
@@ -55,6 +56,8 @@ export async function account() {
     $("#pair").hidden = !deadline;
     $("#seed span").textContent = count ? "种一朵新花" : "种下第一朵花";
     $("#summary").textContent = deadline ? "已开启 10 分钟单次配对" : "";
+    $("#paired-count").hidden = count < pageSize;
+    $("#paired-count").textContent = `已有 ${count} 个客户端`;
     const total = Math.max(
       1,
       Math.ceil((count + Number(!!deadline)) / pageSize),
@@ -105,6 +108,12 @@ export async function account() {
       card.removeAttribute("data-long");
       const line = parseFloat(getComputedStyle(title).lineHeight);
       card.toggleAttribute("data-long", title.offsetHeight > Math.ceil(line));
+      const main = $("#space");
+      main.dataset.room = String(
+        Math.floor(
+          innerHeight - card.offsetHeight - main.getBoundingClientRect().top,
+        ),
+      );
       return;
     }
     card.toggleAttribute("data-long", title.textContent.length > 24);
@@ -132,8 +141,27 @@ export async function account() {
     const clamp = (value: number, max: number) =>
       Math.round(Math.max(gutter, Math.min(value, max - gutter)));
     const x = clamp(side ? edge : aligned, innerWidth - width);
-    const y = clamp(side ? cy - 37 : flower.bottom + gap, innerHeight - height);
-    card.dataset.placement = side ? (west ? "left" : "right") : "below";
+    const controls = [$("#pages"), $("#pair")].find((node) => {
+      if (node.hidden) return false;
+      const box = node.getBoundingClientRect();
+      return x < box.right + gap && x + width > box.left - gap;
+    });
+    const bottom = controls
+      ? controls.getBoundingClientRect().top - 8
+      : innerHeight;
+    const above =
+      !side &&
+      flower.bottom + gap + height > bottom - gutter &&
+      cy > height + gutter;
+    const anchor = above ? flower.top - gap - height : flower.bottom + gap;
+    const y = clamp(side ? cy - 37 : anchor, bottom - height);
+    card.dataset.placement = side
+      ? west
+        ? "left"
+        : "right"
+      : above
+        ? "above"
+        : "below";
     card.dataset.x = String(x);
     card.dataset.y = String(y);
     card.dataset.tip = String(Math.round(side ? cy - y : cx - x));
@@ -197,11 +225,13 @@ export async function account() {
   $("#cut").addEventListener("click", () => {
     $("#info").hidden = true;
     $("#confirm").hidden = false;
+    position();
     $("#cancel").focus();
   });
   $("#cancel").addEventListener("click", () => {
     $("#info").hidden = false;
     $("#confirm").hidden = true;
+    position();
     $("#cut").focus();
   });
 
@@ -220,6 +250,7 @@ export async function account() {
       signal: AbortSignal.timeout(10000),
     });
     if (res.status === 401) {
+      if (!guest) note("登录已失效，请重新登录");
       guest = true;
       csrf = "";
       clients = [];
@@ -297,13 +328,15 @@ export async function account() {
       $("#problem")?.remove();
       $("#notice").hidden = true;
       busy = button.disabled = true;
+      const finish = busyButton(button, button.textContent.trim());
       revision++;
       try {
         await fn();
       } catch {
         card.close();
-        if (!guest) problem(Error("操作未确认，请刷新花园查看最新状态"));
+        if (!guest) problem(Error("操作未确认，请刷新查看"));
       } finally {
+        finish();
         busy = button.disabled = false;
       }
     });
@@ -384,7 +417,7 @@ export async function account() {
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && $("#retry").hidden)
-      refresh().catch(() => note("花园刷新失败，请稍后重试"));
+      refresh().catch(() => !guest && note("花园刷新失败，请稍后重试"));
   });
   void Promise.allSettled([
     document.fonts.load("730 18px Bricolage"),
@@ -397,8 +430,8 @@ export async function account() {
     await refresh();
   } catch {
     if (!guest || $("#auth").hidden) {
-      note("花园读取失败，请重新加载");
-      $("#summary").textContent = "花园读取失败";
+      garden.removeAttribute("aria-busy");
+      $("#summary").textContent = "花园读取失败，请检查网络后重试";
       $("#retry").hidden = false;
     }
     return;
@@ -406,6 +439,6 @@ export async function account() {
   setInterval(tick, 500);
   setInterval(() => {
     if (!document.hidden && Date.now() < pollUntil)
-      refresh().catch(() => note("连接中断，正在重试…"));
+      refresh().catch(() => !guest && note("连接中断，正在重试…"));
   }, 3000);
 }

@@ -15,8 +15,9 @@ export function connect(root: HTMLElement, url: string) {
     Cursor: JSON.stringify({ mcpServers: { [slug]: { url } } }),
     Codex: "codex mcp add " + slug + " --url " + quoted,
   };
-  segment($(".clients", root), Object.keys(commands), "Claude", (v) =>
-    wrap(code, commands[v]),
-  );
+  segment($(".clients", root), Object.keys(commands), "Claude", (v) => {
+    $(".action-error", root)?.remove();
+    wrap(code, commands[v]);
+  });
   wrap(code, commands.Claude);
 }

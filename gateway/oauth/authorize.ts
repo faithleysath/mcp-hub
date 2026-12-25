@@ -44,8 +44,8 @@ function callback(
 export async function authorize(r: Request, env: Env, url: URL) {
   const p = url.searchParams,
     db = env.DB;
-  if (url.search.length > 8192 || new Set(p.keys()).size !== [...p].length)
-    return page();
+  if (url.search.length > 8192) return deny(400);
+  if (new Set(p.keys()).size !== [...p].length) return page();
   const id = p.get("client_id"),
     uri = p.get("redirect_uri"),
     state = p.get("state");

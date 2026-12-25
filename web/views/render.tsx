@@ -7,7 +7,14 @@ import { Servers } from "./pages/servers";
 import { Account } from "./pages/account";
 import { NotFound } from "./pages/not-found";
 import { Detail } from "./pages/detail";
+import { AuthError } from "./pages/error";
 import { Consent } from "./pages/consent";
+export function renderErrorPages(url: AssetUrl) {
+  return {
+    invalid: renderDocument(<AuthError url={url} unavailable={false} />),
+    unavailable: renderDocument(<AuthError url={url} unavailable />),
+  };
+}
 export function renderConsentPage(url: AssetUrl) {
   return renderDocument(<Consent url={url} />);
 }

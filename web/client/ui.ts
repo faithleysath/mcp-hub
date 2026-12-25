@@ -22,7 +22,7 @@ export function problem(error: unknown) {
     box.id = "problem";
     box.setAttribute("role", "alert");
   }
-  ($("dialog[open]") || $("main")).prepend(box);
+  ($("dialog[open]") || $("#feedback") || $("main")).prepend(box);
   box.replaceChildren(
     (error instanceof Error && error.message) || "操作失败",
     button("刷新页面", () => location.reload()),
@@ -97,7 +97,12 @@ export function showDialog(
   };
   // Safari 点击按钮不一定聚焦；让 showModal 原生记录返回点，避免异步 close 抢焦点。
   trigger.focus({ preventScroll: true });
-  box.showModal();
+  try {
+    box.showModal();
+  } catch {
+    trigger.classList.remove("selected");
+    problem(Error("浏览器无法打开弹窗，请更新浏览器后重试"));
+  }
 }
 
 export function segment(
@@ -132,16 +137,19 @@ export function copy(b: HTMLElement, get: () => string | null) {
   const label = [...b.childNodes];
   let timer: number;
   return on(b, async () => {
+    reset();
+    const panel = b.closest(".connect");
+    panel?.querySelector(".action-error")?.remove();
     const value = get();
     if (!value) throw Error("请先选择工具");
     clearTimeout(timer);
     try {
       await navigator.clipboard.writeText(value);
     } catch {
-      reset();
       const code = b.parentElement?.querySelector("code");
-      if (code?.textContent === value)
-        window.getSelection()?.selectAllChildren(code);
+      if (code?.textContent !== value) return;
+      panel?.querySelector(".action-error")?.remove();
+      window.getSelection()?.selectAllChildren(code);
       throw Error("复制失败，请手动复制");
     }
     b.textContent = "✓ 已复制";

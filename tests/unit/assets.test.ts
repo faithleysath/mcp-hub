@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { it, expect } from "vitest";
 import { assets, pages, checkAssets } from "../../scripts/build";
 import { headers } from "../../shared/security";
-import { renderConsentPage } from "../../web/views/render";
+import { errors } from "#auth-error";
+import { renderErrorPages, renderConsentPage } from "../../web/views/render";
 import { consent as generated } from "#oauth-consent";
 import { catalog, toolCount } from "../../catalog";
 import { toolTitles } from "../../web/content/tool-titles.zh-CN";
@@ -71,9 +72,9 @@ it("keeps browser bundles client-only and pages within pre-TSX byte budgets", as
   for (const [path, limit] of Object.entries({
     "index.html": 5604,
     "servers/index.html": 28670,
-    "servers/bilibili.html": 51976,
+    "servers/bilibili.html": 53000,
     "account.html": 11755,
-    "404.html": 2813,
+    "404.html": 11200,
   })) {
     const html = site[path];
     expect(Buffer.byteLength(html), path).toBeLessThanOrEqual(limit);
@@ -84,6 +85,8 @@ it("keeps browser bundles client-only and pages within pre-TSX byte budgets", as
       /<script type="module" src="\/assets\/main\.[a-f0-9]+\.js"><\/script>/,
     );
   }
+  expect(site["404.html"]).toContain("404 · 这条线没接上");
+  expect(site["account.html"]).toContain("<noscript>");
   expect(site["index.html"]).toContain('<dialog id="help"');
   expect(site["servers/bilibili.html"]).toContain('<details class="tool"');
   expect(
@@ -182,6 +185,11 @@ it("preloads the same display font before CSS on public and consent pages", asyn
   const font = css.match(/url\("([^"]+\.woff2)"\)/)![1];
   expect(build.files.has(font)).toBe(true);
   expect(generated).toBe(renderConsentPage(build.url));
+  expect(errors).toEqual(renderErrorPages(build.url));
+  for (const html of Object.values(errors)) {
+    expect(html).toContain("这次没有接上");
+    expect(html).not.toMatch(/<script|\{\{/);
+  }
   const publicPages = await pages(build);
   expect(publicPages["account.html"]).toContain(
     'href="/account" aria-current="page"',

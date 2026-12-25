@@ -5,7 +5,11 @@ import { createHash } from "node:crypto";
 import { readdir, mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
 import { build as bundle } from "esbuild";
 import { staticAssets, type Tool } from "../web/content/portal";
-import { renderSitePages, renderConsentPage } from "../web/views/render";
+import {
+  renderSitePages,
+  renderConsentPage,
+  renderErrorPages,
+} from "../web/views/render";
 import { headers } from "../shared/security";
 export async function assets() {
   const files = new Map<string, Uint8Array>();
@@ -120,7 +124,12 @@ export function checkAssets(path: string, body: string, files: Set<string>) {
 if (import.meta.main) {
   const build = await assets();
   const authorization = renderConsentPage(build.url);
+  const errors = renderErrorPages(build.url);
   await consentHtml(authorization);
+  await writeFile(
+    "build/auth-error.ts",
+    "export const errors=" + JSON.stringify(errors) + ";\n",
+  );
   if (!process.argv.includes("--consent")) {
     const files = await pages(build);
     await rm("dist", { recursive: true, force: true });
@@ -142,6 +151,8 @@ if (import.meta.main) {
             relative("dist", join(f.parentPath, f.name)).split(sep).join("/"),
         ),
     );
+    for (const html of Object.values(errors))
+      checkAssets("/auth/github", html, output);
     checkAssets("/authorize", authorization, output);
     for (const path of output)
       if (/\.(html|css)$/.test(path))

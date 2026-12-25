@@ -18,7 +18,8 @@ export function Account() {
         </svg>
       </div>
       <div class="actions">
-        <p id="summary" class="sr-only" role="status"></p>
+        <noscript>请启用 JavaScript 后重新加载花园。</noscript>
+        <p id="summary" role="status"></p>
         <button id="retry" class="primary" hidden>
           重新加载
         </button>
@@ -70,6 +71,7 @@ export function Account() {
           <i></i>
           <i></i>
           <div class="clock">
+            <span id="paired-count" hidden></span>
             <b></b>
             等待配对
             <time role="timer" id="clock">
@@ -166,7 +168,9 @@ export function Account() {
           </div>
         </section>
       </dialog>
-      <div role="status" id="notice" hidden></div>
+      <div id="feedback">
+        <div role="status" id="notice" hidden></div>
+      </div>
     </>
   );
 }

@@ -11,10 +11,18 @@ export function Consent({ url }: { url: AssetUrl }) {
     >
       <main class="permission" data-state="ready" data-nonce="{{nonce}}">
         <ConsentArt />
+        <section id="fallback">
+          <p>授权页需要加载脚本才能继续。如果长时间没有响应，请返回后重试。</p>
+          <a class="primary" href="/account">
+            返回我的空间
+          </a>
+        </section>
         <section id="invalid" hidden>
           <h1>无法连接</h1>
           <p>连接信息不匹配或没有访问权限，请从应用重新连接。</p>
-          <a href="/account">查看我的空间</a>
+          <a class="primary" href="/account">
+            返回我的空间
+          </a>
         </section>
         <section
           id="approve"
@@ -123,7 +131,19 @@ export function Consent({ url }: { url: AssetUrl }) {
             </button>
           </div>
           <div id="decision" role="status" aria-live="polite"></div>
-          <p role="alert"></p>
+        </section>
+        <section id="failed" hidden>
+          <h1>这次没有接上</h1>
+          <div class="plate">
+            <i></i>
+            <i></i>
+            <i></i>
+            <i></i>
+            <p role="alert"></p>
+          </div>
+          <a class="primary" href="/account">
+            返回我的空间
+          </a>
         </section>
       </main>
     </Document>

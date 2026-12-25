@@ -1,3 +1,5 @@
+import { consentCsp, pageHeaders, publicCsp } from "../../shared/security";
+import { TooLarge } from "../../shared/crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { it, expect, vi, afterEach } from "vitest";
@@ -43,11 +45,93 @@ function setup(owner = "88") {
     const res = await gateway.fetch(new Request(origin + path, init), env, {
       waitUntil: () => {},
     } as unknown as ExecutionContext);
-    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    if (path.startsWith("/auth/github") && res.status >= 400) {
+      await checkError(res);
+    } else expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     return res;
   };
-  return { db, send };
+  return { db, send, env };
 }
+async function checkError(res: Response) {
+  expect(res.headers.get("Content-Type")).toContain("text/html");
+  expect(res.headers.get("Cache-Control")).toBe(
+    "private, no-store, no-transform",
+  );
+  expect(res.headers.get("Content-Security-Policy")).toBe(consentCsp);
+  for (const [key, value] of Object.entries(pageHeaders))
+    expect(res.headers.get(key)).toBe(value);
+  const html = await res.text();
+  expect(html).toContain("这次没有接上");
+  expect(html).toContain('href="/account">返回我的空间');
+  expect(html).not.toMatch(
+    /MiXeD|discard|private-marker|<script|<style| style=| on\w+=/,
+  );
+}
+
+it.each([429, 413, 503])(
+  "isolates GET errors %i from API and POST",
+  async (status) => {
+    const { env } = setup();
+    env.AUTH_PERIMETER.limit = async () => {
+      if (status === 429) return { success: false };
+      throw status === 413 ? new TooLarge() : Error("private-marker");
+    };
+    const get = (path: string, method = "GET") =>
+      gateway.fetch(
+        new Request(origin + path, { method }),
+        env,
+        {} as ExecutionContext,
+      );
+    for (const path of [
+      "/auth/github",
+      "/auth/github/callback",
+      "/authorize",
+    ]) {
+      const res = await get(path + "?state=private-marker");
+      expect(res.status).toBe(status);
+      await checkError(res);
+    }
+    for (const res of [
+      await get("/authorize", "POST"),
+      await get("/api/me"),
+      await get("/mcp/unknown"),
+      await gateway.fetch(
+        new Request("https://dl.isok.dev/auth/github"),
+        env,
+        {} as ExecutionContext,
+      ),
+    ]) {
+      expect(res.headers.get("Content-Type") ?? "").not.toContain("html");
+      expect(await res.text()).not.toContain("这次没有接上");
+    }
+  },
+);
+
+it("renders overlong requests and protects the asset fallback", async () => {
+  const { env } = setup();
+  const get = (path: string) =>
+    gateway.fetch(new Request(origin + path), env, {} as ExecutionContext);
+  const long = await get("/authorize?state=" + "private-marker".repeat(650));
+  expect(long.status).toBe(400);
+  await checkError(long);
+  env.ASSETS = {
+    fetch: async () =>
+      new Response("missing", {
+        status: 404,
+        headers: { "Content-Type": "text/html" },
+      }),
+  } as unknown as Fetcher;
+  const res = await get("/nonexistent");
+  expect(res.status).toBe(404);
+  expect(await res.text()).toBe("missing");
+  expect(res.headers.get("Cache-Control")).toBe(
+    "public, no-transform, max-age=0, must-revalidate",
+  );
+  expect(res.headers.get("Content-Security-Policy")).toBe(publicCsp);
+  for (const [key, value] of Object.entries(pageHeaders))
+    expect(res.headers.get(key)).toBe(value);
+});
+
 it.each(["", "89", "088", "88.0", "88 ", "88"])(
   "admits only the exact configured GitHub ID: %s",
   async (owner) => {

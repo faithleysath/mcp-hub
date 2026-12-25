@@ -70,7 +70,7 @@ export const staticAssets = [
 export const metrics: Record<ServiceSlug, string[]> = {
   files: ["单文件 ≤ 100 MiB", "容量 10 GiB", "最多 2000 个"],
   ai: ["图片 ≤ 4 MiB", "转写 ≤ 60s", "转写并发 1"],
-  bilibili: ["媒体 100 GiB/日", "转写并发 1", "香港出口 100 次/分 · 并发 3"],
+  bilibili: ["媒体 100 GiB/日", "转写并发 1", "香港出口 100 次/分 · 并发 3"],
   "tomato-novel": ["排队 ≤ 8", "超时 27s", "正文请求串行"],
   "netease-music": ["封面可保存", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
 };

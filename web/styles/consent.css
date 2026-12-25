@@ -1,3 +1,27 @@
+body:has(> .lost) {
+  grid-template-rows: 1fr;
+}
+.lost {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 14px;
+  padding: 24px 12px;
+  text-align: center;
+}
+.lost > svg {
+  width: min(84vw, 48svh, 460px);
+}
+.lost :is(.charge, .power, .smiles, .closed, .heart) {
+  opacity: 0;
+}
+.lost h1 {
+  font-size: clamp(26px, 4vw, 42px);
+  margin-bottom: 6px;
+}
+main:has(> .lost) {
+  display: grid;
+}
 html:has(body.consent-page) {
   scrollbar-gutter: auto;
 }
@@ -8,22 +32,29 @@ body.consent-page {
   place-items: center;
   padding: 44px 0 54px;
   line-height: 1.5;
-  #invalid h1 {
-    font-size: 32px;
+  :is(#invalid, #failed) h1 {
+    font-size: clamp(32px, 3.3vw, 46px);
     letter-spacing: -0.025em;
   }
-  #invalid p {
+  :is(#invalid, #fallback) p {
     margin: 16px 0;
   }
-  #invalid a {
-    user-select: none;
-    color: var(--blue);
+  #failed .plate {
+    padding-block: 24px;
   }
-  [role="alert"]:not(:empty) {
-    margin-top: 16px;
+  #failed p[role="alert"] {
+    font-size: 16px;
+    color: var(--ink);
+  }
+  @media (width <= 850px) {
+    :is(#invalid, #failed, #fallback) {
+      text-align: center;
+      text-wrap: balance;
+    }
   }
   dd:has(#host) {
-    overflow-x: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .permission {
     width: min(83vw, 1170px);
@@ -273,10 +304,10 @@ body.consent-page {
   [data-state="connected"] .petals {
     transform: scale(1.13) rotate(6deg);
   }
-  [data-state="denied"] .joining {
+  :is([data-state="denied"], [data-state="error"]) .joining {
     transform: translate(-10px, 13px);
   }
-  [data-state="denied"] .signal {
+  :is([data-state="denied"], [data-state="error"]) .signal {
     opacity: 0;
   }
   @media (width <= 1120px) {

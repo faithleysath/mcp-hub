@@ -62,10 +62,11 @@ export function busyButton(
       node.append(face);
       if (!status) {
         note.className = "action-note";
-        const row = node.closest(".row");
+        const row = node.closest(".addr, .command, .row");
         (row ?? node).append(note);
       }
     }
+    if (slow) note.classList.add("slow");
     const message = (slow ? "仍在" : "正在") + label + "…";
     note.replaceChildren(status ? indicator(message, false, true) : message);
   });

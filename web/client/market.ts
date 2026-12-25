@@ -5,7 +5,13 @@ export function market() {
     search = $<HTMLInputElement>("input[type=search]"),
     detail = $(".detail");
   const nodes = all(grid ? ".tile" : ".tool");
-  const empty = el("p", "没有匹配结果", "empty");
+  const count = $(".library h2 small");
+  const empty = el(
+    "div",
+    grid ? "没有找到相关服务" : "没有找到相关工具",
+    "empty",
+  );
+  empty.prepend($<HTMLTemplateElement>("#bloom").content.cloneNode(true));
   (grid || $("#toolrows")).after(empty);
 
   function layout() {
@@ -20,6 +26,12 @@ export function market() {
       return !n.hidden;
     });
     empty.hidden = !!visible.length;
+    if (count) {
+      count.textContent = q
+        ? `${visible.length} / ${nodes.length}`
+        : String(nodes.length);
+      count.setAttribute("aria-label", count.textContent + " 个工具");
+    }
   }
   function clearSearch() {
     search.value = "";

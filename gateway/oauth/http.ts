@@ -1,3 +1,4 @@
+import { authError } from "./error";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 import { origin, deny } from "../account/identity";
 import type { Env } from "../env";
@@ -62,6 +63,13 @@ export async function oauth(r: Request, env: Env) {
         ? failure("invalid_request", 413)
         : failure("server_error", 503);
   }
+  if (
+    r.method === "GET" &&
+    url.pathname === "/authorize" &&
+    res.status >= 400 &&
+    !res.headers.get("Content-Type")?.startsWith("text/html")
+  )
+    return authError(res.status);
   res.headers.set("Cache-Control", "private, no-store, no-transform");
   res.headers.set("Referrer-Policy", "no-referrer");
   res.headers.set("X-Content-Type-Options", "nosniff");

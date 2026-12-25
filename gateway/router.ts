@@ -1,3 +1,4 @@
+import { pageHeaders, publicCsp } from "../shared/security";
 import { download, missing } from "./download";
 import { downloadOrigin, cleanFiles } from "./policy/files";
 import { prune } from "./logs";
@@ -58,8 +59,20 @@ export default {
       !entry &&
       !/^\/(mcp|api|auth)(\/|$)/.test(path) &&
       env.ASSETS
-    )
-      return env.ASSETS.fetch(r);
+    ) {
+      const asset = await env.ASSETS.fetch(r);
+      if (asset.status !== 404) return asset;
+      const response = new Response(asset.body, asset);
+      for (const [name, value] of Object.entries({
+        ...pageHeaders,
+        "Content-Security-Policy": publicCsp,
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "public, no-transform, max-age=0, must-revalidate",
+      }))
+        response.headers.set(name, value);
+      return response;
+    }
     return entry
       ? rpc(r, env, ctx, entry)
       : new Response(null, {

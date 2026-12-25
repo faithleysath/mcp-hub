@@ -19,6 +19,7 @@ export const htmlTags = [
   "head",
   "title",
   "script",
+  "noscript",
   "body",
   "main",
   "header",
@@ -116,7 +117,7 @@ export const common = ["id", "class", "title", "role", "lang", "dir"] as const;
 export const attributes = {
   a: ["href"],
   link: ["rel", "as", "href", "crossorigin", "type"],
-  script: ["src", "type"],
+  script: ["src", "type", "blocking"],
   img: ["src", "alt", "fetchpriority", "width", "height", "crossorigin"],
   input: ["type", "placeholder", "value"],
   button: ["type", "value"],

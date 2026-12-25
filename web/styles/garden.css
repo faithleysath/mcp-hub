@@ -18,7 +18,8 @@ body.space {
     font: inherit;
     margin: 0;
   }
-  .sr-only {
+  .sr-only,
+  .actions:has(#retry[hidden]) #summary {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -125,11 +126,6 @@ body.space {
   #garden[aria-busy] .head {
     animation: breathe 3.2s ease-in-out infinite;
   }
-  @keyframes breathe {
-    50% {
-      transform: translateY(-3px) rotate(1deg);
-    }
-  }
   #seed,
   #signIn,
   #retry {
@@ -171,48 +167,6 @@ body.space {
     animation: drop 0.6s cubic-bezier(0.45, 0.05, 0.74, 0.5) both;
     pointer-events: none;
   }
-  @keyframes pet {
-    0% {
-      opacity: 0;
-      transform: scale(0.4);
-    }
-    30%,
-    60% {
-      opacity: 1;
-      transform: translateY(-12px);
-    }
-    100% {
-      opacity: 0;
-      transform: translateY(-29px);
-    }
-  }
-  @keyframes grow {
-    from {
-      opacity: 0;
-      transform: scaleY(0.04);
-    }
-  }
-  @keyframes unfurl {
-    from {
-      opacity: 0;
-      transform: scale(0.03) rotate(-14deg);
-    }
-  }
-  @keyframes fold {
-    to {
-      opacity: 0;
-      transform: scaleY(0.07) rotate(-6deg);
-    }
-  }
-  @keyframes drop {
-    18% {
-      transform: translateY(-6px) rotate(4deg);
-    }
-    to {
-      transform: translate(-16px, 75px) rotate(-26deg) scale(0.62);
-      opacity: 0;
-    }
-  }
   .actions {
     min-height: 78px;
     position: relative;
@@ -224,6 +178,23 @@ body.space {
     font-size: 17px;
     gap: 11px;
     letter-spacing: 0.01em;
+  }
+  .actions:has(#retry:not([hidden])) {
+    flex-direction: column;
+    font-size: 14px;
+    gap: 4px;
+    #summary {
+      line-height: 18px;
+    }
+  }
+  #paired-count {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--dim);
   }
   #pages {
     position: absolute;
@@ -287,16 +258,10 @@ body.space {
     font-size: 14px;
     color: var(--body-ink);
   }
-  @keyframes appear {
-    from {
-      opacity: 0;
-      transform: translateY(7px);
-    }
-  }
-  main:has(> #problem) #notice {
-    display: none;
-  }
-  #notice {
+  #feedback {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
     position: absolute;
     top: var(--notice-top);
     inset-inline: 0;
@@ -304,6 +269,15 @@ body.space {
     width: fit-content;
     max-width: 94vw;
     z-index: 4;
+  }
+  #feedback #problem {
+    display: flex;
+    align-items: center;
+  }
+  #feedback button {
+    flex: none;
+  }
+  #notice {
     pointer-events: none;
     padding: 11px 21px;
     color: var(--paper);
@@ -377,6 +351,17 @@ body.space {
       width: 100%;
       padding-bottom: clamp(8px, 2dvh, 21px);
       row-gap: clamp(3px, 1.35dvh, 18px);
+    }
+    main:has(dialog[open]) {
+      height: attr(data-room px, auto);
+      padding-block: 8px 12px;
+      row-gap: 6px;
+    }
+    main:has(dialog[open]) #seed {
+      display: none;
+    }
+    main:has(dialog[open]) .actions:has(#pair[hidden]) {
+      min-height: 0;
     }
     #garden {
       max-width: 475px;
@@ -498,6 +483,13 @@ body.space {
     left: clamp(24px, calc(var(--tip) - 9px), 100% - 40px);
     transform: rotate(135deg);
   }
+  dialog[data-placement="above"]::before {
+    top: auto;
+    bottom: -10px;
+    left: clamp(24px, calc(var(--tip) - 9px), 100% - 40px);
+    transform: rotate(-45deg);
+    box-shadow: -3px 3px var(--ink);
+  }
   dialog[data-placement="left"]::before {
     left: auto;
     right: -10px;
@@ -539,6 +531,9 @@ body.space {
   small {
     font-size: 13px;
     color: var(--topic);
+  }
+  dialog:has(#confirm:not([hidden])) h2 {
+    max-height: none;
   }
   small.quiet {
     color: var(--dim);
@@ -588,6 +583,9 @@ body.space {
     display: grid;
     grid-template-columns: 1fr 1.4fr;
     gap: 12px;
+  }
+  #revoke > .face {
+    color: var(--contrast);
   }
   #revoke {
     background: var(--danger);
@@ -648,5 +646,58 @@ body.space {
     .happy .tail {
       transform: none;
     }
+  }
+}
+@keyframes breathe {
+  50% {
+    transform: translateY(-3px) rotate(1deg);
+  }
+}
+@keyframes pet {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  30%,
+  60% {
+    opacity: 1;
+    transform: translateY(-12px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-29px);
+  }
+}
+@keyframes grow {
+  from {
+    opacity: 0;
+    transform: scaleY(0.04);
+  }
+}
+@keyframes unfurl {
+  from {
+    opacity: 0;
+    transform: scale(0.03) rotate(-14deg);
+  }
+}
+@keyframes fold {
+  to {
+    opacity: 0;
+    transform: scaleY(0.07) rotate(-6deg);
+  }
+}
+@keyframes drop {
+  18% {
+    transform: translateY(-6px) rotate(4deg);
+  }
+  to {
+    transform: translate(-16px, 75px) rotate(-26deg) scale(0.62);
+    opacity: 0;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
   }
 }

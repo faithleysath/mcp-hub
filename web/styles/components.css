@@ -69,7 +69,8 @@ main:has(.hero) {
 }
 .addr {
   border: 1px solid var(--control-line);
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -310,6 +311,7 @@ dialog a:not(.primary) {
   font-weight: 650;
 }
 .connect > a {
+  text-wrap: balance;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -416,7 +418,17 @@ button > .face {
 }
 .action-note {
   position: absolute;
-  top: 100%;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+.addr > .action-note.slow,
+.command > .action-note.slow {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  grid-column: 1/-1;
   z-index: 2;
   font-size: 12px;
   background: var(--white);
@@ -425,6 +437,21 @@ button > .face {
   padding: 3px 6px;
   white-space: normal;
   min-width: 70px;
+}
+.action-error {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+@media (width <= 760px) {
+  .garden .f1::before {
+    top: calc(70% - 6px);
+  }
+}
+.garden img {
+  aspect-ratio: 724/531;
 }
 .action-error,
 [role="alert"]:not(:empty) {

@@ -5,12 +5,14 @@ export function Document({
   url,
   bodyClass,
   consent = false,
+  scriptless = false,
   children,
 }: {
   title: string;
   url: AssetUrl;
   bodyClass?: string;
   consent?: boolean;
+  scriptless?: boolean;
   children: SafeHtml | SafeHtml[];
 }) {
   return (
@@ -31,11 +33,23 @@ export function Document({
           crossorigin=""
           href={url("/" + displayFont)}
         />
+        {consent ? (
+          <link
+            rel="preload"
+            as="font"
+            type="font/woff2"
+            crossorigin=""
+            href={url("/files/ibm-plex-mono-latin-400-normal.woff2")}
+          />
+        ) : null}
         <link rel="stylesheet" href={url("/style.css")} />
-        <script
-          type="module"
-          src={url(consent ? "/consent.js" : "/main.js")}
-        ></script>
+        {scriptless ? null : (
+          <script
+            type="module"
+            blocking={consent ? "render" : undefined}
+            src={url(consent ? "/consent.js" : "/main.js")}
+          ></script>
+        )}
       </head>
       <body class={bodyClass}>{children}</body>
     </html>
