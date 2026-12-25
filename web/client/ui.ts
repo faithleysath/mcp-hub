@@ -22,7 +22,7 @@ export function problem(error: unknown) {
     box.id = "problem";
     box.setAttribute("role", "alert");
   }
-  ($("dialog[open]") || document.body).append(box);
+  ($("dialog[open]") || $("main")).prepend(box);
   box.replaceChildren(
     (error instanceof Error && error.message) || "操作失败",
     button("刷新页面", () => location.reload()),
