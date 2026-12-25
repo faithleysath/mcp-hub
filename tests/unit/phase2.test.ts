@@ -10,7 +10,6 @@ import { it, expect, vi } from "vitest";
 import { fixture, auth } from "./db";
 import gateway, { type Env } from "../../gateway/router";
 import { preview, prune } from "../../gateway/logs";
-import { calls, debug, usage } from "../../gateway/account/reports";
 import { transcribe } from "../../gateway/features/scribe";
 import { runAI } from "../../gateway/policy/ai";
 it("batches root and child calls with independent IDs, redacted arguments and trace navigation", async () => {
@@ -68,25 +67,6 @@ it("batches root and child calls with independent IDs, redacted arguments and tr
       video: "blob:",
     }),
   ).toBe('{"limit":4,"book_id":"123"}');
-  for (const id of [trace, rows[1].id]) {
-    const report = await (
-      await debug(env, new URL("https://mcp.isok.dev/api/debug/traces/" + id))
-    ).json<any>();
-    expect(report.root.id).toBe(rows[0].id);
-    expect(report.children[0].id).toBe(rows[1].id);
-  }
-  const first = await (
-    await calls(
-      DB,
-      new URLSearchParams("limit=1&auth_kind=key&credential_id=k"),
-    )
-  ).json<any>();
-  expect(first.next_cursor).toBeTruthy();
-  const next = await (
-    await calls(DB, new URLSearchParams({ cursor: first.next_cursor }))
-  ).json<any>();
-  expect(next.calls).toHaveLength(1);
-  expect(first.calls[0].id).not.toBe(next.calls[0].id);
   db.exec("UPDATE call_logs SET created_at=0");
   await prune(DB);
   expect(db.prepare("SELECT * FROM call_logs").all()).toHaveLength(0);
@@ -130,16 +110,14 @@ it("persists started before speech submission and does not retry unknown outcome
   ).toMatchObject({ status: "unknown", units: null });
   await runAI(env, "model", {});
   await runAI(env, "model", {});
-  const result = await (
-    await usage(DB, new URLSearchParams("range=7d"))
-  ).json<any>();
-  for (const list of [result.daily, result.totals])
-    expect(list.find((r: any) => r.provider === "workers_ai")).toMatchObject({
-      unit_type: "tokens",
-      units: 50,
-      call_count: 2,
-      estimated_usd: null,
-    });
+  expect(
+    db.prepare("SELECT * FROM usage_daily WHERE provider='workers_ai'").get(),
+  ).toMatchObject({
+    unit_type: "tokens",
+    units: 50,
+    call_count: 2,
+    estimated_usd: null,
+  });
   db.exec("UPDATE usage_daily SET day='2000-01-01'");
   await prune(DB);
   expect(db.prepare("SELECT * FROM usage_daily").all()).toHaveLength(0);

@@ -1,5 +1,6 @@
 import { toToolSchema } from "../../shared/mcp";
-import { fixture as database, auth } from "./db";
+import { fixture as database, oauth } from "./db";
+const auth = oauth("/mcp/bilibili");
 import { it, expect, vi, afterEach } from "vitest";
 import Ajv from "ajv/dist/2020";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";

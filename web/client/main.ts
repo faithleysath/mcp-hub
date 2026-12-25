@@ -1,7 +1,6 @@
 import "./jitless";
-import { readRegion } from "./loading";
 import { $, all, el, copy, problem, on, showDialog } from "./ui.js";
-import { account, session } from "./account";
+import { account } from "./account";
 import { base, connect } from "./connect";
 import { market } from "./market";
 async function init() {
@@ -20,18 +19,7 @@ async function init() {
     );
   }
   if ($("#wall,.detail")) market();
-  if ($("#account")) {
-    const root = $("#account");
-    readRegion(
-      root,
-      "读取账号",
-      session,
-      () => {
-        account(root).catch(problem);
-      },
-      { slot: $("#space-note") },
-    );
-  }
+  if ($("#garden")) await account();
 }
 addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();

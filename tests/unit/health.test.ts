@@ -1,7 +1,16 @@
+import { policy } from "../../shared/policy";
 import { it, expect, vi } from "vitest";
 import { health } from "../../gateway/health";
 import type { Env } from "../../gateway/env";
-it("skips maintenance and reports degraded probes", async () => {
+it("skips maintenance and reports degraded probes", async ({
+  onTestFinished,
+}) => {
+  vi.spyOn(policy, "services", "get").mockReturnValue({
+    bilibili: { enabled: false },
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
   const music = vi.fn(async () =>
     Response.json({ code: 200, data: { showKeyword: "热搜" } }),
   );
@@ -11,11 +20,7 @@ it("skips maintenance and reports degraded probes", async () => {
     DB: {
       prepare: () => ({
         bind: () => ({ all: async () => ({ results: [] }) }),
-        first: async () =>
-          JSON.stringify({
-            services: { bilibili: { enabled: false } },
-            upstreams: { hk_media: false },
-          }),
+        first: async () => null,
       }),
     },
     TOMATO_NOVEL: { fetch: probe },

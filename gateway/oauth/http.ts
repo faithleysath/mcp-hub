@@ -81,7 +81,7 @@ export async function cleanup(db: D1Database) {
     "web_sessions",
     "oauth_requests",
     "oauth_grants",
-    "ai_cache",
+    "oauth_pairing",
     "leases",
   ];
   await db.batch([
@@ -103,10 +103,5 @@ export async function cleanup(db: D1Database) {
         "DELETE FROM oauth_clients WHERE id IN (SELECT id FROM oauth_clients WHERE dynamic=1 AND created_at<? AND NOT EXISTS(SELECT 1 FROM oauth_grants WHERE client_id=oauth_clients.id) LIMIT 200)",
       )
       .bind(now - 90 * 86400000),
-    db
-      .prepare(
-        "DELETE FROM runtime_config WHERE key='pairing' AND CAST(value_json AS INTEGER)<=?",
-      )
-      .bind(now),
   ]);
 }

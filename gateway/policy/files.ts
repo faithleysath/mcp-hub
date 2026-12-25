@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { policy } from "../../shared/policy";
 import { start } from "../usage";
 import { Fault } from "../../shared/failure";
 
@@ -88,7 +89,7 @@ export async function reserve(
 ) {
   const a = upload.parse(input),
     now = signed ? Math.floor(Date.now() / 1000) * 1000 : Date.now(),
-    expires = now + (a.ttl_sec ?? 259200) * 1000,
+    expires = now + (a.ttl_sec ?? policy.file_ttl_sec) * 1000,
     id = crypto.randomUUID(),
     key =
       "f/" +
@@ -143,7 +144,12 @@ export async function prepareUpload(
     expires_at: row.upload_until,
   };
 }
-export async function complete(env: Env, id: string, expected?: number) {
+export async function complete(
+  env: Env,
+  id: string,
+  expected?: number,
+  signal?: AbortSignal,
+) {
   const row = await env.DB.prepare(
     "SELECT * FROM files WHERE id=? AND state IN ('ready','pending') AND expires_at>?",
   )
@@ -165,6 +171,7 @@ export async function complete(env: Env, id: string, expected?: number) {
   )
     throw new Fault("INVALID_RESPONSE");
   const now = Date.now();
+  signal?.throwIfAborted();
   const updated = await env.DB.prepare(
     "UPDATE files SET state='ready',size_bytes=?,max_bytes=?,etag=? WHERE id=? AND state='pending' AND expires_at>? AND (upload_until=0 OR upload_until>?) RETURNING *",
   )
@@ -184,20 +191,24 @@ export async function put(
   size: number,
   ttl: number,
   source: string,
+  signal: AbortSignal,
 ) {
+  signal.throwIfAborted();
   const row = await reserve(
     env,
     { name, mime_type: mime, size_bytes: size, ttl_sec: ttl },
     source,
     false,
   );
-  await measured(env, "class_a", () =>
-    env.FILES.put(row.object_key, body, {
+  signal.throwIfAborted();
+  await measured(env, "class_a", () => {
+    signal.throwIfAborted();
+    return env.FILES.put(row.object_key, body, {
       httpMetadata: { contentType: mime },
       onlyIf: { etagDoesNotMatch: "*" },
-    }),
-  );
-  return (await complete(env, row.id, size)).file;
+    });
+  });
+  return (await complete(env, row.id, size, signal)).file;
 }
 export function getObject(env: Env, row: Row, range?: R2Range) {
   return measured(env, "class_b", () =>
@@ -212,7 +223,13 @@ export async function readBytes(env: Env, row: Row, max: number) {
 }
 export const downloadOrigin = (env: Env) =>
   env.DOWNLOAD_ORIGIN ?? "https://dl.isok.dev";
-export async function issue(env: Env, id: string, ttl: number, name?: string) {
+export async function issue(
+  env: Env,
+  id: string,
+  ttl: number,
+  name?: string,
+  signal?: AbortSignal,
+) {
   const token = btoa(
       String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))),
     )
@@ -221,6 +238,7 @@ export async function issue(env: Env, id: string, ttl: number, name?: string) {
       .replaceAll("=", ""),
     hash = await sha256Hex(token),
     now = Date.now();
+  signal?.throwIfAborted();
   const row = await env.DB.prepare(
     "INSERT INTO file_links(id,file_id,token_hash,filename,created_at,expires_at) SELECT ?,id,?,coalesce(?,name),?,min(?,expires_at) FROM files WHERE id=? AND state='ready' AND expires_at>? RETURNING id link_id,filename,created_at,expires_at",
   )

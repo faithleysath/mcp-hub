@@ -11,7 +11,7 @@ const origin = "https://mcp.isok.dev";
 function setup(owner = "88") {
   const db = new DatabaseSync(":memory:");
   db.exec(
-    ["0001_init", "0002_phase3"]
+    ["0001_init", "0002_phase3", "0003_garden_cleanup"]
       .map((name) =>
         readFileSync("gateway/migrations/" + name + ".sql", "utf8"),
       )

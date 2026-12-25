@@ -34,15 +34,22 @@ export async function assets() {
   const images = [...new Set(posters)].map((i) => "files/" + i + ".svg");
   for (const name of [
     font,
+    "files/ibm-plex-mono-latin-400-normal.woff2",
     ...images,
     "cat.svg",
     "garden.svg",
     "ink.png",
-    "chevron.svg",
   ])
     add(name, await readFile("web/assets/" + name));
-  for (const name of ["style.css"]) {
-    const css = await readFile("web/assets/" + name, "utf8");
+  {
+    const name = "style.css";
+    const css = (
+      await Promise.all(
+        ["base", "catalog", "components", "consent", "garden"].map((part) =>
+          readFile(`web/styles/${part}.css`, "utf8"),
+        ),
+      )
+    ).join("\n");
     add(
       name,
       Buffer.from(
@@ -111,7 +118,12 @@ export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   const files: Record<string, string> = {};
   function page(path: string, name: string, main: string, active = path) {
     files[path + ".html"] = render(
-      html
+      (path === "account"
+        ? html
+            .replace("<body>", '<body class="space">')
+            .replace("<main>", '<main id="space">')
+        : html
+      )
         .replace("<!--title-->", () => name)
         .replace("<!--nav-->", () => nav(active))
         .replace("<!--main-->", () => main)
@@ -177,7 +189,8 @@ if (import.meta.main) {
     await mkdir("dist/assets");
     for (const [url, bytes] of build.files)
       await writeFile("dist" + url, bytes);
-    await cp("web/assets/files/LICENSE", "dist/files/LICENSE");
+    for (const name of ["LICENSE", "IBM-Plex-Mono-LICENSE"])
+      await cp("web/assets/files/" + name, "dist/files/" + name);
     await writeFile("dist/_headers", headers);
   }
 }

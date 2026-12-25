@@ -175,8 +175,6 @@ export async function invoke(
         }
       }
       signal.throwIfAborted();
-      signal.throwIfAborted();
-      signal.throwIfAborted();
       headers?.set("X-MCP-Cache", "miss");
       const value = fit(await run(), input.offset ?? 0);
       if (cache && valid(value) && !signal.aborted) {

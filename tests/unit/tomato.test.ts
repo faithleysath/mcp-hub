@@ -1,5 +1,6 @@
 import { summarize } from "../../gateway/features/digest";
-import { fixture, auth } from "./db";
+import { fixture, oauth } from "./db";
+const auth = oauth("/mcp/tomato-novel");
 import { it, expect, vi, afterEach } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 import { canonical } from "../../gateway/adapters/tomato";
@@ -69,7 +70,10 @@ function setup() {
     const req = new Request(
       "https://mcp.isok.dev/mcp" + (name === "run_code" ? "" : "/tomato-novel"),
       {
-        headers: { ...auth, "MCP-Protocol-Version": "2025-11-25" },
+        headers: {
+          ...(name === "run_code" ? oauth("/mcp") : auth),
+          "MCP-Protocol-Version": "2025-11-25",
+        },
         method: "POST",
         body: JSON.stringify({
           id,

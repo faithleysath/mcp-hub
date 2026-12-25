@@ -1,21 +1,32 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-const key =
-  "mcp_live_" +
-  randomBytes(6).toString("base64url") +
-  "_" +
-  randomBytes(24).toString("base64url");
-export const auth = { "X-API-Key": key };
-const schema = ["0001_init", "0002_phase3"]
+const tokens = new Map(
+  ["/mcp", "/mcp/bilibili", "/mcp/tomato-novel", "/mcp/netease-music"].map(
+    (path) => [path, "mcp_oat_" + randomBytes(32).toString("base64url")],
+  ),
+);
+export const oauth = (path: string) => ({
+  Authorization: "Bearer " + tokens.get(path)!,
+});
+export const auth = oauth("/mcp");
+const schema = ["0001_init", "0002_phase3", "0003_garden_cleanup"]
   .map((name) => readFileSync("gateway/migrations/" + name + ".sql", "utf8"))
   .join("\n");
 export function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(schema);
-  db.prepare(
-    "INSERT INTO api_keys(id,label,key_prefix,key_hash,created_at) VALUES('k','test','test',?,0)",
-  ).run(createHash("sha256").update(key).digest("hex"));
+  db.exec(
+    "INSERT INTO oauth_clients VALUES('client',0,'test','[]','none',NULL,0)",
+  );
+  for (const [path, token] of tokens) {
+    db.prepare(
+      "INSERT INTO oauth_grants VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
+    ).run(path, "https://mcp.isok.dev" + path);
+    db.prepare(
+      "INSERT INTO oauth_tokens VALUES(?,?,'access',9999999999999,NULL)",
+    ).run(createHash("sha256").update(token).digest("hex"), path);
+  }
   const DB = {
     batch: (stmts: D1PreparedStatement[]) =>
       Promise.all(stmts.map((s) => s.run())),

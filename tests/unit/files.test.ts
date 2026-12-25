@@ -1,27 +1,12 @@
-import { it, expect, vi } from "vitest";
+import { afterEach, it, expect, vi } from "vitest";
 import { fixture } from "./db";
 import { adapters } from "../../gateway/adapters";
 import gateway, { type Env } from "../../gateway/router";
 import { cleanFiles, complete, reserve } from "../../gateway/policy/files";
-import { runtime, settings, save } from "../../gateway/policy/runtime";
+import { policy } from "../../shared/policy";
 import { validateR2 } from "../../servers/bilibili/stream";
 import { MediaVault } from "../../gateway/codemode/vault";
-it("preserves disabled services and upstreams when stored model settings are invalid", async () => {
-  const { DB } = fixture();
-  const services = { files: { enabled: false }, bilibili: { enabled: false } };
-  await save(DB, "settings", {
-    services,
-    upstreams: { r2: false },
-    file_ttl_sec: 300,
-    models: { digest: "retired" },
-  });
-  expect(await runtime(DB)).toEqual({
-    services,
-    upstreams: { r2: false },
-    file_ttl_sec: 300,
-    models: settings.parse({}).models,
-  });
-});
+afterEach(() => vi.restoreAllMocks());
 it("aligns short PUT windows and rejects extensions past the absolute lifetime", async () => {
   const { call, db } = setup();
   const upload = await call("create_upload", {
@@ -74,6 +59,7 @@ function setup() {
   } as unknown as Env;
   async function call(tool: string, args: object) {
     const res = await adapters.files({
+      signal: new AbortController().signal,
       env,
       id: 1,
       tool,
@@ -178,7 +164,9 @@ it("signs exact upload headers, refuses bad heads and never resurrects a deletin
   await call("delete_file", { file_id: upload.file_id });
   await expect(complete(env, upload.file_id)).rejects.toThrow();
   db.exec("UPDATE files SET upload_until=0");
-  await save(env.DB, "settings", { services: { files: { enabled: false } } });
+  vi.spyOn(policy, "services", "get").mockReturnValue({
+    files: { enabled: false },
+  });
   await cleanFiles(env);
   expect(db.prepare("SELECT * FROM files").all()).toHaveLength(0);
 });
@@ -189,7 +177,7 @@ it("counts pending and deleting reservations and checks dependencies before writ
     expect((await call("put_file", { name, content: "x" })).code).toBe(
       "INVALID_ARGUMENTS",
     );
-  await save(env.DB, "settings", { upstreams: { r2: false } });
+  vi.spyOn(policy, "upstreams", "get").mockReturnValue({ r2: false });
   expect((await call("put_file", { name: "x", content: "test" })).code).toBe(
     "MAINTENANCE",
   );
@@ -216,4 +204,30 @@ it("enforces vault collection, depth, ownership and export byte limits", () => {
   const other = new MediaVault(),
     large = other.add({ ...img, data: btoa("x".repeat(2097153)) });
   expect(() => other.export(large)).toThrow();
+});
+
+it("does not publish a pending upload when cancelled during R2 head", async () => {
+  const { env, db } = setup();
+  const abort = new AbortController();
+  const row = await reserve(
+    env,
+    { name: "cancel.txt", mime_type: "text/plain", size_bytes: 3 },
+    "files",
+    true,
+  );
+  vi.spyOn(env.FILES, "head").mockImplementation(async () => {
+    abort.abort();
+    return { size: 3, etag: "fixture" } as R2Object;
+  });
+  await expect(complete(env, row.id, 3, abort.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(
+    db.prepare("SELECT state FROM files WHERE id=?").get(row.id)?.state,
+  ).toBe("pending");
+  expect(
+    db
+      .prepare("SELECT status FROM usage_events WHERE model_or_op='class_b'")
+      .get()?.status,
+  ).toBe("ok");
 });

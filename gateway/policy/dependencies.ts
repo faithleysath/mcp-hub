@@ -1,4 +1,4 @@
-import type { Config } from "./runtime";
+import type { Config } from "../../shared/policy";
 import type { ServiceSlug } from "../../shared/services";
 import type { upstreams } from "../../shared/models";
 import { hasBucket } from "./files";

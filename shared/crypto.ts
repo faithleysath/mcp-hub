@@ -42,3 +42,12 @@ export async function sha256Hex(value: string) {
     b.toString(16).padStart(2, "0"),
   ).join("");
 }
+
+export function randomId(length: number) {
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  return Array.from(
+    crypto.getRandomValues(new Uint8Array(length)),
+    (v) => alphabet[v & 63],
+  ).join("");
+}

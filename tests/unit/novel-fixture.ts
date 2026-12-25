@@ -1,4 +1,5 @@
-import { fixture, auth } from "./db";
+import { fixture, oauth } from "./db";
+const auth = oauth("/mcp/tomato-novel");
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import worker from "../../servers/tomato-novel";

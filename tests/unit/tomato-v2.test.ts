@@ -23,7 +23,7 @@ import { serialize } from "../../servers/tomato-novel/guard";
 import { clearWorkerCaches } from "../../servers/tomato-novel/cache";
 import gateway, { type Env } from "../../gateway/router";
 import { search } from "../../gateway/codemode";
-import { fixture, auth } from "./db";
+import { fixture } from "./db";
 import { TOMATO_TTL } from "../../shared/tomato";
 import toolsCatalog from "../../catalog/tools.json";
 

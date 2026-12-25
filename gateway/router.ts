@@ -46,11 +46,10 @@ export default {
     if (
       path.startsWith("/auth/") ||
       path === "/api/me" ||
-      path.startsWith("/api/me/") ||
-      path.startsWith("/api/debug/")
+      path.startsWith("/api/me/")
     ) {
       const { platform } = await import("./account/routes");
-      return platform(r, env, ctx);
+      return platform(r, env);
     }
     if (path === "/mcp") return rpc(r, env, ctx, hub);
     const entry = catalog.find((e) => path === "/mcp/" + e.slug);

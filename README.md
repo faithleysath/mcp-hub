@@ -64,7 +64,7 @@
 
 ## 快速接入
 
-默认推荐接入统一入口 `https://mcp.isok.dev/mcp`。以下地址仅限该站维护者使用；自行部署请替换为自己的域名。首次使用 OAuth 动态注册前，在「我的空间 → 凭据与接入」开启配对窗口。
+默认推荐接入统一入口 `https://mcp.isok.dev/mcp`。以下地址仅限该站维护者使用；自行部署请替换为自己的域名。首次使用 OAuth 动态注册前，在「我的空间 → 接线花园」开启配对窗口。
 
 **Claude Code**
 
@@ -91,12 +91,10 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 ```
 
 <details>
-<summary>单服务直连、OAuth 登录与 API Key 接入</summary>
+<summary>单服务直连、OAuth 登录与配对</summary>
 
 - **单服务直连**：把地址替换为上表中的任一单服务地址即可。直连调用使用工具短名（如 `search`），跨服务目录与配置使用 `service.tool`（如 `bilibili.search`）。
-- **OAuth 授权**：直接使用上表地址。配对窗口开放 10 分钟，首次注册成功即关闭。也可手动创建客户端。
-- **API Key**：在[我的空间](https://mcp.isok.dev/account)创建普通 MCP Key，通过 `Authorization: Bearer <key>` 或 `X-API-Key: <key>` 传入。调试 Key 只能读取诊断信息，不能调用工具。
-- **排障**：每个响应提供 `X-Trace-Id`。在调用日志里复制诊断命令，或用调试 Key 以 Bearer 方式读取 `GET /api/debug/traces/:id`（链路或调用 ID）、`GET /api/debug/calls` 和 `GET /api/debug/health`。
+- **OAuth 授权**：直接使用上表地址。配对窗口开放 10 分钟，首次注册成功即关闭。在[我的空间](https://mcp.isok.dev/account)点花查看最近活跃时间，确认剪断接线即可撤销该客户端的全部授权。
 
 </details>
 
@@ -122,7 +120,7 @@ npm run build
 ```
 
 - 公开服务中的作品与媒体版权归原作者及源平台所有，请遵守相应服务条款。
-- 控制台按 UTC 展示上游用量。转写秒数、实际返回的模型 Token 和媒体请求体及响应体字节、储物柜读写次数和写入字节分开统计。转写按每小时 0.40 美元、带关键词加 25% 估算；无报价项目显示「—」。以供应商账单为准。
+- 网关在后台按 UTC 汇总实际用量和参考估算，不提供查账接口。
 - 调用明细保留 30 天，按日汇总保留 365 天。
 
 ---

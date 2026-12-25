@@ -87,5 +87,5 @@ export const metrics: Record<ServiceSlug, string[]> = {
   "netease-music": ["封面可保存", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
 };
 export function setup(slug = "hub") {
-  return `<section class="connect" data-slug="${slug}"><div class="row spread"><small>Streamable HTTP</small><div class="segments auth"></div></div><div class="addr address"><code></code></div><div class="clients"></div><div class="command"><div><code></code></div></div><a href="/account#keys" hidden>管理 API Key ↗</a></section>`;
+  return `<section class="connect" data-slug="${slug}"><div class="row spread"><small>Streamable HTTP</small></div><div class="addr address"><code></code></div><div class="clients"></div><div class="command"><div><code></code></div></div><a href="/account">首次注册请到我的空间开启 10 分钟配对窗口 ↗</a></section>`;
 }

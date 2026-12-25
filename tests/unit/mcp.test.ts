@@ -6,7 +6,8 @@ import { fail, Fault } from "../../servers/bilibili/upstream/failure";
 import type { Api } from "../../servers/bilibili/upstream/client";
 import { decode } from "../../servers/bilibili/upstream/client";
 import gateway, { type Env } from "../../gateway/router";
-import { fixture, auth } from "./db";
+import { fixture, oauth } from "./db";
+const auth = oauth("/mcp/bilibili");
 
 const fetcher = vi.fn<Api>();
 const handle = createRpcHandler<Api>(manifest, { fail });

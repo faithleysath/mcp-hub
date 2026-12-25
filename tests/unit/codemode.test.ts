@@ -1,3 +1,4 @@
+import { adapters } from "../../gateway/adapters";
 import { fixture, auth } from "./db";
 import { Ajv } from "ajv";
 import { readFileSync } from "node:fs";
@@ -158,7 +159,7 @@ it("keeps direct matches narrow and combines recovery with access notices", () =
     /cursor/,
   );
   const access = scope({
-    bilibili: { enabled: false, maintenanceMessage: "offline" },
+    bilibili: { enabled: false },
   });
   expect(search({ query: "zzzz_missing" }, access).notice).toContain(
     access.notice + " No matches",
@@ -272,7 +273,7 @@ it("SDK handshake, images and notification", async () => {
     new StreamableHTTPClientTransport(new URL("https://mcp.isok.dev/mcp"), {
       fetch: async (input, init) => {
         const r = new Request(input as string, init as RequestInit);
-        r.headers.set("X-API-Key", auth["X-API-Key"]);
+        r.headers.set("Authorization", auth.Authorization);
         return gateway.fetch(r, env, ctx);
       },
     }),
@@ -805,4 +806,110 @@ it("dispatches every registered business tool through the same callback", async 
         undefined,
       );
     }
+});
+
+it.each(["BUSY", "TIMEOUT", "LIMIT_EXCEEDED"])(
+  "never replays a write after %s",
+  async (code) => {
+    const abort = new AbortController();
+    const invoke = vi.fn(async (_entry: unknown, tool: string) => {
+      if (tool === "put_file")
+        return Response.json({
+          result: {
+            content:
+              code === "LIMIT_EXCEEDED"
+                ? Array(17).fill({
+                    type: "image",
+                    mimeType: "image/jpeg",
+                    data: "YQ==",
+                  })
+                : [],
+          },
+        });
+      if (code === "TIMEOUT") abort.abort();
+      return Response.json(
+        { code: "BUSY", retry_after_seconds: 1 },
+        { status: 429 },
+      );
+    });
+    await expect(
+      execute(
+        'await hub.files.put_file({name:"x",content:"test"});return hub.files.list_files({})',
+        invoke,
+        undefined,
+        abort.signal,
+      ),
+    ).rejects.toMatchObject({
+      code,
+      replaySafe: false,
+      receipt: {
+        succeeded: 1,
+        failed: code === "BUSY" ? 1 : 0,
+        unconfirmed: code === "TIMEOUT" ? 1 : 0,
+      },
+    });
+    expect(
+      invoke.mock.calls.filter(([, tool]) => tool === "put_file"),
+    ).toHaveLength(1);
+  },
+);
+
+it("freezes the failure receipt before a concurrent write settles", async ({
+  onTestFinished,
+}) => {
+  const { DB } = fixture();
+  const spy = vi
+    .spyOn(adapters, "files")
+    .mockImplementation(async ({ tool, signal }) => {
+      if (tool === "put_file") {
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return Response.json({ result: { content: [] } });
+      }
+      return Response.json(
+        { code: "BUSY", retry_after_seconds: 2 },
+        { status: 429 },
+      );
+    });
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  const response = await gateway.fetch(
+    new Request("https://mcp.isok.dev/mcp", {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "run_code",
+          arguments: {
+            code: 'return Promise.all([hub.files.put_file({name:"a",content:"ok"}),hub.files.list_files({})])',
+          },
+        },
+      }),
+    }),
+    { DB } as Env,
+    ctx,
+  );
+  const { result } = await response.json<any>();
+  const failure = JSON.parse(result.content[0].text);
+  expect(failure).toMatchObject({
+    code: "BUSY",
+    retryable: false,
+    receipt: {
+      started: 2,
+      succeeded: 0,
+      failed: 1,
+      unconfirmed: 1,
+      calls: [
+        { tool: "files.put_file", status: "unconfirmed", code: "INTERRUPTED" },
+        { tool: "files.list_files", status: "failed", code: "BUSY" },
+      ],
+    },
+  });
+  expect(failure).not.toHaveProperty("retry_after_seconds");
+  expect(spy).toHaveBeenCalledTimes(2);
 });

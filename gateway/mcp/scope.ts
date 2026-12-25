@@ -1,5 +1,5 @@
 import { catalog } from "../../catalog";
-import type { Config } from "../policy/runtime";
+import type { Config } from "../../shared/policy";
 export function scope(states: Config["services"] = {}) {
   const allowed = new Set<string>(),
     map: Record<string, string[]> = Object.create(null);

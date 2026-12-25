@@ -1,8 +1,9 @@
+import { services } from "../../shared/services";
 import { consent } from "#oauth-consent";
 import { consentCsp } from "../../shared/security";
 import { sha256Hex } from "../../shared/crypto";
 import { login, session, origin, redirect, deny } from "../account/identity";
-import { randomId } from "../account/keys";
+import { randomId } from "../../shared/crypto";
 import type { Env } from "../env";
 import { client, matches } from "./clients";
 import { normalizeScope } from "./tokens";
@@ -100,15 +101,15 @@ export async function authorize(r: Request, env: Env, url: URL) {
       Date.now() + 600000,
     )
     .run();
+  const service = services.find((s) => resource === origin + "/mcp/" + s.slug);
   return page({
     nonce,
-    account: user.login,
     app: c.name,
     host: new URL(uri).host,
-    resource,
-    duration: offline
-      ? "允许应用在你离开后继续使用，最长 90 天。"
-      : "本次连接有效期为 15 分钟。",
+    resource: service?.name ?? "全部工具",
+    prefix: offline ? "最长 " : "",
+    amount: offline ? "90" : "15",
+    unit: offline ? "天 · 可离线续期" : "分钟 · 不可续期",
   });
 }
 export async function decide(r: Request, env: Env, p: URLSearchParams) {
@@ -142,7 +143,7 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
   const issued = await db.batch([
     db
       .prepare(
-        `INSERT INTO oauth_grants SELECT ?,id,?,?,?,?,?,? FROM oauth_clients WHERE id=?`,
+        `INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at) SELECT ?,id,?,?,?,?,?,? FROM oauth_clients WHERE id=?`,
       )
       .bind(grant, resource, scope, uri, challenge, now, expires, id),
     db

@@ -1,0 +1,856 @@
+body.space {
+  padding-top: env(safe-area-inset-top);
+}
+#space {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 0 38px;
+  text-align: center;
+}
+.garden-title {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+#space h1 {
+  font-size: clamp(44px, 4.25vw, 64px);
+  position: relative;
+  letter-spacing: -0.025em;
+  width: fit-content;
+  margin: auto;
+  line-height: 1.18;
+}
+#space h1 svg {
+  position: absolute;
+  color: var(--blue);
+  width: 0.5em;
+  right: -0.52em;
+  top: -0.11em;
+}
+#summary {
+  margin: 16px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+#summary b {
+  color: var(--blue);
+  font-size: 1.14em;
+}
+.scene {
+  position: relative;
+  width: min(91%, 1260px, 157svh);
+  margin: 14px auto 8px;
+}
+#garden {
+  width: 100%;
+  aspect-ratio: 1200/460;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+#garden text {
+  fill: var(--ink);
+  font: 680 21px var(--font-display);
+  letter-spacing: -0.03em;
+}
+.flower,
+.cat,
+.tail {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.flower:focus,
+.cat:focus {
+  outline: none;
+}
+.flower:focus-visible .open > ellipse:first-of-type,
+.cat:focus-visible > rect {
+  stroke: var(--blue);
+  stroke-width: 4;
+  stroke-dasharray: 7 7;
+}
+.flower:focus-visible text,
+.flower:hover text,
+.plant.selected text {
+  fill: var(--blue) !important;
+}
+.label,
+.open,
+.face {
+  transition: transform 0.3s cubic-bezier(0.22, 0.9, 0.32, 1.42);
+}
+.label {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.flower:hover .open,
+.flower:focus-visible .open,
+.plant.selected .open {
+  transform: scale(1.09) rotate(6deg);
+}
+.plant.quiet .petals {
+  transform: scale(0.88, 0.8);
+}
+.sway {
+  animation: sway 5.4s ease-in-out infinite alternate;
+  transform-origin: 0 54px;
+}
+.plant:nth-child(odd) .sway {
+  animation-delay: -3.5s;
+  animation-duration: 3.8s;
+}
+.plant:nth-child(4) .sway {
+  animation-delay: -6s;
+}
+.quiet .sway,
+.quiet .current {
+  animation: none;
+}
+.current {
+  stroke-dasharray: 6 110;
+  stroke-dashoffset: 10;
+  animation: live 6s ease-in-out infinite;
+}
+.plant:nth-child(3) .current {
+  animation-delay: -2s;
+}
+.plant:nth-child(4) .current {
+  animation-delay: -4.3s;
+}
+.plant:nth-child(5) .current {
+  animation-delay: -3.2s;
+}
+.twinkle {
+  animation: sparkle 3.1s ease-in-out infinite alternate;
+}
+g:nth-child(odd) > .twinkle {
+  animation-delay: -2.6s;
+}
+.fly {
+  animation: float 4s ease-in-out infinite;
+}
+.eye {
+  animation: blink 6s infinite;
+}
+.smile,
+.heart,
+.flash {
+  opacity: 0;
+}
+.cat:hover .face,
+.keeper.curious .face {
+  transform: rotate(6deg) translateY(-4px);
+}
+.cat.happy .eye {
+  opacity: 0;
+}
+.cat.happy .smile {
+  opacity: 1;
+}
+.cat.happy .face {
+  animation: nuzzle 0.8s ease both;
+}
+.cat.happy .heart {
+  animation: love 0.9s ease-out;
+}
+.cat.happy .face .eye {
+  visibility: hidden;
+}
+.keeper.curious .tail,
+.keeper:has(.happy) .tail {
+  animation: wag 0.95s ease-in-out;
+}
+.branch,
+.newborn .open,
+.leaving .open,
+.flash,
+.sprig {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+.flash {
+  transform-origin: center;
+}
+.leaving {
+  pointer-events: none;
+}
+.leaving .open {
+  animation: fold 0.62s ease-in forwards;
+}
+.leaving .branch {
+  animation: reel 0.48s 0.18s ease-in forwards;
+}
+.leaving .label {
+  animation: fade 0.22s ease-out forwards;
+}
+.leaving .flash,
+.newborn .flash {
+  animation: burst 0.56s 0.24s ease-out;
+}
+.newborn .branch,
+.sprig {
+  animation: grow 0.75s cubic-bezier(0.17, 0.88, 0.31, 1.32) both;
+}
+.newborn .open {
+  animation: unfold 0.7s 0.25s cubic-bezier(0.18, 0.87, 0.25, 1.34) both;
+}
+.newborn .label {
+  animation: fade 0.3s 0.6s reverse both;
+}
+.shoot {
+  animation: sway 2.5s ease-in-out infinite alternate;
+}
+.light {
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: blur(15px);
+  animation: glow 1.6s ease-in-out alternate infinite;
+  opacity: 0.38;
+}
+@keyframes grow {
+  from {
+    transform: scaleY(0.01);
+    opacity: 0;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+@keyframes fold {
+  20% {
+    transform: translateY(-6px) scale(1.05);
+  }
+  to {
+    transform: translateY(50px) rotate(32deg) scale(0.04, 0.15);
+    opacity: 0;
+  }
+}
+@keyframes reel {
+  to {
+    transform: scale(0.6, 0);
+    opacity: 0;
+  }
+}
+@keyframes fade {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: scale(0.05, 0.15) rotate(-32deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes burst {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@keyframes glow {
+  to {
+    opacity: 0.7;
+    transform: scale(1.13);
+  }
+}
+@keyframes sway {
+  from {
+    transform: rotate(-3deg);
+  }
+  to {
+    transform: rotate(3.5deg);
+  }
+}
+@keyframes blink {
+  0%,
+  51%,
+  54%,
+  81%,
+  84%,
+  100% {
+    transform: scaleY(1);
+  }
+  52.5%,
+  82.5% {
+    transform: scaleY(0.035);
+  }
+}
+@keyframes sparkle {
+  from {
+    transform: scale(0.73);
+  }
+  to {
+    transform: scale(1.09);
+  }
+}
+@keyframes live {
+  0% {
+    stroke-dashoffset: 9;
+  }
+  24%,
+  100% {
+    stroke-dashoffset: -101;
+  }
+}
+@keyframes float {
+  0%,
+  100% {
+    transform: translate(0, 4px) rotate(-7deg);
+  }
+  50% {
+    transform: translate(-8px, -7px) rotate(8deg);
+  }
+}
+@keyframes nuzzle {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  20% {
+    transform: translateY(7px) rotate(5deg);
+  }
+  56% {
+    transform: translateY(-11px) rotate(-7deg);
+  }
+}
+@keyframes love {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  30%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-44px) scale(1.15);
+    opacity: 0;
+  }
+}
+@keyframes wag {
+  20% {
+    transform: rotate(6deg);
+  }
+  55% {
+    transform: rotate(-4deg);
+  }
+  80% {
+    transform: rotate(2deg);
+  }
+}
+.garden-actions {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  min-height: 56px;
+  width: 100%;
+}
+.garden-actions .primary {
+  font-size: 17px;
+  min-height: 56px;
+  gap: 10px;
+  padding-inline: 32px;
+  font-weight: 600;
+}
+#seed:hover svg {
+  transform: rotate(-10deg);
+}
+#seed svg {
+  transition: transform 0.25s;
+}
+#signIn {
+  background: var(--ink);
+}
+#signIn:hover {
+  background: var(--blue);
+}
+#pair {
+  width: min(100% - 36px, 660px);
+  margin-bottom: 0;
+}
+.pairRow,
+.pair-address,
+#pair strong {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+#pair strong {
+  gap: 8px;
+  white-space: nowrap;
+}
+#clock {
+  font-size: 22px;
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+  min-width: 60px;
+}
+.pair-address {
+  border: 1px solid #cbcdc2;
+  background: var(--white);
+  border-radius: 14px;
+  padding: 2px 4px 2px 16px;
+  gap: 10px;
+  color: var(--ink);
+  justify-content: space-between;
+}
+.pair-address .icon {
+  color: var(--blue);
+  border-radius: 10px;
+}
+#pages {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: center;
+  font-size: 14px;
+}
+#pages button {
+  width: 44px;
+  font-size: 22px;
+}
+#note {
+  margin-top: 16px;
+  line-height: 1.5;
+  color: var(--blue);
+  font-weight: 500;
+  max-width: 90vw;
+  overflow-wrap: anywhere;
+}
+.garden-title:has(#note:not([hidden])) #summary {
+  display: none;
+}
+#card {
+  inset: 0;
+  border: 1.6px solid var(--ink);
+  border-radius: 23px 26px 22px 25px;
+  background: var(--white);
+  color: var(--ink);
+  padding: 27px;
+  width: min(364px, 92%);
+  box-shadow: 4px 5px var(--ink);
+  text-align: left;
+  overscroll-behavior: contain;
+}
+#card[open] {
+  animation: show 0.24s cubic-bezier(0.24, 0.8, 0.34, 1.1);
+}
+#card::backdrop {
+  backdrop-filter: none;
+  background: rgb(25 26 24/0.09);
+}
+#close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+#card h2 {
+  font-size: 27px;
+  letter-spacing: -0.015em;
+  padding-right: 20px;
+  overflow-wrap: anywhere;
+}
+#card dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px 12px;
+  margin: 24px 0;
+  font-size: 15px;
+}
+#card dt {
+  color: var(--dim);
+}
+#card dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+#status {
+  color: var(--green);
+}
+#status:before {
+  content: "";
+  display: inline-block;
+  margin: 0 7px 2px 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  background: currentColor;
+}
+.cut {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  border-radius: 30px;
+  width: 100%;
+  min-height: 48px;
+  font-size: 15px;
+}
+.cut:hover {
+  background: #fff0e9;
+}
+#confirm {
+  margin-top: 22px;
+}
+#card p {
+  font-size: 15px;
+  margin: 8px 0 22px;
+  white-space: pre-line;
+}
+#confirm button {
+  flex: 1;
+  min-height: 48px;
+}
+body.space:has(dialog[open]) {
+  overflow: hidden;
+}
+@keyframes show {
+  from {
+    opacity: 0;
+    translate: 0 20px;
+  }
+}
+@media (max-width: 1000px) {
+  .scene {
+    width: 96%;
+    margin: 32px 0 20px;
+  }
+  #garden text {
+    font-size: 23px;
+  }
+}
+@media (min-width: 741px) {
+  .scene {
+    anchor-name: --scene;
+  }
+  #card {
+    position: fixed;
+    position-anchor: --scene;
+    inset: auto;
+    margin: 0;
+    width: 314px;
+    height: 264px;
+    max-height: calc(100dvh - 40px);
+    padding: 0;
+    overflow: visible;
+    --width: min(91vw, 1260px, 157svh);
+    --x: calc(50vw + (var(--cx) - 600) * var(--width) / 1200);
+    --y: calc(50vh + 22px + (var(--cy) - 230) * var(--width) / 1200);
+    --dx: 157px;
+    --tip: var(--dx);
+    left: clamp(18px, calc(var(--x) - var(--dx)), 100vw - 336px);
+    top: clamp(18px, calc(var(--y) + var(--offset)), 100dvh - 286px);
+  }
+  @supports (top: anchor(top)) {
+    #card {
+      --width: anchor-size(width);
+      --x: calc(anchor(left) + var(--cx) * var(--width) / 1200);
+      --y: calc(anchor(top) + var(--cy) * var(--width) / 1200);
+    }
+  }
+  #card[data-slot="0"] {
+    --cx: 111;
+    --cy: 154;
+    --r: 94;
+    --dx: 64px;
+  }
+  #card[data-slot="1"] {
+    --cx: 277;
+    --cy: 261;
+    --r: 74;
+  }
+  #card[data-slot="2"] {
+    --cx: 405;
+    --cy: 127;
+    --r: 81;
+    --dx: 250px;
+  }
+  #card[data-slot="3"] {
+    --cx: 923;
+    --cy: 143;
+    --r: 94;
+    --dx: 64px;
+  }
+  #card[data-slot="4"] {
+    --cx: 1094;
+    --cy: 262;
+    --r: 74;
+    --dx: 250px;
+  }
+  #card[data-slot="5"] {
+    --cx: 594;
+    --cy: 95;
+    --r: 60;
+  }
+  #card[data-placement="below"] {
+    --offset: calc(15px + var(--r) * var(--width) / 1200);
+  }
+  #card[data-placement="above"] {
+    --offset: calc(-279px - var(--r) * var(--width) / 1200);
+  }
+  #card[data-placement="right"],
+  #card[data-placement="left"] {
+    --offset: -78px;
+    --gap: calc(18px + var(--r) * var(--width) / 1200);
+    --dx: calc(-1 * var(--gap));
+  }
+  #card[data-placement="left"] {
+    --dx: calc(314px + var(--gap));
+  }
+  #card::after {
+    content: "";
+    position: absolute;
+    left: calc(var(--tip) - 10px);
+    width: 16px;
+    height: 16px;
+    border-top: 1.6px solid;
+    border-left: 1.6px solid;
+    background: var(--white);
+    top: -9px;
+    transform: rotate(45deg);
+  }
+  #card[data-placement="above"]::after {
+    top: auto;
+    bottom: -9px;
+    transform: rotate(225deg);
+  }
+  #card[data-placement="right"]::after {
+    top: 68px;
+    left: -9px;
+    transform: rotate(-45deg);
+  }
+  #card[data-placement="left"]::after {
+    top: 68px;
+    left: auto;
+    right: -9px;
+    transform: rotate(135deg);
+  }
+  .card-paper {
+    height: 100%;
+    overflow: auto;
+    padding: 18px 20px;
+    border-radius: inherit;
+  }
+  #card h2 {
+    font-size: 21px;
+    padding-right: 30px;
+    line-height: 1.25;
+  }
+  #card #sample {
+    width: 42px;
+    height: 42px;
+  }
+  #card dl {
+    margin: 20px 0;
+    gap: 12px;
+    font-size: 14px;
+  }
+  #card #confirm {
+    margin-top: 14px;
+  }
+  #card p {
+    margin: 6px 0 14px;
+    line-height: 1.5;
+    font-size: 14px;
+  }
+  #card #close {
+    top: 12px;
+    right: 8px;
+  }
+  #card .cut,
+  #card #confirm button {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 740px) {
+  #card {
+    border-radius: 26px 26px 0 0;
+    margin: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 80svh;
+    padding: 32px 24px max(24px, env(safe-area-inset-bottom));
+    border-width: 1.5px 0 0;
+    box-shadow: none;
+  }
+  #card::before {
+    content: "";
+    position: absolute;
+    top: 10px;
+    width: 38px;
+    left: calc(50% - 19px);
+    height: 4px;
+    border-radius: 5px;
+    background: var(--line);
+  }
+  #card::backdrop {
+    background: rgb(25 26 24/0.2);
+  }
+  #card[open] {
+    animation: slide 0.29s cubic-bezier(0.22, 0.95, 0.36, 1);
+  }
+  @keyframes slide {
+    from {
+      translate: 0 100%;
+    }
+  }
+}
+@media (max-width: 700px) {
+  .scene {
+    width: min(100%, 440px);
+    margin: 18px auto 8px;
+  }
+  #garden {
+    aspect-ratio: 390/446;
+  }
+  #garden text {
+    font-size: 14.6px;
+  }
+  #space {
+    padding: 24px 0 28px;
+  }
+  #space h1 {
+    font-size: 40px;
+  }
+  #summary,
+  #note {
+    font-size: 14px;
+    margin-top: 11px;
+  }
+  .garden-actions .primary {
+    min-height: 50px;
+    font-size: 16px;
+    padding: 0 26px;
+  }
+  #pair {
+    margin: 0;
+    width: min(360px, 90%);
+  }
+  .pairRow {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 10px;
+  }
+  #pair strong {
+    justify-content: flex-start;
+  }
+  .pair-address {
+    grid-column: 1/3;
+    grid-row: 2;
+    gap: 0;
+    padding-left: 10px;
+  }
+  .pair-address code {
+    font-size: clamp(12px, 3.6vw, 15px);
+  }
+  #space:has(#pair:not([hidden])) {
+    padding: 12px 0 0;
+  }
+  #space:has(#pair:not([hidden])) .scene {
+    width: min(93%, 390px);
+    margin: 14px auto 0;
+  }
+}
+@media (max-width: 560px) {
+  #avatar {
+    width: 30px;
+  }
+}
+@media (max-width: 360px) {
+  #summary {
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .current {
+    display: none;
+  }
+  .cat.happy .heart {
+    opacity: 1;
+  }
+  .cat:hover .face,
+  .keeper.curious .face {
+    transform: none;
+  }
+}
+
+.space header .wrap {
+  position: relative;
+}
+.space header nav {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+}
+.account {
+  gap: 6px;
+}
+#auth {
+  font-size: 14px;
+  color: var(--dim);
+}
+#auth:hover {
+  color: var(--blue);
+}
+.space footer .wrap {
+  padding-block: 12px;
+}
+
+#clock {
+  font-family: var(--font-display);
+}
+@media (max-width: 560px) {
+  .space footer span {
+    display: none;
+  }
+  .space footer .wrap {
+    padding-block: 6px;
+  }
+  .space header .wrap {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    height: auto;
+    gap: 8px;
+    padding-top: 14px;
+  }
+  .space header nav {
+    position: static;
+    transform: none;
+    grid-column: 1/3;
+    grid-row: 2;
+    justify-content: center;
+    gap: 34px;
+  }
+  .space nav a {
+    font-size: 15px;
+  }
+  #avatar {
+    width: 30px;
+  }
+}

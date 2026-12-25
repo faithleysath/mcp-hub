@@ -15,20 +15,6 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   n.className = cls;
   return n;
 }
-export function row(...nodes: (Node | string)[]) {
-  const n = el("div", "", "row");
-  n.append(...nodes);
-  return n;
-}
-export function input(label: string, value = "", max = 64) {
-  const n = el("input");
-  n.type = "text";
-  n.placeholder = label;
-  n.setAttribute("aria-label", label);
-  n.value = value;
-  n.maxLength = max;
-  return n;
-}
 export function problem(error: unknown) {
   let box = $("#problem");
   if (!box) {
@@ -55,7 +41,7 @@ export function on<T extends HTMLElement>(node: T, fn: (node: T) => unknown) {
       if (result instanceof Promise) {
         action.disabled = true;
         const label = node.textContent.trim().replace(/^\+\s*/, "") || "复制";
-        finish = busyButton(node, label.startsWith("@") ? "更新成员" : label);
+        finish = busyButton(node, label);
         await result;
       }
     } catch (e) {
@@ -83,18 +69,6 @@ export function button(
 ) {
   return on(el("button", label, cls), fn);
 }
-export function submitOnEnter(
-  field: HTMLInputElement,
-  action: HTMLButtonElement,
-) {
-  field.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
-    event.preventDefault();
-    if (!event.repeat) action.click();
-  });
-  return action;
-}
-
 export function showDialog(box: HTMLDialogElement, trigger: HTMLElement) {
   if (box.open) return;
   const outside = (e: PointerEvent) => {
@@ -123,30 +97,6 @@ export function showDialog(box: HTMLDialogElement, trigger: HTMLElement) {
   box.showModal();
 }
 
-export function confirmButton(
-  label: string,
-  fn: () => unknown,
-  prompt = "确认" + label + "？",
-) {
-  let timeout: number | null = null;
-  return button(
-    label,
-    (b) => {
-      if (timeout) {
-        clearTimeout(timeout);
-        timeout = null;
-        b.textContent = label;
-        return fn();
-      }
-      b.textContent = prompt;
-      timeout = setTimeout(() => {
-        timeout = null;
-        b.textContent = label;
-      }, 4000);
-    },
-    "danger",
-  );
-}
 export function segment(
   root: HTMLElement,
   labels: string[],
@@ -200,17 +150,3 @@ export function copy(b: HTMLElement, get: () => string | null) {
     b.classList.remove("ok");
   }
 }
-export function vault(value: string) {
-  const n = row(
-    el("strong", "仅显示一次"),
-    el("code", value),
-    copy(el("button", "复制"), () => value),
-    button("收起", () => n.remove()),
-  );
-  n.classList.add("vault");
-  return n;
-}
-export type States = Record<
-  string,
-  { status: "online" | "maintenance" | "degraded"; maintenanceMessage?: string }
->;

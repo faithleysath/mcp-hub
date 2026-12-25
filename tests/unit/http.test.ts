@@ -1,4 +1,5 @@
-import { fixture, auth } from "./db";
+import { fixture, oauth } from "./db";
+const auth = oauth("/mcp/tomato-novel");
 import { it, expect } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 import { catalog, endpoint } from "../../catalog";
@@ -103,7 +104,7 @@ it("handles browser origins and SDK probes", async () => {
     expect(r.headers.get("Vary")).toBe("Origin");
     expect(r.headers.get("Access-Control-Allow-Origin")).toBe(origin);
     expect(r.headers.get("Access-Control-Allow-Headers")).toContain(
-      "X-API-Key",
+      "Authorization",
     );
     expect(
       (await send("GET", origin)).headers.get("Access-Control-Allow-Origin"),

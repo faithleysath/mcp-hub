@@ -1,5 +1,5 @@
 import { sha256Hex, s256 } from "../../shared/crypto";
-import { randomId } from "../account/keys";
+import { randomId } from "../../shared/crypto";
 import { origin } from "../account/identity";
 import { failure, identify } from "./clients";
 const day = 86400000,
@@ -24,16 +24,24 @@ export async function bearer(
   const raw = /^Bearer (mcp_oat_[\w-]{43})$/i.exec(
     headers.get("Authorization") ?? "",
   )?.[1];
-  if (!raw || headers.has("X-API-Key")) return false;
+  if (!raw) return false;
   const now = Date.now();
   const row = await db
     .prepare(
-      `SELECT g.id AS grantId,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
+      `SELECT g.id AS grantId,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
  WHERE t.hash=? AND t.kind='access' AND t.expires_at>? AND g.expires_at>? AND g.resource=?`,
     )
     .bind(await sha256Hex(raw), now, now, origin + path)
-    .first<{ grantId: string; label: string }>();
-  return row ? { kind: "oauth", ...row } : false;
+    .first<{ last_used_at: number | null; grantId: string; label: string }>();
+  if (!row) return false;
+  if (!row.last_used_at || now - row.last_used_at >= 60000)
+    await db
+      .prepare(
+        "UPDATE oauth_grants SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)",
+      )
+      .bind(now, row.grantId, now)
+      .run();
+  return { kind: "oauth", grantId: row.grantId, label: row.label };
 }
 export async function exchange(
   db: D1Database,

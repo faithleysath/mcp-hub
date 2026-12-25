@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { delay, readRegion, busyButton } from "./loading";
+import { delay, busyButton } from "./loading";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -56,35 +56,5 @@ it("preserves the button sizing label while the busy face is overlaid", () => {
   expect(action.append).toHaveBeenCalledOnce();
   expect(row.append).toHaveBeenCalledOnce();
   finish();
-  expect(vi.getTimerCount()).toBe(0);
-});
-it("only paints the latest filter and leaves the last chart intact on failure", async () => {
-  vi.useFakeTimers();
-  vi.stubGlobal("document", { createElement: element });
-  const root = element(),
-    slot = element(),
-    paint = vi.fn(),
-    failed = vi.fn();
-  const options = { slot, failed };
-  let resolve!: (value: string) => void;
-  const old = new Promise<string>((done) => {
-    resolve = done;
-  });
-  const first = readRegion(root, "7d", () => old, paint, options);
-  await readRegion(root, "30d", async () => "30d", paint, options);
-  resolve("7d");
-  await first;
-  expect(paint).toHaveBeenCalledExactlyOnceWith("30d", false);
-  await readRegion(
-    root,
-    "7d",
-    async () => {
-      throw Error();
-    },
-    paint,
-    options,
-  );
-  expect(failed).toHaveBeenCalledOnce();
-  expect(root.replaceChildren).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });

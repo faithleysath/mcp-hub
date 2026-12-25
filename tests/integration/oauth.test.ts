@@ -31,7 +31,7 @@ beforeAll(async () => {
     }),
   );
   db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  for (const f of ["0001_init", "0002_phase3"])
+  for (const f of ["0001_init", "0002_phase3", "0003_garden_cleanup"])
     await db.exec(
       readFileSync("gateway/migrations/" + f + ".sql", "utf8").replaceAll(
         "\n",
@@ -109,53 +109,8 @@ it("rejects closed and expired DCR, consumes once under contention", async () =>
   await account("pairing", "PUT", { open: false });
   expect((await register()).status).toBe(403);
   await open();
-  await db.exec("UPDATE runtime_config SET value_json='1' WHERE key='pairing'");
+  await db.exec("UPDATE oauth_pairing SET expires_at=1");
   expect((await register()).status).toBe(403);
-});
-it("keeps debug keys out of MCP and gates settings", async () => {
-  for (const role of ["debug", "mcp"]) {
-    const { key, id } = await json(
-      await account("keys", "POST", { label: "fixture", role }),
-    );
-    expect(key.startsWith(role === "debug" ? "mcp_dbg_" : "mcp_live_")).toBe(
-      true,
-    );
-    const headers = { Authorization: "Bearer " + key };
-    expect((await send("/api/debug/calls", { headers })).status).toBe(
-      role === "debug" ? 200 : 401,
-    );
-    expect(
-      (
-        await send("/api/me/keys", {
-          headers: { ...headers, cookie, origin, "X-CSRF-Token": csrf },
-          method: "POST",
-        })
-      ).status,
-    ).toBe(401);
-    expect(
-      (await send("/api/debug/calls", { headers, method: "POST" })).status,
-    ).toBe(405);
-    expect(
-      (await account("keys/" + id, "PATCH", { label: "changed" })).status,
-    ).toBe(200);
-    for (const path of ["/mcp", "/mcp/bilibili"])
-      expect((await ping(key, path)).status).toBe(role === "mcp" ? 200 : 401);
-    expect((await account("keys/" + id, "DELETE")).status).toBe(204);
-    expect((await ping(key)).status).toBe(401);
-  }
-  expect((await send("/api/me/services")).status).toBe(401);
-  expect(await json(await send("/health"))).toEqual({ ok: true });
-  const config = await json(await account("config"));
-  await json(
-    await account("config", "PUT", {
-      ...config,
-      services: { bilibili: { enabled: false } },
-    }),
-  );
-  expect((await json(await account("config"))).services.bilibili.enabled).toBe(
-    false,
-  );
-  await json(await account("config", "PUT", config));
 });
 async function authorize(
   client_id: string,
@@ -362,7 +317,7 @@ it("resumes via a tamper-resistant cookie through GitHub and cannot forward retu
       .find((x) => x.startsWith("__Host-hub="))!
       .split(";")[0];
     const resumed = await send(path, { headers: { cookie: session } });
-    expect(await resumed.text()).toContain("允许应用使用工具");
+    expect(await resumed.text()).toContain("请求接入你的");
   } finally {
     vi.unstubAllGlobals();
   }
@@ -387,12 +342,6 @@ it("atomically consumes codes, rotates refresh and revokes on replay", async () 
   expect((await ping(t.access_token)).status).toBe(200);
   for (const path of ["/mcp/bilibili"])
     expect((await ping(t.access_token, path)).status).toBe(401);
-  expect(
-    (await ping(t.access_token, "/mcp", { "X-API-Key": "mcp_live_x" })).status,
-  ).toBe(401);
-  expect(
-    (await send("/mcp", { headers: { "X-API-Key": t.access_token } })).status,
-  ).toBe(401);
   for (const value of [t.refresh_token, params.code])
     expect((await ping(value)).status).toBe(401);
   const refresh = {
@@ -460,7 +409,11 @@ it("revokes via account or RFC 7009 and cleans expired requests", async () => {
   for (const mode of ["account", "revoke"]) {
     const t = await json(await token(await issue(client_id)));
     if (mode === "account") {
+      expect((await ping(t.access_token)).status).toBe(200);
       const grants = await json(await account("grants"));
+      expect(grants).toMatchObject([
+        { id: client_id, last_used_at: expect.any(Number) },
+      ]);
       expect((await account("grants/" + grants[0].id, "DELETE")).status).toBe(
         204,
       );
@@ -490,56 +443,84 @@ it("D1 grants one lease and reaps expired results", async () => {
     "fulfilled",
     "rejected",
   ]);
-  await db.exec(
-    "UPDATE leases SET expires_at=0; INSERT INTO ai_cache VALUES('block','transcript','[]',0,0)",
-  );
+  await db.exec("UPDATE leases SET expires_at=0");
   await cleanup(db);
-  for (const table of ["leases", "ai_cache"])
+  for (const table of ["leases"])
     expect(await db.prepare("SELECT * FROM " + table).first()).toBeNull();
 });
 
-it("serves owner-only reports and health without exposing bindings", async () => {
-  for (const route of [
-    "logs",
-    "usage?range=30d",
-    "keys",
-    "clients",
-    "grants",
-    "pairing",
-    "config",
-  ])
-    expect((await account(route)).status).toBe(200);
-  expect((await account("usage?range=1d")).status).toBe(400);
-  expect((await send("/api/debug/calls")).status).toBe(401);
-  const original = await json(await account("config"));
-  try {
-    await account("config", "PUT", {
-      services: Object.fromEntries(
-        ["tomato-novel", "netease-music", "bilibili", "files", "ai"].map(
-          (s) => [s, { enabled: false }],
-        ),
-      ),
-    });
-    const data = await json(
-      await send("/api/debug/health?live=1", { headers: { cookie } }),
+it("revokes all resources and token families of only the selected garden client", async () => {
+  const id = await create(),
+    otherId = await create();
+  const grant = async (client: string, url = resource) =>
+    json(await token(await issue(client, { resource: url })));
+  const a = await grant(id),
+    b = await grant(id, resource + "/bilibili"),
+    c = await grant(id),
+    other = await grant(otherId);
+  const pending = await issue(id);
+  const rows = await json(await account("grants"));
+  expect(rows.filter((g: { id: string }) => g.id === id)).toHaveLength(1);
+  expect((await ping(b.access_token, "/mcp/bilibili")).status).toBe(200);
+  expect((await account("grants/" + id, "DELETE")).status).toBe(204);
+  expect((await token(pending)).status).toBe(400);
+  for (const t of [a, b, c]) {
+    expect(
+      (await ping(t.access_token, t === b ? "/mcp/bilibili" : "/mcp")).status,
+    ).toBe(401);
+    expect(
+      (
+        await token({
+          client_id: id,
+          grant_type: "refresh_token",
+          refresh_token: t.refresh_token,
+          resource: t === b ? resource + "/bilibili" : resource,
+        })
+      ).status,
+    ).toBe(400);
+  }
+  expect((await ping(other.access_token)).status).toBe(200);
+  expect(
+    (
+      await token({
+        client_id: otherId,
+        grant_type: "refresh_token",
+        refresh_token: other.refresh_token,
+        resource,
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    await db
+      .prepare("SELECT id FROM oauth_grants WHERE client_id=?")
+      .bind(id)
+      .first(),
+  ).toBeNull();
+});
+it("shows exact endpoint and duration without an account in consent", async () => {
+  const id = await create();
+  for (const [extra, name, prefix, amount, unit] of [
+    [{}, "全部工具", "最长 ", "90", "天 · 可离线续期"],
+    [
+      { scope: "mcp:use", resource: resource + "/bilibili" },
+      "哔哩哔哩",
+      "",
+      "15",
+      "分钟 · 不可续期",
+    ],
+  ] as const) {
+    const html = decodeURIComponent(await (await authorize(id, extra)).text());
+    expect(html).toContain('data-value="' + name + '"');
+    expect(html).toContain(
+      '<span data-value="' +
+        prefix +
+        '"></span><code id="amount" data-value="' +
+        amount +
+        '"></code> <span id="unit" data-value="' +
+        unit +
+        '"></span>',
     );
-    expect(data.d1).toBe(true);
-    expect(JSON.stringify(data)).not.toContain("fixture");
-    expect(Object.keys(await json(await account("services"))).sort()).toEqual(
-      [
-        "tomato-novel",
-        "netease-music",
-        "bilibili",
-        "files",
-        "ai",
-        "storage",
-        "r2",
-        "workers_ai",
-        "elevenlabs",
-        "hk_media",
-      ].sort(),
-    );
-  } finally {
-    await account("config", "PUT", original);
+    expect(html).toContain('data-value="127.0.0.1:52221"');
+    expect(html).not.toContain("当前账号");
   }
 });

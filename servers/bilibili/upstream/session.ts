@@ -33,7 +33,6 @@ function single(
         })
         .catch((e) => {
           job = undefined;
-          queue.risk(e);
           throw e;
         });
     }

@@ -41,8 +41,8 @@ it("keeps pricing off the market and preserves service titles", async () => {
   const html = await pages(await assets());
   const market = html["servers/index.html"];
   expect(html["index.html"]).toContain("服务状态待核对");
-  expect(html["account.html"]).toContain('id="peek"');
-  expect(html["account.html"]).toContain('class="space-shell"');
+  expect(html["account.html"]).toContain('id="garden"');
+  expect(html["account.html"]).toContain('id="pair"');
   expect(market.match(/class="tag status">待核对/g)).toHaveLength(5);
   const detail = html["servers/bilibili.html"];
   expect(detail).toContain('id="connect" disabled');
@@ -54,7 +54,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
     expect(page).not.toMatch(
       /<style\b|<script\b(?![^>]*\ssrc=)|\s(?:style|on\w+)=|submit_feedback/i,
     );
-  expect(html["account.html"]).toContain("上游用量与成本");
+  expect(html["account.html"]).toContain("剪断接线");
   expect(consent).toContain('id="invalid" hidden');
   expect(consent).toContain('id="decision" role="status"');
   expect(Object.keys(toolTitles).sort()).toEqual(
@@ -91,7 +91,7 @@ it("preloads the same optional font before CSS on public and consent pages", asy
   expect(generated).toBe(build.render(consent));
   const publicPages = await pages(build);
   expect(publicPages["account.html"]).toContain(
-    'class="login" aria-current="page"',
+    'href="/account" aria-current="page"',
   );
   for (const html of [...Object.values(publicPages), generated]) {
     const preload = html.indexOf(

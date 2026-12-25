@@ -1,7 +1,7 @@
 import { services, type ServiceSlug } from "../shared/services";
 import type { Env } from "./env";
 import { remote } from "./adapters/bilibili";
-import { runtime } from "./policy/runtime";
+import { policy } from "../shared/policy";
 import { musicHealth } from "./adapters/netease";
 import { upstreams } from "../shared/models";
 import { hasBucket, storage } from "./policy/files";
@@ -39,7 +39,7 @@ const probes: Record<
   "netease-music": (_, signal) => musicHealth(signal),
 };
 async function probe(env: Env) {
-  const config = await runtime(env.DB);
+  const config = policy;
   return Promise.all(
     [...services.map((e) => e.slug), ...upstreams].map(async (slug) => {
       const start = Date.now();

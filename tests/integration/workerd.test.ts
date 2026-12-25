@@ -138,7 +138,7 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
           if (r.url === "https://internal/health")
             return Response.json({ ok: true });
           forwarded++;
-          for (const h of ["cookie", "authorization", "x-api-key"])
+          for (const h of ["cookie", "authorization"])
             expect(r.headers.has(h)).toBe(false);
           const { id, params } = (await r.clone().json()) as any;
           if (params.name === "get_chapter_content") {
@@ -212,18 +212,35 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
       );
     await migrate("0001_init");
     await migrate("0002_phase3");
-    const key =
-      "mcp_live_" +
-      randomBytes(6).toString("base64url") +
-      "_" +
-      randomBytes(24).toString("base64url");
-    await db
-      .prepare(
-        "INSERT INTO api_keys(id,label,key_prefix,key_hash,created_at) VALUES('k','test','test',?,1)",
-      )
-      .bind(sha(key))
-      .run();
-    const auth = { "X-API-Key": key };
+    await migrate("0003_garden_cleanup");
+    await db.exec(
+      "INSERT INTO oauth_clients VALUES('client',0,'test','[]','none',NULL,0)",
+    );
+    const tokens = new Map<string, string>();
+    for (const path of [
+      "/mcp",
+      ...["bilibili", "tomato-novel", "netease-music", "ai", "files"].map(
+        (s) => "/mcp/" + s,
+      ),
+    ]) {
+      const token = "mcp_oat_" + randomBytes(32).toString("base64url");
+      tokens.set(path, token);
+      await db
+        .prepare(
+          "INSERT INTO oauth_grants VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
+        )
+        .bind(path, origin + path)
+        .run();
+      await db
+        .prepare(
+          "INSERT INTO oauth_tokens VALUES(?,?,'access',9999999999999,NULL)",
+        )
+        .bind(sha(token), path)
+        .run();
+    }
+    const oauth = (path: string) => ({
+      Authorization: "Bearer " + tokens.get(path),
+    });
     const rpc = (
       path: string,
       headers: Record<string, string> = {},
@@ -232,7 +249,11 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
     ) =>
       mf.dispatchFetch(origin + path, {
         method: "POST",
-        headers: { ...auth, "MCP-Protocol-Version": "2025-11-25", ...headers },
+        headers: {
+          ...oauth(path),
+          "MCP-Protocol-Version": "2025-11-25",
+          ...headers,
+        },
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
@@ -241,7 +262,7 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
         }),
       });
 
-    return { mf, key, auth, db, rpc, forwarded: () => forwarded };
+    return { mf, oauth, db, rpc, forwarded: () => forwarded };
   } catch (err) {
     await mf.dispose();
     throw err;
@@ -312,7 +333,8 @@ const routes = [
 it.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
   async (path, count, name, args) => {
-    const { mf, key, auth } = await fixture();
+    const { mf, oauth } = await fixture();
+    const auth = oauth(path);
     try {
       const serverName = path === "/mcp" ? "mcp-hub" : path.slice(5);
       const url = origin + path;
@@ -327,7 +349,7 @@ it.each(routes)(
         "MCP-Protocol-Version",
         "MCP-Session-Id",
         "Authorization",
-        "X-API-Key",
+
         "Content-Type",
         "Accept",
       ])
@@ -492,10 +514,9 @@ it.each(routes)(
       }
       const h = { "MCP-Protocol-Version": modern, "Mcp-Method": "tools/list" };
       const p = { _meta: metadata };
-      expect(
-        (await send("tools/list", { ...h, Authorization: "Bearer " + key }, p))
-          .result.cacheScope,
-      ).toBe("private");
+      expect((await send("tools/list", h, p)).result.cacheScope).toBe(
+        "private",
+      );
       expect(
         (await send("tools/list", {})).result.tools.at(-1),
       ).not.toHaveProperty("outputSchema");

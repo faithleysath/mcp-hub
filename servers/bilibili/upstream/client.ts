@@ -176,7 +176,7 @@ function request(url: URL, signal: AbortSignal, anon = ""): Promise<any> {
 }
 
 const bootstrap = (path: string, signal: AbortSignal) =>
-  request(new URL(path, base), signal);
+  queue.run(() => request(new URL(path, base), signal), signal);
 export type Api = (
   path: string,
   params: Record<string, string | number>,

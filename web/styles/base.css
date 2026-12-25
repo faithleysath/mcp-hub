@@ -1,0 +1,327 @@
+@font-face {
+  font-family: Bricolage;
+  src: url("./files/bricolage-grotesque-latin-wght-normal.woff2")
+    format("woff2");
+  font-weight: 200 800;
+  font-display: optional;
+}
+:root {
+  --paper: #fbf9ef;
+  --ink: #191a18;
+  --dim: #61625c;
+  --line: #dfdfd4;
+  --blue: #294de4;
+  --muted: #efefe6;
+  --white: #fffef9;
+  --danger: #ac3123;
+  --green: #117346;
+  --font-cjk: "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-display: Bricolage, var(--font-cjk);
+  --font-body: Bricolage, var(--font-cjk);
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.55 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+body:after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: url("./ink.png");
+  opacity: 0.036;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  z-index: 10;
+}
+main {
+  flex: 1;
+}
+img {
+  height: auto;
+}
+img,
+svg {
+  display: block;
+  flex-shrink: 0;
+}
+a,
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+a {
+  text-decoration: none;
+}
+button,
+summary,
+a {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button,
+summary {
+  border: 0;
+  background: none;
+  padding: 0;
+}
+a,
+button {
+  transition:
+    background 0.18s,
+    color 0.18s,
+    transform 0.18s;
+}
+button:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+button:not(:disabled):active,
+.primary:active {
+  transform: scale(0.97);
+}
+:focus-visible {
+  outline: 3px solid #305ee7;
+  outline-offset: 4px;
+}
+button,
+nav a,
+a.primary {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(36px, 4vw, 52px);
+  letter-spacing: -0.025em;
+  font-weight: 800;
+}
+h2 {
+  font-size: 23px;
+  letter-spacing: -0.015em;
+}
+h3 {
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+p {
+  color: var(--dim);
+  line-height: 1.8;
+}
+small,
+.muted {
+  font-size: 14px;
+  color: var(--dim);
+}
+b,
+strong,
+h2,
+h3 {
+  font-weight: 680;
+}
+code {
+  font: 15px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.wrap {
+  width: min(86%, 1224px);
+  margin: auto;
+}
+.row,
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.spread,
+.bar {
+  justify-content: space-between;
+}
+.end {
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+.push {
+  flex: 1;
+}
+.bar {
+  flex-wrap: wrap;
+}
+header .wrap {
+  height: 96px;
+}
+header .brand {
+  display: flex;
+  align-items: center;
+  font-weight: 800;
+  font-size: 38px;
+  line-height: 1;
+  letter-spacing: -0.075em;
+  margin-left: -6px;
+}
+header .brand img {
+  width: 54px;
+  margin-right: 6px;
+}
+header .brand span {
+  color: var(--blue);
+}
+nav {
+  display: flex;
+  gap: 44px;
+  align-items: center;
+  margin-left: -32px;
+}
+nav a {
+  position: relative;
+  font-size: 16px;
+  font-weight: 500;
+}
+nav a[aria-current] {
+  color: var(--blue);
+  font-weight: 600;
+}
+nav a[aria-current]:after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  height: 6px;
+  left: -5%;
+  width: 110%;
+  border-radius: 100% 60% 0 0;
+  border-top: 3px solid;
+  transform: rotate(-3deg);
+}
+nav a:hover,
+.plain:hover,
+.crumb:hover,
+footer a:hover {
+  color: var(--blue);
+}
+.login,
+.soft,
+.primary,
+.danger {
+  padding: 0 22px;
+  border-radius: 99px;
+  font-size: 15px;
+}
+.login {
+  border: 1.3px solid;
+  padding: 0 21px;
+}
+.login[aria-current] {
+  color: var(--blue);
+}
+.login:hover,
+.soft:hover {
+  background: var(--ink);
+  color: white;
+}
+.soft {
+  background: var(--muted);
+}
+.primary,
+.danger {
+  background: var(--blue);
+  color: white;
+  min-height: 50px;
+}
+.primary:hover {
+  background: #1538b9;
+}
+.danger {
+  background: var(--danger);
+}
+.plain {
+  font-size: 15px;
+  min-width: 44px;
+}
+.icon {
+  width: 44px;
+  border-radius: 50%;
+  flex: none;
+}
+.icon:hover {
+  background: #e3ebff;
+  color: var(--blue);
+}
+.empty .plain {
+  margin-left: 16px;
+  color: var(--blue);
+}
+.empty {
+  padding: 44px 0;
+  text-align: center;
+}
+.inner {
+  padding: 44px 0 88px;
+}
+footer .wrap {
+  border-top: 1px solid var(--line);
+  padding: 25px 0;
+  gap: 22px;
+  color: var(--dim);
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+footer span {
+  margin-right: auto;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  position: relative;
+}
+body:after {
+  position: absolute;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: optional;
+}
+header .brand,
+.hero h1 {
+  font-family: var(--font-display);
+}
+code,
+.tool summary b {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  letter-spacing: normal;
+}

@@ -393,6 +393,7 @@ export async function run(
   parent?: AbortSignal,
 ) {
   const calls: Call[] = [];
+  let replaySafe = true;
   const stop = new AbortController();
   const signal = AbortSignal.any([
     AbortSignal.timeout(60000),
@@ -437,6 +438,12 @@ export async function run(
             "media_handle" in args
               ? vault.resolve(args.media_handle)
               : undefined;
+          signal.throwIfAborted();
+          if (
+            !target.annotations.readOnlyHint ||
+            target.id === "ai.transcribe_audio"
+          )
+            replaySafe = false;
           response = await invoke(e, target.name, args, signal, media);
           if (!response.ok) {
             const text = await response.text();
@@ -463,13 +470,12 @@ export async function run(
               msg.error?.data ?? msg.error ?? msg.result?.structuredContent,
             );
           }
+          call.status = "succeeded";
           if (!Array.isArray(msg.result?.content))
             throw new MetaError("Invalid tool response");
-          const result = strip(msg.result, vault, raw);
-          if (!signal.aborted) call.status = "succeeded";
-          return result;
+          return strip(msg.result, vault, raw);
         } catch (err) {
-          if (!signal.aborted) {
+          if (!signal.aborted && call.status !== "succeeded") {
             call.status = "failed";
             call.code =
               err instanceof MetaError || err instanceof ToolError
@@ -507,9 +513,10 @@ export async function run(
       succeeded: 0,
       failed: 0,
       unconfirmed: 0,
-      calls,
+      // In-flight children may still settle after the sandbox stops.
+      calls: calls.map((call) => ({ ...call })),
     };
-    for (const call of calls) {
+    for (const call of receipt.calls) {
       receipt[call.status]++;
       if (call.status === "unconfirmed")
         call.code = signal.aborted ? "TIMEOUT" : "INTERRUPTED";
@@ -518,7 +525,8 @@ export async function run(
       error,
       receipt,
       signal.aborted ? "TIMEOUT" : (known?.code ?? "TOOL_UNAVAILABLE"),
-      signal.aborted ? undefined : known?.retry_after_seconds,
+      signal.aborted || !replaySafe ? undefined : known?.retry_after_seconds,
+      replaySafe,
     );
   } finally {
     stop.abort();

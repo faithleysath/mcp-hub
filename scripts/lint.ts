@@ -57,7 +57,40 @@ export function serverContract(
   }
   return [];
 }
-export function lint(api: API, path: string, src: string) {
+export function cycles(graph: Map<string, string[]>) {
+  const done = new Set<string>(),
+    stack: string[] = [],
+    errors: string[] = [];
+  function walk(path: string) {
+    const i = stack.indexOf(path);
+    if (i >= 0) {
+      errors.push(
+        "runtime import cycle: " + [...stack.slice(i), path].join(" -> "),
+      );
+      return;
+    }
+    if (done.has(path)) return;
+    stack.push(path);
+    for (const edge of graph.get(path) ?? []) {
+      const target = [edge, edge + ".ts", edge + "/index.ts"].find((p) =>
+        graph.has(p),
+      );
+      if (target) walk(target);
+    }
+    stack.pop();
+    done.add(path);
+  }
+  for (const path of graph.keys()) walk(path);
+  return errors;
+}
+export function lint(
+  api: API,
+  path: string,
+  src: string,
+  graph?: Map<string, string[]>,
+) {
+  const edges: string[] = [];
+  graph?.set(path, edges);
   using lease = api.createSourceFile(path, src);
   const file = lease.sourceFile,
     errors = new Set<string>();
@@ -80,7 +113,7 @@ export function lint(api: API, path: string, src: string) {
       (layer === "servers" &&
         services.find((s) => s.slug === sub)?.kind !== "remote");
   const vars = new Map<string, Node>();
-  function dependency(id: string) {
+  function dependency(id: string, runtime = true) {
     if (
       (["servers", "gateway", "shared", "catalog", "web"].includes(layer) ||
         path === "scripts/catalog.ts") &&
@@ -89,6 +122,7 @@ export function lint(api: API, path: string, src: string) {
       errors.add("no-mcp-sdk");
     const local = id.startsWith("."),
       target = local ? join(dirname(path), id) : id;
+    if (local && runtime) edges.push(target.replace(/\.js$/, ".ts"));
     const [top, server] = target.split("/");
     // Close the Worker-safe Bilibili subgraph over pure modules and shared/.
     const pure = /^servers\/bilibili\/(contracts|resolve|shared)(\.ts)?$/;
@@ -147,23 +181,39 @@ export function lint(api: API, path: string, src: string) {
       ast.isLiteralTypeNode(n.argument) &&
       ast.isStringLiteralLikeNode(n.argument.literal)
     )
-      dependency(n.argument.literal.text);
+      dependency(n.argument.literal.text, false);
     if (
-      ast.isExternalModuleReference(n) &&
-      ast.isStringLiteralLikeNode(n.expression)
+      ast.isImportEqualsDeclaration(n) &&
+      ast.isExternalModuleReference(n.moduleReference) &&
+      ast.isStringLiteralLikeNode(n.moduleReference.expression)
     )
-      dependency(n.expression.text);
+      dependency(n.moduleReference.expression.text, !n.isTypeOnly);
     if (ast.isVariableDeclaration(n) && n.initializer)
       vars.set(raw(n.name), n.initializer);
     if (
       (ast.isImportDeclaration(n) || ast.isExportDeclaration(n)) &&
       n.moduleSpecifier
-    )
+    ) {
+      const clause = ast.isImportDeclaration(n) ? n.importClause : undefined;
+      const bindings = ast.isExportDeclaration(n)
+        ? n.exportClause
+        : clause?.namedBindings;
+      const typesOnly =
+        (ast.isExportDeclaration(n)
+          ? n.isTypeOnly
+          : clause?.phaseModifier === K.TypeKeyword) ||
+        (!clause?.name &&
+          bindings &&
+          (ast.isNamedImports(bindings) || ast.isNamedExports(bindings)) &&
+          bindings.elements.length > 0 &&
+          bindings.elements.every((e) => e.isTypeOnly));
       dependency(
         ast.isStringLiteralLikeNode(n.moduleSpecifier)
           ? n.moduleSpecifier.text
           : raw(n.moduleSpecifier),
+        !typesOnly,
       );
+    }
     if (ast.isCallExpression(n) || ast.isNewExpression(n)) {
       const fn = prop(n.expression),
         args = n.arguments ?? [];
@@ -221,6 +271,7 @@ export function lint(api: API, path: string, src: string) {
 }
 if (import.meta.main) {
   const api = new API();
+  const graph = new Map<string, string[]>();
   const failures: string[] = [];
   const check = (p: string, e: string[]) =>
     e.forEach((rule) => failures.push(p + ": " + rule));
@@ -250,11 +301,12 @@ if (import.meta.main) {
           src = readFileSync(p, "utf8");
         if (dir !== "servers" && !(await formatted(src, { filepath: p })))
           failures.push(p + ": prettier");
-        check(p, lint(api, p, src));
+        check(p, lint(api, p, src, graph));
         if (p === "shared/security.ts") check(p, artifact(p, src));
       }
   } finally {
     api.close();
+    failures.push(...cycles(graph));
   }
   check(
     "gateway/wrangler.jsonc",

@@ -409,3 +409,18 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
   expect(errs.some((e) => e.includes("forbidden-term (归一化)"))).toBe(true);
   expect(errs.some((e) => e.includes("forbidden-term (DO SQLite)"))).toBe(true);
 });
+
+import { cycles } from "../scripts/lint";
+it("finds runtime cycles through re-exports but not type-only imports", () => {
+  const graph = new Map<string, string[]>();
+  lint(api, "web/a.ts", 'export {b} from "./b/index.js"', graph);
+  lint(
+    api,
+    "web/b/index.ts",
+    'import type {A} from "../a"; import {type C} from "../a"; import type X = require("../a")',
+    graph,
+  );
+  expect(cycles(graph)).toEqual([]);
+  lint(api, "web/b/index.ts", 'import {type A, a} from "../a"', graph);
+  expect(cycles(graph)).toHaveLength(1);
+});

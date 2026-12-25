@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import { sha256Hex } from "../../shared/crypto";
-import { randomId } from "../account/keys";
+import { randomId } from "../../shared/crypto";
 import { deny } from "../account/identity";
 
 const local = /^http:\/\/(127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?=[/?]|$)/;
@@ -76,7 +76,7 @@ export async function register(
   const insert = db
     .prepare(
       `INSERT INTO oauth_clients(id,dynamic,name,redirects,method,secret_hash,created_at)
-SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM runtime_config WHERE key='pairing' AND value_json=? AND CAST(value_json AS INTEGER)>?)`,
+SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM oauth_pairing WHERE expires_at=? AND expires_at>?)`,
     )
     .bind(
       id,
@@ -87,7 +87,7 @@ SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM runtime_config WHER
       secret ? await sha256Hex(secret) : null,
       now,
       windowUntil ?? null,
-      String(windowUntil),
+      windowUntil ?? null,
       Date.now(),
     );
   if (windowUntil === undefined) await insert.run();
@@ -96,7 +96,7 @@ SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM runtime_config WHER
       insert,
       db
         .prepare(
-          "DELETE FROM runtime_config WHERE key='pairing' AND EXISTS(SELECT 1 FROM oauth_clients WHERE id=?)",
+          "DELETE FROM oauth_pairing WHERE EXISTS(SELECT 1 FROM oauth_clients WHERE id=?)",
         )
         .bind(id),
     ]);
@@ -174,7 +174,7 @@ export async function manage(
         )
       : db
           .prepare(
-            `SELECT g.id,c.name,g.resource,g.redirect_uri,g.scope,g.created_at FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.expires_at>? ORDER BY g.created_at DESC`,
+            `SELECT c.id,c.name,min(g.created_at) created_at,max(g.last_used_at) last_used_at FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.expires_at>? GROUP BY c.id ORDER BY created_at,c.id`,
           )
           .bind(Date.now());
     return Response.json((await stmt.all()).results);
@@ -183,7 +183,7 @@ export async function manage(
     const stmt = db.prepare(
       clients
         ? "DELETE FROM oauth_clients WHERE id=? RETURNING id"
-        : "DELETE FROM oauth_grants WHERE id=? RETURNING id",
+        : "DELETE FROM oauth_grants WHERE client_id=? RETURNING id",
     );
     return deny((await stmt.bind(id).first()) ? 204 : 404);
   }
@@ -193,8 +193,8 @@ export async function manage(
 export async function pairing(db: D1Database) {
   const until = Number(
     await db
-      .prepare("SELECT value_json FROM runtime_config WHERE key='pairing'")
-      .first("value_json"),
+      .prepare("SELECT expires_at FROM oauth_pairing")
+      .first("expires_at"),
   );
   return until > Date.now() ? until : 0;
 }

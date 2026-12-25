@@ -9,7 +9,7 @@ import { mediaTools } from "../../shared/bili-media";
 import { tools as musicTools } from "../../servers/netease-music/tools";
 import { files, imageMime, base64 } from "../features/files";
 import { ai, bili, deliver, deliveryGuard } from "../features/media";
-import { runtime } from "../policy/runtime";
+import { policy } from "../../shared/policy";
 import { Fault } from "../policy/dependencies";
 import { Busy } from "../policy/cache";
 import { Notice } from "../features/scribe";
@@ -108,7 +108,8 @@ async function inline(
 }
 export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
   {
-    files: (c) => inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i)),
+    files: (c) =>
+      inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i, c.signal)),
     ai: (c) => inline(c, aiTools, (a, i) => ai(c.env, c.tool, a, i, c.signal)),
     "tomato-novel": ({ env, ctx, headers, signal, id, tool, data, body }) =>
       tomato(env, ctx, headers, signal, id, tool, data.params.arguments, body),
@@ -132,7 +133,7 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
       if (tool !== "get_covers")
         return netease(id, tool, data.params.arguments ?? {}, ctx, signal);
       return inline(c, musicTools, async ({ delivery, ...a }, images) => {
-        const config = await runtime(env.DB);
+        const config = policy;
         deliveryGuard(env, config, delivery);
         const res = await netease(id, tool, a, ctx, signal),
           msg = await res.clone().json<any>();

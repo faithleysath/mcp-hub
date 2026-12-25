@@ -10,7 +10,7 @@ export function home() {
         `<a class="flower f${i}" data-count="${entries[i].tools.length}" aria-label="查看${title(entries[i])}" title="${title(entries[i])}" href="/servers/${slug}"></a>`,
     )
     .join("")}</div>
-<div class="intro"><p>视频、小说、音乐、临时文件和 AI 工具。<br>用 OAuth 或 API Key 接入 Code Mode。</p>
+<div class="intro"><p>视频、小说、音乐、临时文件和 AI 工具。<br>复制地址，在客户端授权即可。</p>
 ${address("https://mcp.isok.dev/mcp")}<div class="actions row"><a href="/servers" class="primary">查看服务 ${I("arrow", 22)}</a><button id="guide" class="plain">如何接入 ${I("down", 17)}</button></div></div></section></div>
 <dialog id="help" aria-label="如何接入"><div class="row spread"><h2>如何接入</h2>${close}</div><p>聚合入口可调用所有已开启的工具，包括文件写入、删除、分享和 AI 处理。仅向可信客户端授权。</p>${setup()}</dialog>`;
 }

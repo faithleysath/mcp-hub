@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { Fault, guard } from "../policy/dependencies";
-import { runtime } from "../policy/runtime";
+import { policy } from "../../shared/policy";
 import {
   complete,
   ready,
@@ -39,8 +39,15 @@ async function links(env: Env, id: string) {
       .all()
   ).results;
 }
-export async function files(env: Env, tool: string, a: any, images: Image[]) {
-  const c = await runtime(env.DB);
+export async function files(
+  env: Env,
+  tool: string,
+  a: any,
+  images: Image[],
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const c = policy;
   guard(env, c, "files", "r2");
   const db = env.DB,
     id = a.file_id,
@@ -48,7 +55,15 @@ export async function files(env: Env, tool: string, a: any, images: Image[]) {
   const saved = async (file: ReturnType<typeof meta>, changed = true) => ({
     file,
     ...(changed && a.create_link
-      ? { link: await issue(env, file.file_id, a.link_ttl_sec) }
+      ? {
+          link: await issue(
+            env,
+            file.file_id,
+            a.link_ttl_sec,
+            undefined,
+            signal,
+          ),
+        }
       : {}),
   });
   switch (tool) {
@@ -74,13 +89,13 @@ export async function files(env: Env, tool: string, a: any, images: Image[]) {
         mime ??= binary ? "application/octet-stream" : "text/plain";
       }
       return saved(
-        await put(env, a.name, mime, bytes, bytes.length, ttl, "files"),
+        await put(env, a.name, mime, bytes, bytes.length, ttl, "files", signal),
       );
     }
     case "create_upload":
       return prepareUpload(env, { ...a, ttl_sec: ttl });
     case "complete_upload": {
-      const result = await complete(env, id);
+      const result = await complete(env, id, undefined, signal);
       return saved(result.file, result.changed);
     }
     case "list_files": {
@@ -157,6 +172,7 @@ export async function files(env: Env, tool: string, a: any, images: Image[]) {
         expires = now + ttl * 1000;
       if (expires > (await ready(env, id)).created_at + 2592000000)
         throw new Fault("LIMIT_EXCEEDED");
+      signal.throwIfAborted();
       const r = await db
         .prepare(
           "UPDATE files SET expires_at=? WHERE id=? AND state='ready' AND expires_at>? RETURNING *",
@@ -169,7 +185,7 @@ export async function files(env: Env, tool: string, a: any, images: Image[]) {
     case "delete_file":
       return { deleted: await remove(env, id) };
     case "create_link":
-      return { link: await issue(env, id, ttl, a.filename) };
+      return { link: await issue(env, id, ttl, a.filename, signal) };
     case "revoke_link":
       return {
         revoked: (
@@ -199,7 +215,7 @@ export async function fileRoute(
         url.pathname,
       ) ?? [];
   const call = async (tool: string, args: unknown) =>
-    Response.json(await files(env, tool, args, []));
+    Response.json(await files(env, tool, args, [], r.signal));
   try {
     if (path === "files" && !id) {
       if (r.method === "GET") {
@@ -210,6 +226,7 @@ export async function fileRoute(
             cursor: url.searchParams.get("cursor") ?? undefined,
           }),
           [],
+          r.signal,
         );
         if ("items" in page && page.items)
           return Response.json({
@@ -223,7 +240,7 @@ export async function fileRoute(
           });
       }
       if (r.method === "POST" && r.body) {
-        const c = await runtime(env.DB);
+        const c = policy;
         guard(env, c, "files", "r2");
         const a = upload.parse({
           name: url.searchParams.get("name"),
@@ -242,6 +259,7 @@ export async function fileRoute(
             a.size_bytes,
             c.file_ttl_sec,
             "files",
+            r.signal,
           ),
         });
       }

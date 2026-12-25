@@ -6,7 +6,7 @@ import { mediaVideo } from "../adapters/bilibili";
 import { Notice, transcribe } from "./scribe";
 import { acquire } from "../policy/cache";
 import { Fault, guard } from "../policy/dependencies";
-import { runtime, type Config } from "../policy/runtime";
+import { policy, type Config } from "../../shared/policy";
 import { sign } from "../policy/sign";
 import {
   ready,
@@ -123,6 +123,7 @@ export async function deliver(
     descriptions = [];
   try {
     for (const image of images) {
+      signal.throwIfAborted();
       const bytes = Uint8Array.from(atob(image.data), (v) => v.charCodeAt(0)),
         mime = imageMime(bytes);
       if (d.save_to_files)
@@ -135,6 +136,7 @@ export async function deliver(
             bytes.length,
             d.file_ttl_sec ?? c.file_ttl_sec,
             source,
+            signal,
           ),
         );
     }
@@ -230,7 +232,7 @@ export async function bili(
   images: Image[],
   signal: AbortSignal,
 ) {
-  const c = await runtime(env.DB),
+  const c = policy,
     { delivery: d = {}, ...input } = a;
   guard(env, c, "bilibili", "hk_media");
   deliveryGuard(env, c, d);
@@ -261,6 +263,7 @@ export async function bili(
     };
   }
   const audio = tool === "audio_clip";
+  signal.throwIfAborted();
   const upload = await prepareUpload(
     env,
     {
@@ -282,10 +285,11 @@ export async function bili(
     env,
     upload.file_id,
     z.int().positive().parse(reply.size_bytes),
+    signal,
   );
   const result: Record<string, unknown> = {
     file,
-    link: await issue(env, file.file_id, 900),
+    link: await issue(env, file.file_id, 900, undefined, signal),
   };
   try {
     if (d.transcribe)
@@ -330,7 +334,7 @@ export async function ai(
   images: Image[],
   signal: AbortSignal,
 ) {
-  const c = await runtime(env.DB);
+  const c = policy;
   guard(env, c, "ai");
   deliveryGuard(env, c, a.delivery);
   if (a.file_id) guard(env, c, "files", "r2");

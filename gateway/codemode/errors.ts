@@ -18,6 +18,7 @@ export class MetaError extends Error {
     },
     readonly code: FailureCode = "TOOL_UNAVAILABLE",
     readonly retry_after_seconds?: number,
+    readonly replaySafe = true,
   ) {
     super(message);
   }

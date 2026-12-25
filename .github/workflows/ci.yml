@@ -48,28 +48,25 @@ jobs:
             -o ServerAliveInterval=5 -o ServerAliveCountMax=72 -o ConnectTimeout=15 \
             -o UserKnownHostsFile="$dir/hosts" -i "$dir/key" bili-deploy@156.9.188.87 \
             "publish $GITHUB_SHA bilibili.cjs $sha" < build/bilibili.cjs
+      - name: Deploy tomato-novel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: ./node_modules/.bin/wrangler deploy --config servers/tomato-novel/wrangler.jsonc >/dev/null 2>&1
       - name: Apply D1 migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
         run: ./node_modules/.bin/wrangler d1 migrations apply DB --remote --config gateway/wrangler.jsonc
-      - name: Publish backend then gateway
+      - name: Deploy gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
-        run: |
-          set -eu
-          for worker in servers/tomato-novel gateway; do
-            if ! ./node_modules/.bin/wrangler deploy --config "$worker/wrangler.jsonc" >/dev/null 2>&1; then
-              echo "::error::Failed to deploy $worker"
-              exit 1
-            fi
-          done
-      - name: Verify custom domain and tools
-        env:
-          SMOKE_API_KEY: ${{ secrets.SMOKE_API_KEY }}
+        run: ./node_modules/.bin/wrangler deploy --config gateway/wrangler.jsonc >/dev/null 2>&1
+      - name: Verify public pages, isolation and OAuth challenges
         run: |
           for attempt in {1..14}; do
             if node scripts/smoke.ts; then exit 0; fi

@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import { sha256Hex } from "../shared/crypto";
 import { internal, getObject, type Row } from "./policy/files";
-import { runtime } from "./policy/runtime";
+import { policy } from "../shared/policy";
 export const missing = () =>
   new Response(null, {
     status: 404,
@@ -17,7 +17,7 @@ export async function download(r: Request, env: Env, token: string) {
     ).success
   )
     return missing();
-  const c = await runtime(env.DB);
+  const c = policy;
   if (c.services.files?.enabled === false || c.upstreams.r2 === false)
     return missing();
   const hash = await sha256Hex(token),

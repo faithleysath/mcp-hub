@@ -9,8 +9,7 @@ import { hub, run, search, success } from "../codemode";
 
 import { bearer } from "../oauth/tokens";
 import { origin as issuer } from "../account/identity";
-import { authenticate } from "../account/keys";
-import { runtime } from "../policy/runtime";
+import { policy } from "../../shared/policy";
 import { scope } from "./scope";
 
 import type { Env } from "../env";
@@ -46,7 +45,7 @@ export async function rpc(
     cors.set("Access-Control-Allow-Methods", "POST, GET, DELETE");
     cors.set(
       "Access-Control-Allow-Headers",
-      "Accept, Content-Type, Authorization, X-API-Key, MCP-Protocol-Version, Mcp-Method, Mcp-Name, MCP-Session-Id, Last-Event-ID",
+      "Accept, Content-Type, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name, MCP-Session-Id, Last-Event-ID",
     );
     return new Response(null, { status: 204, headers: cors });
   }
@@ -70,12 +69,9 @@ export async function rpc(
   let id: string | number | null | undefined =
     r.headers.get("MCP-Protocol-Version") === modern ? undefined : null;
   try {
-    const principal = /^Bearer mcp_oat_/i.test(
-      r.headers.get("Authorization") ?? "",
-    )
-      ? url.origin === issuer && (await bearer(env.DB, r.headers, url.pathname))
-      : await authenticate(r.headers, env.DB, ctx);
-    if (!principal || ("role" in principal && principal.role !== "mcp")) {
+    const principal =
+      url.origin === issuer && (await bearer(env.DB, r.headers, url.pathname));
+    if (!principal) {
       const response = error(401, "Authentication required", id);
       const path = url.pathname;
       response.headers.set(
@@ -88,7 +84,7 @@ export async function rpc(
       cors.set("Allow", "POST");
       return new Response(null, { status: 405, headers: cors });
     }
-    const config = await runtime(env.DB);
+    const config = policy;
     const state = e.kind === "hub" ? undefined : config.services[e.slug];
     if (state?.enabled === false)
       return finish(error(503, "Service under maintenance; retry later", id));
@@ -142,9 +138,8 @@ export async function rpc(
       return finish(error(400, "Unknown tool", id, undefined, -32602));
     const auth = {
       label: principal.label,
-      ...("role" in principal
-        ? { kind: "key", id: principal.id }
-        : { kind: "oauth", id: principal.grantId }),
+      kind: "oauth",
+      id: principal.grantId,
     };
     bytes = body.byteLength;
     root = log.begin(
@@ -234,11 +229,12 @@ export async function rpc(
                 retryable:
                   !unknownSpeech &&
                   err instanceof MetaError &&
+                  err.replaySafe &&
                   ["TIMEOUT", "BUSY", "RATE_LIMITED", "MAINTENANCE"].includes(
                     err.code,
                   ),
                 retry_after_seconds:
-                  !unknownSpeech && err instanceof MetaError
+                  !unknownSpeech && err instanceof MetaError && err.replaySafe
                     ? err.retry_after_seconds
                     : undefined,
                 receipt: err instanceof MetaError ? err.receipt : undefined,
