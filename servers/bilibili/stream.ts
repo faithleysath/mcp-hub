@@ -1,5 +1,5 @@
 import { get } from "node:https";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { headers, decode } from "./upstream/client";
@@ -10,10 +10,61 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 export class Busy extends Error {}
-export function ffmpeg(r: Reader, args: string[], maxBuffer: number) {
-  const timeout = r.deadline - Date.now();
-  if (timeout <= 0) throw new Busy();
-  const out = spawnSync(
+export async function runMediaProcess(
+  r: Reader,
+  binary: "/usr/bin/ffmpeg" | "/usr/bin/ffprobe",
+  args: string[],
+  maxBuffer: number,
+  deadline = r.deadline,
+  input?: Buffer,
+) {
+  const timeout = Math.min(deadline, r.deadline) - Date.now();
+  if (timeout <= 0 || r.signal?.aborted) throw new Busy();
+  let failed = false;
+  const child = spawn(binary, args);
+  child.on("error", () => {
+    failed = true;
+  });
+  // EMFILE/ENFILE can leave no pipes and emit error without close.
+  if (!child.stdin || !child.stdout || !child.stderr) throw new Busy();
+  const stdout: Buffer[] = [],
+    stderr: Buffer[] = [];
+  const kill = () => {
+    failed = true;
+    child.kill("SIGKILL");
+  };
+  const timer = setTimeout(kill, timeout);
+  r.signal?.addEventListener("abort", kill, { once: true });
+  try {
+    for (const [stream, chunks] of [
+      [child.stdout, stdout],
+      [child.stderr, stderr],
+    ] as const) {
+      let size = 0;
+      stream.on("error", kill);
+      stream.on("data", (chunk: Buffer) => {
+        if ((size += chunk.length) > maxBuffer) kill();
+        else chunks.push(chunk);
+      });
+    }
+    // Wait for close even after cancellation so the queue never overlaps children.
+    const closed = new Promise<number | null>((resolve) => {
+      child.once("close", resolve);
+    });
+    child.stdin.on("error", () => {}); // ffmpeg may stop reading after one frame.
+    child.stdin.end(input);
+    const code = await closed;
+    if (r.signal?.aborted) throw new Busy();
+    if (failed || code !== 0 || !stdout.length) throw new Invalid();
+    return { stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) };
+  } finally {
+    clearTimeout(timer);
+    r.signal?.removeEventListener("abort", kill);
+  }
+}
+export async function ffmpeg(r: Reader, args: string[], maxBuffer: number) {
+  const out = await runMediaProcess(
+    r,
     "/usr/bin/ffmpeg",
     [
       "-nostdin",
@@ -25,10 +76,8 @@ export function ffmpeg(r: Reader, args: string[], maxBuffer: number) {
       "1",
       ...args,
     ],
-    { timeout, maxBuffer, killSignal: "SIGKILL" },
+    maxBuffer,
   );
-  if (out.status !== 0 || !out.stdout?.length || out.stdout.length > maxBuffer)
-    throw new Invalid();
   return out.stdout;
 }
 export function validateR2(raw: string) {
@@ -132,7 +181,10 @@ export function matches(
 }
 export class Reader {
   remaining = Infinity;
-  constructor(public deadline: number) {}
+  constructor(
+    public deadline: number,
+    public signal?: AbortSignal,
+  ) {}
   async read(
     path: string,
     max: number,
@@ -426,7 +478,7 @@ export async function dash(
             "-f",
             "mp3",
           ];
-      return ffmpeg(
+      return await ffmpeg(
         r,
         [...options, "-t", String(clip.duration), "pipe:1"],
         clip.video ? 100 * MiB : 4 * MiB,
@@ -437,9 +489,8 @@ export async function dash(
   }
   const deadline = Math.min(Date.now() + 8000, r.deadline);
   const run = (time: number, opts: string[], max: number) => {
-    const timeout = deadline - Date.now();
-    if (timeout < 1) throw Error();
-    const out = spawnSync(
+    return runMediaProcess(
+      r,
       "/usr/bin/ffmpeg",
       [
         "-nostdin",
@@ -466,32 +517,34 @@ export async function dash(
         ...opts,
         "pipe:1",
       ],
-      { input, timeout, maxBuffer: max, killSignal: "SIGKILL" },
+      max,
+      deadline,
+      input,
     );
-    if (out.status !== 0 || !out.stdout?.length || out.stdout.length > max)
-      throw Error();
-    return out;
   };
   if (audio)
-    return run(
-      start,
-      [
-        "-t",
-        String(Math.min(60, p.duration - start)),
-        "-vn",
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        "-b:a",
-        "64k",
-        "-f",
-        "mp3",
-      ],
-      MiB,
+    return (
+      await run(
+        start,
+        [
+          "-t",
+          String(Math.min(60, p.duration - start)),
+          "-vn",
+          "-ac",
+          "1",
+          "-ar",
+          "16000",
+          "-b:a",
+          "64k",
+          "-f",
+          "mp3",
+        ],
+        MiB,
+      )
     ).stdout;
-  return times.map((requested) => {
-    const out = run(
+  const frames = [];
+  for (const requested of times) {
+    const out = await run(
       requested,
       [
         "-an",
@@ -510,10 +563,11 @@ export async function dash(
     );
     const pts = /pts_time:\s*([0-9.]+)/.exec(out.stderr.toString());
     if (!pts) throw Error();
-    return {
+    frames.push({
       requested,
       actual: +(parts[0].time + Number(pts[1])).toFixed(3),
       bytes: out.stdout,
-    };
-  });
+    });
+  }
+  return frames;
 }

@@ -1,3 +1,4 @@
+import type { ToolResponse } from "./codemode/vault";
 import { failureCode } from "../shared/failure";
 export function preview(args: unknown) {
   const safe: Record<string, unknown> = {};
@@ -63,45 +64,61 @@ export function recorder(
           !/(?:mcp_|bearer|cookie|token|[\w-]{32})/i.test(auth.label)
             ? auth.label
             : "—";
-        rows.push(
-          db
-            .prepare(
-              "INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            )
-            .bind(
-              call_id,
-              trace,
-              parent,
-              service,
-              tool,
-              endpoint,
-              auth.kind,
-              auth.id,
-              label,
-              status,
-              res.status,
-              reason,
-              reason?.toLowerCase().replaceAll("_", " ") ?? null,
-              cache === "hit" || cache === "miss" ? cache : "bypass",
-              Date.now() - time,
-              bytes,
-              size,
-              preview(args),
-              time,
-            ),
-        );
-        if (!parent)
-          ctx.waitUntil(Promise.resolve().then(() => db.batch(rows)));
+        try {
+          rows.push(
+            db
+              .prepare(
+                "INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              )
+              .bind(
+                call_id,
+                trace,
+                parent,
+                service,
+                tool,
+                endpoint,
+                auth.kind,
+                auth.id,
+                label,
+                status,
+                res.status,
+                reason,
+                reason?.toLowerCase().replaceAll("_", " ") ?? null,
+                cache === "hit" || cache === "miss" ? cache : "bypass",
+                Date.now() - time,
+                bytes,
+                size,
+                preview(args),
+                time,
+              ),
+          );
+          if (!parent)
+            ctx.waitUntil(
+              Promise.resolve()
+                .then(() => db.batch(rows))
+                .catch(() => console.error("Call log batch failed")),
+            );
+        } catch {
+          console.error("Call log preparation failed");
+        }
       },
     };
   }
   async function annotate(
-    res: Response,
+    res: ToolResponse,
     call?: ReturnType<typeof begin>,
     bytes = 0,
   ) {
     if (!res.body) {
-      call?.commit(res, bytes, 0);
+      if (call && res.inline) {
+        const { structuredContent, images } = res.inline;
+        call.commit(
+          res,
+          bytes,
+          new TextEncoder().encode(JSON.stringify(structuredContent)).length +
+            images.reduce((n, m) => n + m.bytes.length, 0),
+        );
+      } else call?.commit(res, bytes, 0);
       return res;
     }
     const msg = await res.json<any>();

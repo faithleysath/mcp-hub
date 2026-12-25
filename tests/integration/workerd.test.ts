@@ -705,6 +705,22 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
       mime_type: "image/png",
     });
     expect(result.result.content).toHaveLength(1);
+    const preview = (await (
+      await rpc("/mcp", {}, "run_code", {
+        code:
+          "const {file}=await hub.files.put_file({name:'frame.jpg',mime_type:'image/jpeg',encoding:'base64',content:'/9j/'});" +
+          "const raw=await hub.raw.files.get_file({file_id:file.file_id,mode:'image'});return [JSON.parse(raw.content[0].text).file.name,raw.content[1]]",
+      })
+    ).json()) as any;
+    expect(preview.result.structuredContent.value).toMatchObject([
+      "frame.jpg",
+      { kind: "image", content_index: 1 },
+    ]);
+    expect(preview.result.content[1]).toEqual({
+      type: "image",
+      mimeType: "image/jpeg",
+      data: "/9j/",
+    });
     expect(await call("delete_file", { file_id: file.file_id })).toMatchObject({
       deleted: true,
     });

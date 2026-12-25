@@ -272,13 +272,22 @@ function discover(input: unknown, access: Scope) {
   if (tool) return page.items[0] ?? null;
   return page;
 }
-import { MediaVault, type Image, type Media } from "./vault";
+import { MediaVault, type Image, type Media, type ToolResponse } from "./vault";
 const encoder = new TextEncoder();
-export function strip(result: any, vault: MediaVault, raw = false) {
+export function strip(
+  result: any,
+  vault: MediaVault,
+  raw = false,
+  images: Media[] = [],
+) {
   const content = result.content.map((b: any) => {
     if (b.type !== "image") return b;
-    return vault.add(b);
+    return vault.add({
+      mime: b.mimeType,
+      bytes: Uint8Array.from(atob(b.data), (c) => c.charCodeAt(0)),
+    });
   });
+  for (const image of images) content.push(vault.add(image));
   const attachments = content.filter((b: any) => b.kind === "image");
   const blocks = content.filter((b: any) => b.kind !== "image");
   let value = result.structuredContent;
@@ -432,7 +441,7 @@ export async function run(
           status: "unconfirmed",
         };
         calls.push(call);
-        let response: Response | undefined;
+        let response: ToolResponse | undefined;
         try {
           const media =
             "media_handle" in args
@@ -454,6 +463,14 @@ export async function run(
             )
               throw new MetaError("Tool unavailable: " + response.status);
             failure(response.status, text);
+          }
+          if (response.inline) {
+            const { structuredContent, images } = response.inline;
+            call.status = "succeeded";
+            const content = raw
+              ? [{ type: "text", text: JSON.stringify(structuredContent) }]
+              : [];
+            return strip({ structuredContent, content }, vault, raw, images);
           }
           const msg = await response.json<any>();
           if (msg.result?.isError || msg.error) {

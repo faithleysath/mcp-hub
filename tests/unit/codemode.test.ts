@@ -264,7 +264,7 @@ it("SDK handshake, images and notification", async () => {
       structuredContent: overview,
       cached: false,
       fetched_at: new Date().toISOString(),
-      content: [{ type: "image", mimeType: "image/jpeg", data: "PIXELS" }],
+      content: [{ type: "image", mimeType: "image/jpeg", data: "/9j/" }],
     }),
   );
   vi.stubGlobal("fetch", origin);
@@ -354,7 +354,7 @@ it("SDK handshake, images and notification", async () => {
   });
   expect((result.content as any)[1]).toMatchObject({
     type: "image",
-    data: "PIXELS",
+    data: "/9j/",
   });
   await Promise.all(waits);
   await client.close();

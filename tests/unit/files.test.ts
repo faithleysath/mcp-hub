@@ -1,4 +1,5 @@
 import { afterEach, it, expect, vi } from "vitest";
+import { strip } from "../../gateway/codemode";
 import { fixture } from "./db";
 import { adapters } from "../../gateway/adapters";
 import gateway, { type Env } from "../../gateway/router";
@@ -72,6 +73,121 @@ function setup() {
     gateway.fetch(new Request(url, init), env, {} as ExecutionContext);
   return { env, db, call, objects, request };
 }
+it("decodes HK images once for saving and vision, encoding only selected handles", async ({
+  onTestFinished,
+}) => {
+  const { env, objects } = setup();
+  const run = vi.fn(async () => ({ response: "frame" }));
+  Object.assign(env, { BILIBILI_ORIGIN_KEY: "test", AI: { run } });
+  const block = { type: "image", mimeType: "image/jpeg", data: "/9j/" };
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      structuredContent: {
+        video: "av123",
+        part: 1,
+        source: "dash",
+        frames: [{ requested: 1, actual: 1, width: 1, height: 1 }],
+      },
+      content: [block],
+    }),
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const decode = vi.spyOn(globalThis, "atob"),
+    encode = vi.spyOn(globalThis, "btoa");
+  const res = await adapters.bilibili({
+    internal: true,
+    env,
+    signal: AbortSignal.timeout(5000),
+    id: 1,
+    tool: "get_frames",
+    data: {
+      params: {
+        arguments: {
+          video: "av123",
+          timestamps: [1],
+          delivery: { save_to_files: true, describe_image: true },
+        },
+      },
+    },
+  } as any);
+  const { images, structuredContent } = res.inline!;
+  expect(images[0].bytes).toBe([...objects.values()][0]);
+  expect(structuredContent).toMatchObject({ descriptions: ["frame"] });
+  expect(decode.mock.calls.filter(([v]) => v === block.data)).toHaveLength(1);
+  const pixels = () => encode.mock.calls.filter(([v]) => v === "\xff\xd8\xff");
+  expect(pixels()).toHaveLength(1); // vision data URL only
+  const vault = new MediaVault();
+  const value = JSON.parse(
+    strip({ structuredContent, content: [] }, vault, false, images),
+  );
+  expect(vault.resolve(value.images[0]).bytes).toBe(images[0].bytes);
+  expect(vault.export({})).toEqual([]);
+  expect(pixels()).toHaveLength(1);
+  expect(vault.export(value)).toEqual([block]);
+  expect(pixels()).toHaveLength(2);
+});
+
+it("paginates UTF-8 and escaped previews within the raw run_code budget", async () => {
+  const { call, objects } = setup();
+  const { file } = await call("put_file", { name: "text.txt", content: "a" });
+  const full = '汉😀"\\\n'.repeat(20000);
+  objects.set([...objects.keys()][0], new TextEncoder().encode(full));
+  let offset = 0,
+    joined = "";
+  do {
+    const page = await call("get_file", {
+      file_id: file.file_id,
+      mode: "text",
+      offset,
+    });
+    expect(page.text).not.toMatch(/[\uD800-\uDFFF]/u);
+    const raw = strip(
+      {
+        structuredContent: page,
+        content: [{ type: "text", text: JSON.stringify(page) }],
+      },
+      new MediaVault(),
+      true,
+    );
+    expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(131072);
+    joined += page.text;
+    if (page.next_offset === null) break;
+    expect(page.next_offset).toBe(offset + [...page.text].length);
+    expect(page.next_offset).toBeGreaterThan(offset);
+    offset = page.next_offset;
+  } while (true);
+  expect(offset).toBeGreaterThan(0);
+  expect(joined).toBe(full);
+});
+
+it("continues past a failed R2 delete across batches and retries the tombstone next run", async () => {
+  const { env, db, objects } = setup();
+  const insert = db.prepare(
+    "INSERT INTO files VALUES(?,?, 'x','text/plain','text','files','ready',1,1,'tag',0,1,0)",
+  );
+  for (let i = 0; i < 105; i++) {
+    const id = String(i).padStart(3, "0");
+    insert.run(id, id);
+    objects.set(id, new Uint8Array([1]));
+  }
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const remove = vi
+    .spyOn(env.FILES, "delete")
+    .mockRejectedValueOnce(Error("offline"));
+  await cleanFiles(env);
+  expect(log).toHaveBeenCalledOnce();
+  expect(remove).toHaveBeenCalledTimes(105);
+  expect([...objects.keys()]).toEqual(["000"]);
+  expect(db.prepare("SELECT id,state FROM files").all()).toEqual([
+    { id: "000", state: "deleting" },
+  ]);
+  await cleanFiles(env);
+  expect(objects.size).toBe(0);
+  expect(db.prepare("SELECT id FROM files").all()).toEqual([]);
+});
+
 it("isolates downloads from assets, streams ranges, hashes links and rechecks revocation", async () => {
   const { env, db, call, request, objects } = setup();
   for (const path of [
@@ -193,7 +309,7 @@ it("counts pending and deleting reservations and checks dependencies before writ
 });
 it("enforces vault collection, depth, ownership and export byte limits", () => {
   const v = new MediaVault(),
-    img = { type: "image" as const, mimeType: "image/png", data: "YQ==" };
+    img = { mime: "image/png", bytes: new Uint8Array([97]) };
   const h = v.add(img);
   expect(() => new MediaVault().export(h)).toThrow();
   expect(() =>
@@ -202,8 +318,13 @@ it("enforces vault collection, depth, ownership and export byte limits", () => {
   for (let i = 1; i < 16; i++) v.add(img);
   expect(() => v.add(img)).toThrow();
   const other = new MediaVault(),
-    large = other.add({ ...img, data: btoa("x".repeat(2097153)) });
+    large = other.add({ ...img, bytes: new Uint8Array(2097153) });
   expect(() => other.export(large)).toThrow();
+  expect(() => other.add({ ...img, bytes: new Uint8Array(2097152) })).toThrow();
+  const count = new MediaVault();
+  expect(() =>
+    count.export(Array.from({ length: 9 }, () => count.add(img))),
+  ).toThrow();
 });
 
 it("does not publish a pending upload when cancelled during R2 head", async () => {

@@ -7,7 +7,7 @@ import { tools as fileTools } from "../../servers/files/tools";
 import { tools as aiTools } from "../../servers/ai/tools";
 import { mediaTools } from "../../shared/bili-media";
 import { tools as musicTools } from "../../servers/netease-music/tools";
-import { files, imageMime, base64 } from "../features/files";
+import { files, imageMime } from "../features/files";
 import { ai, bili, deliver, deliveryGuard } from "../features/media";
 import { policy } from "../../shared/policy";
 import { Fault } from "../policy/dependencies";
@@ -18,8 +18,9 @@ import { makeFreshness } from "../../shared/contracts";
 import { toolFailure } from "../../shared/failure";
 import { ToolFault, type ServiceManifest } from "../../shared/mcp";
 import { z } from "zod";
-import type { Image } from "../codemode/vault";
+import { encodeImage, type Media, type ToolResponse } from "../codemode/vault";
 type Call = {
+  internal?: boolean;
   env: Env;
   ctx: ExecutionContext;
   signal: AbortSignal;
@@ -34,10 +35,10 @@ type Call = {
 async function inline(
   call: Call,
   tools: ServiceManifest["tools"],
-  run: (a: any, images: Image[]) => Promise<any>,
+  run: (a: any, images: Media[]) => Promise<any>,
 ) {
   const { id, tool, data } = call;
-  const images: Image[] = [];
+  const images: Media[] = [];
   try {
     const def = tools.find((t) => t.name === tool);
     if (!def) throw new Fault();
@@ -51,6 +52,14 @@ async function inline(
       freshness: makeFreshness(0),
       ...value,
     });
+    const headers = {
+      "X-MCP-Outcome": "ok",
+      "X-MCP-Cache": value.freshness?.cached ? "hit" : "miss",
+    };
+    if (call.internal)
+      return Object.assign(new Response(null, { headers }), {
+        inline: { structuredContent, images },
+      });
     return Response.json(
       {
         jsonrpc: "2.0",
@@ -59,16 +68,11 @@ async function inline(
           structuredContent,
           content: [
             { type: "text", text: JSON.stringify(structuredContent) },
-            ...images,
+            ...images.map(encodeImage),
           ],
         },
       },
-      {
-        headers: {
-          "X-MCP-Outcome": "ok",
-          "X-MCP-Cache": value.freshness?.cached ? "hit" : "miss",
-        },
-      },
+      { headers },
     );
   } catch (e) {
     const code =
@@ -106,7 +110,7 @@ async function inline(
     );
   }
 }
-export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
+export const adapters: Record<ServiceSlug, (c: Call) => Promise<ToolResponse>> =
   {
     files: (c) =>
       inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i, c.signal)),
@@ -154,11 +158,7 @@ export const adapters: Record<ServiceSlug, (call: Call) => Promise<Response>> =
         });
         if (!r.ok) throw new Fault("REQUEST_FAILED");
         const bytes = await boundedBody(r, 4194304);
-        images.push({
-          type: "image",
-          data: base64(bytes),
-          mimeType: imageMime(bytes),
-        });
+        images.push({ bytes, mime: imageMime(bytes) });
         return {
           ...value,
           ...(await deliver(

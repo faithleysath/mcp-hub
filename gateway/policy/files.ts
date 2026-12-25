@@ -278,11 +278,24 @@ export async function cleanFiles(env: Env) {
   )
     .bind(now - 86400000, now - 86400000)
     .run();
-  const rows = await env.DB.prepare(
-    "SELECT id FROM files WHERE upload_until<? AND (state='deleting' OR (state='ready' AND expires_at<=?) OR (state='pending' AND created_at<?)) LIMIT 100",
-  )
-    .bind(now, now, now - 600000)
-    .all<{ id: string }>();
   const job = internal(env);
-  for (const { id } of rows.results) await remove(job, id, true);
+  let cursor = "";
+  // Each file needs up to four D1 operations and one R2 delete.
+  for (let batch = 0; batch < 4; batch++) {
+    const rows = await env.DB.prepare(
+      "SELECT id FROM files WHERE id>? AND upload_until<? AND (state='deleting' OR (state='ready' AND expires_at<=?) OR (state='pending' AND created_at<?)) ORDER BY id LIMIT 45",
+    )
+      .bind(cursor, now, now, now - 600000)
+      .all<{ id: string }>();
+    for (const { id } of rows.results) {
+      if (Date.now() - now >= 60000) return;
+      cursor = id;
+      try {
+        await remove(job, id, true);
+      } catch {
+        console.error("Expired file cleanup failed");
+      }
+    }
+    if (rows.results.length < 45) break;
+  }
 }

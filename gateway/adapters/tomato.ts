@@ -73,32 +73,14 @@ function valid(tool: string, result: any) {
   }
 }
 
-function stampEdgeHit(result: any, ttlSec: number): object {
-  if (!result || typeof result !== "object") return result;
-  const data =
-    result.structuredContent && typeof result.structuredContent === "object"
-      ? { ...result.structuredContent }
-      : result.content?.[0]?.type === "text"
-        ? (() => {
-            try {
-              return JSON.parse(result.content[0].text);
-            } catch {
-              return null;
-            }
-          })()
-        : null;
-  if (!data || typeof data !== "object") return result;
-  const fetchedAt =
-    typeof data.freshness?.fetched_at === "string"
-      ? data.freshness.fetched_at
-      : new Date().toISOString();
-  data.freshness = makeFreshness(ttlSec, true, fetchedAt);
-  const next: Record<string, unknown> = {
-    ...result,
-    content: [{ type: "text", text: JSON.stringify(data) }],
-  };
-  if (result.structuredContent !== undefined) next.structuredContent = data;
-  return next;
+function remaining(result: any, seconds: number) {
+  const f = result?.structuredContent?.freshness;
+  if (!f) return 0;
+  const ttl = Math.min(seconds, f.ttl_sec);
+  return Math.min(
+    ttl,
+    (Date.parse(f.fetched_at) + ttl * 1000 - Date.now()) / 1000,
+  );
 }
 
 export async function tomato(
@@ -123,7 +105,15 @@ export async function tomato(
       : "";
     if (key) {
       const hit = await read(key);
-      if (hit) return reply(stampEdgeHit(hit, seconds!), "hit");
+      if (remaining(hit, seconds!) > 0) {
+        const data = hit.structuredContent;
+        const f = data.freshness;
+        data.freshness = makeFreshness(f.ttl_sec, true, f.fetched_at);
+        return reply(
+          { ...hit, content: [{ type: "text", text: JSON.stringify(data) }] },
+          "hit",
+        );
+      }
     }
     signal.throwIfAborted();
     const res = await sendTomato(env, headers, bytes, signal);
@@ -141,7 +131,8 @@ export async function tomato(
           !msg.error &&
           valid(name, msg.result)
         ) {
-          save(ctx, key, msg.result, seconds);
+          const left = Math.floor(remaining(msg.result, seconds));
+          if (left > 0) save(ctx, key, msg.result, left);
           return reply(msg.result, "miss");
         }
       } catch {

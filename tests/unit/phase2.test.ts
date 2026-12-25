@@ -9,7 +9,7 @@ vi.mock("../../gateway/codemode/wasm", () => ({
 import { it, expect, vi } from "vitest";
 import { fixture, auth } from "./db";
 import gateway, { type Env } from "../../gateway/router";
-import { preview, prune } from "../../gateway/logs";
+import { preview, prune, recorder } from "../../gateway/logs";
 import { transcribe } from "../../gateway/features/scribe";
 import { runAI } from "../../gateway/policy/ai";
 it("batches root and child calls with independent IDs, redacted arguments and trace navigation", async () => {
@@ -121,6 +121,74 @@ it("persists started before speech submission and does not retry unknown outcome
   db.exec("UPDATE usage_daily SET day='2000-01-01'");
   await prune(DB);
   expect(db.prepare("SELECT * FROM usage_daily").all()).toHaveLength(0);
+});
+
+it("preserves completed speech and call results when accounting fails, but requires started", async ({
+  onTestFinished,
+}) => {
+  const { db, DB } = fixture();
+  const env = { DB, trace: { trace_id: "t", call_id: "c" } } as Env;
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    log.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  const send = vi.fn(async () => {
+    expect(db.prepare("SELECT status FROM usage_events").get()?.status).toBe(
+      "started",
+    );
+    return Response.json({
+      text: "ok",
+      words: [{ type: "word", text: "ok", start: 0, end: 1 }],
+    });
+  });
+  vi.stubGlobal("fetch", send);
+  db.exec(
+    "CREATE TRIGGER fail_daily BEFORE INSERT ON usage_daily BEGIN SELECT RAISE(ABORT,'offline'); END",
+  );
+  const speak = () =>
+    transcribe(
+      "test",
+      new Uint8Array(),
+      "auto",
+      [],
+      0,
+      60,
+      AbortSignal.timeout(5000),
+      env,
+    );
+  await expect(speak()).resolves.toEqual([{ start: 0, end: 1, text: "ok" }]);
+  expect(log).toHaveBeenCalledWith(
+    "Usage completion failed",
+    "elevenlabs",
+    "ok",
+  );
+  db.exec("DROP TABLE usage_events");
+  await expect(speak()).rejects.toThrow();
+  expect(send).toHaveBeenCalledOnce();
+  const waits: Promise<unknown>[] = [];
+  const rec = recorder(
+    DB,
+    {
+      waitUntil: (p: Promise<unknown>) => waits.push(p),
+    } as unknown as ExecutionContext,
+    "/mcp",
+    "t",
+  );
+  vi.spyOn(DB, "batch").mockRejectedValueOnce(Error("offline"));
+  const call = rec.begin(
+    "hub",
+    "run_code",
+    {},
+    { kind: "oauth", label: "test", id: "id" },
+  );
+  const result = await rec.annotate(
+    Response.json({ result: { ok: true } }),
+    call,
+  );
+  await Promise.all(waits);
+  expect(await result.json()).toEqual({ result: { ok: true } });
+  expect(log).toHaveBeenCalledWith("Call log batch failed");
 });
 
 it("does not retry run_code if its deadline expires after speech submission", async ({

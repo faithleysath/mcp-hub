@@ -54,6 +54,7 @@ export async function invoke(
     const body = new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 65536) return error(413, "64 KiB maximum", id);
     const response = await adapters[e.slug]({
+      internal: !direct,
       env,
       ctx,
       headers,

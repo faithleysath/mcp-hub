@@ -24,7 +24,15 @@ function mediaCall(
 import { strip } from "../../gateway/codemode";
 import type { Env } from "../../gateway/env";
 import { canvas } from "../../servers/bilibili/vision";
-import { Reader, audioTracks, dash, Busy } from "../../servers/bilibili/stream";
+import { EventEmitter } from "node:events";
+import { spawn } from "node:child_process";
+import {
+  Reader,
+  audioTracks,
+  dash,
+  Busy,
+  ffmpeg,
+} from "../../servers/bilibili/stream";
 import {
   schemas as internal,
   subtitles,
@@ -35,6 +43,109 @@ vi.mock("../../servers/bilibili/jpeg", () => ({
   unpack: async () => canvas(32, 16),
   pack: async () => Buffer.from("ffd8ffc0001108001000100301", "hex"),
 }));
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawn: vi.fn(),
+}));
+it("handles FFmpeg startup failure without pipes or a close event", async () => {
+  const child = new EventEmitter();
+  vi.mocked(spawn).mockReturnValueOnce(child as ReturnType<typeof spawn>);
+  const result = ffmpeg(new Reader(Date.now() + 1000), [], 1024);
+  child.emit("error", Object.assign(new Error("EMFILE"), { code: "EMFILE" }));
+  await expect(result).rejects.toThrow(Busy);
+});
+
+it("serves health during FFmpeg, queues only two jobs and reaps children before advancing", async ({
+  onTestFinished,
+}) => {
+  const native =
+    await vi.importActual<typeof import("node:child_process")>(
+      "node:child_process",
+    );
+  const children: import("node:child_process").ChildProcess[] = [];
+  let running = 0,
+    peak = 0;
+  vi.mocked(spawn).mockImplementation(((binary: string) => {
+    expect(binary).toBe("/usr/bin/ffmpeg");
+    const child = native.spawn(process.execPath, [
+      "-e",
+      children.length === 0
+        ? "setInterval(()=>{},1000)"
+        : "process.stderr.write('pts_time: 0');process.stdout.write(Buffer.from('ffd8ffc0001108001000100301','hex'))",
+    ]);
+    children.push(child);
+    peak = Math.max(peak, ++running);
+    child.once("close", () => running--);
+    return child;
+  }) as typeof spawn);
+  vi.spyOn(Reader.prototype, "api").mockImplementation(async (path) =>
+    path === "player/pagelist"
+      ? [{ duration: 60, cid: 42 }]
+      : {
+          dash: {
+            video: [
+              {
+                id: 16,
+                baseUrl: "mock",
+                SegmentBase: { Initialization: "0-7", indexRange: "8-51" },
+              },
+            ],
+          },
+        },
+  );
+  const head = Buffer.alloc(52);
+  head.write("sidx", 12);
+  head.writeUInt32BE(1000, 24);
+  head.writeUInt16BE(1, 38);
+  head.writeUInt32BE(500, 40);
+  head.writeUInt32BE(5000, 44);
+  vi.spyOn(Reader.prototype, "read").mockResolvedValue(head);
+  const app = mediaServer().listen(0, "127.0.0.1");
+  onTestFinished(() => {
+    for (const child of children) child.kill("SIGKILL");
+    app.closeAllConnections();
+    app.close();
+    vi.restoreAllMocks();
+    vi.mocked(spawn).mockReset();
+  });
+  await new Promise<void>((ok) => app.once("listening", ok));
+  const url = "http://127.0.0.1:" + (app.address() as any).port + "/internal/";
+  const request = (n: number, signal?: AbortSignal) =>
+    fetch(url + "media", {
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        tool: "frames",
+        args: { video: "av" + (700 + n), timestamps: [0] },
+      }),
+    });
+  const stop = new AbortController();
+  const first = request(1, stop.signal).catch(() => null);
+  await vi.waitFor(() => expect(children).toHaveLength(1));
+  const pending = [request(2), request(3), request(4)];
+  expect(
+    await (
+      await fetch(url + "health", { signal: AbortSignal.timeout(1000) })
+    ).json(),
+  ).toEqual({ ok: true });
+  expect((await Promise.race(pending)).status).toBe(429);
+  expect(children).toHaveLength(1);
+  stop.abort();
+  await first;
+  expect((await Promise.all(pending)).map((r) => r.status).sort()).toEqual([
+    200, 200, 429,
+  ]);
+  expect(children[0].signalCode).toBe("SIGKILL");
+  expect(peak).toBe(1);
+  expect(running).toBe(0);
+  children.length = 0;
+  await expect(
+    ffmpeg(new Reader(Date.now() + 100), [], 1024),
+  ).rejects.toThrow();
+  expect(children[0].signalCode).toBe("SIGKILL");
+  expect(running).toBe(0);
+});
+
 it("enforces part and start boundaries before dispatch", async () => {
   for (const [name, top] of [
     ["overview", 7199],

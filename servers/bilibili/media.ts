@@ -11,6 +11,7 @@ import {
   type Page,
   transfer,
   ffmpeg,
+  runMediaProcess,
   validateR2,
 } from "./stream";
 import {
@@ -348,7 +349,6 @@ import { createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { spawnSync } from "node:child_process";
 import { size } from "../../shared/files";
 import { stamps } from "../../shared/media";
 const url = z.string().max(2048);
@@ -380,7 +380,8 @@ async function processFile(r: Reader, tool: string, a: any) {
       "-format_whitelist",
       "mov,matroska,webm,mp3,wav,flac,ogg,aac",
     ];
-    const probe = spawnSync(
+    const probe = await runMediaProcess(
+      r,
       "/usr/bin/ffprobe",
       [
         "-v",
@@ -392,13 +393,14 @@ async function processFile(r: Reader, tool: string, a: any) {
         "csv=p=0",
         path,
       ],
-      { timeout: 5000, maxBuffer: 4096, killSignal: "SIGKILL" },
+      4096,
+      Date.now() + 5000,
     );
     const duration = Number(probe.stdout?.toString());
     if (!Number.isFinite(duration) || duration <= 0) throw new Invalid();
     if (tool === "audio_window") {
       if (a.start_sec >= duration) throw new Invalid();
-      const bytes = ffmpeg(
+      const bytes = await ffmpeg(
         r,
         [
           ...args,
@@ -432,7 +434,7 @@ async function processFile(r: Reader, tool: string, a: any) {
       frames: Frame[] = [];
     for (const time of timestamps) {
       if (time >= duration) throw new Invalid();
-      const b = ffmpeg(
+      const b = await ffmpeg(
         r,
         [
           ...args,
@@ -474,8 +476,12 @@ async function processFile(r: Reader, tool: string, a: any) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-async function processTask(tool: keyof typeof schemas, a: any) {
-  const r = new Reader(Date.now() + (a.url ? 30000 : 20000));
+async function processTask(
+  tool: keyof typeof schemas,
+  a: any,
+  signal: AbortSignal,
+) {
+  const r = new Reader(Date.now() + (a.url ? 30000 : 20000), signal);
   if (a.url) validateR2(a.url);
   if (a.size_bytes) return processFile(r, tool, a);
   const p = await page(r, a);
@@ -515,7 +521,10 @@ async function processTask(tool: keyof typeof schemas, a: any) {
     cached,
   };
 }
-const jobs = new Map<string, Promise<any>>();
+const jobs = new Map<
+  string,
+  { result: Promise<unknown>; stop: AbortController; clients: number }
+>();
 let tail = Promise.resolve();
 export function mediaServer() {
   const ready = init();
@@ -544,22 +553,35 @@ export function mediaServer() {
       if (!parsed.success) throw new Invalid();
       const key = JSON.stringify([tool, parsed.data]);
       let job = jobs.get(key);
+      if (job?.stop.signal.aborted) throw new Busy();
       if (!job) {
         if (jobs.size >= 3) throw new Busy();
         const expires = Date.now() + 21000;
-        job = tail
+        const stop = new AbortController();
+        const result = tail
           .then(() => {
-            if (Date.now() >= expires) throw new Busy();
-            return processTask(tool as keyof typeof schemas, parsed.data);
+            if (stop.signal.aborted || Date.now() >= expires) throw new Busy();
+            return processTask(
+              tool as keyof typeof schemas,
+              parsed.data,
+              stop.signal,
+            );
           })
           .finally(() => jobs.delete(key));
+        job = { result, stop, clients: 0 };
         jobs.set(key, job);
-        tail = job.then(
+        tail = result.then(
           () => {},
           () => {},
         );
       }
-      const result = await job;
+      const active = job;
+      active.clients++;
+      res.once("close", () => {
+        if (--active.clients === 0 && !res.writableFinished)
+          active.stop.abort();
+      });
+      const result = await active.result;
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(result));

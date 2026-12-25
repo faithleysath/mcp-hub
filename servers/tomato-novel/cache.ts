@@ -9,6 +9,7 @@ export const CHAPTER_TTL_MS = 3_600_000;
 
 interface Entry<T> {
   value: T;
+  fetchedAt: string;
   expires: number;
   bytes: number;
 }
@@ -22,7 +23,7 @@ export class IsolateCache<T = JsonObject> {
     private readonly maxBytes = 12 * 1024 * 1024,
   ) {}
 
-  get(key: string, now = Date.now()): T | undefined {
+  get(key: string, now = Date.now()): Entry<T> | undefined {
     const hit = this.map.get(key);
     if (!hit) return undefined;
     if (hit.expires <= now) {
@@ -33,7 +34,7 @@ export class IsolateCache<T = JsonObject> {
     // Refresh LRU order.
     this.map.delete(key);
     this.map.set(key, hit);
-    return hit.value;
+    return hit;
   }
 
   set(key: string, value: T, ttlMs: number, approxBytes: number, now = Date.now()): void {
@@ -53,7 +54,7 @@ export class IsolateCache<T = JsonObject> {
       this.map.delete(oldestKey);
       this.totalBytes -= oldest.bytes;
     }
-    this.map.set(key, { value, expires: now + ttlMs, bytes: approxBytes });
+    this.map.set(key, { value, fetchedAt: new Date(now).toISOString(), expires: now + ttlMs, bytes: approxBytes });
     this.totalBytes += approxBytes;
   }
 
@@ -68,7 +69,7 @@ export class IsolateCache<T = JsonObject> {
 }
 
 export const directoryCache = new IsolateCache<JsonObject>(48, 12 * 1024 * 1024);
-export const chapterCache = new IsolateCache<JsonObject>(64, 8 * 1024 * 1024);
+export const chapterCache = new IsolateCache<{ source: 'novel' | 'legacy_text'; payload: JsonObject }>(64, 8 * 1024 * 1024);
 
 export function clearWorkerCaches(): void {
   directoryCache.clear();

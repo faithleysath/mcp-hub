@@ -34,7 +34,9 @@ for (const media of ["0", "1"]) {
       }),
     ]);
     const url = "http://127.0.0.1:" + port;
-    const health = await fetch(url + "/health");
+    const health = await fetch(
+      url + (media === "1" ? "/internal/health" : "/health"),
+    );
     assert.equal(health.status, 200);
     assert.deepEqual(
       Buffer.from(await health.arrayBuffer()),

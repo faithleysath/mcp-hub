@@ -472,28 +472,30 @@ function result(toolName: string, value: unknown, start = 0) {
   return value;
 }
 
-async function fetchDirectoryPayload(client: NovelSoundReader, bookId: string): Promise<N.JsonObject> {
+async function fetchDirectoryPayload(client: NovelSoundReader, bookId: string) {
   if (client.cacheEnabled) {
     const cached = directoryCache.get(bookId);
-    if (cached) return cached;
+    if (cached) return { payload: cached.value, freshness: makeFreshness(TOMATO_TTL.get_book_directory, true, cached.fetchedAt) };
   }
   const payload = await client.getObject(`/api/v1/books/${encodeURIComponent(bookId)}/directory`);
+  const now = Date.now();
   if (client.cacheEnabled) {
     const size = utf8Bytes(JSON.stringify(payload));
-    directoryCache.set(bookId, payload, DIRECTORY_TTL_MS, size);
+    directoryCache.set(bookId, payload, DIRECTORY_TTL_MS, size, now);
   }
-  return payload;
+  return { payload, freshness: makeFreshness(TOMATO_TTL.get_book_directory, false, new Date(now).toISOString()) };
 }
 
 async function fetchChapterNovelPayload(
   client: NovelSoundReader,
   itemId: string,
-): Promise<{ source: 'novel' | 'legacy_text'; payload: N.JsonObject }> {
+) {
+  const ttl = TOMATO_TTL.get_chapter_content;
   const cacheKey = itemId;
   if (client.cacheEnabled) {
     const cached = chapterCache.get(cacheKey);
     if (cached) {
-      return cached as { source: 'novel' | 'legacy_text'; payload: N.JsonObject };
+      return { ...cached.value, freshness: makeFreshness(ttl, true, cached.fetchedAt) };
     }
   }
   const encoded = encodeURIComponent(itemId);
@@ -505,10 +507,11 @@ async function fetchChapterNovelPayload(
       primaryError = new Error('Illustrated chapter not decrypted (content_decrypted != true)');
     } else {
       const entry = { source: 'novel' as const, payload };
+      const now = Date.now();
       if (client.cacheEnabled) {
-        chapterCache.set(cacheKey, entry as unknown as N.JsonObject, CHAPTER_TTL_MS, utf8Bytes(JSON.stringify(payload)));
+        chapterCache.set(cacheKey, entry, CHAPTER_TTL_MS, utf8Bytes(JSON.stringify(payload)), now);
       }
-      return entry;
+      return { ...entry, freshness: makeFreshness(ttl, false, new Date(now).toISOString()) };
     }
   } catch (error) {
     primaryError = error;
@@ -520,10 +523,11 @@ async function fetchChapterNovelPayload(
     const raw = N.extractTextFromAny(fallback);
     if (raw) {
       const entry = { source: 'legacy_text' as const, payload: { raw } };
+      const now = Date.now();
       if (client.cacheEnabled) {
-        chapterCache.set(cacheKey, entry as unknown as N.JsonObject, CHAPTER_TTL_MS, utf8Bytes(raw));
+        chapterCache.set(cacheKey, entry, CHAPTER_TTL_MS, utf8Bytes(raw), now);
       }
-      return entry;
+      return { ...entry, freshness: makeFreshness(ttl, false, new Date(now).toISOString()) };
     }
   } catch {
     // Report the primary illustrated-content error below.
@@ -850,15 +854,15 @@ offset:z.int().nonnegative(),session:str.max(1024),
         if (locators > 1) {
           throw new N.ToolError('invalid_arguments', 'Only one of index, item_id and title_query is allowed', 'Keep one locator and retry');
         }
-        const payload = await fetchDirectoryPayload(client, args.book_id);
-        return N.normalizeDirectory(payload, args.book_id, args.offset, args.limit, {
+        const { payload, freshness } = await fetchDirectoryPayload(client, args.book_id);
+        return { freshness, ...N.normalizeDirectory(payload, args.book_id, args.offset, args.limit, {
           view: args.view,
           order: args.order,
           index: args.index,
           item_id: args.item_id,
           title_query: args.title_query,
           around: args.around,
-        });
+        }) };
       }, args.offset),
   }),
 
@@ -915,14 +919,14 @@ offset:z.int().nonnegative(),session:str.max(1024),
         }
         if (args.include_nav && args.book_id) {
           try {
-            const dirPayload = await fetchDirectoryPayload(client, args.book_id);
+            const { payload: dirPayload } = await fetchDirectoryPayload(client, args.book_id);
             const nav = N.findChapterNav(dirPayload, args.item_id);
             if (nav) pageObj.nav = nav;
           } catch {
             // Keep chapter content even if directory nav lookup fails.
           }
         }
-        return pageObj;
+        return { ...pageObj, freshness: fetched.freshness };
       }, args.offset),
   }),
 

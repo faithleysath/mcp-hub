@@ -115,7 +115,7 @@ export const tools = [
   ),
   def(
     "embed_texts",
-    "Embed up to 32 texts.",
+    "Embed texts as vectors. For large inputs, use run_code to call this tool in small batches and return only the results you need.",
     z.strictObject({
       texts: z.array(str).min(1).max(32).describe("Texts in input order"),
     }),

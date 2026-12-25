@@ -17,10 +17,10 @@ import {
   issue,
   measured,
 } from "../policy/files";
-import { imageMime, base64 } from "./files";
+import { imageMime } from "./files";
 import { runAI } from "../policy/ai";
 import { summarize } from "./digest";
-import type { Image } from "../codemode/vault";
+import { base64, type Media } from "../codemode/vault";
 import { z } from "zod";
 async function origin(env: Env, body: object, parent: AbortSignal) {
   const sent_bytes = new TextEncoder().encode(JSON.stringify(body)).length;
@@ -114,7 +114,7 @@ export async function deliver(
   env: Env,
   c: Config,
   d: any = {},
-  images: Image[],
+  images: Media[],
   source: string,
   signal: AbortSignal,
 ) {
@@ -124,8 +124,7 @@ export async function deliver(
   try {
     for (const image of images) {
       signal.throwIfAborted();
-      const bytes = Uint8Array.from(atob(image.data), (v) => v.charCodeAt(0)),
-        mime = imageMime(bytes);
+      const { bytes, mime } = image;
       if (d.save_to_files)
         saved_files.push(
           await put(
@@ -143,13 +142,7 @@ export async function deliver(
     if (d.describe_image)
       for (const b of images)
         descriptions.push(
-          await describe(
-            env,
-            c,
-            Uint8Array.from(atob(b.data), (v) => v.charCodeAt(0)),
-            d.describe_prompt,
-            signal,
-          ),
+          await describe(env, c, b.bytes, d.describe_prompt, signal),
         );
     return {
       ...(d.save_to_files ? { saved_files } : {}),
@@ -212,7 +205,7 @@ async function speech(env: Env, a: any, signal: AbortSignal) {
     await lease.release();
   }
 }
-function collect(reply: any, images: Image[]) {
+function collect(reply: any, images: Media[]) {
   for (const b of reply.content ?? [])
     if (b.type === "image") {
       const block = z
@@ -222,14 +215,17 @@ function collect(reply: any, images: Image[]) {
           data: z.string().min(1),
         })
         .parse(b);
-      images.push(block);
+      const bytes = Uint8Array.from(atob(block.data), (v) => v.charCodeAt(0));
+      if (imageMime(bytes) !== block.mimeType)
+        throw new Fault("INVALID_RESPONSE");
+      images.push({ bytes, mime: block.mimeType });
     }
 }
 export async function bili(
   env: Env,
   tool: string,
   a: any,
-  images: Image[],
+  images: Media[],
   signal: AbortSignal,
 ) {
   const c = policy,
@@ -331,7 +327,7 @@ export async function ai(
   env: Env,
   tool: string,
   a: any,
-  images: Image[],
+  images: Media[],
   signal: AbortSignal,
 ) {
   const c = policy;

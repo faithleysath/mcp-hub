@@ -19449,7 +19449,7 @@
     "service": "ai",
     "name": "embed_texts",
     "title": "embed texts",
-    "description": "Embed up to 32 texts.",
+    "description": "Embed texts as vectors. For large inputs, use run_code to call this tool in small batches and return only the results you need.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,

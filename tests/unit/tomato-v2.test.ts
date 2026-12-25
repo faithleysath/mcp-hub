@@ -136,6 +136,8 @@ it("enforces hybrid WASM serialize lock: pure TS bypasses saturated queue, WASM 
 });
 
 it("truncates multi-byte UTF-8 outputs to <= 48 KiB with valid cursors and caches directories in isolate", async () => {
+  const now = Date.now();
+  using clock = vi.spyOn(Date, "now").mockReturnValue(now);
   const bigChapters = Array.from({ length: 40 }, (_, i) => ({
     item_id: String(10000 + i),
     title: "中文长标题".repeat(120),
@@ -182,12 +184,35 @@ it("truncates multi-byte UTF-8 outputs to <= 48 KiB with valid cursors and cache
     r1.result.structuredContent.items.length,
   );
 
+  clock.mockReturnValue(now + 599000);
   // Second call (outline view on same book_id) hits isolate cache — wasmCall still called only once!
   const r2 = await (
     await callWorker("get_book_directory", { book_id: "999", view: "outline" })
   ).json<any>();
   expect(r2.result.structuredContent.items).toHaveLength(1);
-  expect(wasmCall).toHaveBeenCalledTimes(1);
+  expect(r2.result.structuredContent.freshness).toEqual({
+    ...r1.result.structuredContent.freshness,
+    cached: true,
+    age_sec: 599,
+  });
+  vi.mocked(wasmCall).mockResolvedValueOnce({
+    status: 200,
+    json: { data: { content_decrypted: true, content: "<p>abcdef</p>" } },
+  });
+  const chapter = async (offset: number) =>
+    (
+      await (
+        await callWorker("get_chapter_content", { item_id: "123", offset })
+      ).json<any>()
+    ).result.structuredContent;
+  const first = await chapter(0);
+  clock.mockReturnValue(now + 599000 + 3599000);
+  expect((await chapter(1)).freshness).toEqual({
+    ...first.freshness,
+    cached: true,
+    age_sec: 3599,
+  });
+  expect(wasmCall).toHaveBeenCalledTimes(2);
 });
 
 it("P1-4: updates returned and drops skipping opaque cursors across all primary arrays on 48 KiB truncation", async () => {

@@ -15,7 +15,7 @@ import {
   type Row,
 } from "../policy/files";
 import { listing, upload, linkInput } from "../../shared/files";
-import type { Image } from "../codemode/vault";
+import type { Media } from "../codemode/vault";
 export function imageMime(b: Uint8Array) {
   const at = (i: number, s: string) =>
     Array.from(s).every((c, j) => b[i + j] === c.charCodeAt(0));
@@ -23,12 +23,6 @@ export function imageMime(b: Uint8Array) {
   if (at(0, "\x89PNG\r\n\x1a\n")) return "image/png";
   if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
   throw new Fault();
-}
-export function base64(b: Uint8Array) {
-  let s = "";
-  for (let i = 0; i < b.length; i += 16384)
-    s += String.fromCharCode(...b.subarray(i, i + 16384));
-  return btoa(s);
 }
 async function links(env: Env, id: string) {
   return (
@@ -43,7 +37,7 @@ export async function files(
   env: Env,
   tool: string,
   a: any,
-  images: Image[],
+  images: Media[],
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
@@ -132,39 +126,47 @@ export async function files(
       if (row.kind !== a.mode) throw new Fault();
       if (a.mode === "image") {
         const bytes = await readBytes(env, row, 4194304);
-        images.push({
-          type: "image",
-          mimeType: imageMime(bytes),
-          data: base64(bytes),
-        });
+        images.push({ bytes, mime: imageMime(bytes) });
         return result;
       }
       const object = await getObject(env, row);
       if (!object || !("body" in object)) throw new Fault("NOT_FOUND");
       const reader = object.body.getReader(),
         decoder = new TextDecoder();
-      let skipped = 0;
+      // Leave room for metadata and the duplicate, escaped text block in raw mode.
+      const metadata = JSON.stringify(result);
+      let budget =
+        126 * 1024 -
+        new TextEncoder().encode(metadata + JSON.stringify(metadata)).length;
+      let skipped = 0,
+        more = false;
       const chars: string[] = [];
       try {
-        while (chars.length <= a.max_chars) {
+        reading: while (true) {
           const { done, value } = await reader.read();
           for (const ch of decoder.decode(value, { stream: !done })) {
-            if (skipped < a.offset) {
-              skipped++;
-              continue;
+            if (skipped++ < a.offset) continue;
+            const cp = ch.codePointAt(0)!;
+            const bytes = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+            const cost =
+              cp < 32 ? 13 : ch === '"' || ch === "\\" ? 6 : bytes * 2;
+            if (chars.length === a.max_chars || cost > budget) {
+              more = true;
+              break reading;
             }
+            budget -= cost;
             chars.push(ch);
-            if (chars.length > a.max_chars) break;
           }
           if (done) break;
         }
       } finally {
         await reader.cancel();
       }
+      if (more && !chars.length) throw new Fault("RESULT_TOO_LARGE");
       return {
         ...result,
-        text: chars.slice(0, a.max_chars).join(""),
-        next_offset: chars.length > a.max_chars ? a.offset + a.max_chars : null,
+        text: chars.join(""),
+        next_offset: more ? a.offset + chars.length : null,
       };
     }
     case "extend_file": {

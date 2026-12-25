@@ -3,6 +3,7 @@ import { fixture, oauth } from "./db";
 const auth = oauth("/mcp/tomato-novel");
 import { it, expect, vi, afterEach } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
+import { makeFreshness, TOMATO_TTL } from "../../shared/tomato";
 import { canonical } from "../../gateway/adapters/tomato";
 
 import { readFileSync } from "node:fs";
@@ -49,6 +50,13 @@ function setup() {
         : params.name === "get_book_detail"
           ? { id: "1", title: "雨" }
           : { items: [{ id: "1" }] };
+    Object.assign(data, {
+      freshness: makeFreshness(
+        TOMATO_TTL[params.name],
+        false,
+        new Date(Date.now()).toISOString(),
+      ),
+    });
     return Response.json(
       {
         id,
@@ -100,6 +108,7 @@ function setup() {
   };
 }
 it("shares only business results across ids and canonicalizes nested arguments", async () => {
+  using clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
   const { cache, call, fetch } = setup();
   expect(canonical({ b: 1, a: { d: undefined, c: 2 } })).toBe(
     '{"a":{"c":2},"b":1}',
@@ -114,6 +123,45 @@ it("shares only business results across ids and canonicalizes nested arguments",
   ).toEqual([150, 900, 21600].map((n) => "public, max-age=" + n));
   for (const v of cache.values())
     expect(await v.json()).not.toHaveProperty("id");
+});
+it("fills edge only for remaining whole seconds and refuses stale hits", async () => {
+  const { call, fetch, cache } = setup();
+  const now = Date.now();
+  using clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const fetched = new Date(now - 147500).toISOString();
+  const data = { items: [1], freshness: makeFreshness(150, true, fetched) };
+  fetch.mockImplementation(async () =>
+    Response.json(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          structuredContent: data,
+          content: [{ type: "text", text: JSON.stringify(data) }],
+        },
+      },
+      { headers: { "X-MCP-Outcome": "ok" } },
+    ),
+  );
+  await call("search_works", {});
+  expect([...cache.values()][0].headers.get("Cache-Control")).toBe(
+    "public, max-age=2",
+  );
+  clock.mockReturnValue(now + 1000);
+  const hit = (await call("search_works", {})).result;
+  expect(hit.structuredContent.freshness).toMatchObject({
+    fetched_at: fetched,
+    age_sec: 148,
+    cached: true,
+  });
+  expect(JSON.parse(hit.content[0].text)).toEqual(hit.structuredContent);
+  expect(fetch).toHaveBeenCalledOnce();
+  clock.mockReturnValue(now + 3000);
+  await call("search_works", {});
+  expect(fetch).toHaveBeenCalledTimes(2);
+  cache.clear();
+  await call("search_works", {});
+  expect(cache.size).toBe(0);
 });
 it("skips upstream errors, risk controls and empty pages", async () => {
   const { fetch, call, cache } = setup();
