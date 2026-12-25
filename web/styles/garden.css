@@ -9,28 +9,21 @@ body.space {
   padding: 18px 0 38px;
   text-align: center;
 }
-.garden-title {
+.garden-status {
   position: relative;
   z-index: 1;
   pointer-events: none;
 }
-#space h1 {
-  font-size: clamp(44px, 4.25vw, 64px);
-  position: relative;
-  letter-spacing: -0.025em;
-  width: fit-content;
-  margin: auto;
-  line-height: 1.18;
-}
-#space h1 svg {
+.garden-status .sr-only {
   position: absolute;
-  color: var(--blue);
-  width: 0.5em;
-  right: -0.52em;
-  top: -0.11em;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 #summary {
-  margin: 16px 0 0;
+  margin: 0;
   font-size: 16px;
   line-height: 1.5;
 }
@@ -41,7 +34,7 @@ body.space {
 .scene {
   position: relative;
   width: min(91%, 1260px, 157svh);
-  margin: 14px auto 8px;
+  margin: 24px auto 16px;
 }
 #garden {
   width: 100%;
@@ -427,14 +420,13 @@ g:nth-child(odd) > .twinkle {
   font-size: 22px;
 }
 #note {
-  margin-top: 16px;
   line-height: 1.5;
   color: var(--blue);
   font-weight: 500;
   max-width: 90vw;
   overflow-wrap: anywhere;
 }
-.garden-title:has(#note:not([hidden])) #summary {
+.garden-status:has(#note:not([hidden])) #summary {
   display: none;
 }
 #card {
@@ -716,7 +708,7 @@ body.space:has(dialog[open]) {
 @media (max-width: 700px) {
   .scene {
     width: min(100%, 440px);
-    margin: 18px auto 8px;
+    margin: 22px auto 16px;
   }
   #garden {
     aspect-ratio: 390/446;
@@ -727,13 +719,9 @@ body.space:has(dialog[open]) {
   #space {
     padding: 24px 0 28px;
   }
-  #space h1 {
-    font-size: 40px;
-  }
   #summary,
   #note {
     font-size: 14px;
-    margin-top: 11px;
   }
   .garden-actions .primary {
     min-height: 50px;

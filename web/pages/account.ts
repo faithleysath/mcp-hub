@@ -1,16 +1,6 @@
 export function account() {
-  return `<div class="garden-title">
-        <h1>
-          接线花园<svg viewBox="0 0 60 54" aria-hidden="true">
-            <path
-              fill="none"
-              stroke="currentColor"
-              stroke-width="7"
-              stroke-linecap="round"
-              d="M6 26 11 5M25 32 43 12 M35 49 55 44"
-            />
-          </svg>
-        </h1>
+  return `<div class="garden-status">
+        <h1 class="sr-only">接线花园</h1>
         <p id="summary" role="status">正在读取花园…</p>
         <div id="note" hidden><span role="status"></span></div>
       </div>
