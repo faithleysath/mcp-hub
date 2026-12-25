@@ -1,10 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { enterGarden } from "./entrance";
+import * as drawing from "./drawing";
 import { account } from "./account";
 import { market } from "./market";
 import { copy } from "./ui";
 vi.mock("./connect", () => ({ connect: vi.fn(), base: "/mcp" }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function fixture() {
   const nodes = new Map<string, ReturnType<typeof element>>();
@@ -47,7 +52,112 @@ it("leaves the load failure above retry and clears the busy state", async () => 
   expect(node("#summary").textContent).toContain("花园读取失败");
   expect(node("#retry").hidden).toBe(false);
   expect(node("#notice").hidden).toBe(true);
+  node("#retry").dispatchEvent(new Event("click"));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(node("#retry").hidden).toBe(true);
+  expect(node("#garden").setAttribute).toHaveBeenCalledWith(
+    "aria-busy",
+    "true",
+  );
 });
+
+it("ignores a sibling 401 after 503 and unlocks the retried garden once", async () => {
+  const { node } = fixture();
+  vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: true }),
+  );
+  vi.stubGlobal(
+    "setInterval",
+    vi.fn(() => 1),
+  );
+  let respond!: (res: Response) => void;
+  const late = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ csrf: "test" }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockReturnValueOnce(late)
+    .mockResolvedValueOnce(Response.json({ csrf: "retry" }))
+    .mockResolvedValueOnce(Response.json({ expires_at: 0 }))
+    .mockResolvedValueOnce(
+      Response.json([
+        { id: "a", name: "App", created_at: 1, last_used_at: null },
+      ]),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const garden = node("#garden");
+  let locked = false;
+  garden.setAttribute.mockImplementation((key) => {
+    if (key === "aria-busy") locked = true;
+  });
+  garden.removeAttribute.mockImplementation((key) => {
+    if (key === "aria-busy") locked = false;
+  });
+  Object.assign(garden, { querySelector: node, hasAttribute: () => locked });
+  Object.assign(node("#card"), { close: vi.fn() });
+  Object.assign(node("#avatar"), { toggleAttribute: vi.fn() });
+  Object.assign(node("#waiting"), { remove: vi.fn() });
+  Object.assign(node("#lock"), { firstElementChild: node("shackle") });
+  Object.assign(node("#scene"), { querySelectorAll: () => [node("flower")] });
+  const draw = vi.spyOn(drawing, "draw").mockImplementation(() => {});
+  await account();
+  expect(node("#retry").hidden).toBe(false);
+  respond(new Response(null, { status: 401 }));
+  await late;
+  await Promise.resolve();
+  expect(draw).not.toHaveBeenCalled();
+  expect(node("#auth").hidden).toBe(true);
+  expect(setInterval).not.toHaveBeenCalled();
+  node("#retry").dispatchEvent(new Event("click"));
+  await vi.waitFor(() => expect(setInterval).toHaveBeenCalledTimes(1));
+  expect(locked).toBe(false);
+  expect(node("#retry").hidden).toBe(true);
+  expect(node("#auth").textContent).toBe("退出");
+  expect(node("flower").setAttribute).toHaveBeenCalledWith("tabindex", "0");
+  expect(draw.mock.calls[0][2][0].id).toBe("a");
+  const flower = Object.assign(node("flower"), {
+    parentElement: { dataset: { client: "a" } },
+    classList: { add: vi.fn() },
+    querySelector: () => ({ cloneNode: () => node("sample") }),
+  });
+  Object.assign(garden, { closest: () => flower });
+  Object.assign(node("#sample"), { replaceChildren: vi.fn() });
+  Object.assign(node("#status"), { classList: { toggle: vi.fn() } });
+  const showModal = vi.fn();
+  Object.assign(node("#card"), { showModal });
+  garden.dispatchEvent(new Event("click"));
+  expect(showModal).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])(
+  "settles reduced motion synchronously (guest %s)",
+  (guest) => {
+    const { node } = fixture();
+    const garden = node("#garden") as unknown as SVGSVGElement;
+    Object.assign(node("#waiting"), { remove: vi.fn() });
+    Object.assign(node("#lock"), { firstElementChild: node("shackle") });
+    Object.assign(node("#scene"), {
+      querySelectorAll: () => (guest ? [] : [node("flower")]),
+    });
+    enterGarden(garden, false, guest, { matches: true } as MediaQueryList);
+    expect(node("#scene").setAttribute).toHaveBeenCalledWith("opacity", "1");
+    expect(node("#lock").setAttribute).toHaveBeenCalledWith(
+      "opacity",
+      guest ? "1" : "0",
+    );
+    expect(node(".bell").setAttribute).toHaveBeenCalledWith(
+      "opacity",
+      guest ? "0" : "1",
+    );
+    expect(garden.removeAttribute).toHaveBeenCalledWith("aria-busy");
+    expect(node(".actions")).toHaveProperty("inert", false);
+    if (!guest)
+      expect(node("flower").setAttribute).toHaveBeenCalledWith("tabindex", "0");
+  },
+);
 
 it("updates tool hits and resets the empty search", () => {
   const { node, doc } = fixture();

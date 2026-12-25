@@ -57,6 +57,9 @@ body.space {
   }
   .account {
     justify-self: end;
+    justify-content: flex-end;
+    min-width: 90px;
+    min-height: 44px;
     gap: 12px;
     font-size: 15px;
   }
@@ -73,6 +76,7 @@ body.space {
     min-width: 0;
   }
   #stage {
+    container-type: size;
     display: flex;
     min-height: 0;
     align-items: end;
@@ -83,6 +87,16 @@ body.space {
     width: min(100%, 1250px);
     height: 100%;
     overflow: visible;
+  }
+  #lock:not([opacity]) {
+    opacity: 0;
+  }
+  #waiting,
+  .background,
+  .bed,
+  .heart,
+  #garden[aria-busy] #scene {
+    pointer-events: none;
   }
   .caption {
     font-weight: 730;
@@ -105,9 +119,7 @@ body.space {
     outline: 2px dashed var(--blue);
     outline-offset: var(--focus-offset);
   }
-  .corolla,
-  .head,
-  .tail {
+  .corolla {
     transition: transform 0.38s cubic-bezier(0.22, 0.8, 0.25, 1.28);
   }
   .quiet .corolla {
@@ -130,22 +142,15 @@ body.space {
     stroke-width: 2.8px;
     paint-order: stroke;
   }
-  .tail {
-    transform-origin: 48px -14px;
-  }
-  #garden[aria-busy] .head {
+  #garden[aria-busy] .portrait,
+  #garden[aria-busy] #chest {
     animation: breathe 3.2s ease-in-out infinite;
   }
-  #seed,
-  #signIn,
+  #chest {
+    --lift: -1.65px;
+  }
   #retry {
     animation: appear 0.32s ease-out;
-  }
-  .happy .head {
-    transform: translateY(5px) rotate(5deg);
-  }
-  .happy .tail {
-    transform: rotate(9deg);
   }
   .happy .heart {
     animation: pet 0.95s ease both;
@@ -154,6 +159,7 @@ body.space {
     opacity: 0;
   }
   .happy .closed {
+    fill: none;
     opacity: 1;
   }
   .sprout,
@@ -312,9 +318,6 @@ body.space {
     .flower:hover text {
       fill: var(--blue);
     }
-    .cat:hover .tail {
-      transform: rotate(6deg);
-    }
     #copy:hover,
     #cancel:hover {
       background: var(--muted);
@@ -354,6 +357,7 @@ body.space {
       height: 30px;
     }
     .account {
+      min-width: 81px;
       gap: 7px;
       font-size: 14px;
     }
@@ -373,11 +377,13 @@ body.space {
     main:has(dialog[open]) .actions:has(#pair[hidden]) {
       min-height: 0;
     }
+    /* Use the same physical viewport before and after switching viewBox. */
     #garden {
-      max-width: 475px;
+      width: min(100%, 475px, 76.77165cqh);
     }
-    #garden.solo {
-      align-self: center;
+    #garden:not([data-sized]) :is(.cat, #waiting) {
+      transform: translate(550px, 232px) scale(2.82051282)
+        translate(-7px, 229px) scale(0.62);
     }
     .actions {
       min-height: 104px;
@@ -429,10 +435,14 @@ body.space {
       font-size: 13px;
     }
     #pages {
-      position: static;
+      right: auto;
+      bottom: calc(50% + 4px);
     }
-    .actions:has(#pages:not([hidden])) {
-      flex-direction: column;
+    #pages:not([hidden]) + #seed {
+      translate: 0 22px;
+    }
+    main:has(dialog[open]) #pages {
+      position: static;
     }
     footer {
       min-height: 77px;
@@ -645,22 +655,19 @@ body.space {
       opacity: 1;
     }
     @media (hover: hover) and (pointer: fine) {
-      .flower:hover .corolla,
-      .cat:hover .tail {
+      .flower:hover .corolla {
         transform: none;
       }
     }
     .flower:focus-visible .corolla,
-    .selected .corolla,
-    .happy .head,
-    .happy .tail {
+    .selected .corolla {
       transform: none;
     }
   }
 }
 @keyframes breathe {
   50% {
-    transform: translateY(-3px) rotate(1deg);
+    translate: 0 var(--lift, -2.6px);
   }
 }
 @keyframes pet {

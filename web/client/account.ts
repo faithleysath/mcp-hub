@@ -1,3 +1,4 @@
+import { enterGarden, sizeGarden } from "./entrance";
 import { busyButton } from "./loading";
 import { flowerKind, draw, type Flower } from "./drawing";
 import { $, problem, showDialog } from "./ui";
@@ -22,8 +23,11 @@ export async function account() {
     pollUntil = 0,
     refreshing = false,
     revision = 0;
-  let noticeTimer: number, petTimer: number;
+  let noticeTimer: number, petTimer: number, timer: number | undefined;
   const pageSize = 6;
+  let finishEntry: (() => void) | undefined;
+  $(".cat").setAttribute("tabindex", "0");
+  sizeGarden(garden, mobile.matches);
   function note(message: string) {
     if (card.open) return;
     clearTimeout(noticeTimer);
@@ -47,6 +51,9 @@ export async function account() {
           : `${Math.floor(minutes / 1440)} 天前`;
   }
   function render(born?: string) {
+    if (garden.hasAttribute("aria-busy")) finishEntry?.();
+    finishEntry = undefined;
+    const arrival = $("#auth").hidden;
     const count = clients.length;
     $("#auth").hidden = false;
     $("#auth").textContent = guest ? "登录" : "退出";
@@ -68,13 +75,19 @@ export async function account() {
     $<HTMLButtonElement>("#prev").disabled = !page;
     $<HTMLButtonElement>("#next").disabled = page === total - 1;
     draw(
-      garden,
+      garden.querySelector<SVGGElement>("#scene")!,
       mobile.matches,
       clients.slice(page * pageSize, (page + 1) * pageSize),
       !!deadline,
       guest,
       born,
     );
+    if (arrival)
+      finishEntry = enterGarden(garden, mobile.matches, guest, still);
+    else {
+      $("#lock").setAttribute("opacity", guest ? "1" : "0");
+      $(".bell").setAttribute("opacity", guest ? "0" : "1");
+    }
     if (card.open && chosen) {
       garden
         .querySelector('[data-client="' + CSS.escape(chosen.id) + '"] .flower')
@@ -182,7 +195,7 @@ export async function account() {
     const data = clients.find(
       (c) => c.id === flower.parentElement!.dataset.client,
     );
-    if (busy || !data || card.open) return;
+    if (busy || !data || card.open || garden.hasAttribute("aria-busy")) return;
     clearTimeout(noticeTimer);
     $("#notice").hidden = true;
     chosen = data;
@@ -240,6 +253,7 @@ export async function account() {
     method = "GET",
     body?: object,
   ): Promise<T> {
+    const round = revision;
     const res = await fetch(path, {
       method,
       headers:
@@ -250,6 +264,9 @@ export async function account() {
       signal: AbortSignal.timeout(10000),
     });
     if (res.status === 401) {
+      if (round !== revision) throw Error("请重新登录");
+      clearInterval(timer);
+      $("#retry").hidden = true;
       if (!guest) note("登录已失效，请重新登录");
       guest = true;
       csrf = "";
@@ -318,6 +335,8 @@ export async function account() {
         note("新客户端已授权");
       }
     } finally {
+      // Promise.all can reject while the other request is still in flight.
+      if (version === revision) revision++;
       refreshing = false;
     }
   }
@@ -404,7 +423,7 @@ export async function account() {
     render();
   });
 
-  $("#retry").addEventListener("click", () => location.reload());
+  $("#retry").addEventListener("click", load);
   const login = () => location.assign("/auth/github");
   $("#signIn").addEventListener("click", login);
   action("#auth", async () => {
@@ -413,32 +432,40 @@ export async function account() {
     location.reload();
   });
   mobile.addEventListener("change", () => {
+    sizeGarden(garden, mobile.matches);
     if (!$("#auth").hidden) render();
   });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && $("#retry").hidden)
+    if (!document.hidden && !$("#auth").hidden)
       refresh().catch(() => !guest && note("花园刷新失败，请稍后重试"));
   });
   void Promise.allSettled([
     document.fonts.load("730 18px Bricolage"),
     document.fonts.load('16px "IBM Plex Mono"'),
   ]);
-  try {
-    const me = await api<{ csrf: string }>("/api/me");
-    csrf = me.csrf;
-    guest = false;
-    await refresh();
-  } catch {
-    if (!guest || $("#auth").hidden) {
-      garden.removeAttribute("aria-busy");
-      $("#summary").textContent = "花园读取失败，请检查网络后重试";
-      $("#retry").hidden = false;
+  return load();
+  async function load() {
+    $("#retry").hidden = true;
+    $("#summary").textContent = "";
+    garden.setAttribute("aria-busy", "true");
+    try {
+      const me = await api<{ csrf: string }>("/api/me");
+      csrf = me.csrf;
+      guest = false;
+      await refresh();
+    } catch {
+      if (!guest || $("#auth").hidden) {
+        garden.removeAttribute("aria-busy");
+        $("#summary").textContent = "花园读取失败，请检查网络后重试";
+        $("#retry").hidden = false;
+      }
+      return;
     }
-    return;
+    let ticks = 0;
+    timer = setInterval(() => {
+      tick();
+      if (++ticks % 6 === 0 && !document.hidden && Date.now() < pollUntil)
+        refresh().catch(() => !guest && note("连接中断，正在重试…"));
+    }, 500);
   }
-  setInterval(tick, 500);
-  setInterval(() => {
-    if (!document.hidden && Date.now() < pollUntil)
-      refresh().catch(() => !guest && note("连接中断，正在重试…"));
-  }, 3000);
 }

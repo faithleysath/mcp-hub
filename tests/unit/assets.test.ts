@@ -103,10 +103,19 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(html["index.html"]).toContain(
     `${catalog.length} 个服务<em>/</em>${toolCount} 个工具`,
   );
-  expect(html["account.html"]).toContain('id="garden"');
-  expect(html["account.html"]).toContain('class="cat"');
-  expect(html["account.html"]).toContain('class="bell"');
-  expect(html["account.html"]).not.toContain("正在读取花园");
+  const account = html["account.html"];
+  expect(account).toContain(
+    'id="garden" viewBox="0 0 1100 464" aria-busy="true"',
+  );
+  expect(account).toContain(
+    '<g id="scene"/><g id="waiting" transform="translate(550 432)"',
+  );
+  expect(account.match(/class="cat"/g)).toHaveLength(1);
+  expect(account).toMatch(/class="cat"[^>]*transform="translate\(550 432\)"/);
+  expect(account).toContain('class="bell"');
+  expect(account).toContain('id="lock"');
+  expect(account).not.toContain('id="deck"');
+  expect(account).not.toContain("正在读取花园");
   expect(market).not.toContain('fetchpriority="high"');
   expect(html["index.html"].match(/fetchpriority="high"/g)).toHaveLength(1);
   expect(html["index.html"]).not.toMatch(/<a class="flower [^>]+ title=/);
@@ -186,6 +195,9 @@ it("preloads the same display font before CSS on public and consent pages", asyn
   expect(css).toMatch(
     /\.heart\s*\{[^}]*fill:\s*var\(--heart\)[^}]*stroke:\s*var\(--ink\)/,
   );
+  expect(css).toContain("--heart: #d64170");
+  expect(css).toContain("#garden:not([data-sized])");
+  expect(css).not.toContain("#garden.solo");
   const font = css.match(/url\("([^"]+\.woff2)"\)/)![1];
   expect(build.files.has(font)).toBe(true);
   expect(generated).toBe(renderConsentPage(build.url));

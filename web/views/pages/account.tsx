@@ -7,14 +7,15 @@ export function Account() {
       <div id="stage">
         <svg
           id="garden"
-          viewBox="0 0 460 464"
+          viewBox="0 0 1100 464"
           aria-busy="true"
           role="group"
           aria-label="已授权的客户端"
           stroke-linejoin="round"
           stroke-linecap="round"
         >
-          <WaitingGarden />
+          <g id="scene"></g>
+          <WaitingGarden interactive />
         </svg>
       </div>
       <div class="actions">

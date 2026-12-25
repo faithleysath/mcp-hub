@@ -39,9 +39,18 @@ const side = (sign: number) => (
 );
 
 // The first frame and the interactive garden share the same cat, including its tail plug.
-export const WaitingGarden = () => (
+export const WaitingGarden = ({
+  interactive = false,
+}: {
+  interactive?: boolean;
+}) => (
   <>
-    <g transform="translate(230 432)" fill="#191a18" aria-hidden="true">
+    <g
+      id={interactive ? "waiting" : undefined}
+      transform={interactive ? "translate(550 432)" : "translate(230 432)"}
+      fill="#191a18"
+      aria-hidden="true"
+    >
       <path d="M-225 0Q-30-3 225 0Q20 4-225 0M-205 6l48-1-12 2ZM115 5l61 1-39 1Z" />
       <ellipse cy="3" rx="105" ry="3.4" />
       <path
@@ -64,7 +73,13 @@ export const WaitingGarden = () => (
       <circle cx="-163" cy="-169" r="3" />
       <circle cx="149" cy="-223" r="3.5" fill="#ff5935" />
     </g>
-    <g class="cat" transform="translate(230 432)" fill="#191a18">
+    <g
+      class="cat"
+      role={interactive ? "button" : undefined}
+      aria-label={interactive ? "摸摸黑猫" : undefined}
+      transform={interactive ? "translate(550 432)" : "translate(230 432)"}
+      fill="#191a18"
+    >
       <g class="tail">
         <path
           d="M47-13C132 2 145-64 119-72C91-81 89-25 122-40C156-56 159-89 140-112"
@@ -100,19 +115,41 @@ export const WaitingGarden = () => (
           stroke-width=".85"
         />
       ))}
-      <path d="M-50-108Q-4-87 51-107L48-93Q-4-71-48-94Z" fill="#ff5935" />
-      <g class="bell">
-        <circle cy="-82" r="13" fill="#ffcf20" />
-        <path
-          d="M-11-83Q0-87 11-83M0-84v7"
-          stroke="#191a18"
-          stroke-width="1.8"
-          fill="none"
-        />
-        <circle cy="-77" r="3" />
-        <circle cx="-5" cy="-89" r="2" fill="#fffbed" />
+      <g id="chest">
+        <path d="M-50-108Q-4-87 51-107L48-93Q-4-71-48-94Z" fill="#ff5935" />
+        <g class="bell">
+          <circle cy="-82" r="13" fill="#ffcf20" />
+          <path
+            d="M-11-83Q0-87 11-83M0-84v7"
+            stroke="#191a18"
+            stroke-width="1.8"
+            fill="none"
+          />
+          <circle cy="-77" r="3" />
+          <circle cx="-5" cy="-89" r="2" fill="#fffbed" />
+        </g>
+        {interactive && (
+          <g id="lock">
+            <path
+              d="M-9-82v-6a9 9 0 0 1 18 0v6"
+              fill="none"
+              stroke="#ffcf20"
+              stroke-width="5"
+            />
+            <rect
+              x="-16"
+              y="-83"
+              width="32"
+              height="24"
+              rx="5"
+              fill="#ffcf20"
+            />
+            <circle cy="-74" r="4" />
+            <path d="M0-74v8" stroke="#191a18" stroke-width="3" />
+          </g>
+        )}
       </g>
-      <g transform="translate(0 -157) rotate(-5)">
+      <g class="portrait" transform="translate(0 -157) rotate(-5)">
         <g class="head">
           <path d="M-80-19Q-77-64-67-87Q-65-93-59-89L-21-61Q2-66 27-59L66-85Q73-90 74-82L81-22C106 48 61 64 1 64C-60 64-105 45-80-19Z" />
           <path d="M-68-46L-63-75L-43-55ZM47-54L66-71L69-43Z" fill="#ff9068" />

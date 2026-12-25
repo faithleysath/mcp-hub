@@ -1,6 +1,28 @@
 import { expect, it } from "vitest";
-import { flowerKind } from "./drawing";
+import { stemStart } from "./entrance";
+import { desktopCaption, flowerKind } from "./drawing";
 
+it("keeps the sixth desktop label clear of the adjacent 77-unit petals", () => {
+  const { limit, right } = desktopCaption(5);
+  expect(limit).toBeGreaterThan(80);
+  expect(705 + right).toBeLessThan(800 - 77);
+  expect(desktopCaption(0).limit).toBe(180);
+});
+
+it("alternates sides without skipping a beat on partial pages", () => {
+  for (const order of [
+    [0],
+    [0, 1],
+    [0, 2, 1],
+    [0, 2, 1, 3],
+    [0, 3, 1, 4, 2],
+    [0, 3, 1, 4, 2, 5],
+  ]) {
+    expect(order.map((i) => stemStart(order.length, i))).toEqual(
+      order.map((_, beat) => 61 + 54 * beat),
+    );
+  }
+});
 it("matches client keywords regardless of case or ID", () => {
   const names = [
     "Claude Desktop",

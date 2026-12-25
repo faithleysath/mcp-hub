@@ -206,16 +206,20 @@ const blade = (
   r: number,
   s = 1,
   c = green,
-) => use(p, "blade", x, y, s, r).setAttribute("color", c);
+) => {
+  const leaf = use(p, "blade", x, y, s, r);
+  leaf.setAttribute("color", c);
+  return leaf;
+};
 function star(p: SVGElement, x: number, y: number, s: number, c = ink) {
   shape(
-    group(p, move(x, y, s)),
+    group(p, move(x, y, s), "spark"),
     "M0-14Q1-2 10 0Q1 2 0 14Q-1 2-10 0Q-1-2 0-14",
     c,
   );
 }
 function butterfly(p: SVGElement, x: number, y: number, s: number) {
-  const b = group(p, move(x, y, s, 18));
+  const b = group(p, move(x, y, s, 18), "butterfly");
   for (const side of [-1, 1]) {
     const g = group(b, `scale(${side} 1)`);
     shape(g, "M0 5C6-8 20-24 31-18Q40-10 23 5C36 24 11 26 0 5Z", ink);
@@ -228,21 +232,7 @@ function butterfly(p: SVGElement, x: number, y: number, s: number) {
   }
   oval(b, 0, 5, 2.5, 9);
 }
-function lockCat(cat: SVGGElement) {
-  const bell = cat.querySelector<SVGGElement>(".bell")!;
-  bell.replaceChildren();
-  line(bell, "M-9-82v-6a9 9 0 0 1 18 0v6", 5, gold);
-  svg(bell, "rect", {
-    x: -16,
-    y: -83,
-    width: 32,
-    height: 24,
-    rx: 5,
-    fill: gold,
-  });
-  dot(bell, 0, -74, 4);
-  line(bell, "M0-74v8", 3);
-}
+
 function ground(
   p: SVGElement,
   w: number,
@@ -251,7 +241,7 @@ function ground(
   end: number,
   small: boolean,
 ) {
-  const g = group(p, `translate(0 ${y})`);
+  const g = group(p, `translate(0 ${y})`, "ground");
   const n = small ? 74 : 180;
   repeat(n, (i) => {
     const x = start + ((end - start) * i) / n;
@@ -272,7 +262,7 @@ function ground(
   oval(g, w / 2, 3, small ? 61 : 102, 3.4);
 }
 function bush(p: SVGElement, x: number, y: number, s: number, dir: number) {
-  const g = group(p, `translate(${x} ${y}) scale(${s * dir} ${s})`);
+  const g = group(p, `translate(${x} ${y}) scale(${s * dir} ${s})`, "bush");
   use(g, "twig", 0, 0, 0.77, -39);
   blade(g, 0, 0, -71, 0.56, lime);
   blade(g, 0, 0, 13, 0.74);
@@ -480,6 +470,20 @@ const tall: Slot[] = [
     ],
   ],
 ];
+export function desktopCaption(index: number) {
+  const [x, top, r] = wide[index];
+  const y = top - r - 22;
+  let left = Math.max(0, x - 102),
+    right = Math.min(1100, x + 102);
+  for (const [cx, cy, radius] of wide) {
+    if (Math.abs(y - cy) > radius + 14) continue;
+    if (cx < x) left = Math.max(left, cx + radius + 8);
+    if (cx > x) right = Math.min(right, cx - radius - 8);
+  }
+  // Reserve both ends for the status dot and the outlined text.
+  return { limit: right - left - 24, left: left - x, right: right - x };
+}
+
 export function draw(
   p: SVGElement,
   small: boolean,
@@ -488,32 +492,24 @@ export function draw(
   guest: boolean,
   born?: string,
 ) {
-  const cat = p.querySelector<SVGGElement>(".cat")!;
-  const arrival = p.hasAttribute("aria-busy");
-  p.removeAttribute("aria-busy");
   p.replaceChildren();
-  p.classList.toggle("solo", !rows.length);
   plates(p);
   const w = small ? 390 : 1100,
     y = small ? 483 : 432,
-    solo = !rows.length,
-    scale = small ? 0.62 : 1;
-  p.setAttribute(
-    "viewBox",
-    small ? (solo ? "0 124 390 388" : "0 0 390 508") : "0 0 1100 464",
-  );
-  const bg = group(p),
-    bed = group(p),
+    solo = !rows.length;
+  const bg = group(p, "", "background"),
+    bed = group(p, "", "bed"),
     front = group(p),
     heads = group(p);
   const margin = small ? 24 : solo ? 166 : 33;
   ground(bg, w, y, margin, w - margin, small);
   if (solo) {
-    const g = group(bg, move(w / 2, y, small ? 0.7 : 1));
+    const g = group(bg, move(w / 2, y, small ? 0.7 : 1), "solo-art");
     if (guest) {
       const r = small ? 211 : 242;
+      const arch = group(g, "", "arch");
       if (small) {
-        const crest = group(g, "translate(0 -156)");
+        const crest = group(arch, "translate(0 -156)");
         repeat(21, (i) => {
           const ray = group(crest, `rotate(${(i - 10) * 6})`);
           const h = i % 2 ? 13 : 27;
@@ -522,12 +518,12 @@ export function draw(
         });
       }
       line(
-        g,
+        arch,
         `M-${r} 0V-156a${r} ${r} 0 0 1 ${r * 2} 0V0M-${r - 9} 0V-156a${r - 9} ${r - 9} 0 0 1 ${(r - 9) * 2} 0V0`,
         2.4,
       );
       for (const side of [-1, 1]) {
-        const rail = group(g, `scale(${side} 1)`);
+        const rail = group(g, `scale(${side} 1)`, "rail");
         repeat(small ? 2 : 4, (i) => {
           const x = r + 16 + i * 26;
           line(rail, `M${x} 0v-${108 - i * 7}`, 3);
@@ -541,7 +537,11 @@ export function draw(
         use(rail, "twig", r, -103, 1.06, 3);
       }
     } else {
-      const sun = group(g, move(0, small ? -235 : -201, small ? 1.06 : 1));
+      const sun = group(
+        g,
+        move(0, small ? -235 : -201, small ? 1.06 : 1),
+        "sun",
+      );
       dot(sun, 0, 0, 182, gold);
       if (small)
         repeat(17, (i) => {
@@ -553,14 +553,15 @@ export function draw(
           x = Math.sqrt(182 ** 2 - y * y);
         line(sun, `M-${x} ${y}h${x * 2}`, 1 + i * 0.4, white);
       });
+      const cable = group(g, "", "cable");
       line(
-        g,
+        cable,
         small
           ? "M-130-9C-243-4-148-175-226-160C-277-150-249-54-216-94C-191-126-264-186-223-244"
           : "M-130-9C-264-4-143-139-260-112C-321-98-280-13-240-50C-212-78-264-163-228-218",
         5,
       );
-      use(g, "plug", small ? -223 : -228, small ? -244 : -218, 1.12, 27);
+      use(cable, "plug", small ? -223 : -228, small ? -244 : -218, 1.12, 27);
     }
     butterfly(g, -34, guest ? -317 : -368, 1.05);
     star(g, 121, guest ? -271 : -332, 1.1, blue);
@@ -644,8 +645,8 @@ export function draw(
             ],
           ]
         : slot;
-    const opening = arrival || c.id === born;
-    const stem = group(bed, "", opening ? "growing" : "");
+    const opening = c.id === born;
+    const stem = group(bed, "", opening ? "stem growing" : "stem");
     stem.dataset.client = c.id;
     const curve = line(
       stem,
@@ -662,7 +663,8 @@ export function draw(
         else hi = mid;
       }
       const pt = curve.getPointAtLength(lo);
-      blade(stem, pt.x, pt.y, angle, size, light ? lime : green);
+      const leaf = blade(stem, pt.x, pt.y, angle, size, light ? lime : green);
+      leaf.dataset.at = String(1 - lo / length);
     }
     const wrapper = group(heads, move(x, top));
     wrapper.dataset.client = c.id;
@@ -692,9 +694,11 @@ export function draw(
       "font-size": small ? 14.7 : 18.5,
       fill: c.quiet ? "#53544d" : ink,
     });
+    const { limit, left, right } = small
+      ? { limit: 109, left: -x, right: w - x }
+      : desktopCaption(idx);
     function fit() {
       txt.textContent = c.name;
-      const limit = small ? 109 : 180;
       let span = txt.getComputedTextLength();
       if (span > limit) {
         const chars = Array.from(c.name);
@@ -710,7 +714,10 @@ export function draw(
         span = txt.getComputedTextLength();
       }
       const dx = 6 - span / 2 - (small ? 9 : 12);
-      const offset = Math.max(-x - dx + 7, Math.min(0, w - x - span / 2 - 12));
+      const offset = Math.max(
+        left - dx + 7,
+        Math.min(0, right - span / 2 - 12),
+      );
       label.setAttribute(
         "transform",
         `translate(${offset} ${-r - (small ? 17 : 22)})`,
@@ -740,11 +747,4 @@ export function draw(
       y,
       small ? 0.73 : 1.07,
     );
-  const size = solo ? (small ? 0.82 : guest ? 1.07 : 1.2) : scale;
-  cat.setAttribute("transform", move(w / 2 - (small ? 7 : 0), y, size));
-  cat.setAttribute("role", "button");
-  cat.setAttribute("tabindex", "0");
-  cat.setAttribute("aria-label", "摸摸黑猫");
-  if (guest) lockCat(cat);
-  front.append(cat);
 }
