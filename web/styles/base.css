@@ -111,7 +111,12 @@ a,
   touch-action: manipulation;
 }
 button,
-nav a,
+header a,
+footer a,
+a:is(.primary, .soft, .plain, .danger, .flower),
+.inner > a,
+.connect > a,
+#invalid a,
 [role="button"] {
   -webkit-user-select: none;
   user-select: none;
