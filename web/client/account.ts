@@ -9,7 +9,7 @@ type Grant = {
 export async function account() {
   const garden = document.querySelector<SVGSVGElement>("#garden")!,
     card = $<HTMLDialogElement>("#card"),
-    mobile = matchMedia("(max-width:760px)"),
+    mobile = matchMedia("(width <= 760px)"),
     still = matchMedia("(prefers-reduced-motion:reduce)");
   let clients: Flower[] = [],
     guest = true,
@@ -99,7 +99,15 @@ export async function account() {
       );
   });
   function position() {
-    if (!card.open || mobile.matches) return;
+    if (!card.open) return;
+    const title = $("#detailTitle");
+    if (mobile.matches) {
+      card.removeAttribute("data-long");
+      const line = parseFloat(getComputedStyle(title).lineHeight);
+      card.toggleAttribute("data-long", title.offsetHeight > Math.ceil(line));
+      return;
+    }
+    card.toggleAttribute("data-long", title.textContent.length > 24);
     const target = $(".selected .hit");
     if (!target) return;
     const flower = target.getBoundingClientRect();
@@ -158,7 +166,6 @@ export async function account() {
     $("#sample").replaceChildren(sample);
     $("#status").classList.toggle("quiet", data.quiet);
     $("#detailTitle").textContent = data.name;
-    card.toggleAttribute("data-long", data.name.length > 24);
     $("#first").textContent = date(data.first);
     $("#recent").textContent = data.last ? ago(data.last) : "暂无调用";
     $("#recent").title = data.last ? date(data.last) : "";

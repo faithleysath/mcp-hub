@@ -134,6 +134,18 @@ it("preloads the same display font before CSS on public and consent pages", asyn
   const css = Buffer.from(
     [...build.files].find(([url]) => url.startsWith("/assets/style."))![1],
   ).toString();
+  expect(css.match(/url\("[^"]*\/ink\.[^"]+\.png"\)/g)).toHaveLength(1);
+  expect(css.match(/animation: none !important/g)).toHaveLength(1);
+  const layers = [
+    ":root {",
+    ".hero {",
+    "#wall {",
+    "body.consent-page {",
+    "body.space {",
+  ];
+  const offsets = layers.map((selector) => css.indexOf(selector));
+  expect(offsets[0]).toBeGreaterThan(-1);
+  expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
   expect(css.match(/font-display: swap/g)).toHaveLength(2);
   expect(css).toMatch(
     /prefers-reduced-motion: reduce[^}]+\*::after[^}]+animation: none !important/,

@@ -282,6 +282,71 @@ export function lint(
   visit(file);
   return [...errors];
 }
+export function styleLint(path: string, src: string) {
+  const file = path.split("/").pop(),
+    base = file === "base.css";
+  const errors = new Set<string>(),
+    stack: string[] = [];
+  const width =
+    /\(\s*width\s*(?:<=?|>)\s*(?:370|520|650|760|850|900|980|1120)px\s*\)/g;
+  const page =
+    /(?:#(?:wall|garden|stage|pair|pages|notice|card|scope|invalid|decision|seed|revoke|signIn|auth|avatar|cut|confirm|space)|\.(?:detail|library|tile|column|caption|poster\d*|params|crumb|search|topics|fold|tool|tag|space|account|corolla|cat|clock|permission|request|consent-page|consent-art|client-name|plug|pulse)|\baside)(?![\w-])/;
+  const css = src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)/gi, (url) => {
+      if (!base && /(?:^|[/"'(])ink\.png\b/i.test(url))
+        errors.add("style-grain");
+      return "url()";
+    })
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+  // Keep the enclosing selector and media context through nested CSS rules.
+  for (const [, raw, end] of css.matchAll(/([^{};]*)([{};])/g)) {
+    const part = raw.trim();
+    if (end === "{") {
+      if (/^@media\b/i.test(part)) {
+        if (/\bwidth\b/i.test(part.replace(width, "")))
+          errors.add("style-width");
+      } else {
+        if (
+          (base || file === "components.css") &&
+          (page.test(part) ||
+            (base && /\.(?:hero|headline|garden|live)\b/.test(part)))
+        )
+          errors.add("style-layer");
+        if (
+          !base &&
+          /(?:^|,)\s*\*(?=\s*(?:[:,]|$))/.test(part) &&
+          stack.some((s) => /prefers-reduced-motion\s*:\s*reduce\b/i.test(s))
+        )
+          errors.add("style-motion");
+      }
+      stack.push(part);
+      continue;
+    }
+    const selector = stack.at(-1) ?? "";
+    if (
+      !base &&
+      /^font(?:-family)?\s*:/i.test(part) &&
+      !/(?<!,\s*)(?:[\s:])(?:var\(--font-[\w-]+\)|inherit|initial|unset|revert)\s*(?:!important)?$/i.test(
+        part,
+      )
+    )
+      errors.add("style-font");
+    const palette =
+      (base && selector === ":root") ||
+      (file === "catalog.css" && /^\.poster[0-4]$/.test(selector));
+    if (
+      !palette &&
+      /:[\s\S]*(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|(?<![\w-])white(?![\w-]))/i.test(
+        part,
+      )
+    )
+      errors.add("style-color");
+    if (end === "}") stack.pop();
+  }
+  return [...errors];
+}
+
 if (import.meta.main) {
   const api = new API();
   const graph = new Map<string, string[]>();
@@ -289,6 +354,11 @@ if (import.meta.main) {
   const check = (p: string, e: string[]) =>
     e.forEach((rule) => failures.push(p + ": " + rule));
   try {
+    for (const name of readdirSync("web/styles")) {
+      if (!name.endsWith(".css")) continue;
+      const p = join("web/styles", name);
+      check(p, styleLint(p, readFileSync(p, "utf8")));
+    }
     for (const service of services)
       check("servers/" + service.slug, serverContract(service));
     check(

@@ -47,7 +47,7 @@ export function account() {
         </svg>
         使用 GitHub 登录
       </button>
-      <section id="pair" hidden aria-label="单次配对">
+      <section id="pair" class="plate" hidden aria-label="单次配对">
         <i></i>
         <i></i>
         <i></i>

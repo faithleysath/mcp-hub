@@ -1,7 +1,13 @@
 body.space {
-  --hair: #d6d5ca;
-  --red: #af321d;
+  --grain-opacity: 0.045;
+  --grain-layer: 3;
   line-height: 1.45;
+  grid-template-rows: auto minmax(0, 1fr) clamp(62px, 8.5vh, 80px);
+  height: 100vh;
+  height: 100dvh;
+  min-height: 530px;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
   footer .wrap {
     display: contents;
   }
@@ -12,23 +18,6 @@ body.space {
     font: inherit;
     margin: 0;
   }
-  dialog::backdrop {
-    backdrop-filter: none;
-  }
-  #confirm p {
-    color: inherit;
-  }
-  .title {
-    padding-right: 30px;
-  }
-  .title > div {
-    min-width: 0;
-  }
-  h2 {
-    overflow-wrap: anywhere;
-    max-height: min(8.4em, 90dvh - 240px);
-    overflow: auto;
-  }
   .sr-only {
     position: absolute;
     width: 1px;
@@ -37,42 +26,22 @@ body.space {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  & {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) clamp(62px, 8.5vh, 80px);
-    height: 100vh;
-    height: 100dvh;
-    min-height: 530px;
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  &::after,
-  dialog::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    background: url("./ink.png");
-    opacity: 0.045;
-    mix-blend-mode: multiply;
-    z-index: 3;
-  }
-  button:active:not(:disabled) {
-    transform: scale(0.965);
-  }
-  :focus-visible {
-    outline: 3px solid var(--blue);
-    outline-offset: 3px;
-  }
   main,
   footer {
-    width: min(86%, 1224px);
+    width: var(--wrap-width);
     margin-inline: auto;
   }
   footer {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
+    border-top: var(--border);
+    color: var(--dim);
+    font-size: 13px;
+  }
+  footer a {
+    grid-column: -2;
+    justify-self: end;
   }
   .account,
   .actions,
@@ -129,7 +98,7 @@ body.space {
   .cat:focus-visible,
   .flower:focus-visible .hit {
     outline: 2px dashed var(--blue);
-    outline-offset: 5px;
+    outline-offset: var(--focus-offset);
   }
   .corolla,
   .head,
@@ -252,9 +221,6 @@ body.space {
     padding: 0 35px;
     min-height: 56px;
     min-width: 206px;
-    background: var(--blue);
-    color: white;
-    border-radius: 99px;
     font-size: 17px;
     gap: 11px;
     letter-spacing: 0.01em;
@@ -269,49 +235,19 @@ body.space {
     width: 44px;
     font-size: 24px;
   }
-  #pair,
-  dialog {
-    background: #fffdf4;
-    border: 1.6px solid var(--ink);
-    border-radius: 23px;
-    box-shadow: 3px 4px 0 var(--ink);
-  }
   #pair {
-    position: relative;
+    --screw-size: 7px;
+    --screw-inset: 11px;
+    --screw-left: 43deg;
+    --screw-right: -42deg;
+    --screw-border: 1px;
+    border-radius: 23px;
     min-height: 76px;
     padding: 12px 28px;
     gap: 22px;
     font-weight: 600;
     font-size: 15px;
     animation: appear 0.24s ease-out;
-  }
-  #pair i {
-    position: absolute;
-    width: 7px;
-    height: 7px;
-    border: 1px solid;
-    border-radius: 50%;
-    left: 11px;
-    top: 11px;
-    transform: rotate(43deg);
-  }
-  #pair i::before {
-    content: "";
-    position: absolute;
-    height: 1px;
-    background: currentColor;
-    left: 0;
-    right: 0;
-    top: 2px;
-  }
-  #pair i:nth-child(even) {
-    right: 11px;
-    left: auto;
-    transform: rotate(-42deg);
-  }
-  #pair i:nth-child(n + 3) {
-    top: auto;
-    bottom: 11px;
   }
   .clock {
     gap: 9px;
@@ -321,8 +257,8 @@ body.space {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #228352;
-    box-shadow: 0 0 0 4px #e0efd8;
+    background: var(--success);
+    box-shadow: 0 0 0 4px var(--success-tint);
   }
   time {
     font: 17px var(--font-mono);
@@ -331,7 +267,7 @@ body.space {
     -webkit-text-stroke: 0.45px;
   }
   .address {
-    border-inline: 1px dashed #aaa99f;
+    border-inline: 1px dashed var(--divider);
     padding: 0 16px 0 22px;
     gap: 12px;
   }
@@ -349,19 +285,189 @@ body.space {
   }
   #stop {
     font-size: 14px;
-    color: #46463e;
+    color: var(--body-ink);
   }
-  footer {
-    border-top: 1px solid var(--hair);
-    color: var(--dim);
-    font-size: 13px;
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(7px);
+    }
   }
-  footer a {
-    grid-column: -2;
-    justify-self: end;
+  main:has(> #problem) #notice {
+    display: none;
   }
+  #notice {
+    position: absolute;
+    top: var(--notice-top);
+    inset-inline: 0;
+    margin-inline: auto;
+    width: fit-content;
+    max-width: 94vw;
+    z-index: 4;
+    pointer-events: none;
+    padding: 11px 21px;
+    color: var(--paper);
+    background: var(--ink);
+    border-radius: 28px;
+    font-size: 14px;
+    animation: appear 0.2s ease-out;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .account button:hover,
+    footer a:hover,
+    #stop:hover,
+    #close:hover {
+      color: var(--blue);
+    }
+    .primary:enabled:hover {
+      transform: translateY(-2px);
+    }
+    .flower:hover .corolla {
+      transform: scale(1.07) rotate(-4deg);
+    }
+    .flower:hover text {
+      fill: var(--blue);
+    }
+    .cat:hover .tail {
+      transform: rotate(6deg);
+    }
+    #copy:hover,
+    #cancel:hover {
+      background: var(--muted);
+    }
+    #cut:hover {
+      background: var(--danger-tint);
+    }
+    #revoke:hover {
+      background: var(--danger-hover);
+    }
+  }
+  @media (width < 980px) {
+    .address {
+      gap: 5px;
+      padding-inline: 12px 6px;
+    }
+    #pair {
+      gap: 12px;
+      padding-inline: 21px;
+    }
+    code {
+      font-size: 14px;
+    }
+    #pages {
+      right: 3%;
+    }
+  }
+  @media (width <= 760px) {
+    & {
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      min-height: 716px;
+      padding-bottom: 0;
+      padding-inline: 0;
+    }
+    #avatar {
+      width: 30px;
+      height: 30px;
+    }
+    .account {
+      gap: 7px;
+      font-size: 14px;
+    }
+    main {
+      width: 100%;
+      padding-bottom: clamp(8px, 2dvh, 21px);
+      row-gap: clamp(3px, 1.35dvh, 18px);
+    }
+    #garden {
+      max-width: 475px;
+    }
+    #garden.solo {
+      align-self: center;
+    }
+    .actions {
+      min-height: 104px;
+    }
+    .primary {
+      min-height: 52px;
+      min-width: 190px;
+      font-size: 16px;
+    }
+    #pair {
+      --screw-size: 5px;
+      --screw-inset: 8px;
+      width: min(92%, 400px);
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0;
+      border-radius: 20px;
+      padding: 4px 20px 5px;
+      box-shadow: 2px 3px var(--ink);
+      font-size: 14px;
+    }
+    .address {
+      grid-row: 2;
+      grid-column: 1/-1;
+      justify-content: space-between;
+      border: 0;
+      border-top: 1px dashed var(--divider);
+      padding: 1px 0 0;
+    }
+    .clock {
+      justify-content: start;
+      padding-left: 4px;
+    }
+    .clock b {
+      width: 7px;
+      height: 7px;
+    }
+    time {
+      font-size: 16px;
+    }
+    #copy {
+      padding: 0 2px;
+      min-width: 56px;
+    }
+    code {
+      font-size: clamp(12px, 3.6vw, 15px);
+    }
+    #stop {
+      font-size: 13px;
+    }
+    #pages {
+      position: static;
+    }
+    .actions:has(#pages:not([hidden])) {
+      flex-direction: column;
+    }
+    footer {
+      min-height: 77px;
+      grid-template-columns: auto auto;
+      font-size: 12px;
+      padding: 20px 0 max(12px, env(safe-area-inset-bottom));
+      row-gap: 3px;
+    }
 
+    #notice {
+      padding-block: 6px;
+    }
+  }
+  @media (width <= 370px) {
+    #pair {
+      padding-inline: 14px;
+    }
+    .address {
+      gap: 0;
+    }
+    #copy {
+      font-size: 12px;
+      gap: 3px;
+    }
+  }
   dialog {
+    background: var(--plate);
+    border: var(--plate-border);
+    border-radius: 23px;
+    box-shadow: var(--plate-shadow);
     position: fixed;
     inset: auto;
     margin: 0;
@@ -398,18 +504,9 @@ body.space {
     transform: rotate(225deg);
     box-shadow: -3px 3px var(--ink);
   }
-  dialog::after {
-    position: absolute;
-    border-radius: inherit;
-  }
   dialog::backdrop {
+    backdrop-filter: none;
     background: color-mix(in oklab, var(--ink) 9%, transparent);
-  }
-  @keyframes appear {
-    from {
-      opacity: 0;
-      transform: translateY(7px);
-    }
   }
   #close {
     position: absolute;
@@ -417,11 +514,18 @@ body.space {
     top: 8px;
     width: 44px;
   }
+  .title > div {
+    min-width: 0;
+  }
   .title {
+    padding-right: 30px;
     justify-content: flex-start;
     gap: 14px;
   }
   h2 {
+    overflow-wrap: anywhere;
+    max-height: min(8.4em, 90dvh - 240px);
+    overflow: auto;
     font-size: 25px;
     letter-spacing: -0.035em;
     margin: 0;
@@ -434,7 +538,7 @@ body.space {
   }
   small {
     font-size: 13px;
-    color: #266042;
+    color: var(--topic);
   }
   small.quiet {
     color: var(--dim);
@@ -446,12 +550,12 @@ body.space {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-top: 1px dashed var(--hair);
+    border-top: 1px dashed var(--line);
     padding: 12px 0;
     font-size: 14px;
   }
   dl div:last-child {
-    border-bottom: 1px dashed var(--hair);
+    border-bottom: 1px dashed var(--line);
   }
   dt {
     color: var(--dim);
@@ -465,16 +569,17 @@ body.space {
   }
   #cut,
   #confirm button {
-    border-radius: 40px;
+    border-radius: var(--radius-pill);
     border: 1.3px solid;
     font-size: 15px;
     min-height: 46px;
   }
   #cut {
-    color: var(--red);
+    color: var(--danger);
     width: 100%;
   }
   #confirm p {
+    color: inherit;
     line-height: 1.8;
     font-size: 15px;
     margin: 23px 0;
@@ -485,206 +590,30 @@ body.space {
     gap: 12px;
   }
   #revoke {
-    background: var(--red);
-    color: white;
+    background: var(--danger);
+    color: var(--contrast);
   }
-  main:has(> #problem) #notice {
-    display: none;
-  }
-  #notice {
-    pointer-events: none;
-    padding: 11px 21px;
-    color: var(--paper);
-    background: var(--ink);
-    border-radius: 28px;
-    font-size: 14px;
-    animation: appear 0.2s ease-out;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .account button:hover,
-    footer a:hover,
-    #stop:hover,
-    #close:hover {
-      color: var(--blue);
-    }
-    .primary:hover {
-      background: #1738c0;
-      transform: translateY(-2px);
-    }
-    .flower:hover .corolla {
-      transform: scale(1.07) rotate(-4deg);
-    }
-    .flower:hover text {
-      fill: var(--blue);
-    }
-    .cat:hover .tail {
-      transform: rotate(6deg);
-    }
-    #copy:hover,
-    #cancel:hover {
-      background: #eeeee4;
-    }
-    #cut:hover {
-      background: #ffe9df;
-    }
-    #revoke:hover {
-      background: #962215;
-    }
-  }
-  @media (max-width: 960px) {
-    main,
-    footer {
-      width: 93%;
-    }
-    .address {
-      gap: 5px;
-      padding-inline: 12px 6px;
-    }
-    #pair {
-      gap: 12px;
-      padding-inline: 21px;
-    }
-    code {
-      font-size: 14px;
-    }
-    #pages {
-      right: 3%;
-    }
-  }
-  @media (max-width: 760px) {
-    main {
-      width: 100%;
-    }
-    footer {
-      width: auto;
-    }
-    & {
-      grid-template-rows: auto minmax(0, 1fr) auto;
-      min-height: 716px;
-      padding-bottom: 0;
-      padding-inline: 0;
-    }
-    #avatar {
-      width: 30px;
-      height: 30px;
-    }
-    .account {
-      gap: 7px;
-      font-size: 14px;
-    }
-    main {
-      padding-bottom: clamp(8px, 2dvh, 21px);
-      row-gap: clamp(3px, 1.35dvh, 18px);
-    }
-    #garden {
-      max-width: 475px;
-    }
-    #garden.solo {
-      align-self: center;
-    }
-    .actions {
-      min-height: 104px;
-    }
-    .primary {
-      min-height: 52px;
-      min-width: 190px;
-      font-size: 16px;
-    }
-    #pair {
-      width: min(92%, 400px);
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 0;
-      border-radius: 20px;
-      padding: 4px 20px 5px;
-      box-shadow: 2px 3px var(--ink);
-      font-size: 14px;
-    }
-    .address {
-      grid-row: 2;
-      grid-column: 1/-1;
-      justify-content: space-between;
-      border: 0;
-      border-top: 1px dashed #b2b0a8;
-      padding: 1px 0 0;
-    }
-    .clock {
-      justify-content: start;
-      padding-left: 4px;
-    }
-    .clock b {
-      width: 7px;
-      height: 7px;
-    }
-    time {
-      font-size: 16px;
-    }
-    #copy {
-      padding: 0 2px;
-      min-width: 56px;
-    }
-    code {
-      font-size: clamp(12px, 3.6vw, 15px);
-    }
-    #stop {
-      font-size: 13px;
-    }
-    #pair i {
-      width: 5px;
-      height: 5px;
-      top: 8px;
-      left: 8px;
-    }
-    #pair i::before {
-      top: 1px;
-    }
-    #pair i:nth-child(even) {
-      right: 8px;
-    }
-    #pair i:nth-child(n + 3) {
-      bottom: 8px;
-    }
-    #pages {
-      position: static;
-    }
-    .actions:has(#pages:not([hidden])) {
-      flex-direction: column;
-    }
-    footer {
-      min-height: 77px;
-      grid-template-columns: auto auto;
-      margin: 0 20px;
-      font-size: 12px;
-      padding: 20px 0 max(12px, env(safe-area-inset-bottom));
-      row-gap: 3px;
-    }
-
-    #notice {
-      padding-block: 6px;
-    }
+  @media (width <= 760px) {
     dialog {
+      --entry-y: 100%;
+      --entry-motion: 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
       inset: auto 0 0;
       width: 100%;
       max-width: 100%;
-      border-radius: 26px 26px 0 0;
+      border-radius: var(--radius-card) var(--radius-card) 0 0;
       border: 0;
       box-shadow: 0 -6px 40px color-mix(in oklab, var(--ink) 13%, transparent);
       padding: 32px 24px max(23px, env(safe-area-inset-bottom));
-      max-height: 90dvh;
       overflow: auto;
-      overscroll-behavior: contain;
+    }
+    dialog[data-long] h2 {
+      max-height: 2lh;
     }
     dialog[data-long] dl {
       margin-block: 12px;
     }
     dialog::backdrop {
       background: color-mix(in oklab, var(--ink) 32%, transparent);
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      dialog[open] {
-        --entry-y: 100%;
-        transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
-      }
     }
     dialog::before {
       display: none;
@@ -696,38 +625,14 @@ body.space {
       width: 40px;
       height: 4px;
       border-radius: 8px;
-      background: #cccbbf;
+      background: var(--control-line);
     }
     #close {
       top: 18px;
       right: 16px;
     }
-    &:has(dialog[open]) {
-      overflow: hidden;
-    }
-  }
-  @media (max-width: 360px) {
-    #pair {
-      padding-inline: 14px;
-    }
-    .address {
-      gap: 0;
-    }
-    #copy {
-      font-size: 12px;
-      gap: 3px;
-    }
-    footer {
-      margin-inline: 12px;
-    }
   }
   @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      transition: none !important;
-      animation: none !important;
-    }
     .happy .heart {
       opacity: 1;
     }

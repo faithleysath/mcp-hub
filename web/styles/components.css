@@ -7,7 +7,7 @@ main:has(.hero) {
   grid-template-rows: auto auto;
   align-content: center;
   position: relative;
-  padding: 32px 0;
+  padding: calc(var(--notice-top) + 64px) 0 32px;
 }
 .headline {
   align-self: end;
@@ -15,29 +15,28 @@ main:has(.hero) {
   z-index: 1;
 }
 .live {
+  min-height: 24px;
   display: flex;
   align-items: center;
   gap: 12px;
   font-size: 14px;
   font-weight: 560;
-  color: #464740;
+  color: var(--body-ink);
 }
 .live i {
-  content: "";
   width: 9px;
   height: 9px;
-  background: #26a361;
+  background: var(--live);
   border-radius: 100%;
-}
-.live i {
   margin-left: 3px;
-  box-shadow: 0 0 0 4px #dfefda;
+  box-shadow: 0 0 0 4px var(--success-tint);
 }
 .live em {
-  color: #a9aa9c;
+  color: var(--subtle);
   font-weight: 400;
 }
 .hero h1 {
+  font-family: var(--font-display);
   font-size: clamp(72px, 7.7vw, 110px);
   position: relative;
   width: fit-content;
@@ -65,16 +64,16 @@ main:has(.hero) {
 .hero .intro p {
   font-size: clamp(16px, 1.26vw, 18px);
   margin: 22px 0 28px;
-  color: #4c4d47;
+  color: var(--body-ink);
   line-height: 1.78;
 }
 .addr {
-  border: 1px solid #cbcdc2;
+  border: 1px solid var(--control-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--white);
   padding: 6px 8px 6px 18px;
   min-width: 0;
@@ -88,9 +87,13 @@ main:has(.hero) {
   min-width: 44px;
   padding-inline: 12px;
   border-radius: 22px;
-  background: #e3ebff;
+  background: var(--blue-tint);
   color: var(--blue);
   white-space: nowrap;
+}
+.addr code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .hero .intro .addr {
   width: min(95%, 416px);
@@ -159,26 +162,48 @@ main:has(.hero) {
   left: 50%;
   transform: translateX(-50%);
   background: var(--ink);
-  color: white;
+  color: var(--contrast);
   font-weight: 600;
   padding: 6px 14px;
   font-size: 14px;
   border-radius: 20px;
   white-space: nowrap;
 }
-.panel {
-  border-radius: 22px;
-  background: var(--white);
-  border: 1px solid var(--line);
-  padding: 24px 28px;
-  min-width: 0;
-}
-.panel h2 {
-  font-size: 20px;
-}
-.panel p {
-  font-size: 14px;
-  margin-top: 6px;
+.plate {
+  position: relative;
+  background: var(--plate);
+  border: var(--plate-border);
+  box-shadow: var(--plate-shadow);
+  > i {
+    position: absolute;
+    width: var(--screw-size, 8px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: var(--screw-border, 1.3px) solid;
+    background: var(--screw);
+    transform: rotate(var(--screw-left, -40deg));
+    &::after {
+      content: "";
+      position: absolute;
+      inset: calc(50% - 0.5px) 0 auto;
+      height: 1px;
+      background: currentColor;
+    }
+    &:nth-child(-n + 2) {
+      top: var(--screw-inset, 12px);
+    }
+    &:nth-child(3),
+    &:nth-child(4) {
+      bottom: var(--screw-inset, 12px);
+    }
+    &:nth-child(odd) {
+      left: var(--screw-inset, 12px);
+    }
+    &:nth-child(even) {
+      right: var(--screw-inset, 12px);
+      transform: rotate(var(--screw-right, 48deg));
+    }
+  }
 }
 html:has(dialog[open]) {
   overflow: hidden;
@@ -203,7 +228,7 @@ dialog::backdrop {
   dialog[open] {
     transition:
       opacity 0.2s ease-out,
-      transform 0.2s ease-out;
+      transform var(--entry-motion, 0.2s ease-out);
   }
   dialog[open]::backdrop {
     transition: opacity 0.2s ease-out;
@@ -222,6 +247,7 @@ dialog h3 {
   margin: 24px 0 10px;
 }
 dialog p {
+  text-wrap: pretty;
   font-size: 15px;
   margin: 14px 0;
 }
@@ -232,327 +258,8 @@ dialog .addr {
 dialog .addr code {
   font-size: 14px;
 }
-@media (max-width: 1120px) {
-  .wrap {
-    width: 90%;
-  }
-  .hero {
-    grid-template-columns: 46% 54%;
-  }
-  .garden {
-    width: 106%;
-    margin-left: -1%;
-  }
-  .detail {
-    gap: 5%;
-    grid-template-columns: 36% 1fr;
-  }
-  .caption {
-    padding: 20px;
-  }
-  .caption h2 {
-    font-size: 21px;
-  }
-  .panel {
-    padding: 20px;
-  }
-  #wall {
-    --gutter: 18px;
-  }
-  .library .bar {
-    gap: 8px;
-  }
-  summary {
-    grid-template-columns: 1fr 1fr 22px;
-  }
-}
-@media (max-width: 900px) {
-  .wrap {
-    width: 91%;
-  }
-  nav {
-    gap: 26px;
-  }
-  .hero {
-    grid-template-columns: 49% 51%;
-    padding: 40px 0;
-  }
-  .hero h1 {
-    font-size: 8vw;
-  }
-  .hero h2 {
-    font-size: 3.55vw;
-  }
-  .hero .intro p {
-    font-size: 15px;
-    max-width: 96%;
-  }
-  .hero .intro .actions {
-    gap: 18px;
-  }
-  .hero .intro .addr {
-    padding-left: 12px;
-  }
-  .hero .intro code {
-    font-size: 13px;
-  }
-  .hero .actions .primary {
-    font-size: 15px;
-    min-height: 50px;
-    padding: 0 18px;
-  }
-  .detail .primary,
-  aside .soft {
-    padding: 0 16px;
-  }
-  .library .bar {
-    align-items: start;
-    flex-direction: column;
-  }
-  .library .search {
-    width: 100%;
-    margin-top: 8px;
-  }
-  summary {
-    grid-template-columns: 1fr 22px;
-    gap: 5px;
-  }
-  summary svg {
-    grid-column: 2;
-    grid-row: 1/3;
-  }
-}
-@media (max-width: 740px) {
-  .login {
-    padding: 0 13px;
-    font-size: 14px;
-    gap: 5px;
-    min-height: 40px;
-  }
-  .hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    padding: 32px 0 46px;
-  }
-  .headline,
-  .hero .intro {
-    align-self: center;
-    width: 100%;
-  }
-  .hero h1 {
-    font-size: clamp(59px, 15vw, 92px);
-    margin: 22px auto 12px;
-  }
-  .hero h2 {
-    font-size: clamp(24px, 6vw, 36px);
-  }
-  .live,
-  .hero .intro .actions {
-    justify-content: center;
-  }
-  .garden {
-    width: min(100%, 460px);
-    margin: 16px auto 0;
-  }
-  .hero .intro p {
-    margin: 16px auto 20px;
-    max-width: 100%;
-  }
-  .hero .intro .addr {
-    margin: auto;
-    width: min(100%, 392px);
-  }
-  .hero .intro code {
-    font-size: clamp(13px, 3.8vw, 16px);
-  }
-  .hero .intro .actions {
-    margin-top: 18px;
-    gap: 24px;
-  }
-  .detail {
-    grid-template-columns: 1fr;
-    gap: 28px;
-  }
-  .detail aside .fold {
-    margin-top: 8px;
-  }
-  .library .search {
-    margin-top: 4px;
-  }
-  .crumb {
-    display: none;
-  }
-  .library .bar {
-    gap: 4px;
-    margin-bottom: 12px;
-  }
-  aside {
-    position: static;
-  }
-  aside .poster {
-    max-height: 202px;
-    margin-bottom: 16px;
-    display: grid;
-    place-items: center;
-  }
-  aside .poster img {
-    max-height: 202px;
-  }
-  .params thead {
-    display: none;
-  }
-  .params tbody,
-  .params table {
-    display: block;
-  }
-  .params tr {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    border-bottom: 1px solid var(--line);
-    padding: 10px 0;
-  }
-  .params th,
-  .params td {
-    border: 0;
-    padding: 2px 0;
-  }
-  .params th code {
-    white-space: nowrap;
-  }
-  .params td:last-child {
-    width: 100%;
-    color: var(--dim);
-  }
-  aside p {
-    margin: 10px 0 14px;
-    max-width: none;
-  }
-  .detail .primary,
-  aside .soft {
-    padding: 0 22px;
-  }
-  .inner {
-    padding-bottom: 44px;
-  }
-  .bar > .search {
-    width: 100%;
-  }
-  .caption {
-    padding: 22px;
-  }
-  .caption h2 {
-    font-size: 23px;
-  }
-  .panel {
-    padding: 18px;
-  }
-  .panel h2 {
-    font-size: 18px;
-  }
-  .row {
-    gap: 9px;
-  }
-  footer .wrap {
-    gap: 16px;
-    font-size: 13px;
-  }
-  footer span {
-    font-size: 14px;
-  }
-}
-@media (max-width: 760px) {
-  header .wrap {
-    grid-template-columns: 1fr auto;
-    height: auto;
-    row-gap: 5px;
-    padding-top: 12px;
-  }
-  header .brand {
-    min-height: 44px;
-    font-size: 31px;
-    margin-left: -4px;
-  }
-  header .brand img {
-    width: 43px;
-    margin-right: 4px;
-  }
-  nav {
-    grid-column: 1/3;
-    grid-row: 2;
-    justify-content: center;
-    gap: 34px;
-  }
-  nav a {
-    font-size: 15px;
-  }
-}
-@media (max-width: 520px) {
-  .wrap {
-    width: 89%;
-  }
-  .live {
-    font-size: 13px;
-  }
-  .garden {
-    max-width: 355px;
-  }
-  .hero .intro p {
-    font-size: 14px;
-  }
-  .hero .intro .addr {
-    padding: 4px 4px 4px 12px;
-  }
-  .hero .actions .plain {
-    font-size: 15px;
-  }
-  .bar {
-    gap: 16px;
-  }
-  .panel {
-    padding: 16px;
-  }
-  dialog {
-    padding: 20px;
-  }
-  footer span {
-    width: 100%;
-  }
-}
-@media (max-width: 369px) {
-  .panel {
-    padding: 12px;
-  }
-  .login {
-    padding: 0 10px;
-  }
-  .hero h1 {
-    font-size: 54px;
-  }
-  .hero .intro .actions {
-    gap: 15px;
-  }
-  .hero .intro code {
-    font-size: 12px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::after,
-  *::before {
-    transition: none !important;
-    animation: none !important;
-  }
-}
-.login {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  white-space: nowrap;
+dialog a:not(.primary) {
+  color: var(--blue);
 }
 .connect > * {
   margin: 16px 0;
@@ -564,14 +271,17 @@ dialog .addr code {
 }
 .command > div {
   background: var(--white);
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  border: var(--border);
+  border-radius: var(--radius-control);
   padding: 14px;
   font-size: 14px;
 }
 .command code {
   display: block;
   font-size: 14px;
+  white-space: pre-wrap;
+  max-height: 33dvh;
+  overflow: auto;
 }
 .address button {
   flex: none;
@@ -582,60 +292,8 @@ dialog .addr code {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
 }
-.clients:has(button[hidden]) {
+.clients:has(button[hidden], button:nth-child(3):last-child) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-main {
-  position: relative;
-  --notice-top: 0px;
-}
-/* Reserve space before a message arrives so it cannot move the page. */
-main .inner {
-  padding-top: calc(var(--notice-top) + 54px);
-}
-main .hero {
-  padding-top: calc(var(--notice-top) + 64px);
-}
-@media (min-width: 901px) {
-  main:has(.hero) {
-    --notice-top: -12px;
-  }
-  .hero {
-    padding-bottom: 16px;
-  }
-}
-#notice,
-main > #problem {
-  position: absolute;
-  top: var(--notice-top);
-  inset-inline: 0;
-  margin-inline: auto;
-  width: fit-content;
-  max-width: 94vw;
-  z-index: 4;
-}
-#problem.warn {
-  padding: 0 12px;
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 760px) {
-  main {
-    --notice-top: 12px;
-  }
-  #problem.warn {
-    font-size: 13px;
-    padding-inline: 8px;
-  }
-}
-#problem button {
-  margin-left: 12px;
-}
-.warn:not(.tag) {
-  background: #fff1c8;
-  color: #744d09;
-  padding: 14px;
-  border-radius: 16px;
 }
 .clients button {
   display: grid;
@@ -651,35 +309,50 @@ main > #problem {
   color: var(--paper);
   font-weight: 650;
 }
-@media (max-width: 740px) {
-  footer a,
-  .crumb,
-  dialog a,
-  dialog summary,
-  .connect .clients button {
-    min-height: 44px;
+.connect > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 600;
+  margin: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .clients button:hover {
+    color: var(--blue);
   }
-  footer a,
-  dialog a:not(.primary) {
-    display: inline-flex;
-    align-items: center;
-  }
-  nav a,
-  button {
-    min-width: 44px;
-  }
-  input[type] {
-    font-size: 16px;
-  }
-  .connect .clients button {
-    padding: 0 5px;
-  }
-  .detail {
-    grid-template-columns: minmax(0, 1fr);
+  .clients [aria-pressed="true"]:hover {
+    color: var(--white);
   }
 }
-.live {
-  min-height: 24px;
+
+@media (width > 900px) {
+  main:has(.hero) {
+    --notice-top: -12px;
+  }
+  .hero {
+    padding-bottom: 16px;
+  }
+}
+main > #problem {
+  position: absolute;
+  top: var(--notice-top);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: 94vw;
+  z-index: 4;
+}
+#problem.warn {
+  background: var(--warning-tint);
+  color: var(--warning);
+  padding: 0 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  border-radius: 16px;
+}
+#problem button {
+  margin-left: 12px;
 }
 .loader {
   display: inline-flex;
@@ -735,15 +408,11 @@ button > .face {
   justify-content: center;
   pointer-events: none;
 }
-.primary > .face,
-.danger > .face {
-  color: white;
+.primary > .face {
+  color: var(--contrast);
 }
 .live > .loader {
   height: 24px;
-}
-.tag .loader {
-  font-size: 13px;
 }
 .action-note {
   position: absolute;
@@ -757,9 +426,12 @@ button > .face {
   white-space: normal;
   min-width: 70px;
 }
-.action-error {
+.action-error,
+[role="alert"]:not(:empty) {
   color: var(--danger);
   font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .loader .bloom {
   animation: turn 1.2s cubic-bezier(0.25, 0.64, 0.24, 1) infinite;
@@ -807,51 +479,141 @@ button > .face {
     transform: none !important;
   }
 }
-.blue {
-  color: var(--blue);
-}
-.connect > a {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  font-weight: 600;
-}
-.connect .clients {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.connect .clients:has(button:nth-child(3):last-child) {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-@media (hover: hover) and (pointer: fine) {
-  .clients button:hover {
-    color: var(--blue);
+@media (width <= 1120px) {
+  .hero {
+    grid-template-columns: 46% 54%;
   }
-  .clients [aria-pressed="true"]:hover {
-    color: var(--white);
+  .garden {
+    width: 106%;
+    margin-left: -1%;
   }
 }
-.connect .command code {
-  white-space: pre-wrap;
-  max-height: 33dvh;
-  overflow: auto;
+@media (width <= 900px) {
+  .hero {
+    grid-template-columns: 49% 51%;
+    padding-bottom: 40px;
+  }
+  .hero h1 {
+    font-size: 8vw;
+  }
+  .hero h2 {
+    font-size: 3.55vw;
+  }
+  .hero .intro p {
+    font-size: 15px;
+    max-width: 96%;
+  }
+  .hero .intro .actions {
+    gap: 18px;
+  }
+  .hero .intro .addr {
+    padding-left: 12px;
+  }
+  .hero .intro code {
+    font-size: 13px;
+  }
+  .hero .actions .primary {
+    font-size: 15px;
+    min-height: 50px;
+    padding: 0 18px;
+  }
 }
-.connect > a {
-  margin: 0;
-}
-@media (max-width: 740px) {
+@media (width <= 760px) {
+  .hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding-bottom: 46px;
+  }
+  .headline,
+  .hero .intro {
+    align-self: center;
+    width: 100%;
+  }
+  .hero h1 {
+    font-size: clamp(59px, 15vw, 92px);
+    margin: 22px auto 12px;
+  }
+  .hero h2 {
+    font-size: clamp(24px, 6vw, 36px);
+  }
+  .live,
+  .hero .intro .actions {
+    justify-content: center;
+  }
+  .garden {
+    width: min(100%, 460px);
+    margin: 16px auto 0;
+  }
+  .hero .intro p {
+    margin: 16px auto 20px;
+    max-width: 100%;
+  }
+  .hero .intro .addr {
+    margin: auto;
+    width: min(100%, 392px);
+  }
+  .hero .intro code {
+    font-size: clamp(13px, 3.8vw, 16px);
+  }
+  .hero .intro .actions {
+    margin-top: 18px;
+    gap: 24px;
+  }
+  #problem.warn {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  dialog a,
+  dialog summary {
+    min-height: 44px;
+  }
+  dialog a:not(.primary) {
+    display: inline-flex;
+    align-items: center;
+  }
+  .connect .clients button {
+    padding: 0 5px;
+  }
   .command code {
     font-size: 13px;
   }
 }
-@media (max-width: 520px) {
+@media (width <= 520px) {
+  .live {
+    font-size: 13px;
+  }
+  .garden {
+    max-width: 355px;
+  }
+  .hero .intro p {
+    font-size: 14px;
+  }
+  .hero .intro .addr {
+    padding: 4px 4px 4px 12px;
+  }
+  .hero .actions .plain {
+    font-size: 15px;
+  }
+  dialog {
+    padding: 20px;
+  }
   .connect .row {
     flex-wrap: wrap;
   }
-  footer .wrap {
-    gap: 4px 18px;
-  }
   .garden .f2:before {
     margin-left: -15px;
+  }
+}
+@media (width <= 370px) {
+  .hero h1 {
+    font-size: 54px;
+  }
+  .hero .intro .actions {
+    gap: 15px;
+  }
+  .hero .intro code {
+    font-size: 12px;
   }
 }

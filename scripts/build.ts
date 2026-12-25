@@ -38,7 +38,7 @@ export async function assets() {
     const name = "style.css";
     const css = (
       await Promise.all(
-        ["base", "catalog", "components", "consent", "garden"].map((part) =>
+        ["base", "components", "catalog", "consent", "garden"].map((part) =>
           readFile(`web/styles/${part}.css`, "utf8"),
         ),
       )
