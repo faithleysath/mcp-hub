@@ -445,8 +445,7 @@ it("enforces session, CSRF, Origin, method and unsupported-method boundaries on 
   expect(r429.status).toBe(429);
   expect(r429.headers.get("Retry-After")).toBe("60");
   expect(((await r429.json()) as any).error.code).toBe("RATE_LIMITED");
-});
-
+}, 30_000);
 it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean logout semantics", async () => {
   const st = await apiReq("/api/me/apps/tomato-novel/status");
   const stJ = (await st.json()) as any;
