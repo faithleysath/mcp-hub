@@ -32,6 +32,7 @@ const WRITE_TOOLS = new Set([
   "put_mark",
   "manage_library",
 ]);
+const LOCAL_ONLY_TOOLS = new Set(["search_library", "put_mark"]);
 
 function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
   const makeProxy = (target: "pub" | "usr") =>
@@ -64,6 +65,30 @@ function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
   };
 }
 
+function refreshErrorFromMeta(sc?: Record<string, any>): string | null {
+  if (!sc?.degraded) return null;
+  switch (sc.message) {
+    case "Upstream rate limited the refresh; serving stored snapshot":
+      return "RATE_LIMITED";
+    case "Upstream refresh timed out; serving stored snapshot":
+      return "TIMEOUT";
+    case "Account session needs reconnect; serving local snapshot":
+      return "TOOL_NOT_ALLOWED";
+    case "Upstream returned an empty payload; preserved last valid snapshot":
+    case "Upstream returned an empty result":
+      return "UPSTREAM_EMPTY";
+    case "Upstream refresh failed; serving stored snapshot":
+    case "Book detail refresh failed; serving stored metadata":
+    case "Directory refresh failed; serving local directory":
+    case "Shelf refresh failed; serving local shelf mirror":
+    case "Progress refresh failed; serving local progress mirror":
+    case "Upstream refresh failed; serving archived chapter version":
+      return "REQUEST_FAILED";
+    default:
+      return null;
+  }
+}
+
 function sanitizeTrace(trace: string[]): string[] {
   return trace
     .filter((t) => typeof t === "string" && t.length <= 80)
@@ -88,25 +113,30 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
   const def = tomatoTools.find((t) => t.name === tool);
   const parsed = def?.inputSchemaObj.safeParse(c.data.params.arguments ?? {});
 
-  const metaBase = (sc?: Record<string, any>) => ({
+  const metaBase = (
+    sc?: Record<string, any>,
+    lastVerifiedAt: string | null = null,
+  ) => ({
     "dev.isok/tomato": {
       source: sc?.source ?? "upstream",
       lane: sc?.lane ?? "public",
       window_sec: sc?.freshness?.ttl_sec ?? 0,
       fetched_at: sc?.freshness?.fetched_at ?? new Date().toISOString(),
-      last_verified_at: null,
+      last_verified_at: lastVerifiedAt ?? sc?.account?.verified_at ?? null,
       stale: Boolean(sc?.stale),
       degraded: Boolean(sc?.degraded),
       refresh_attempted:
-        !sc || sc.source === "upstream" || sc.refresh_attempted === true,
+        !sc ||
+        sc.source === "upstream" ||
+        Boolean(sc.stale && sc.degraded && refreshErrorFromMeta(sc)),
       refreshed: sc?.source === "upstream" && sc?.freshness?.cached === false,
       force_refresh: Boolean(
         parsed?.success
           ? (parsed.data as Record<string, any>).force_refresh
           : false,
       ),
-      local_only: false,
-      refresh_error_code: null,
+      local_only: LOCAL_ONLY_TOOLS.has(tool),
+      refresh_error_code: refreshErrorFromMeta(sc),
       upstream_trace: [] as string[],
       upstream_api_ids: TOOL_API_IDS[tool] ?? [],
       extra: {},
@@ -153,7 +183,15 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       ctx,
     );
     const structuredContent = def.output.parse(data) as Record<string, any>;
-    const meta = metaBase(structuredContent);
+    let lastVerifiedAt: string | null = null;
+    try {
+      const st = await env.TOMATO_DB.prepare(
+        "SELECT last_verified_at FROM tomato_app_state WHERE id = 1",
+      ).first<{ last_verified_at: number | null }>();
+      if (st?.last_verified_at)
+        lastVerifiedAt = new Date(Number(st.last_verified_at)).toISOString();
+    } catch {}
+    const meta = metaBase({ ...data, ...structuredContent }, lastVerifiedAt);
     meta["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
     const headers = {
       "X-MCP-Outcome": "ok",
@@ -231,7 +269,7 @@ function failure(
         refresh_attempted: true,
         refreshed: false,
         force_refresh: false,
-        local_only: false,
+        local_only: LOCAL_ONLY_TOOLS.has(c.tool),
         refresh_error_code: code,
         upstream_trace: sanitizeTrace(trace),
         upstream_api_ids: TOOL_API_IDS[c.tool] ?? [],

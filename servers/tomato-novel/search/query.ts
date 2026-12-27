@@ -138,7 +138,7 @@ export async function searchLibraryIndex(opts: {
   if (scopes.includes("marks")) {
     const rows = await opts.db
       .prepare(
-        `SELECT m.book_id, m.item_id, m.quote_text, m.note_text, COALESCE(b.title, '') AS book_title, bm25(tomato_mark_fts) AS score
+        `SELECT m.book_id, m.item_id, m.para_index, m.quote_text, m.note_text, COALESCE(b.title, '') AS book_title, bm25(tomato_mark_fts) AS score
          FROM tomato_mark_fts JOIN tomato_marks m ON m.seq = tomato_mark_fts.rowid
          LEFT JOIN tomato_books b ON b.book_id = m.book_id
          WHERE tomato_mark_fts MATCH ? AND m.deleted_at IS NULL AND (? IS NULL OR m.book_id = ?)
@@ -148,6 +148,7 @@ export async function searchLibraryIndex(opts: {
       .all<{
         book_id: string;
         item_id: string;
+        para_index: number | null;
         quote_text: string;
         note_text: string;
         book_title: string;
@@ -160,6 +161,9 @@ export async function searchLibraryIndex(opts: {
         book_id: r.book_id,
         book_title: r.book_title,
         ...(r.item_id ? { item_id: r.item_id } : {}),
+        ...(r.para_index !== null && r.para_index !== undefined
+          ? { para_index: Number(r.para_index) }
+          : {}),
         snippet: `${r.quote_text} ${r.note_text}`.trim().slice(0, 400),
         score: Number(r.score) || 0,
       });
@@ -195,15 +199,26 @@ export async function searchLibraryIndex(opts: {
         body: await readStoredChapter(opts.library, c.active_r2_key),
       })),
     );
-    const rawTerm = opts.query.trim().toLowerCase();
+    const norm = (s: string) => s.normalize("NFKC").toLowerCase();
+    const rawTerm = norm(opts.query.trim());
+    const fallbackTerms = rawTerm
+      .split(/[^\p{Script=Han}\p{L}\p{N}]+/u)
+      .filter(Boolean);
+    const allTerms = Array.from(
+      new Set([
+        ...q.terms.map(norm),
+        ...q.singleHan.map(norm),
+        ...fallbackTerms,
+      ]),
+    ).filter(Boolean);
     for (const { row, body } of loaded) {
       if (!body) continue;
       let firstParaIdx: number | undefined;
       let matchCount = 0;
       let firstParaText = "";
       for (const p of body.paragraphs) {
-        const lower = p.text.toLowerCase();
-        if (lower.includes(rawTerm)) {
+        const lower = norm(p.text);
+        if (rawTerm && lower.includes(rawTerm)) {
           const occurrences = lower.split(rawTerm).length - 1;
           matchCount += occurrences;
           if (firstParaIdx === undefined) {
@@ -212,14 +227,11 @@ export async function searchLibraryIndex(opts: {
           }
         }
       }
-      if (matchCount === 0) {
-        // Multi-term fallback: all terms must appear in the chapter.
-        const fullLower = body.paragraphs
-          .map((p) => p.text.toLowerCase())
-          .join("\n");
-        if (q.terms.length > 1 && q.terms.every((t) => fullLower.includes(t))) {
+      if (matchCount === 0 && allTerms.length > 0) {
+        const fullNorm = body.paragraphs.map((p) => norm(p.text)).join("\n");
+        if (allTerms.every((t) => fullNorm.includes(t))) {
           for (const p of body.paragraphs) {
-            if (p.text.toLowerCase().includes(q.terms[0]!)) {
+            if (allTerms.some((t) => norm(p.text).includes(t))) {
               firstParaIdx = p.idx;
               firstParaText = p.text;
               matchCount = 1;
@@ -239,7 +251,7 @@ export async function searchLibraryIndex(opts: {
         para_index: firstParaIdx,
         snippet: clipAround(
           firstParaText,
-          q.terms[0] ?? opts.query.trim(),
+          q.terms[0] ?? q.singleHan[0] ?? opts.query.trim(),
           100,
         ).slice(0, 600),
         score: Number(row.score) || 0,
@@ -255,12 +267,8 @@ export async function searchLibraryIndex(opts: {
   );
   const total = hits.length;
   const items = hits.slice(opts.offset, opts.offset + opts.limit);
-  const hasMore = opts.offset + items.length < total || candidateCapHit;
-  const nextOffset = hasMore
-    ? items.length
-      ? opts.offset + items.length
-      : opts.offset + opts.limit
-    : null;
+  const hasMore = opts.offset + items.length < total;
+  const nextOffset = hasMore ? opts.offset + items.length : null;
   return {
     has_more: hasMore,
     next_offset: nextOffset,

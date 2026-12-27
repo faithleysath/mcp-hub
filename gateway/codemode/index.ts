@@ -1,5 +1,5 @@
 import { keywords } from "../../shared/tool-keywords";
-import { failureCode } from "../../shared/failure";
+import { appAccountAuthMessage, failureCode } from "../../shared/failure";
 import { MetaError, ToolError, type Call } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, type Entry } from "../../catalog";
@@ -105,7 +105,7 @@ export function signature(p: any, path = "", depth = 8): string {
   return p.type === "integer" ? "number" : (p.type ?? "unknown");
 }
 const aliases: Record<string, string> = {
-  "tomato-novel": "番茄小说",
+  "tomato-novel": "番茄小说 fanqie novel",
   bilibili: "b站",
   "netease-music": "网易云 cloudmusic wyy",
 };
@@ -340,7 +340,9 @@ function failure(
     status?: number;
     retryable?: boolean;
     retry_after_seconds?: number;
+    message?: unknown;
   },
+  toolId?: string,
 ): never {
   if (!detail)
     try {
@@ -354,6 +356,10 @@ function failure(
   const retry = Number.isSafeInteger(detail?.retry_after_seconds)
     ? detail?.retry_after_seconds
     : undefined;
+  const accountMessage =
+    code === "TOOL_NOT_ALLOWED"
+      ? appAccountAuthMessage(toolId, detail?.message)
+      : null;
   const messages = {
     BUSY: "retry later",
     RATE_LIMITED: "retry later",
@@ -373,7 +379,10 @@ function failure(
     RESULT_TOO_LARGE: "narrow the query or paginate.",
   };
   const message =
-    code + (code === "RATE_LIMITED" ? " (429)" : "") + ": " + messages[code];
+    code +
+    (code === "RATE_LIMITED" ? " (429)" : "") +
+    ": " +
+    (accountMessage ?? messages[code]);
   if (
     [
       "BUSY",
@@ -462,7 +471,7 @@ export async function run(
               )
             )
               throw new MetaError("Tool unavailable: " + response.status);
-            failure(response.status, text);
+            failure(response.status, text, undefined, target.id);
           }
           if (response.inline) {
             const { structuredContent, images } = response.inline;
@@ -485,6 +494,7 @@ export async function run(
               200,
               text,
               msg.error?.data ?? msg.error ?? msg.result?.structuredContent,
+              target.id,
             );
           }
           call.status = "succeeded";

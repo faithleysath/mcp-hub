@@ -1370,15 +1370,27 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     let rearmed = 0;
     const due = this.env.TOMATO_DB
       ? await this.env.TOMATO_DB.prepare(
-          "SELECT COUNT(*) AS n FROM tomato_archive_jobs WHERE status IN ('queued','running') AND next_run_at <= ?",
+          "SELECT COUNT(*) AS n FROM tomato_archive_jobs WHERE status IN ('queued','running','cooldown') AND next_run_at <= ?",
         )
           .bind(now)
           .first<{ n: number }>()
       : null;
     const currentAlarm = await this.ctx.storage.getAlarm();
-    if ((due?.n ?? 0) > 0 && currentAlarm === null) {
-      await this.ctx.storage.setAlarm(now);
-      rearmed = Number(due?.n ?? 1);
+    if (currentAlarm === null) {
+      if ((due?.n ?? 0) > 0) {
+        await this.ctx.storage.setAlarm(now);
+        rearmed = Number(due?.n ?? 1);
+      } else if (this.env.TOMATO_DB) {
+        const future = await this.env.TOMATO_DB.prepare(
+          "SELECT MIN(next_run_at) AS next_at FROM tomato_archive_jobs WHERE status IN ('queued','running','cooldown') AND next_run_at > ?",
+        )
+          .bind(now)
+          .first<{ next_at: number | null }>();
+        if (future?.next_at) {
+          await this.scheduleNextAlarm(Number(future.next_at), true);
+          rearmed = 1;
+        }
+      }
     }
 
     let snapshotExported = false;

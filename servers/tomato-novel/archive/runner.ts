@@ -1,5 +1,5 @@
 import { TomatoError } from "../errors";
-import { parseChapterHtml } from "../protocol/device";
+import { parseChapterHtml, type ParsedChapter } from "../protocol/device";
 import { bookWindowSec } from "../freshness/matrix";
 import { saveChapterBody, syncDirectoryRows } from "../storage/library-store";
 import type { LibraryBlobStore } from "../ports";
@@ -29,6 +29,10 @@ export type ArchiveUpstream = {
       { text: string; puaCount: number; title: string; clean: boolean }
     >;
   }>;
+  readChapter?: (
+    bookId: string,
+    itemId: string,
+  ) => Promise<{ parsed: ParsedChapter; upstreamVersion?: string }>;
 };
 
 export function nextBackoffMs(previousErrors: number): number {
@@ -266,9 +270,16 @@ export async function runArchiveSlice(
       } else if (Number(cur.retry_pass) < 3) {
         await db
           .prepare(
-            "UPDATE tomato_archive_jobs SET status = 'queued', retry_pass = retry_pass + 1, failed_chapters = ?, next_run_at = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ?",
+            "UPDATE tomato_archive_jobs SET status = 'queued', retry_pass = retry_pass + 1, cursor_order = ?, consecutive_errors = 0, degraded_streak = 0, failed_chapters = ?, next_run_at = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ?",
           )
-          .bind(missingN, clock() + 60_000, clock(), clock(), bookId)
+          .bind(
+            startOrder,
+            missingN,
+            clock() + 60_000,
+            clock(),
+            clock(),
+            bookId,
+          )
           .run();
       } else {
         await finishJob(
@@ -288,10 +299,7 @@ export async function runArchiveSlice(
     const st = await db
       .prepare("SELECT last_batch_start_at FROM tomato_app_state WHERE id = 1")
       .first<{ last_batch_start_at: number }>();
-    const lastStart = Math.max(
-      Number(cur.last_batch_start_at ?? 0),
-      st?.last_batch_start_at ?? 0,
-    );
+    const lastStart = Number(st?.last_batch_start_at ?? 0);
     const targetStart = lastStart + pacingMs;
     const nowMs = clock();
     if (targetStart > nowMs) await sleep(targetStart - nowMs);
@@ -324,26 +332,43 @@ export async function runArchiveSlice(
         );
         break;
       }
-      const streak = Number(cur.degraded_streak) + 1;
-      if (streak >= 2) {
-        backoffUntil = await applyCooldown(
-          db,
-          bookId,
-          Number(cur.consecutive_errors),
-          clock(),
-          code,
-          true,
-        );
-        break;
+      if (itemIds.length < 10) {
+        batch = {
+          topCode: -1,
+          httpStatus: 200,
+          cleanCount: 0,
+          items: {} as Record<
+            string,
+            {
+              text: string;
+              puaCount: number;
+              title: string;
+              clean: boolean;
+            }
+          >,
+        };
+      } else {
+        const streak = Number(cur.degraded_streak) + 1;
+        if (streak >= 2) {
+          backoffUntil = await applyCooldown(
+            db,
+            bookId,
+            Number(cur.consecutive_errors),
+            clock(),
+            code,
+            true,
+          );
+          break;
+        }
+        await db
+          .prepare(
+            "UPDATE tomato_archive_jobs SET degraded_streak = ?, last_error_code = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ?",
+          )
+          .bind(streak, code, clock(), clock(), bookId)
+          .run();
+        ranBatches++;
+        continue;
       }
-      await db
-        .prepare(
-          "UPDATE tomato_archive_jobs SET degraded_streak = ?, last_error_code = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ?",
-        )
-        .bind(streak, code, clock(), clock(), bookId)
-        .run();
-      ranBatches++;
-      continue;
     }
 
     if (
@@ -403,8 +428,58 @@ export async function runArchiveSlice(
     const adv = advanceContiguousCursor(allWindow.results, okIds, cursorOrder);
 
     const cleanReturned = itemIds.filter((id) => batch.items[id]?.clean).length;
-    const degradedStreak =
-      cleanReturned < itemIds.length ? Number(cur.degraded_streak) + 1 : 0;
+    const madeProgress = adv.cursorOrder > cursorOrder;
+    // Tail pages or mostly clean batches point to missing chapters, not IP throttling.
+    const chapterSpecificMiss =
+      itemIds.length < 10 || cleanReturned * 2 >= itemIds.length;
+    const degradedStreak = chapterSpecificMiss
+      ? 0
+      : cleanReturned < itemIds.length
+        ? Number(cur.degraded_streak) + 1
+        : 0;
+
+    let cursorForSave = adv.cursorOrder;
+    let contiguousForSave =
+      adv.cursorOrder > cursorOrder && adv.lastItemId
+        ? adv.lastItemId
+        : String(cur.contiguous_item_id ?? "");
+
+    if (!madeProgress && targets.results[0]) {
+      const stuckCount = Number(cur.consecutive_errors) + 1;
+      if (stuckCount < 2) {
+        await db
+          .prepare(
+            "UPDATE tomato_archive_jobs SET status = 'queued', degraded_streak = 0, consecutive_errors = ?, heartbeat_at = ?, next_run_at = ?, updated_at = ? WHERE book_id = ?",
+          )
+          .bind(stuckCount, clock(), clock(), clock(), bookId)
+          .run();
+        finished = true;
+        break;
+      }
+      const stuck = targets.results[0];
+      const recovered = await trySingleChapterFallback(
+        deps,
+        bookId,
+        stuck,
+        clock(),
+      );
+      if (recovered) {
+        okIds.add(stuck.item_id);
+        const adv2 = advanceContiguousCursor(
+          allWindow.results,
+          okIds,
+          cursorOrder,
+        );
+        cursorForSave = adv2.cursorOrder;
+        if (adv2.lastItemId) contiguousForSave = adv2.lastItemId;
+      } else {
+        cursorForSave = Math.max(
+          cursorOrder + 1,
+          Number(stuck.chapter_order) + 1,
+        );
+      }
+    }
+
     const doneRow = await db
       .prepare(
         "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND chapter_order >= ? AND chapter_order < ? AND active_r2_key IS NOT NULL",
@@ -418,10 +493,8 @@ export async function runArchiveSlice(
         `UPDATE tomato_archive_jobs SET status = 'running', cursor_order = ?, contiguous_item_id = ?, completed_chapters = ?, degraded_streak = ?, consecutive_errors = 0, heartbeat_at = ?, next_run_at = ?, updated_at = ? WHERE book_id = ?`,
       )
       .bind(
-        adv.cursorOrder,
-        adv.cursorOrder > cursorOrder
-          ? adv.lastItemId
-          : String(cur.contiguous_item_id ?? adv.lastItemId ?? ""),
+        cursorForSave,
+        contiguousForSave,
         doneRow?.n ?? 0,
         degradedStreak,
         clock(),
@@ -471,6 +544,9 @@ export async function runArchiveSlice(
     lastBatch && lastBatch.batch_backoff_until > clock()
       ? Math.max(250, lastBatch.batch_backoff_until - clock())
       : null;
+  const statusNow = String(finalJob?.status ?? "");
+  const stillActive =
+    !finished && (statusNow === "queued" || statusNow === "running");
 
   return {
     ranBatches,
@@ -480,8 +556,66 @@ export async function runArchiveSlice(
         : null,
     jobStatus: finalJob?.status ?? null,
     bookId,
-    nextDelayMs: backoffWait ?? pacingWait,
+    nextDelayMs:
+      backoffWait ??
+      (stillActive ? pacingWait : await nextDueDelay(db, clock())),
   };
+}
+
+async function trySingleChapterFallback(
+  deps: {
+    db: D1Database;
+    library: LibraryBlobStore;
+    upstream: ArchiveUpstream;
+  },
+  bookId: string,
+  target: {
+    item_id: string;
+    title: string;
+    upstream_version: string;
+  },
+  now: number,
+): Promise<boolean> {
+  try {
+    if (deps.upstream.readChapter) {
+      const r = await deps.upstream.readChapter(bookId, target.item_id);
+      if (
+        !r.parsed.valid ||
+        r.parsed.puaCount !== 0 ||
+        !r.parsed.plainText.trim()
+      )
+        return false;
+      await saveChapterBody(deps.db, deps.library, {
+        bookId,
+        itemId: target.item_id,
+        title: target.title || "",
+        upstreamVersion: target.upstream_version || r.upstreamVersion || "",
+        sourceRoute: "single_fallback",
+        parsed: r.parsed,
+        now,
+      });
+      return true;
+    }
+    const b = await deps.upstream.fetchBatch155(bookId, [target.item_id], []);
+    if (b.topCode === 101003 || b.httpStatus === 429 || b.httpStatus === 412)
+      return false;
+    const got = b.items[target.item_id];
+    if (!got?.clean || !got.text) return false;
+    const parsed = parseChapterHtml(got.text);
+    if (!parsed.valid || parsed.puaCount !== 0) return false;
+    await saveChapterBody(deps.db, deps.library, {
+      bookId,
+      itemId: target.item_id,
+      title: target.title,
+      upstreamVersion: target.upstream_version,
+      sourceRoute: "155_single",
+      parsed,
+      now,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function applyCooldown(

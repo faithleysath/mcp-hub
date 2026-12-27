@@ -615,6 +615,7 @@ aside p {
 #manage .qr-paper.stale > svg {
   width: 58px;
   height: 58px;
+  shape-rendering: auto;
 }
 #manage .scan small {
   font-variant-numeric: tabular-nums;

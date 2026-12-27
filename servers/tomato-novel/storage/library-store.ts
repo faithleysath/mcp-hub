@@ -25,6 +25,7 @@ export type BookCardRow = {
   word_count?: number;
   chapter_count?: number;
   creation_status?: string;
+  tags?: string[];
 };
 
 function cleanStr(v: unknown, max = 2000): string {
@@ -148,6 +149,7 @@ export async function upsertBooks(
              cover_url=CASE WHEN excluded.cover_url != '' THEN excluded.cover_url ELSE tomato_books.cover_url END,
              abstract=CASE WHEN excluded.abstract != '' THEN excluded.abstract ELSE tomato_books.abstract END,
              category=CASE WHEN excluded.category != '' THEN excluded.category ELSE tomato_books.category END,
+             tags_json=CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tomato_books.tags_json END,
              score=COALESCE(excluded.score, tomato_books.score),
              word_count=COALESCE(excluded.word_count, tomato_books.word_count),
              chapter_count=COALESCE(excluded.chapter_count, tomato_books.chapter_count),
@@ -163,7 +165,7 @@ export async function upsertBooks(
           c.cover_url,
           c.abstract,
           c.category,
-          JSON.stringify([]),
+          JSON.stringify(parseTags(c.tags)),
           c.score ?? null,
           c.word_count ?? null,
           c.chapter_count ?? null,
@@ -417,8 +419,16 @@ export async function saveChapterBody(
     images: parsed.images,
     char_count: parsed.plainText.length,
   };
+  const contentHash = sha256hex(
+    new TextEncoder().encode(
+      JSON.stringify({
+        title: payload.title,
+        paragraphs: payload.paragraphs,
+        images: payload.images,
+      }),
+    ),
+  );
   const jsonBytes = new TextEncoder().encode(JSON.stringify(payload));
-  const contentHash = sha256hex(jsonBytes);
   const r2Key = chapterKeyParts(input.bookId, input.itemId, contentHash);
   await library.put(r2Key, gzipBytes(jsonBytes), {
     contentType: "application/gzip",

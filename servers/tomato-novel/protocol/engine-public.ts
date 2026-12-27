@@ -386,36 +386,8 @@ export class PublicRecipes extends BaseEngine {
       return { data: r.json?.data ?? r.json ?? {}, trace };
     }
     if (view === "share" || view === "short_url") {
-      const sh = await this.run(
-        {
-          apiId: "API-098",
-          lane: "public",
-          host: H_SINF_B,
-          path: "/reading/user/share/info/v",
-          sign: "maicy",
-          bag: "reading724",
-          query: {
-            tone_id: "0",
-            share_type: "0",
-            group_id: args.book_id!,
-            only_share_status: "false",
-            status: "0",
-          },
-        },
-        trace,
-      );
-      const d = sh.json?.data ?? {};
-      if (view === "share")
-        return {
-          data: {
-            share_url: String(d.share_url || ""),
-            schema: String(d.schema || ""),
-            copy_text: String(d.copy_link_text || d.copy_text || ""),
-          },
-          trace,
-        };
       let target = "";
-      if (args.url) {
+      if (view === "short_url" && args.url) {
         try {
           const u = new URL(args.url);
           if (
@@ -427,8 +399,43 @@ export class PublicRecipes extends BaseEngine {
         } catch {
           target = "";
         }
+        if (!target)
+          throw new TomatoError(
+            "INVALID_ARGUMENTS",
+            "url must be a https://changdunovel.com/wap/ link",
+          );
       }
-      if (!target) target = String(d.share_url || "");
+      if (!target) {
+        const sh = await this.run(
+          {
+            apiId: "API-098",
+            lane: "public",
+            host: H_SINF_B,
+            path: "/reading/user/share/info/v",
+            sign: "maicy",
+            bag: "reading724",
+            query: {
+              tone_id: "0",
+              share_type: "0",
+              group_id: args.book_id!,
+              only_share_status: "false",
+              status: "0",
+            },
+          },
+          trace,
+        );
+        const d = sh.json?.data ?? {};
+        if (view === "share")
+          return {
+            data: {
+              share_url: String(d.share_url || ""),
+              schema: String(d.schema || ""),
+              copy_text: String(d.copy_link_text || d.copy_text || ""),
+            },
+            trace,
+          };
+        target = String(d.share_url || "");
+      }
       const su = new URL(target || "https://invalid.local");
       if (
         su.protocol !== "https:" ||
@@ -620,9 +627,7 @@ export class PublicRecipes extends BaseEngine {
     );
   }
 
-  async directory(
-    bookId: string,
-  ): Promise<{
+  async directory(bookId: string): Promise<{
     items: NormalizedTocItem[];
     tocMd5: string;
     trace: string[];
@@ -1025,6 +1030,7 @@ export class PublicRecipes extends BaseEngine {
   ): Promise<{ json: any; trace: string[]; fallbackUsed?: boolean }> {
     const lim = String(args.limit ?? 20);
     const off = String(args.offset ?? 0);
+    const rawCursor = args.cursor ? String(args.cursor) : "";
     const sortNum = args.sort === "latest" ? 2 : 1;
     const dev = await this.device("maicy");
     const unsignedQuery = (q: Record<string, unknown>) => ({
@@ -1078,6 +1084,7 @@ export class PublicRecipes extends BaseEngine {
           group_type: 1,
           server_channel: 7,
           sort: sortNum,
+          ...(rawCursor ? { cursor: rawCursor } : {}),
         };
         const r = await this.run(
           {
@@ -1183,6 +1190,7 @@ export class PublicRecipes extends BaseEngine {
           group_type: 15,
           server_channel: 38,
           sort: sortNum,
+          ...(rawCursor ? { cursor: rawCursor } : {}),
         };
         const r = await this.run(
           {
@@ -1273,6 +1281,7 @@ export class PublicRecipes extends BaseEngine {
               comment_id: args.comment_id,
               count: args.limit ?? 20,
               group_id: args.book_id ?? args.comment_id,
+              ...(rawCursor ? { cursor: rawCursor } : {}),
               ...(space === "sub_reply" && args.ref_reply_id
                 ? { ref_reply_id: args.ref_reply_id }
                 : {}),

@@ -34,6 +34,11 @@ export async function handlePostCommunity(
         "INVALID_ARGUMENTS",
         "book_id and text are required",
       );
+    if (args.score !== undefined && args.score % 2 !== 0)
+      throw new TomatoError(
+        "INVALID_ARGUMENTS",
+        "score must be an even number",
+      );
   } else if (action === "add_para_comment") {
     if (
       !args.book_id ||
@@ -64,36 +69,44 @@ export async function handlePostCommunity(
       );
   } else throw new TomatoError("INVALID_ARGUMENTS", "Unsupported action");
 
-  let enriched = { ...args };
+  let enriched: Record<string, any> = { ...args };
   if (
     (action === "add_para_comment" || action === "add_reply") &&
     args.item_id
   ) {
     const ch = await getChapterRow(ctx.db, args.item_id);
+    const bookId =
+      args.book_id ?? (ch?.book_id ? String(ch.book_id) : undefined);
     const needsPara =
       args.para_content === undefined && args.para_index !== undefined;
-    if (ch && (needsPara || !args.item_version)) {
-      let paraContent = args.para_content ?? "";
-      if (needsPara && ch.active_r2_key) {
-        const body = await loadChapterFromR2(ctx, ch!);
-        const found = body?.paragraphs.find(
-          (p) => p.idx === Number(args.para_index),
-        );
-        if (found) paraContent = found.text.slice(0, 500);
-      }
-      enriched = {
-        ...enriched,
-        para_content: paraContent,
-        item_version: args.item_version ?? String(ch!.upstream_version || ""),
-      };
+    let paraContent = args.para_content ?? "";
+    if (needsPara && ch?.active_r2_key) {
+      const body = await loadChapterFromR2(ctx, ch!);
+      const found = body?.paragraphs.find(
+        (p) => p.idx === Number(args.para_index),
+      );
+      if (found) paraContent = found.text.slice(0, 500);
     }
+    enriched = {
+      ...enriched,
+      ...(bookId ? { book_id: bookId } : {}),
+      para_content: paraContent,
+      item_version:
+        args.item_version ??
+        (ch?.upstream_version ? String(ch.upstream_version) : undefined),
+    };
+    if (action === "add_reply" && !bookId)
+      throw new TomatoError(
+        "INVALID_ARGUMENTS",
+        "book_id is required and could not be resolved from item_id",
+      );
   }
 
   const r = await ctx.api.usr.communityWrite(action, enriched);
-  if (args.book_id)
+  if (enriched.book_id)
     await ctx.db
       .prepare("UPDATE tomato_snapshots SET stale_hint = 1 WHERE entity_id = ?")
-      .bind(String(args.book_id))
+      .bind(String(enriched.book_id))
       .run();
   return {
     action,
@@ -117,6 +130,7 @@ async function readLocalShelf(
     .prepare(
       `SELECT s.*, COALESCE(b.title,'') AS book_title, COALESCE(b.author,'') AS author_name,
               COALESCE(b.creation_status,'') AS creation_status,
+              b.chapter_count AS serial_count,
               (SELECT item_id FROM tomato_progress p WHERE p.book_id = s.book_id) AS current_item_id,
               (SELECT chapter_title FROM tomato_progress p WHERE p.book_id = s.book_id) AS current_chapter_title,
               (SELECT COUNT(*) FROM tomato_chapters c WHERE c.book_id = s.book_id AND c.active_r2_key IS NOT NULL) AS archived_chapters
@@ -237,12 +251,24 @@ export async function handleListShelf(
     const all = (snap.value.rows ?? []) as any[];
     const page = all.slice(offset, offset + limit);
     const hasMore = offset + page.length < all.length;
+    const archMap = new Map<string, number>();
+    if (page.length) {
+      const ids = page.map((x) => String(x.book_id));
+      const counts = await ctx.db
+        .prepare(
+          `SELECT book_id, COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL AND book_id IN (${ids.map(() => "?").join(",")}) GROUP BY book_id`,
+        )
+        .bind(...ids)
+        .all<{ book_id: string; n: number }>();
+      for (const c of counts.results)
+        archMap.set(String(c.book_id), Number(c.n));
+    }
     return {
       view,
       total: all.length,
       items: page.map((x) => ({
         ...x,
-        archived_chapters: Number(x.archived_chapters ?? 0),
+        archived_chapters: archMap.get(String(x.book_id)) ?? 0,
       })),
       returned: page.length,
       has_more: hasMore,
@@ -321,10 +347,15 @@ export async function handleListShelf(
     const now = ctx.now();
     const stmts: D1PreparedStatement[] = [];
     const bookIds: string[] = [];
+    const currentRows = await ctx.db
+      .prepare("SELECT book_id FROM tomato_shelf WHERE in_shelf = 1")
+      .all<{ book_id: string }>();
+    const incomingIds = new Set<string>();
     for (const x of shelfArr) {
       const bid = String(x?.book_id ?? "");
       if (!/^\d{1,24}$/.test(bid)) continue;
       bookIds.push(bid);
+      incomingIds.add(bid);
       stmts.push(
         ctx.db
           .prepare(
@@ -348,11 +379,24 @@ export async function handleListShelf(
           ),
       );
     }
-    stmts.unshift(
-      ctx.db.prepare("UPDATE tomato_shelf SET in_shelf = 0 WHERE in_shelf = 1"),
-    );
     for (let i = 0; i < stmts.length; i += 400)
       await ctx.db.batch(stmts.slice(i, i + 400));
+    // Mark removals only after every upsert succeeded so a mid-sync failure cannot hide half the shelf.
+    const removedIds = currentRows.results
+      .map((r) => String(r.book_id))
+      .filter((id) => !incomingIds.has(id));
+    const removalStmts: D1PreparedStatement[] = [];
+    for (let i = 0; i < removedIds.length; i += 50) {
+      const part = removedIds.slice(i, i + 50);
+      removalStmts.push(
+        ctx.db
+          .prepare(
+            `UPDATE tomato_shelf SET in_shelf = 0, modify_time = ?, synced_at = ? WHERE book_id IN (${part.map(() => "?").join(",")})`,
+          )
+          .bind(now, now, ...part),
+      );
+    }
+    if (removalStmts.length) await ctx.db.batch(removalStmts);
 
     if (args.enrich !== false) {
       const missing = await ctx.db
@@ -580,25 +624,26 @@ export async function handleGetProgress(
           limit: 500,
         });
         const ids = r.list.filter((x) => /^\d+$/.test(x));
-        const now = ctx.now();
-        const stmts: D1PreparedStatement[] = [
-          ctx.db
-            .prepare(
-              "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
-            )
-            .bind(bookId, now, now),
-          ctx.db
-            .prepare("DELETE FROM tomato_read_chapters WHERE book_id = ?")
-            .bind(bookId),
-          ...ids.map((iid) =>
+        if (ids.length > 0) {
+          const now = ctx.now();
+          await ctx.db.batch([
             ctx.db
               .prepare(
-                "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
+                "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
               )
-              .bind(bookId, iid, now),
-          ),
-        ];
-        await ctx.db.batch(stmts);
+              .bind(bookId, now, now),
+            ctx.db
+              .prepare("DELETE FROM tomato_read_chapters WHERE book_id = ?")
+              .bind(bookId),
+            ...ids.map((iid) =>
+              ctx.db
+                .prepare(
+                  "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
+                )
+                .bind(bookId, iid, now),
+            ),
+          ]);
+        }
         return {
           value: { ids },
           meaningful: ids.length > 0,
@@ -837,11 +882,14 @@ export async function handleListMarks(
           apiId: "API-144",
           tier: "F5",
           windowSec: FRESHNESS_SECONDS.tenMin,
-          params: { view: "books", offset, limit },
+          params: { view: "books" },
           forceRefresh: args.force_refresh,
           now: ctx.now(),
           fetcher: async () => {
-            const r = await ctx.api.usr.marksRemote("books", { offset, limit });
+            const r = await ctx.api.usr.marksRemote("books", {
+              offset: 0,
+              limit: 100,
+            });
             const list = r.json?.data?.personal_bookmark_data ?? [];
             const books = (Array.isArray(list) ? list : [])
               .map((row: any) => ({
@@ -851,7 +899,7 @@ export async function handleListMarks(
               }))
               .filter((x: any) => /^\d+$/.test(x.book_id));
             return {
-              value: { books, has_more: books.length >= limit },
+              value: { books },
               meaningful: books.length > 0,
               trace: r.trace,
               lane: "user",
@@ -860,48 +908,57 @@ export async function handleListMarks(
         });
         syncTrace = snap.meta.trace;
         const remoteBooks: any[] = snap.value.books ?? [];
-        const items = await localBooksWithCounts(ctx, remoteBooks);
-
+        const merged = await mergeMarkedBooks(ctx, remoteBooks, origin);
+        const page = merged.slice(offset, offset + limit);
+        const hasMore = offset + page.length < merged.length;
         return {
           view,
-          books: items,
-          returned: items.length,
-          has_more: Boolean(snap.value.has_more),
-          next_offset: snap.value.has_more ? offset + items.length : null,
+          books: page,
+          returned: page.length,
+          has_more: hasMore,
+          next_offset: hasMore ? offset + page.length : null,
           ...pickBase(snap.meta),
           _trace: syncTrace,
         };
       }
       if (args.book_id) {
-        const r = await ctx.api.usr.marksRemote("items", {
-          book_id: args.book_id,
-          offset: 0,
-          limit: 100,
-          next_id: "0",
-        });
-        syncTrace = r.trace;
-        const d = r.json?.data ?? {};
-        const list =
-          d.bookmark_data ||
-          d.data_list ||
-          d.list ||
-          (Array.isArray(d) ? d : []);
-        if (Array.isArray(list) && list.length) {
-          await upsertRemoteMarks(ctx.db, args.book_id, list, ctx.now());
+        const state = await ctx.db
+          .prepare("SELECT marks_fetched_at FROM tomato_app_state WHERE id = 1")
+          .first<{ marks_fetched_at: number | null }>();
+        const lastFetched = Number(state?.marks_fetched_at ?? 0);
+        const freshMirror =
+          lastFetched > 0 &&
+          ctx.now() - lastFetched <= FRESHNESS_SECONDS.tenMin * 1000;
+        if (!freshMirror || args.force_refresh) {
+          const r = await ctx.api.usr.marksRemote("items", {
+            book_id: args.book_id,
+            offset: 0,
+            limit: 100,
+            next_id: "0",
+          });
+          syncTrace = r.trace;
+          const d = r.json?.data ?? {};
+          const list =
+            d.bookmark_data ||
+            d.data_list ||
+            d.list ||
+            (Array.isArray(d) ? d : []);
+          if (Array.isArray(list) && list.length) {
+            await upsertRemoteMarks(ctx.db, args.book_id, list, ctx.now());
+          }
+          await ctx.db
+            .prepare(
+              "UPDATE tomato_app_state SET marks_fetched_at = ?, updated_at = ? WHERE id = 1",
+            )
+            .bind(ctx.now(), ctx.now())
+            .run();
         }
-        await ctx.db
-          .prepare(
-            "UPDATE tomato_app_state SET marks_fetched_at = ?, updated_at = ? WHERE id = 1",
-          )
-          .bind(ctx.now(), ctx.now())
-          .run();
       }
     } catch (e) {
       if (e instanceof TomatoError && e.code === "TOOL_NOT_ALLOWED") {
         if (origin === "remote") throw e;
         message = "Account not connected; showing local marks only";
       } else if (origin === "remote") {
-        // Remote-only falls back to synced local mirror if available.
         degraded = true;
         message = "Remote marks refresh failed; serving stored mirror";
       } else {
@@ -912,6 +969,25 @@ export async function handleListMarks(
     }
   }
 
+  if (view === "books") {
+    const merged = await mergeMarkedBooks(ctx, [], origin);
+    const page = merged.slice(offset, offset + limit);
+    const hasMore = offset + page.length < merged.length;
+    return {
+      view,
+      books: page,
+      returned: page.length,
+      has_more: hasMore,
+      next_offset: hasMore ? offset + page.length : null,
+      ...localMeta(ctx, {
+        source: "local_d1",
+        degraded,
+        message,
+      }),
+      _trace: syncTrace,
+    };
+  }
+
   const originSql =
     origin === "all"
       ? "1=1"
@@ -920,7 +996,6 @@ export async function handleListMarks(
         : "origin = 'local'";
   const kindSql = kind === "all" ? "1=1" : "kind = ?";
   const binds: (string | number)[] = [];
-  if (origin === "remote") binds.push("remote");
   if (kind !== "all") binds.push(kind);
   let extraWhere = "";
   if (args.book_id) {
@@ -942,35 +1017,6 @@ export async function handleListMarks(
   const total = countRow?.n ?? items.length;
   const hasMore = offset + items.length < total;
 
-  if (view === "books") {
-    const brows = await ctx.db
-      .prepare(
-        `SELECT book_id,
-           SUM(CASE WHEN origin='remote' AND kind='highlight' THEN 1 ELSE 0 END) AS rh,
-           SUM(CASE WHEN origin='local' AND kind='note' THEN 1 ELSE 0 END) AS ln,
-           SUM(CASE WHEN origin='local' AND kind='bookmark' THEN 1 ELSE 0 END) AS lb
-         FROM tomato_marks WHERE deleted_at IS NULL GROUP BY book_id ORDER BY book_id LIMIT ? OFFSET ?`,
-      )
-      .bind(limit, offset)
-      .all<Record<string, any>>();
-    const books = brows.results.map((b) => ({
-      book_id: String(b.book_id),
-      title: "",
-      remote_highlights: Number(b.rh) || 0,
-      local_notes: Number(b.ln) || 0,
-      local_bookmarks: Number(b.lb) || 0,
-    }));
-    return {
-      view,
-      books,
-      returned: books.length,
-      has_more: false,
-      next_offset: null,
-      ...localMeta(ctx, { source: "local_d1", degraded, message }),
-      _trace: syncTrace,
-    };
-  }
-
   return {
     view,
     items,
@@ -987,26 +1033,53 @@ export async function handleListMarks(
   };
 }
 
-async function localBooksWithCounts(
+async function mergeMarkedBooks(
   ctx: TomatoToolContext,
   remoteBooks: any[],
+  origin: string,
 ) {
   const rows = await ctx.db
     .prepare(
-      `SELECT book_id,
-         SUM(CASE WHEN origin='local' AND kind='note' THEN 1 ELSE 0 END) AS ln,
-         SUM(CASE WHEN origin='local' AND kind='bookmark' THEN 1 ELSE 0 END) AS lb
-       FROM tomato_marks WHERE deleted_at IS NULL GROUP BY book_id`,
+      `SELECT m.book_id, COALESCE(MAX(b.title), '') AS title,
+         SUM(CASE WHEN m.origin='remote' AND m.kind='highlight' THEN 1 ELSE 0 END) AS rh,
+         SUM(CASE WHEN m.origin='local' AND m.kind='note' THEN 1 ELSE 0 END) AS ln,
+         SUM(CASE WHEN m.origin='local' AND m.kind='bookmark' THEN 1 ELSE 0 END) AS lb
+       FROM tomato_marks m LEFT JOIN tomato_books b ON b.book_id = m.book_id
+       WHERE m.deleted_at IS NULL GROUP BY m.book_id`,
     )
-    .all<{ book_id: string; ln: number; lb: number }>();
-  const map = new Map(rows.results.map((r) => [r.book_id, r]));
-  return remoteBooks.map((b) => ({
-    book_id: b.book_id,
-    title: b.title,
-    remote_highlights: b.remote_highlights,
-    local_notes: Number(map.get(b.book_id)?.ln ?? 0),
-    local_bookmarks: Number(map.get(b.book_id)?.lb ?? 0),
-  }));
+    .all<Record<string, any>>();
+  const map = new Map<string, Record<string, any>>();
+  for (const r of rows.results) map.set(String(r.book_id), r);
+  const remoteIds = new Set<string>();
+  for (const b of remoteBooks) {
+    remoteIds.add(String(b.book_id));
+    const prev = map.get(String(b.book_id));
+    map.set(String(b.book_id), {
+      book_id: String(b.book_id),
+      title: b.title || String(prev?.title ?? ""),
+      rh: Math.max(Number(b.remote_highlights) || 0, Number(prev?.rh) || 0),
+      ln: Number(prev?.ln) || 0,
+      lb: Number(prev?.lb) || 0,
+    });
+  }
+  return [...map.values()]
+    .filter((r) => {
+      const localN = Number(r.ln) + Number(r.lb);
+      if (origin === "local") return localN > 0;
+      if (origin === "remote")
+        return remoteIds.size
+          ? remoteIds.has(String(r.book_id))
+          : Number(r.rh) > 0;
+      return true;
+    })
+    .sort((a, b) => String(a.book_id).localeCompare(String(b.book_id)))
+    .map((b) => ({
+      book_id: String(b.book_id),
+      title: String(b.title ?? ""),
+      remote_highlights: Number(b.rh) || 0,
+      local_notes: Number(b.ln) || 0,
+      local_bookmarks: Number(b.lb) || 0,
+    }));
 }
 
 async function upsertRemoteMarks(

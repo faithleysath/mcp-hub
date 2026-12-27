@@ -1,23 +1,36 @@
 export const keywords: Record<string, string> = {
-  "tomato-novel.search_books": "搜索小说 novel 热搜 联想词 角色",
+  "tomato-novel.search_books": "搜索小说 novel 搜书 书名 作者 热搜 联想词 角色",
   "tomato-novel.discover_catalog":
-    "分类 书城 榜单 巅峰榜 推荐 短篇 peak rankings",
-  "tomato-novel.get_book": "作品详情 作者 关联推荐 分享链接 解析短链 催更",
-  "tomato-novel.get_directory": "章节目录 元信息 章节预览",
-  "tomato-novel.get_chapter": "章节正文 段落 插图 阅读正文",
-  "tomato-novel.search_book_text": "书内搜索 全文检索 关键词",
+    "分类 书城 榜单 排行榜 热门榜 新书榜 分类筛选 巅峰榜 推荐 短篇 peak rankings rank",
+  "tomato-novel.get_book":
+    "作品详情 书详情 简介 标签 解析链接 解析短链 作者 关联推荐 分享链接 催更 book detail share",
+  "tomato-novel.get_directory":
+    "章节目录 目录 章节列表 元信息 章节预览 章节摘要 本章说 章节数 toc chapter summary",
+  "tomato-novel.get_chapter":
+    "章节正文 段落 插图 阅读正文 读正文 看小说 章节内容 正文阅读 read text content",
+  "tomato-novel.search_book_text":
+    "书内搜索 全文检索 关键词 单书搜索 搜正文 找片段 search chapter text",
   "tomato-novel.list_community":
-    "书评 章评 段评 段评 duanping 弹幕 回复 划线 摘录 书圈 book club highlights",
-  "tomato-novel.post_community": "发书评 发段评 回复 点赞 点踩",
-  "tomato-novel.list_shelf": "书架 分组 阅读历史",
-  "tomato-novel.update_shelf": "加书架 移出书架 书架分组",
-  "tomato-novel.get_progress": "阅读进度 已读章节 续读",
-  "tomato-novel.put_progress": "同步进度 更新段落进度",
-  "tomato-novel.list_marks": "划线 书签 笔记 标注列表",
-  "tomato-novel.put_mark": "本地笔记 书签 批注",
-  "tomato-novel.search_library": "本地书库检索 全文检索 离线中文搜索",
-  "tomato-novel.get_library_status": "书库状态 账号连接状态 归档进度",
-  "tomato-novel.manage_library": "整书归档 全文索引 永久书库 清理正文",
+    "评论 书评 章评 段评 章节评论 书友圈 段评 duanping 弹幕 回复 划线 摘录 书圈 book club highlights reviews",
+  "tomato-novel.post_community":
+    "发评论 评论 发书评 写书评 发段评 回复评论 回复 点赞 点踩 互动",
+  "tomato-novel.list_shelf": "书架 我的书架 在读 历史记录 分组 阅读历史",
+  "tomato-novel.update_shelf":
+    "加书架 移出书架 收藏 删书 移动分组 整理书架 书架分组",
+  "tomato-novel.get_progress":
+    "阅读进度 已读章节 续读 读到哪 进度同步 已读列表",
+  "tomato-novel.put_progress":
+    "同步进度 更新段落进度 上传进度 保存进度 同步手机",
+  "tomato-novel.list_marks":
+    "划线 书签 笔记 标注列表 我的划线 个人笔记 摘录 批注",
+  "tomato-novel.put_mark":
+    "本地笔记 书签 批注 写笔记 记笔记 加书签 删除笔记 bookmark highlight",
+  "tomato-novel.search_library":
+    "本地书库检索 全文检索 离线中文搜索 离线搜索 搜书库 查笔记 书库搜索 本地搜索",
+  "tomato-novel.get_library_status":
+    "书库状态 账号连接状态 归档进度 连接状态 登录状态 账号状态 归档任务",
+  "tomato-novel.manage_library":
+    "整书归档 全文索引 永久书库 清理正文 归档 下载整书 缓存整书 建立索引 archive novel archive",
   "files.put_file": "暂存文件",
   "files.create_upload": "创建上传",
   "files.complete_upload": "确认上传",

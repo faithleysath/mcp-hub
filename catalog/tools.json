@@ -4,7 +4,7 @@
     "service": "tomato-novel",
     "name": "search_books",
     "title": "Search and discover novels",
-    "description": "Search novels, suggest keywords, list hot search terms, cue prompts, or character cards from public catalogs.",
+    "description": "Search novels, suggest keywords, list hot terms, cue prompts, or character cards from public catalogs.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -28,14 +28,14 @@
           ]
         },
         "query": {
-          "description": "Keywords for query modes",
+          "description": "Keywords for search, suggest, or character modes",
           "type": "string",
           "minLength": 1,
           "maxLength": 120
         },
         "tab": {
           "default": "book",
-          "description": "Search scope",
+          "description": "Scope for search mode",
           "type": "string",
           "enum": [
             "all",
@@ -325,7 +325,7 @@
     "service": "tomato-novel",
     "name": "discover_catalog",
     "title": "Browse categories and bookstore",
-    "description": "Browse novel categories, filtered lists, public or personalized bookstore feeds, rank cards, and short story feeds.",
+    "description": "Browse categories, filtered books (selection), public or personalized bookstore, rank cards, or short stories.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -349,7 +349,7 @@
         },
         "gender": {
           "default": "male",
-          "description": "Channel for categories",
+          "description": "Channel for categories mode",
           "type": "string",
           "enum": [
             "male",
@@ -357,7 +357,7 @@
           ]
         },
         "selection": {
-          "description": "Filter token from categories mode",
+          "description": "Filter token required for category_books mode",
           "type": "object",
           "properties": {
             "category_id": {
@@ -388,18 +388,18 @@
         },
         "personalized": {
           "default": false,
-          "description": "Use account recommendations for mall",
+          "description": "Use account recommendations for mall mode",
           "type": "boolean"
         },
         "tab_type": {
           "default": 2,
-          "description": "Bookstore tab code",
+          "description": "Bookstore tab code for mall mode",
           "type": "integer",
           "minimum": 0,
           "maximum": 50
         },
         "cell_id": {
-          "description": "Rank card identifier from mall",
+          "description": "Optional rank card ID from mall mode",
           "type": "string"
         },
         "offset": {
@@ -697,7 +697,7 @@
     "service": "tomato-novel",
     "name": "get_book",
     "title": "Get book details and links",
-    "description": "Fetch book metadata, related titles, author profile and works, share or short URLs, urge counts, story details, or resolve links.",
+    "description": "Fetch detail, related, author (author_id or book_id), share, short link, urge, story by post_id, or resolve a link (url).",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -710,7 +710,7 @@
       "properties": {
         "view": {
           "default": "detail",
-          "description": "Entity view to retrieve",
+          "description": "View to retrieve",
           "type": "string",
           "enum": [
             "detail",
@@ -724,28 +724,28 @@
           ]
         },
         "book_id": {
-          "description": "Book identifier",
+          "description": "Book ID for detail, related, share, short_url, urge, or author",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "Chapter identifier for urge stats",
+          "description": "Chapter ID for urge; local last chapter if omitted",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "author_id": {
-          "description": "Composite author identifier",
+          "description": "Author ID for author view; else resolved from book_id",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
         },
         "post_id": {
-          "description": "Short story post identifier",
+          "description": "Story post ID for short_story view",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "url": {
-          "description": "Book page or short link URL",
+          "description": "resolve_link: page or short link URL; short_url: changdunovel.com/wap URL",
           "type": "string",
           "minLength": 1,
           "maxLength": 512
@@ -755,7 +755,7 @@
           "description": "Zero-based start index",
           "type": "integer",
           "minimum": 0,
-          "maximum": 5000
+          "maximum": 10000
         },
         "limit": {
           "default": 15,
@@ -1145,7 +1145,7 @@
     "service": "tomato-novel",
     "name": "get_directory",
     "title": "Get chapter directory",
-    "description": "Read or sync a novel's full chapter directory, batch chapter metadata, or platform chapter summaries from local storage.",
+    "description": "Read or sync chapter TOC (book_id), batch chapter metadata (item_ids), or platform summaries (book_id and item_ids).",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1167,12 +1167,12 @@
           ]
         },
         "book_id": {
-          "description": "Book identifier",
+          "description": "Book ID for toc or summaries mode",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_ids": {
-          "description": "Chapter identifiers",
+          "description": "Chapter IDs for item_info or summaries mode",
           "minItems": 1,
           "maxItems": 50,
           "type": "array",
@@ -1367,7 +1367,7 @@
     "service": "tomato-novel",
     "name": "get_chapter",
     "title": "Read chapter text",
-    "description": "Read clean chapter paragraphs with exact paragraph indices from the permanent R2 archive or verified upstream read chain.",
+    "description": "Read clean chapter paragraphs with exact idx anchors from the local permanent archive or verified upstream channels.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1381,10 +1381,10 @@
         "item_id": {
           "type": "string",
           "pattern": "^\\d{1,24}$",
-          "description": "Chapter identifier"
+          "description": "Chapter ID from get_directory or search_book_text"
         },
         "book_id": {
-          "description": "Book identifier; auto-resolved if omitted",
+          "description": "Book ID; auto-resolved from local row or item_info when omitted",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -1595,7 +1595,7 @@
     "service": "tomato-novel",
     "name": "search_book_text",
     "title": "Search inside a novel",
-    "description": "Run native upstream full-text search inside one novel even before local archiving, with archive availability hints.",
+    "description": "Run live upstream full-text search inside one novel; for archived books also check search_library.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1609,7 +1609,7 @@
         "book_id": {
           "type": "string",
           "pattern": "^\\d{1,24}$",
-          "description": "Target book identifier"
+          "description": "Target novel ID"
         },
         "query": {
           "type": "string",
@@ -1787,7 +1787,7 @@
     "service": "tomato-novel",
     "name": "list_community",
     "title": "List novel community content",
-    "description": "Read book reviews, chapter or paragraph comments, counts, bullets, replies, highlights, excerpts, and reader circle feeds.",
+    "description": "Read book reviews, chapter or paragraph comments and counts, bullets, replies, highlights, excerpts, circle feeds, or forum ID.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1816,34 +1816,34 @@
           "description": "Community feed kind"
         },
         "book_id": {
-          "description": "Book identifier",
+          "description": "Book ID for reviews, circles, excerpts, highlights, or replies",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "Chapter identifier",
+          "description": "Chapter ID for chapter/para/bullet comments and circle_forum",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_version": {
-          "description": "Chapter version override",
+          "description": "Chapter version override from local TOC when omitted",
           "type": "string",
           "maxLength": 64
         },
         "para_index": {
-          "description": "Paragraph idx",
+          "description": "Paragraph idx from get_chapter (para_comments)",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000
         },
         "comment_id": {
-          "description": "Parent comment identifier",
+          "description": "Parent comment ID (replies)",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "reply_space": {
           "default": "book",
-          "description": "Reply space",
+          "description": "Reply space for replies kind",
           "type": "string",
           "enum": [
             "book",
@@ -1852,12 +1852,12 @@
           ]
         },
         "ref_reply_id": {
-          "description": "Reply identifier for nested replies",
+          "description": "Nested reply ID when reply_space is sub_reply",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "author_user_id": {
-          "description": "Numeric author user identifier",
+          "description": "Author user ID for circle_forum",
           "type": "string",
           "maxLength": 32
         },
@@ -1871,7 +1871,7 @@
           ]
         },
         "cursor": {
-          "description": "Opaque continuation cursor",
+          "description": "Opaque continuation cursor from next_cursor",
           "type": "string",
           "maxLength": 512
         },
@@ -1984,6 +1984,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "author_user_id": {
+                "type": "string"
               }
             },
             "required": [
@@ -2141,7 +2144,7 @@
     "service": "tomato-novel",
     "name": "post_community",
     "title": "Publish or react in community",
-    "description": "Post a book review, paragraph comment, or reply, or like or dislike a comment using the connected account without auto-retry.",
+    "description": "Post a book review, paragraph comment, or reply, or react to a comment using the connected account without auto-retry.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -2163,55 +2166,55 @@
           "description": "Community write action"
         },
         "book_id": {
-          "description": "Book identifier",
+          "description": "Book ID for add_book_review or add_para_comment (auto for add_reply)",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "Chapter identifier",
+          "description": "Chapter ID for add_para_comment or add_reply",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "para_index": {
-          "description": "Paragraph idx",
+          "description": "Paragraph idx from get_chapter (add_para_comment)",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000
         },
         "para_content": {
-          "description": "Paragraph text quote",
+          "description": "Quoted paragraph text for add_para_comment or add_reply",
           "type": "string",
           "maxLength": 500
         },
         "text": {
-          "description": "Comment or reply text",
+          "description": "Text for add_book_review, add_para_comment, or add_reply",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
         },
         "score": {
-          "description": "Even rating score",
+          "description": "Rating 0,2,4,6,8,10 for add_book_review",
           "type": "integer",
           "minimum": 0,
           "maximum": 10
         },
         "reply_to_comment_id": {
-          "description": "Target comment identifier",
+          "description": "Target comment ID for add_reply",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "reply_to_user_id": {
-          "description": "Target user identifier",
+          "description": "Target author_user_id from list_community for add_reply",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "object_id": {
-          "description": "Comment identifier for reaction",
+          "description": "Comment ID for react",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "reaction": {
-          "description": "Reaction kind",
+          "description": "Reaction type for react",
           "type": "string",
           "enum": [
             "like",
@@ -2344,13 +2347,13 @@
           ]
         },
         "group_name": {
-          "description": "Filter by group name",
+          "description": "Filter shelf view by group name",
           "type": "string",
           "maxLength": 64
         },
         "enrich": {
           "default": true,
-          "description": "Enrich missing titles via batch detail",
+          "description": "Fetch missing book titles for shelf view",
           "type": "boolean"
         },
         "offset": {
@@ -2574,13 +2577,13 @@
           "description": "Target book identifiers"
         },
         "group_name": {
-          "description": "Target group name",
+          "description": "Target group name (for move_group)",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
         },
         "group_id": {
-          "description": "Optional group identifier",
+          "description": "Optional group ID (for move_group)",
           "type": "string",
           "maxLength": 32
         }
@@ -2712,7 +2715,7 @@
           ]
         },
         "book_id": {
-          "description": "Book identifier",
+          "description": "Book ID for book or read_chapters view",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -2925,23 +2928,23 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 50000,
-          "description": "Exact paragraph idx"
+          "description": "Exact paragraph idx from get_chapter"
         },
         "total_paragraphs": {
-          "description": "Chapter paragraph count",
+          "description": "Chapter paragraph count; inferred if archived",
           "type": "integer",
           "minimum": 1,
           "maximum": 50000
         },
         "paragraph_offset": {
           "default": 0,
-          "description": "Character offset in paragraph",
+          "description": "Character offset within the paragraph",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000
         },
         "read_timestamp_ms": {
-          "description": "Epoch milliseconds",
+          "description": "Client read time in epoch milliseconds",
           "type": "integer",
           "minimum": 1600000000000,
           "maximum": 9007199254740991
@@ -3065,7 +3068,7 @@
     "service": "tomato-novel",
     "name": "list_marks",
     "title": "List highlights and notes",
-    "description": "Read remote underlines and bookmarks or merge them with local personal notes and bookmarks stored in the library.",
+    "description": "Read remote underlines and bookmarks or merge them with local notes and bookmarks, including pure local-note books.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3078,7 +3081,7 @@
       "properties": {
         "view": {
           "default": "items",
-          "description": "List marked books or details",
+          "description": "Marked book summary or mark items",
           "type": "string",
           "enum": [
             "books",
@@ -3086,7 +3089,7 @@
           ]
         },
         "book_id": {
-          "description": "Book identifier for details",
+          "description": "Book ID; needed to sync remote items",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -3340,11 +3343,11 @@
     "service": "tomato-novel",
     "name": "put_mark",
     "title": "Save or delete local notes",
-    "description": "Create, update, or soft-delete local highlights, bookmarks, and notes. Only local records can be mutated offline.",
+    "description": "Create, update, or soft-delete local highlights, bookmarks, and notes offline without calling upstream.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": false
     },
     "inputSchema": {
@@ -3360,14 +3363,14 @@
           "description": "Local mark mutation"
         },
         "mark_id": {
-          "description": "Existing local mark identifier",
+          "description": "Local mark ID for update or delete",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
         },
         "kind": {
           "default": "note",
-          "description": "Local mark kind",
+          "description": "Mark kind for upsert",
           "type": "string",
           "enum": [
             "highlight",
@@ -3376,33 +3379,33 @@
           ]
         },
         "book_id": {
-          "description": "Book identifier",
+          "description": "Book ID for upsert",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "Chapter identifier",
+          "description": "Chapter ID for upsert",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "para_index": {
-          "description": "Paragraph idx",
+          "description": "Paragraph idx from get_chapter",
           "type": "integer",
           "minimum": 0,
           "maximum": 50000
         },
         "quote_text": {
-          "description": "Quoted passage",
+          "description": "Quoted passage for upsert",
           "type": "string",
           "maxLength": 2000
         },
         "note_text": {
-          "description": "Personal note text",
+          "description": "Personal note text for upsert",
           "type": "string",
           "maxLength": 4000
         },
         "tags": {
-          "description": "Custom tags",
+          "description": "Custom tags for upsert",
           "maxItems": 10,
           "type": "array",
           "items": {
@@ -3587,7 +3590,7 @@
         },
         "scope": {
           "default": "all",
-          "description": "Index scope",
+          "description": "Search scope; bodies requires indexed books",
           "type": "string",
           "enum": [
             "all",
@@ -3598,7 +3601,7 @@
           ]
         },
         "book_id": {
-          "description": "Restrict to one book",
+          "description": "Optional book ID to narrow the search",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -3789,7 +3792,7 @@
     "service": "tomato-novel",
     "name": "get_library_status",
     "title": "Get account and library status",
-    "description": "Inspect account connection status, permanent library counts, full-text index coverage, and archive job progress.",
+    "description": "Inspect account status and connection link, library counts, full-text index coverage, and archive job progress.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3807,7 +3810,7 @@
         },
         "verify_account": {
           "default": false,
-          "description": "Run live account verification",
+          "description": "Verify account live upstream and refresh status",
           "type": "boolean"
         }
       },
@@ -4152,12 +4155,12 @@
     "id": "tomato-novel.manage_library",
     "service": "tomato-novel",
     "name": "manage_library",
-    "title": "Manage permanent library jobs",
-    "description": "Start, pause, resume, step, or cancel whole-book archiving, toggle per-book full-text indexing, or purge archived bodies.",
+    "title": "Archive and manage permanent library",
+    "description": "Start, pause, resume, step, or cancel whole-book archive jobs, toggle full-text indexing, or purge archived bodies.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": true
     },
     "inputSchema": {
@@ -4181,29 +4184,29 @@
         "book_id": {
           "type": "string",
           "pattern": "^\\d{1,24}$",
-          "description": "Target book identifier"
+          "description": "Target book ID"
         },
         "start_order": {
           "default": 0,
-          "description": "Start chapter order",
+          "description": "Start chapter order for start_archive",
           "type": "integer",
           "minimum": 0,
           "maximum": 50000
         },
         "end_order": {
-          "description": "Exclusive end chapter order",
+          "description": "Exclusive end chapter order for start_archive",
           "type": "integer",
           "minimum": 0,
           "maximum": 50000
         },
         "build_fulltext_index": {
           "default": true,
-          "description": "Index bodies during archiving",
+          "description": "Index bodies during start_archive",
           "type": "boolean"
         },
         "confirm_purge": {
           "default": false,
-          "description": "Confirm body deletion",
+          "description": "Set true to confirm purge_book_bodies",
           "type": "boolean"
         }
       },

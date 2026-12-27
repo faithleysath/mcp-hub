@@ -1,4 +1,5 @@
 import { gunzipBytes, gzipBytes } from "../protocol/crypto";
+import { tokenizeForIndex } from "../search/bigram";
 import type { LibraryBlobStore } from "../ports";
 
 export const BACKUP_KEEP_WEEKS = 8;
@@ -168,6 +169,7 @@ export async function restoreWeeklySnapshot(
       await db.batch(stmts.slice(i, i + 40));
     restored[table] = lines.length;
   }
+  await rebuildMetadataFts(db);
   await db
     .prepare(
       "UPDATE tomato_app_state SET snapshot_week = ?, snapshot_at = ?, updated_at = ? WHERE id = 1",
@@ -175,4 +177,90 @@ export async function restoreWeeklySnapshot(
     .bind(week, Date.now(), Date.now())
     .run();
   return { week, restored };
+}
+
+async function rebuildMetadataFts(db: D1Database): Promise<void> {
+  const books = await db
+    .prepare(
+      "SELECT id, title, author, abstract, category, tags_json FROM tomato_books",
+    )
+    .all<Record<string, any>>();
+  const bStmts: D1PreparedStatement[] = [];
+  for (const b of books.results) {
+    let tags = "";
+    try {
+      const parsed = JSON.parse(String(b.tags_json || "[]"));
+      if (Array.isArray(parsed)) tags = parsed.join(" ");
+    } catch {}
+    bStmts.push(
+      db.prepare("DELETE FROM tomato_book_fts WHERE rowid = ?").bind(b.id),
+      db
+        .prepare(
+          "INSERT INTO tomato_book_fts (rowid, title_bi, author_bi, abstract_bi, tags_bi) VALUES (?,?,?,?,?)",
+        )
+        .bind(
+          b.id,
+          tokenizeForIndex(String(b.title ?? "")),
+          tokenizeForIndex(String(b.author ?? "")),
+          tokenizeForIndex(String(b.abstract ?? "")),
+          tokenizeForIndex(`${b.category ?? ""} ${tags}`),
+        ),
+    );
+  }
+  for (let i = 0; i < bStmts.length; i += 40)
+    await db.batch(bStmts.slice(i, i + 40));
+
+  const chapters = await db
+    .prepare("SELECT id, title, volume_name FROM tomato_chapters")
+    .all<Record<string, any>>();
+  const cStmts: D1PreparedStatement[] = [];
+  for (const c of chapters.results)
+    cStmts.push(
+      db
+        .prepare("DELETE FROM tomato_chapter_title_fts WHERE rowid = ?")
+        .bind(c.id),
+      db
+        .prepare(
+          "INSERT INTO tomato_chapter_title_fts (rowid, title_bi, volume_bi) VALUES (?,?,?)",
+        )
+        .bind(
+          c.id,
+          tokenizeForIndex(String(c.title ?? "")),
+          tokenizeForIndex(String(c.volume_name ?? "")),
+        ),
+    );
+  for (let i = 0; i < cStmts.length; i += 40)
+    await db.batch(cStmts.slice(i, i + 40));
+
+  const marks = await db
+    .prepare(
+      "SELECT seq, quote_text, note_text, tags_json, deleted_at FROM tomato_marks",
+    )
+    .all<Record<string, any>>();
+  const mStmts: D1PreparedStatement[] = [];
+  for (const m of marks.results) {
+    mStmts.push(
+      db.prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?").bind(m.seq),
+    );
+    if (m.deleted_at !== null && m.deleted_at !== undefined) continue;
+    let tags = "";
+    try {
+      const parsed = JSON.parse(String(m.tags_json || "[]"));
+      if (Array.isArray(parsed)) tags = parsed.join(" ");
+    } catch {}
+    mStmts.push(
+      db
+        .prepare(
+          "INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?,?,?,?)",
+        )
+        .bind(
+          m.seq,
+          tokenizeForIndex(String(m.quote_text ?? "")),
+          tokenizeForIndex(String(m.note_text ?? "")),
+          tokenizeForIndex(tags),
+        ),
+    );
+  }
+  for (let i = 0; i < mStmts.length; i += 40)
+    await db.batch(mStmts.slice(i, i + 40));
 }

@@ -198,7 +198,6 @@ export async function readWithSnapshot<T>(opts: {
         value: JSON.parse(row.payload_json) as T,
         meta: localMeta(true, true, messageForError(err.code), true, err.code, [
           ...(err.opts.trace ?? []),
-          ...(err.code ? [] : []),
         ]),
       };
     throw err;

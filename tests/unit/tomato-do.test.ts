@@ -561,3 +561,47 @@ it("keeps DO SQLite strictly runtime-only (4 tables) and chains Alarm slices", a
     .first<any>();
   expect(j2.completed_chapters).toBeGreaterThan(j1.completed_chapters);
 }, 60_000);
+
+it("reconcileFromCron re-arms due cooldown jobs and future MIN(next_run_at) when alarm is missing", async () => {
+  const now = Date.now();
+  {
+    const h = makeHarness();
+    const dueAt = Date.now() - 2000;
+    await h.env.TOMATO_DB.batch([
+      (h.env.TOMATO_DB as any)
+        .prepare(
+          "INSERT INTO tomato_books (book_id, title, created_at, updated_at) VALUES ('7422707296066699001', '冷却书', ?, ?)",
+        )
+        .bind(now, now),
+      (h.env.TOMATO_DB as any)
+        .prepare(
+          "INSERT INTO tomato_archive_jobs (book_id, status, next_run_at, created_at, updated_at) VALUES ('7422707296066699001', 'cooldown', ?, ?, ?)",
+        )
+        .bind(dueAt, now, now),
+    ]);
+    h.setAlarm(null);
+    const r = await h.runtime.reconcileFromCron();
+    expect(r.rearmed_jobs).toBeGreaterThanOrEqual(1);
+    expect(h.getAlarm()).not.toBeNull();
+  }
+  {
+    const h = makeHarness();
+    const futureAt = Date.now() + 180_000;
+    await h.env.TOMATO_DB.batch([
+      (h.env.TOMATO_DB as any)
+        .prepare(
+          "INSERT INTO tomato_books (book_id, title, created_at, updated_at) VALUES ('7422707296066699002', '未来冷却书', ?, ?)",
+        )
+        .bind(now, now),
+      (h.env.TOMATO_DB as any)
+        .prepare(
+          "INSERT INTO tomato_archive_jobs (book_id, status, next_run_at, created_at, updated_at) VALUES ('7422707296066699002', 'cooldown', ?, ?, ?)",
+        )
+        .bind(futureAt, now, now),
+    ]);
+    h.setAlarm(null);
+    const r = await h.runtime.reconcileFromCron();
+    expect(r.rearmed_jobs).toBeGreaterThanOrEqual(1);
+    expect(h.getAlarm()).toBe(futureAt);
+  }
+});

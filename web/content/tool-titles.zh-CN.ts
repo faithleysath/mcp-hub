@@ -101,7 +101,7 @@ export const toolDescriptions: Record<string, string> = {
   "tomato-novel.get_book": "查书籍详情、作者、相似书、分享短链与链接解析。",
   "tomato-novel.get_directory": "同步完整目录并读取章节元信息或平台预览。",
   "tomato-novel.get_chapter":
-    "阅读正文和插图，可按关键词定位片段或查看前后章。",
+    "分页读取章节正文、精确段落号与插图，优先使用永久书库。",
   "tomato-novel.search_book_text": "用上游原生检索在单本书内查找关键词片段。",
   "tomato-novel.list_community":
     "读书评、章评段评、弹幕、回复、划线与书圈动态。",

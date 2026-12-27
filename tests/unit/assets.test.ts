@@ -160,6 +160,9 @@ it("keeps pricing off the market and preserves service titles", async () => {
     "<b>get_chapter</b><span>章节正文</span>",
   );
   expect(html["servers/tomato-novel.html"]).toContain(
+    "分页读取章节正文、精确段落号与插图，优先使用永久书库。",
+  );
+  expect(html["servers/tomato-novel.html"]).not.toContain(
     "阅读正文和插图，可按关键词定位片段或查看前后章。",
   );
   expect(market).not.toMatch(/class="rate"|命中|回源|Credits/);

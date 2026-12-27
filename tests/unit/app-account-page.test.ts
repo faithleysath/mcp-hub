@@ -1,4 +1,5 @@
 import { it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { assets, pages } from "../../scripts/build";
 import { artifact } from "../../scripts/lint";
 
@@ -30,7 +31,26 @@ it("renders the account modal only on tomato detail with zero demo markup or inl
   expect(artifact("dist/style.css", css)).toEqual([]);
 
   const jsPath = [...build.files.keys()].find(
-    (k) => k.endsWith(".js") && new TextDecoder().decode(build.files.get(k)!).includes("/api/me/apps/"),
+    (k) =>
+      k.endsWith(".js") &&
+      new TextDecoder().decode(build.files.get(k)!).includes("/api/me/apps/"),
   );
   expect(jsPath).toBeTruthy();
+});
+
+it("matches prototype verify inert state, stale QR shape-rendering, and single tab focus", async () => {
+  const build = await assets();
+  const cssPath = [...build.files.keys()].find((k) => k.endsWith(".css"))!;
+  const css = new TextDecoder().decode(build.files.get(cssPath)!);
+  expect(css).toMatch(
+    /#manage \.qr-paper\.stale > svg\s*\{[^}]*shape-rendering:\s*auto[^}]*\}/,
+  );
+
+  const src = readFileSync("web/client/app-account.ts", "utf8");
+  expect(src).toContain("danger.inert = true;");
+  expect(src).toContain("unlink.disabled = true;");
+  expect(src).toContain("danger.inert = false;");
+  expect(src).toContain("unlink.disabled = false;");
+  const focusExpr = "$(`#tab-${key}`, box)?.focus({ preventScroll: true });";
+  expect(src.split(focusExpr).length - 1).toBe(1);
 });

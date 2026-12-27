@@ -500,8 +500,6 @@ export function appAccount(slug: string) {
         if (method !== key) {
           disconnected(key);
           clearAlert();
-        } else {
-          $(`#tab-${key}`, box)?.focus({ preventScroll: true });
         }
         $(`#tab-${key}`, box)?.focus({ preventScroll: true });
       });
@@ -980,6 +978,8 @@ export function appAccount(slug: string) {
       async () => {
         clearAlert();
         danger.open = false;
+        danger.inert = true;
+        unlink.disabled = true;
         check.disabled = true;
         check.setAttribute("aria-busy", "true");
         check.textContent = "验活中…";
@@ -999,6 +999,8 @@ export function appAccount(slug: string) {
           }
         } catch (e) {
           if (!box.open || token !== flowToken) return;
+          danger.inert = false;
+          unlink.disabled = false;
           check.disabled = false;
           check.removeAttribute("aria-busy");
           check.textContent = "立即验活";

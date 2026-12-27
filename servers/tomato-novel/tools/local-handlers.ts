@@ -167,8 +167,9 @@ export async function handleGetLibraryStatus(
   ctx: TomatoToolContext,
 ) {
   const trace: string[] = [];
-  if (args.verify_account && ctx.verifyAccount) {
-    await ctx.verifyAccount();
+  const verifiedLive = Boolean(args.verify_account && ctx.verifyAccount);
+  if (verifiedLive) {
+    await ctx.verifyAccount!();
   }
   const state = await ctx.db
     .prepare(
@@ -246,7 +247,10 @@ export async function handleGetLibraryStatus(
     library,
     jobs,
     ...(bookStatus ? { book_status: bookStatus } : {}),
-    ...localMeta(ctx),
+    ...localMeta(
+      ctx,
+      verifiedLive ? { source: "upstream", lane: "user", cached: false } : {},
+    ),
     _trace: trace,
   };
 }
@@ -266,33 +270,29 @@ export async function handleManageLibrary(
       )
       .bind(bookId, now, now)
       .run();
-    const existing = await getJob(ctx.db, bookId);
-    const activeStates = ["queued", "running", "paused", "cooldown"];
-    if (!existing || !activeStates.includes(String(existing.status))) {
+    await ctx.db
+      .prepare(
+        `INSERT INTO tomato_archive_jobs (book_id, status, start_order, end_order, cursor_order, contiguous_item_id, total_chapters, completed_chapters, failed_chapters, retry_pass, build_fulltext_index, batch_size, batches_per_slice, pacing_ms, next_run_at, consecutive_errors, degraded_streak, heartbeat_at, created_at, updated_at)
+         VALUES (?, 'queued', ?, ?, ?, '', 0, 0, 0, 0, ?, 30, 6, 1350, 0, 0, 0, 0, ?, ?)
+         ON CONFLICT(book_id) DO UPDATE SET status='queued', start_order=excluded.start_order, end_order=excluded.end_order, cursor_order=excluded.cursor_order, contiguous_item_id='', total_chapters=0, completed_chapters=0, failed_chapters=0, retry_pass=0, build_fulltext_index=excluded.build_fulltext_index, batch_size=30, batches_per_slice=6, pacing_ms=1350, next_run_at=0, consecutive_errors=0, degraded_streak=0, heartbeat_at=0, last_error_code=NULL, started_at=NULL, finished_at=NULL, created_at=excluded.created_at, updated_at=excluded.updated_at`,
+      )
+      .bind(
+        bookId,
+        args.start_order ?? 0,
+        args.end_order ?? null,
+        args.start_order ?? 0,
+        args.build_fulltext_index === false ? 0 : 1,
+        now,
+        now,
+      )
+      .run();
+    if (args.build_fulltext_index !== false)
       await ctx.db
         .prepare(
-          `INSERT INTO tomato_archive_jobs (book_id, status, start_order, end_order, cursor_order, total_chapters, build_fulltext_index, batch_size, batches_per_slice, pacing_ms, next_run_at, created_at, updated_at)
-           VALUES (?, 'queued', ?, ?, ?, 0, ?, 30, 6, 1350, 0, ?, ?)
-           ON CONFLICT(book_id) DO UPDATE SET status='queued', start_order=excluded.start_order, end_order=excluded.end_order, cursor_order=excluded.cursor_order, build_fulltext_index=excluded.build_fulltext_index, batch_size=30, batches_per_slice=6, pacing_ms=1350, next_run_at=0, failed_chapters=0, degraded_streak=0, consecutive_errors=0, last_error_code=NULL, finished_at=NULL, created_at=excluded.created_at, updated_at=excluded.updated_at`,
+          "UPDATE tomato_books SET fulltext_indexed = 1 WHERE book_id = ?",
         )
-        .bind(
-          bookId,
-          args.start_order ?? 0,
-          args.end_order ?? null,
-          args.start_order ?? 0,
-          args.build_fulltext_index === false ? 0 : 1,
-          now,
-          now,
-        )
+        .bind(bookId)
         .run();
-      if (args.build_fulltext_index !== false)
-        await ctx.db
-          .prepare(
-            "UPDATE tomato_books SET fulltext_indexed = 1 WHERE book_id = ?",
-          )
-          .bind(bookId)
-          .run();
-    }
     await ctx.wakeArchive();
     const j = await getJob(ctx.db, bookId);
     return {
@@ -302,6 +302,9 @@ export async function handleManageLibrary(
       ...localMeta(ctx, { cached: false }),
     };
   }
+
+  let indexedChapters: number | undefined;
+  let statusMessage: string | null = null;
 
   if (action === "pause_archive") {
     await ctx.db
@@ -313,7 +316,7 @@ export async function handleManageLibrary(
   } else if (action === "resume_archive") {
     await ctx.db
       .prepare(
-        "UPDATE tomato_archive_jobs SET status = 'queued', next_run_at = 0, last_error_code = NULL, updated_at = ? WHERE book_id = ? AND status IN ('paused','cooldown','failed','partial','cancelled')",
+        "UPDATE tomato_archive_jobs SET status = 'queued', cursor_order = CASE WHEN status IN ('partial','failed','cancelled') THEN start_order ELSE cursor_order END, contiguous_item_id = CASE WHEN status IN ('partial','failed','cancelled') THEN '' ELSE contiguous_item_id END, retry_pass = 0, consecutive_errors = 0, degraded_streak = 0, next_run_at = 0, last_error_code = NULL, finished_at = NULL, updated_at = ? WHERE book_id = ? AND status IN ('paused','cooldown','failed','partial','cancelled')",
       )
       .bind(now, bookId)
       .run();
@@ -399,6 +402,22 @@ export async function handleManageLibrary(
           continue;
         }
       }
+      const idxRow = await ctx.db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND body_indexed_hash IS NOT NULL",
+        )
+        .bind(bookId)
+        .first<{ n: number }>();
+      const remRow = await ctx.db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL AND body_indexed_hash IS NULL",
+        )
+        .bind(bookId)
+        .first<{ n: number }>();
+      indexedChapters = idxRow?.n ?? 0;
+      const remaining = remRow?.n ?? 0;
+      if (remaining > 0)
+        statusMessage = `${remaining} archived chapters remain unindexed; call enable_fulltext_index again`;
     }
   } else if (action === "purge_book_bodies") {
     if (args.confirm_purge !== true)
@@ -445,6 +464,9 @@ export async function handleManageLibrary(
     action,
     book_id: bookId,
     ...(j ? { job: jobRowToSummary(j) } : {}),
-    ...localMeta(ctx, { cached: false }),
+    ...(indexedChapters !== undefined
+      ? { indexed_chapters: indexedChapters }
+      : {}),
+    ...localMeta(ctx, { cached: false, message: statusMessage }),
   };
 }

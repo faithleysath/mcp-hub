@@ -63,6 +63,21 @@ export function failureCode(raw: unknown): FailureCode {
     (Object.hasOwn(aliases, key) ? aliases[key] : "REQUEST_FAILED")
   );
 }
+export function appAccountAuthMessage(
+  toolId: string | undefined,
+  message: unknown,
+): string | null {
+  if (!toolId || !toolId.startsWith("tomato-novel.")) return null;
+  if (
+    message ===
+    "Connect tomato-novel account at https://mcp.isok.dev/servers/tomato-novel"
+  )
+    return message;
+  if (message === "Tomato account session expired; reconnect the account")
+    return message + " at https://mcp.isok.dev/servers/tomato-novel";
+  return null;
+}
+
 export function toolFailure(
   raw: unknown,
   message: string,

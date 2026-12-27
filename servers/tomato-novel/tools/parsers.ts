@@ -26,19 +26,6 @@ export function cleanText(v: unknown, max = 2000): string {
     .slice(0, max);
 }
 
-export function findDeepVal(obj: unknown, key: string, depth = 0): any {
-  if (!obj || typeof obj !== "object" || depth > 10) return undefined;
-  if (Object.prototype.hasOwnProperty.call(obj, key)) {
-    const v = (obj as any)[key];
-    if (v !== undefined && v !== null && v !== "") return v;
-  }
-  for (const v of Object.values(obj)) {
-    const found = findDeepVal(v, key, depth + 1);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
 export function parseTags(v: unknown): string[] {
   if (Array.isArray(v))
     return v
@@ -244,6 +231,9 @@ export function parseComments(json: any) {
       const text = cleanText(c?.text ?? c?.content ?? c?.para_content, 2000);
       if (!text) return null;
       const pi = Number(c?.para_index);
+      const rawUid = c?.user_id ?? c?.user_info?.user_id;
+      const uid =
+        rawUid !== undefined && rawUid !== null ? String(rawUid).trim() : "";
       return {
         comment_id: cid || String(toInt(c?.comment_id_str, 0)),
         text,
@@ -253,6 +243,7 @@ export function parseComments(json: any) {
         ),
         like_count: toInt(c?.digg_count ?? c?.digg_cnt ?? c?.like_count, 0),
         reply_count: toInt(c?.reply_count ?? c?.reply_num, 0),
+        ...(uid && uid.length <= 32 ? { author_user_id: uid } : {}),
         ...(Number.isFinite(pi) && c?.para_index !== undefined
           ? { para_index: pi }
           : {}),
@@ -261,9 +252,19 @@ export function parseComments(json: any) {
     .filter((x: any): x is NonNullable<typeof x> => Boolean(x && x.comment_id));
   const totalRaw = d?.common_list_info?.total ?? d?.total ?? d?.total_count;
   const scoreExtra = d?.extra ?? {};
+  const rawCursor = d?.common_list_info?.cursor ?? d?.cursor ?? d?.next_cursor;
+  const rawHasMore = d?.common_list_info?.has_more ?? d?.has_more;
   return {
     comments: items,
     total: totalRaw !== undefined ? toInt(totalRaw, items.length) : undefined,
+    hasMore:
+      typeof rawHasMore === "boolean"
+        ? rawHasMore
+        : rawHasMore === 1
+          ? true
+          : rawHasMore === 0
+            ? false
+            : undefined,
     score_summary:
       scoreExtra.score_cnt !== undefined || scoreExtra.score_text !== undefined
         ? {
@@ -271,9 +272,10 @@ export function parseComments(json: any) {
             score_text: cleanText(scoreExtra.score_text, 80),
           }
         : undefined,
-    nextRawCursor: d?.common_list_info?.cursor
-      ? String(d.common_list_info.cursor)
-      : undefined,
+    nextRawCursor:
+      rawCursor !== undefined && rawCursor !== null && String(rawCursor) !== ""
+        ? String(rawCursor)
+        : undefined,
   };
 }
 

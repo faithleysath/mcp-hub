@@ -278,6 +278,7 @@ export async function handleGetBook(
     const bookId = requireId(args.book_id, "book_id");
     const local = await ctx.db
       .prepare("SELECT * FROM tomato_books WHERE book_id = ?")
+      .bind(bookId)
       .first<Record<string, any>>();
     const windowSec = bookWindowSec(local?.creation_status);
     if (
@@ -374,13 +375,38 @@ export async function handleGetBook(
   if (!apiIdMap[view])
     throw new TomatoError("INVALID_ARGUMENTS", "Unsupported view");
 
+  if (["related", "share", "urge"].includes(view))
+    requireId(args.book_id, "book_id");
+  if (view === "author" && !args.author_id && !args.book_id)
+    throw new TomatoError(
+      "INVALID_ARGUMENTS",
+      "author_id or book_id is required for author view",
+    );
+  if (view === "short_story") requireId(args.post_id, "post_id");
+  if (view === "short_url") {
+    if (args.url) assertWapShareUrl(String(args.url));
+    else requireId(args.book_id, "book_id");
+  }
+
   const preTrace: string[] = [];
   let authorId = args.author_id;
   if (view === "author" && !authorId && args.book_id) {
-    const d = await ctx.api.pub.bookDetail(args.book_id);
-    authorId = String(d.data?.author_id || "");
-    preTrace.push(...d.trace);
+    const localBook = await ctx.db
+      .prepare("SELECT author_id FROM tomato_books WHERE book_id = ?")
+      .bind(args.book_id)
+      .first<{ author_id: string | null }>();
+    if (localBook?.author_id) authorId = String(localBook.author_id);
+    else {
+      const d = await ctx.api.pub.bookDetail(args.book_id);
+      authorId = String(d.data?.author_id || "");
+      preTrace.push(...d.trace);
+    }
   }
+  if (view === "author" && !authorId)
+    throw new TomatoError(
+      "INVALID_ARGUMENTS",
+      "Could not resolve author_id for book",
+    );
   let itemId = args.item_id;
   if (view === "urge" && !itemId) {
     const last = await ctx.db
@@ -390,13 +416,18 @@ export async function handleGetBook(
       .bind(args.book_id)
       .first<{ item_id: string }>();
     itemId = last?.item_id;
+    if (!itemId)
+      throw new TomatoError(
+        "INVALID_ARGUMENTS",
+        "item_id is required for urge view when no local chapters exist",
+      );
   }
 
   const snap = await readWithSnapshot({
     db: ctx.db,
     lane: "public",
     apiId: apiIdMap[view],
-    entityId: args.book_id ?? "",
+    entityId: args.book_id ?? args.post_id ?? args.author_id ?? "",
     params: {
       view,
       book_id: args.book_id,
@@ -415,7 +446,7 @@ export async function handleGetBook(
         book_id: args.book_id,
         item_id: itemId,
         author_id: authorId,
-        post_id: args.post_id ?? args.book_id,
+        post_id: args.post_id,
         url: args.url,
         limit: args.limit ?? 15,
         offset: args.offset ?? 0,
@@ -423,8 +454,14 @@ export async function handleGetBook(
       const value: Record<string, any> = {};
       let meaningful = false;
       if (view === "related") {
-        const cards = bookCards(r.data).slice(0, args.limit ?? 15);
+        const limit = args.limit ?? 15;
+        const cards = bookCards(r.data).slice(0, limit);
         value.related_books = cards;
+        value.returned = cards.length;
+        value.has_more = cards.length >= limit && cards.length > 0;
+        value.next_offset = value.has_more
+          ? (args.offset ?? 0) + cards.length
+          : null;
         meaningful = cards.length > 0;
       } else if (view === "author") {
         value.author = parseAuthorData(authorId ?? "", r.data);
@@ -447,7 +484,7 @@ export async function handleGetBook(
         meaningful = true;
       } else {
         value.short_story = {
-          post_id: String(args.post_id ?? args.book_id ?? ""),
+          post_id: String(args.post_id ?? ""),
           text: cleanText(r.data?.content ?? r.data?.text ?? "", 12000),
         };
         meaningful = value.short_story.text.length > 0;
@@ -461,6 +498,22 @@ export async function handleGetBook(
     ...pickBase(snap.meta),
     _trace: [...preTrace, ...snap.meta.trace],
   };
+}
+
+function assertWapShareUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    if (
+      u.protocol === "https:" &&
+      u.hostname === "changdunovel.com" &&
+      u.pathname.startsWith("/wap/")
+    )
+      return u.toString();
+  } catch {}
+  throw new TomatoError(
+    "INVALID_ARGUMENTS",
+    "url must be a https://changdunovel.com/wap/ link",
+  );
 }
 
 function parseTagsFromJson(s: unknown): string[] {
@@ -865,35 +918,78 @@ const COMMUNITY_API: Record<string, string> = {
   circle_forum: "API-118",
 };
 
+function decodeCommunityCursor(raw: string | undefined): {
+  rawCursor?: string;
+  offset?: number;
+} {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(decodeURIComponent(atob(raw))) as {
+      c?: unknown;
+      o?: unknown;
+    };
+    if (parsed && typeof parsed.c === "string" && parsed.c.length > 0) {
+      return {
+        rawCursor: parsed.c.slice(0, 512),
+        ...(Number.isSafeInteger(parsed.o) && Number(parsed.o) >= 0
+          ? { offset: Number(parsed.o) }
+          : {}),
+      };
+    }
+  } catch {}
+  throw new TomatoError("INVALID_ARGUMENTS", "Invalid cursor");
+}
+
 export async function handleListCommunity(
   args: Record<string, any>,
   ctx: TomatoToolContext,
 ) {
-  const kind = String(args.kind);
+  const kind = String(args.kind ?? "");
   const apiId = COMMUNITY_API[kind];
   if (!apiId)
     throw new TomatoError("INVALID_ARGUMENTS", "Unsupported community kind");
-  const needsItem = [
-    "chapter_comments",
-    "para_counts",
-    "para_comments",
-    "bullet_comments",
-  ].includes(kind);
-  if (needsItem) requireId(args.item_id, "item_id");
-  else if (kind !== "replies") requireId(args.book_id, "book_id");
-  if (kind === "replies") {
-    requireId(args.comment_id, "comment_id");
-    if (!args.book_id) args = { ...args, book_id: args.comment_id };
-  }
+
+  let bookId = args.book_id ? String(args.book_id) : undefined;
+  const itemId = args.item_id ? String(args.item_id) : "";
+  const localCh = itemId ? await getChapterRow(ctx.db, itemId) : null;
+  if (!bookId && localCh?.book_id) bookId = String(localCh.book_id);
+
+  if (
+    [
+      "book_reviews",
+      "highlights",
+      "excerpts",
+      "circle_topics",
+      "circle_comments",
+      "circle_forum",
+    ].includes(kind)
+  )
+    requireId(bookId, "book_id");
+  if (
+    [
+      "chapter_comments",
+      "para_counts",
+      "para_comments",
+      "bullet_comments",
+    ].includes(kind)
+  )
+    requireId(itemId, "item_id");
+  if (kind === "circle_forum") requireId(itemId, "item_id");
+  if (kind === "chapter_comments" || kind === "para_comments")
+    requireId(bookId, "book_id");
   if (kind === "para_comments" && args.para_index === undefined)
     throw new TomatoError("INVALID_ARGUMENTS", "para_index is required");
+  if (kind === "replies") {
+    requireId(args.comment_id, "comment_id");
+    if (!bookId) bookId = String(args.comment_id);
+  }
 
-  const itemId = args.item_id ?? "";
-  const localCh = itemId ? await getChapterRow(ctx.db, itemId) : null;
+  const cursorInfo = decodeCommunityCursor(args.cursor);
+  const effectiveOffset = cursorInfo.offset ?? args.offset ?? 0;
+  const limit = args.limit ?? 20;
   const itemVersion =
     args.item_version ??
     (localCh?.upstream_version ? String(localCh.upstream_version) : "");
-
   const windowClean =
     kind === "circle_forum" || kind === "highlights" || kind === "excerpts"
       ? 21600
@@ -903,18 +999,20 @@ export async function handleListCommunity(
     db: ctx.db,
     lane: "public",
     apiId,
-    entityId: args.book_id ?? itemId,
+    entityId: bookId ?? itemId,
     params: {
       kind,
-      book_id: args.book_id,
-      item_id: args.item_id,
+      book_id: bookId,
+      item_id: itemId || undefined,
       para_index: args.para_index,
       comment_id: args.comment_id,
       reply_space: args.reply_space,
+      ref_reply_id: args.ref_reply_id,
+      author_user_id: args.author_user_id,
       sort: args.sort,
-      cursor: args.cursor ?? "",
-      offset: args.offset ?? 0,
-      limit: args.limit ?? 20,
+      cursor: cursorInfo.rawCursor ?? "",
+      offset: effectiveOffset,
+      limit,
     },
     tier: "F3",
     windowSec: windowClean,
@@ -923,23 +1021,39 @@ export async function handleListCommunity(
     fetcher: async () => {
       const r = await ctx.api.pub.communityRead(kind, {
         ...args,
+        book_id: bookId,
+        item_id: itemId || undefined,
+        cursor: cursorInfo.rawCursor,
+        offset: effectiveOffset,
+        limit,
         item_version: itemVersion,
       });
       const value: Record<string, any> = {};
       let meaningful = false;
       let count = 0;
+      let more = false;
+      const nonPaginated = [
+        "para_counts",
+        "highlights",
+        "circle_forum",
+      ].includes(kind);
       if (kind === "para_counts") {
         value.para_counts = parseParaCounts(r.json);
         count = value.para_counts.length;
         meaningful = count > 0;
       } else if (kind === "highlights" || kind === "excerpts") {
-        value.highlights = parseHighlights(r.json, kind === "excerpts");
+        value.highlights = parseHighlights(r.json, kind === "excerpts").slice(
+          0,
+          limit,
+        );
         count = value.highlights.length;
         meaningful = count > 0;
+        more = kind === "excerpts" && count >= limit;
       } else if (kind === "circle_topics") {
-        value.topics = parseTopics(r.json);
+        value.topics = parseTopics(r.json).slice(0, limit);
         count = value.topics.length;
         meaningful = count > 0;
+        more = count >= limit;
       } else if (kind === "circle_forum") {
         const fid = findForumId(r.json);
         if (fid) value.forum_id = fid;
@@ -947,31 +1061,48 @@ export async function handleListCommunity(
         meaningful = Boolean(fid);
       } else {
         const p = parseComments(r.json);
-        value.comments = p.comments.slice(0, args.limit ?? 50);
+        value.comments = p.comments.slice(0, limit);
         count = value.comments.length;
         if (p.total !== undefined) value.total = p.total;
         if (p.score_summary) value.score_summary = p.score_summary;
         meaningful = count > 0;
-        value.next_raw_cursor = p.nextRawCursor ?? "";
+        if (p.nextRawCursor && count > 0)
+          value.next_raw_cursor = p.nextRawCursor;
+        const nextOffset = effectiveOffset + count;
+        const offsetPagingSupported =
+          !["book_reviews", "para_comments", "replies"].includes(kind) ||
+          Boolean(r.fallbackUsed);
+        if (count > 0) {
+          if (p.nextRawCursor) more = p.hasMore ?? true;
+          else if (offsetPagingSupported)
+            more =
+              p.hasMore ??
+              (p.total !== undefined
+                ? nextOffset < Number(p.total)
+                : count >= limit);
+          else more = false;
+        }
       }
-      const hasMore =
-        value.total !== undefined
-          ? (args.offset ?? 0) + count < Number(value.total)
-          : count >= (args.limit ?? 20);
+      const nextOffset = effectiveOffset + count;
       value.returned = count;
-      value.has_more = hasMore;
-      value.next_offset = hasMore ? (args.offset ?? 0) + count : null;
+      value.has_more = !nonPaginated && more && count > 0;
+      value.next_offset = value.has_more ? nextOffset : null;
+      if (!value.has_more) delete value.next_raw_cursor;
       return { value, meaningful, trace: r.trace };
     },
   });
   const { next_raw_cursor, ...cleanValue } = snap.value as any;
-  const nextCursor = next_raw_cursor
-    ? btoa(
-        encodeURIComponent(
-          JSON.stringify({ c: next_raw_cursor, o: snap.value.next_offset }),
-        ),
-      )
-    : null;
+  const nextCursor =
+    cleanValue.has_more && next_raw_cursor
+      ? btoa(
+          encodeURIComponent(
+            JSON.stringify({
+              c: next_raw_cursor,
+              o: cleanValue.next_offset,
+            }),
+          ),
+        )
+      : null;
   return {
     kind,
     ...cleanValue,

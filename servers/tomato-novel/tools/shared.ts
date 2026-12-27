@@ -2,7 +2,6 @@ import { makeFreshness } from "../../../shared/contracts";
 import type { BaseMeta } from "../freshness/matrix";
 import {
   readStoredChapter,
-  type BookCardRow,
   type StoredChapterJson,
 } from "../storage/library-store";
 import type { TomatoToolContext } from "../ports";
@@ -146,8 +145,4 @@ export function sliceParagraphs(
   const nextOffset =
     offset + page.length < paras.length ? offset + page.length : null;
   return { page, nextOffset, hasMore: nextOffset !== null };
-}
-
-export function toBookCardInput(c: BookCardRow) {
-  return c;
 }

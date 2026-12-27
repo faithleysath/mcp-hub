@@ -64,6 +64,7 @@ const commentItem = z.strictObject({
   like_count: z.int(),
   reply_count: z.int(),
   para_index: z.int().optional(),
+  author_user_id: z.string().optional(),
 });
 
 const shelfItem = z.strictObject({
@@ -124,7 +125,7 @@ export const tools = [
     name: "search_books",
     title: "Search and discover novels",
     description:
-      "Search novels, suggest keywords, list hot search terms, cue prompts, or character cards from public catalogs.",
+      "Search novels, suggest keywords, list hot terms, cue prompts, or character cards from public catalogs.",
     annotations: ro,
     input: z.strictObject({
       mode: z
@@ -136,18 +137,12 @@ export const tools = [
         .min(1)
         .max(120)
         .optional()
-        .describe("Keywords for query modes"),
+        .describe("Keywords for search, suggest, or character modes"),
       tab: z
         .enum(["all", "book", "fulltext"])
         .default("book")
-        .describe("Search scope"),
-      offset: z
-        .int()
-        .min(0)
-        .max(10000)
-        .default(0)
-        .describe("Zero-based start index"),
-      limit: z.int().min(1).max(50).default(15).describe("Items per page"),
+        .describe("Scope for search mode"),
+      ...pageInput,
       force_refresh: forceInput,
     }),
     output: z.strictObject({
@@ -177,7 +172,7 @@ export const tools = [
     name: "discover_catalog",
     title: "Browse categories and bookstore",
     description:
-      "Browse novel categories, filtered lists, public or personalized bookstore feeds, rank cards, and short story feeds.",
+      "Browse categories, filtered books (selection), public or personalized bookstore, rank cards, or short stories.",
     annotations: ro,
     input: z.strictObject({
       mode: z
@@ -186,21 +181,24 @@ export const tools = [
       gender: z
         .enum(["male", "female"])
         .default("male")
-        .describe("Channel for categories"),
+        .describe("Channel for categories mode"),
       selection: selectionSchema
         .optional()
-        .describe("Filter token from categories mode"),
+        .describe("Filter token required for category_books mode"),
       personalized: z
         .boolean()
         .default(false)
-        .describe("Use account recommendations for mall"),
+        .describe("Use account recommendations for mall mode"),
       tab_type: z
         .int()
         .min(0)
         .max(50)
         .default(2)
-        .describe("Bookstore tab code"),
-      cell_id: z.string().optional().describe("Rank card identifier from mall"),
+        .describe("Bookstore tab code for mall mode"),
+      cell_id: z
+        .string()
+        .optional()
+        .describe("Optional rank card ID from mall mode"),
       ...pageInput,
       force_refresh: forceInput,
     }),
@@ -236,7 +234,7 @@ export const tools = [
     name: "get_book",
     title: "Get book details and links",
     description:
-      "Fetch book metadata, related titles, author profile and works, share or short URLs, urge counts, story details, or resolve links.",
+      "Fetch detail, related, author (author_id or book_id), share, short link, urge, story by post_id, or resolve a link (url).",
     annotations: ro,
     input: z.strictObject({
       view: z
@@ -251,29 +249,31 @@ export const tools = [
           "resolve_link",
         ])
         .default("detail")
-        .describe("Entity view to retrieve"),
-      book_id: idStr.optional().describe("Book identifier"),
-      item_id: idStr.optional().describe("Chapter identifier for urge stats"),
+        .describe("View to retrieve"),
+      book_id: idStr
+        .optional()
+        .describe(
+          "Book ID for detail, related, share, short_url, urge, or author",
+        ),
+      item_id: idStr
+        .optional()
+        .describe("Chapter ID for urge; local last chapter if omitted"),
       author_id: z
         .string()
         .min(1)
         .max(64)
         .optional()
-        .describe("Composite author identifier"),
-      post_id: idStr.optional().describe("Short story post identifier"),
+        .describe("Author ID for author view; else resolved from book_id"),
+      post_id: idStr.optional().describe("Story post ID for short_story view"),
       url: z
         .string()
         .min(1)
         .max(512)
         .optional()
-        .describe("Book page or short link URL"),
-      offset: z
-        .int()
-        .min(0)
-        .max(5000)
-        .default(0)
-        .describe("Zero-based start index"),
-      limit: z.int().min(1).max(50).default(15).describe("Items per page"),
+        .describe(
+          "resolve_link: page or short link URL; short_url: changdunovel.com/wap URL",
+        ),
+      ...pageInput,
       force_refresh: forceInput,
     }),
     output: z.strictObject({
@@ -322,20 +322,20 @@ export const tools = [
     name: "get_directory",
     title: "Get chapter directory",
     description:
-      "Read or sync a novel's full chapter directory, batch chapter metadata, or platform chapter summaries from local storage.",
+      "Read or sync chapter TOC (book_id), batch chapter metadata (item_ids), or platform summaries (book_id and item_ids).",
     annotations: ro,
     input: z.strictObject({
       mode: z
         .enum(["toc", "item_info", "summaries"])
         .default("toc")
         .describe("Directory operation"),
-      book_id: idStr.optional().describe("Book identifier"),
+      book_id: idStr.optional().describe("Book ID for toc or summaries mode"),
       item_ids: z
         .array(idStr)
         .min(1)
         .max(50)
         .optional()
-        .describe("Chapter identifiers"),
+        .describe("Chapter IDs for item_info or summaries mode"),
       offset: z
         .int()
         .min(0)
@@ -374,13 +374,17 @@ export const tools = [
     name: "get_chapter",
     title: "Read chapter text",
     description:
-      "Read clean chapter paragraphs with exact paragraph indices from the permanent R2 archive or verified upstream read chain.",
+      "Read clean chapter paragraphs with exact idx anchors from the local permanent archive or verified upstream channels.",
     annotations: ro,
     input: z.strictObject({
-      item_id: idStr.describe("Chapter identifier"),
+      item_id: idStr.describe(
+        "Chapter ID from get_directory or search_book_text",
+      ),
       book_id: idStr
         .optional()
-        .describe("Book identifier; auto-resolved if omitted"),
+        .describe(
+          "Book ID; auto-resolved from local row or item_info when omitted",
+        ),
       offset: z
         .int()
         .min(0)
@@ -423,10 +427,10 @@ export const tools = [
     name: "search_book_text",
     title: "Search inside a novel",
     description:
-      "Run native upstream full-text search inside one novel even before local archiving, with archive availability hints.",
+      "Run live upstream full-text search inside one novel; for archived books also check search_library.",
     annotations: ro,
     input: z.strictObject({
-      book_id: idStr.describe("Target book identifier"),
+      book_id: idStr.describe("Target novel ID"),
       query: z.string().min(1).max(80).describe("Keyword inside the book"),
       offset: z
         .int()
@@ -459,7 +463,7 @@ export const tools = [
     name: "list_community",
     title: "List novel community content",
     description:
-      "Read book reviews, chapter or paragraph comments, counts, bullets, replies, highlights, excerpts, and reader circle feeds.",
+      "Read book reviews, chapter or paragraph comments and counts, bullets, replies, highlights, excerpts, circle feeds, or forum ID.",
     annotations: ro,
     input: z.strictObject({
       kind: z
@@ -477,38 +481,46 @@ export const tools = [
           "circle_forum",
         ])
         .describe("Community feed kind"),
-      book_id: idStr.optional().describe("Book identifier"),
-      item_id: idStr.optional().describe("Chapter identifier"),
+      book_id: idStr
+        .optional()
+        .describe(
+          "Book ID for reviews, circles, excerpts, highlights, or replies",
+        ),
+      item_id: idStr
+        .optional()
+        .describe(
+          "Chapter ID for chapter/para/bullet comments and circle_forum",
+        ),
       item_version: z
         .string()
         .max(64)
         .optional()
-        .describe("Chapter version override"),
+        .describe("Chapter version override from local TOC when omitted"),
       para_index: z
         .int()
         .min(0)
         .max(10000)
         .optional()
-        .describe("Paragraph idx"),
-      comment_id: idStr.optional().describe("Parent comment identifier"),
+        .describe("Paragraph idx from get_chapter (para_comments)"),
+      comment_id: idStr.optional().describe("Parent comment ID (replies)"),
       reply_space: z
         .enum(["book", "paragraph", "sub_reply"])
         .default("book")
-        .describe("Reply space"),
+        .describe("Reply space for replies kind"),
       ref_reply_id: idStr
         .optional()
-        .describe("Reply identifier for nested replies"),
+        .describe("Nested reply ID when reply_space is sub_reply"),
       author_user_id: z
         .string()
         .max(32)
         .optional()
-        .describe("Numeric author user identifier"),
+        .describe("Author user ID for circle_forum"),
       sort: z.enum(["hot", "latest"]).default("hot").describe("Sort order"),
       cursor: z
         .string()
         .max(512)
         .optional()
-        .describe("Opaque continuation cursor"),
+        .describe("Opaque continuation cursor from next_cursor"),
       offset: z
         .int()
         .min(0)
@@ -548,41 +560,55 @@ export const tools = [
     name: "post_community",
     title: "Publish or react in community",
     description:
-      "Post a book review, paragraph comment, or reply, or like or dislike a comment using the connected account without auto-retry.",
+      "Post a book review, paragraph comment, or reply, or react to a comment using the connected account without auto-retry.",
     annotations: writeAnno(false, false, true),
     input: z.strictObject({
       action: z
         .enum(["add_book_review", "add_para_comment", "add_reply", "react"])
         .describe("Community write action"),
-      book_id: idStr.optional().describe("Book identifier"),
-      item_id: idStr.optional().describe("Chapter identifier"),
+      book_id: idStr
+        .optional()
+        .describe(
+          "Book ID for add_book_review or add_para_comment (auto for add_reply)",
+        ),
+      item_id: idStr
+        .optional()
+        .describe("Chapter ID for add_para_comment or add_reply"),
       para_index: z
         .int()
         .min(0)
         .max(10000)
         .optional()
-        .describe("Paragraph idx"),
+        .describe("Paragraph idx from get_chapter (add_para_comment)"),
       para_content: z
         .string()
         .max(500)
         .optional()
-        .describe("Paragraph text quote"),
+        .describe("Quoted paragraph text for add_para_comment or add_reply"),
       text: z
         .string()
         .min(1)
         .max(2000)
         .optional()
-        .describe("Comment or reply text"),
-      score: z.int().min(0).max(10).optional().describe("Even rating score"),
+        .describe("Text for add_book_review, add_para_comment, or add_reply"),
+      score: z
+        .int()
+        .min(0)
+        .max(10)
+        .refine((v) => v % 2 === 0)
+        .optional()
+        .describe("Rating 0,2,4,6,8,10 for add_book_review"),
       reply_to_comment_id: idStr
         .optional()
-        .describe("Target comment identifier"),
-      reply_to_user_id: idStr.optional().describe("Target user identifier"),
-      object_id: idStr.optional().describe("Comment identifier for reaction"),
+        .describe("Target comment ID for add_reply"),
+      reply_to_user_id: idStr
+        .optional()
+        .describe("Target author_user_id from list_community for add_reply"),
+      object_id: idStr.optional().describe("Comment ID for react"),
       reaction: z
         .enum(["like", "unlike", "dislike", "undislike"])
         .optional()
-        .describe("Reaction kind"),
+        .describe("Reaction type for react"),
     }),
     output: z.strictObject({
       action: z.string(),
@@ -608,11 +634,11 @@ export const tools = [
         .string()
         .max(64)
         .optional()
-        .describe("Filter by group name"),
+        .describe("Filter shelf view by group name"),
       enrich: z
         .boolean()
         .default(true)
-        .describe("Enrich missing titles via batch detail"),
+        .describe("Fetch missing book titles for shelf view"),
       ...pageInput,
       limit: z.int().min(1).max(100).default(30).describe("Items per page"),
       force_refresh: forceInput,
@@ -648,12 +674,12 @@ export const tools = [
         .min(1)
         .max(64)
         .optional()
-        .describe("Target group name"),
+        .describe("Target group name (for move_group)"),
       group_id: z
         .string()
         .max(32)
         .optional()
-        .describe("Optional group identifier"),
+        .describe("Optional group ID (for move_group)"),
     }),
     output: z.strictObject({
       action: z.string(),
@@ -674,7 +700,9 @@ export const tools = [
         .enum(["all", "book", "read_chapters"])
         .default("all")
         .describe("Progress scope"),
-      book_id: idStr.optional().describe("Book identifier"),
+      book_id: idStr
+        .optional()
+        .describe("Book ID for book or read_chapters view"),
       offset: z
         .int()
         .min(0)
@@ -703,24 +731,28 @@ export const tools = [
     input: z.strictObject({
       book_id: idStr.describe("Book identifier"),
       item_id: idStr.describe("Chapter identifier"),
-      paragraph_id: z.int().min(0).max(50000).describe("Exact paragraph idx"),
+      paragraph_id: z
+        .int()
+        .min(0)
+        .max(50000)
+        .describe("Exact paragraph idx from get_chapter"),
       total_paragraphs: z
         .int()
         .min(1)
         .max(50000)
         .optional()
-        .describe("Chapter paragraph count"),
+        .describe("Chapter paragraph count; inferred if archived"),
       paragraph_offset: z
         .int()
         .min(0)
         .max(10000)
         .default(0)
-        .describe("Character offset in paragraph"),
+        .describe("Character offset within the paragraph"),
       read_timestamp_ms: z
         .int()
         .min(1_600_000_000_000)
         .optional()
-        .describe("Epoch milliseconds"),
+        .describe("Client read time in epoch milliseconds"),
     }),
     output: z.strictObject({
       book_id: z.string(),
@@ -737,14 +769,16 @@ export const tools = [
     name: "list_marks",
     title: "List highlights and notes",
     description:
-      "Read remote underlines and bookmarks or merge them with local personal notes and bookmarks stored in the library.",
+      "Read remote underlines and bookmarks or merge them with local notes and bookmarks, including pure local-note books.",
     annotations: ro,
     input: z.strictObject({
       view: z
         .enum(["books", "items"])
         .default("items")
-        .describe("List marked books or details"),
-      book_id: idStr.optional().describe("Book identifier for details"),
+        .describe("Marked book summary or mark items"),
+      book_id: idStr
+        .optional()
+        .describe("Book ID; needed to sync remote items"),
       origin: z
         .enum(["all", "remote", "local"])
         .default("all")
@@ -786,8 +820,8 @@ export const tools = [
     name: "put_mark",
     title: "Save or delete local notes",
     description:
-      "Create, update, or soft-delete local highlights, bookmarks, and notes. Only local records can be mutated offline.",
-    annotations: writeAnno(true, true, false),
+      "Create, update, or soft-delete local highlights, bookmarks, and notes offline without calling upstream.",
+    annotations: writeAnno(false, true, false),
     input: z.strictObject({
       action: z.enum(["upsert", "delete"]).describe("Local mark mutation"),
       mark_id: z
@@ -795,26 +829,34 @@ export const tools = [
         .min(1)
         .max(64)
         .optional()
-        .describe("Existing local mark identifier"),
+        .describe("Local mark ID for update or delete"),
       kind: z
         .enum(["highlight", "bookmark", "note"])
         .default("note")
-        .describe("Local mark kind"),
-      book_id: idStr.optional().describe("Book identifier"),
-      item_id: idStr.optional().describe("Chapter identifier"),
+        .describe("Mark kind for upsert"),
+      book_id: idStr.optional().describe("Book ID for upsert"),
+      item_id: idStr.optional().describe("Chapter ID for upsert"),
       para_index: z
         .int()
         .min(0)
         .max(50000)
         .optional()
-        .describe("Paragraph idx"),
-      quote_text: z.string().max(2000).optional().describe("Quoted passage"),
-      note_text: z.string().max(4000).optional().describe("Personal note text"),
+        .describe("Paragraph idx from get_chapter"),
+      quote_text: z
+        .string()
+        .max(2000)
+        .optional()
+        .describe("Quoted passage for upsert"),
+      note_text: z
+        .string()
+        .max(4000)
+        .optional()
+        .describe("Personal note text for upsert"),
       tags: z
         .array(z.string().min(1).max(32))
         .max(10)
         .optional()
-        .describe("Custom tags"),
+        .describe("Custom tags for upsert"),
     }),
     output: z.strictObject({
       action: z.string(),
@@ -835,8 +877,10 @@ export const tools = [
       scope: z
         .enum(["all", "books", "chapters", "bodies", "marks"])
         .default("all")
-        .describe("Index scope"),
-      book_id: idStr.optional().describe("Restrict to one book"),
+        .describe("Search scope; bodies requires indexed books"),
+      book_id: idStr
+        .optional()
+        .describe("Optional book ID to narrow the search"),
       offset: z
         .int()
         .min(0)
@@ -872,14 +916,14 @@ export const tools = [
     name: "get_library_status",
     title: "Get account and library status",
     description:
-      "Inspect account connection status, permanent library counts, full-text index coverage, and archive job progress.",
+      "Inspect account status and connection link, library counts, full-text index coverage, and archive job progress.",
     annotations: ro,
     input: z.strictObject({
       book_id: idStr.optional().describe("Inspect one book archive status"),
       verify_account: z
         .boolean()
         .default(false)
-        .describe("Run live account verification"),
+        .describe("Verify account live upstream and refresh status"),
     }),
     output: z.strictObject({
       account: z.strictObject({
@@ -912,10 +956,10 @@ export const tools = [
   }),
   defineGatewayTool({
     name: "manage_library",
-    title: "Manage permanent library jobs",
+    title: "Archive and manage permanent library",
     description:
-      "Start, pause, resume, step, or cancel whole-book archiving, toggle per-book full-text indexing, or purge archived bodies.",
-    annotations: writeAnno(true, true, true),
+      "Start, pause, resume, step, or cancel whole-book archive jobs, toggle full-text indexing, or purge archived bodies.",
+    annotations: writeAnno(false, true, true),
     input: z.strictObject({
       action: z
         .enum([
@@ -929,27 +973,27 @@ export const tools = [
           "purge_book_bodies",
         ])
         .describe("Library management action"),
-      book_id: idStr.describe("Target book identifier"),
+      book_id: idStr.describe("Target book ID"),
       start_order: z
         .int()
         .min(0)
         .max(50000)
         .default(0)
-        .describe("Start chapter order"),
+        .describe("Start chapter order for start_archive"),
       end_order: z
         .int()
         .min(0)
         .max(50000)
         .optional()
-        .describe("Exclusive end chapter order"),
+        .describe("Exclusive end chapter order for start_archive"),
       build_fulltext_index: z
         .boolean()
         .default(true)
-        .describe("Index bodies during archiving"),
+        .describe("Index bodies during start_archive"),
       confirm_purge: z
         .boolean()
         .default(false)
-        .describe("Confirm body deletion"),
+        .describe("Set true to confirm purge_book_bodies"),
     }),
     output: z.strictObject({
       action: z.string(),
