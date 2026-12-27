@@ -5,6 +5,8 @@ import type { Env } from "../env";
 import { origin, deny, session, login, logout, github } from "./identity";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 import { manage, pairing } from "../oauth/clients";
+import { isAppAccountsPath } from "../apps/http";
+import { appAccountRoute } from "../adapters/app-accounts";
 async function route(r: Request, env: Env) {
   const url = new URL(r.url),
     p = url.pathname,
@@ -25,6 +27,7 @@ async function route(r: Request, env: Env) {
   if (
     !resource &&
     !/^\/api\/me\/(files|file-links)(\/|$)/.test(p) &&
+    !isAppAccountsPath(p) &&
     !["/api/me", "/api/me/pairing", "/auth/logout"].includes(p)
   )
     return deny(404);
@@ -54,6 +57,24 @@ async function route(r: Request, env: Env) {
 
   if (/^\/api\/me\/(files|file-links)(\/|$)/.test(p))
     return fileRoute(r, env, url, body);
+  if (isAppAccountsPath(p)) {
+    if (
+      method === "POST" &&
+      (p.endsWith("/start") || p.endsWith("/submit")) &&
+      !(await env.AUTH_PERIMETER.limit({ key: "app:" + ip })).success
+    )
+      return Response.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Too many attempts; retry later",
+            retryable: true,
+          },
+        },
+        { status: 429, headers: { "Retry-After": "60" } },
+      );
+    return appAccountRoute(r, env, user);
+  }
   if (method === "PUT" && p === "/api/me/pairing") {
     const input = z.strictObject({ open: z.boolean() }).safeParse(await body());
     if (!input.success) return deny(400);

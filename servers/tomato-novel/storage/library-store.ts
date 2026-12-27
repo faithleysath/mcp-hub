@@ -1,0 +1,602 @@
+import { sha256hex, gunzipBytes, gzipBytes } from "../protocol/crypto";
+import { TomatoError } from "../errors";
+import type { ParsedChapter } from "../protocol/device";
+import { chapterKeyParts, type LibraryBlobStore } from "../ports";
+import { tokenizeForIndex } from "../search/bigram";
+import type { NormalizedTocItem } from "../protocol/engine-public";
+
+export const FTS_SOFT_BUDGET_BYTES = 4_000_000_000;
+
+const STATUS_MAP: Record<number, string> = {
+  0: "completed",
+  1: "ongoing",
+  4: "hiatus",
+};
+
+export type BookCardRow = {
+  book_id: string;
+  title: string;
+  author: string;
+  author_id?: string;
+  cover_url: string;
+  abstract: string;
+  category: string;
+  score?: number;
+  word_count?: number;
+  chapter_count?: number;
+  creation_status?: string;
+};
+
+function cleanStr(v: unknown, max = 2000): string {
+  if (typeof v === "string") return v.trim().slice(0, max);
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return "";
+}
+
+function mapStatus(v: unknown): string | undefined {
+  if (typeof v === "number" && STATUS_MAP[v]) return STATUS_MAP[v];
+  if (typeof v === "string" && Object.values(STATUS_MAP).includes(v)) return v;
+  return undefined;
+}
+
+function parseTags(v: unknown): string[] {
+  if (Array.isArray(v))
+    return v
+      .map((x) => cleanStr(x, 32))
+      .filter(Boolean)
+      .slice(0, 12);
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (s.startsWith("[")) {
+      try {
+        const arr = JSON.parse(s);
+        if (Array.isArray(arr)) return parseTags(arr);
+      } catch {
+        // Fall through to comma split.
+      }
+    }
+    return s
+      .split(/[,，\s]+/)
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+  }
+  return [];
+}
+
+export function normalizeBookCard(raw: any): BookCardRow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const bid = cleanStr(raw.book_id ?? raw.bookId ?? raw.group_id, 24);
+  if (!/^\d{1,24}$/.test(bid) || bid === "0") return null;
+  const title = cleanStr(
+    raw.book_name ?? raw.bookName ?? raw.title ?? raw.original_book_name,
+    200,
+  );
+  if (!title) return null;
+  const scoreRaw = Number(raw.score ?? raw.book_score ?? 0);
+  const wc = Number(raw.word_number ?? raw.word_count);
+  const cc = Number(raw.serial_count ?? raw.chapter_count ?? raw.chapter_num);
+  const status = mapStatus(raw.creation_status);
+  return {
+    book_id: bid,
+    title,
+    author: cleanStr(raw.author ?? raw.author_name ?? raw.user_name, 100),
+    author_id: cleanStr(raw.author_id, 64),
+    cover_url: cleanStr(
+      raw.thumb_url ?? raw.cover_url ?? raw.book_cover ?? raw.image_url,
+      1000,
+    ),
+    abstract: cleanStr(
+      raw.abstract ?? raw.book_abstract ?? raw.description ?? raw.desc,
+      2000,
+    ),
+    category: cleanStr(
+      raw.category ?? raw.category_name ?? raw.genre_type_text ?? raw.genre,
+      80,
+    ),
+    ...(scoreRaw > 0 && scoreRaw <= 10 ? { score: scoreRaw } : {}),
+    ...(Number.isFinite(wc) && wc > 0 ? { word_count: wc } : {}),
+    ...(Number.isFinite(cc) && cc > 0 ? { chapter_count: cc } : {}),
+    ...(status ? { creation_status: status } : {}),
+  };
+}
+
+export function collectBookCards(json: unknown, max = 100): BookCardRow[] {
+  const out = new Map<string, BookCardRow>();
+  const visit = (node: any, depth: number) => {
+    if (!node || typeof node !== "object" || depth > 10 || out.size >= max * 2)
+      return;
+    if (Array.isArray(node)) {
+      for (const x of node) visit(x, depth + 1);
+      return;
+    }
+    const card = normalizeBookCard(node);
+    if (card && !out.has(card.book_id)) out.set(card.book_id, card);
+    for (const v of Object.values(node)) visit(v, depth + 1);
+  };
+  visit(json, 0);
+  return [...out.values()].slice(0, max);
+}
+
+async function runBatches(
+  db: D1Database,
+  stmts: D1PreparedStatement[],
+  size = 40,
+) {
+  for (let i = 0; i < stmts.length; i += size)
+    await db.batch(stmts.slice(i, i + size));
+}
+
+export async function upsertBooks(
+  db: D1Database,
+  cards: BookCardRow[],
+  now: number,
+  opts: { fullDetail?: boolean } = {},
+): Promise<void> {
+  if (!cards.length) return;
+  const bookStmts: D1PreparedStatement[] = [];
+  for (const c of cards) {
+    bookStmts.push(
+      db
+        .prepare(
+          `INSERT INTO tomato_books (book_id, title, author, author_id, cover_url, abstract, category, tags_json, score, word_count, chapter_count, creation_status, detail_fetched_at, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(book_id) DO UPDATE SET
+             title=CASE WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
+             author=CASE WHEN excluded.author != '' THEN excluded.author ELSE tomato_books.author END,
+             author_id=CASE WHEN excluded.author_id != '' THEN excluded.author_id ELSE tomato_books.author_id END,
+             cover_url=CASE WHEN excluded.cover_url != '' THEN excluded.cover_url ELSE tomato_books.cover_url END,
+             abstract=CASE WHEN excluded.abstract != '' THEN excluded.abstract ELSE tomato_books.abstract END,
+             category=CASE WHEN excluded.category != '' THEN excluded.category ELSE tomato_books.category END,
+             score=COALESCE(excluded.score, tomato_books.score),
+             word_count=COALESCE(excluded.word_count, tomato_books.word_count),
+             chapter_count=COALESCE(excluded.chapter_count, tomato_books.chapter_count),
+             creation_status=CASE WHEN excluded.creation_status != 'unknown' THEN excluded.creation_status ELSE tomato_books.creation_status END,
+             detail_fetched_at=CASE WHEN ? = 1 THEN excluded.detail_fetched_at ELSE tomato_books.detail_fetched_at END,
+             updated_at=excluded.updated_at`,
+        )
+        .bind(
+          c.book_id,
+          c.title,
+          c.author,
+          c.author_id ?? "",
+          c.cover_url,
+          c.abstract,
+          c.category,
+          JSON.stringify([]),
+          c.score ?? null,
+          c.word_count ?? null,
+          c.chapter_count ?? null,
+          c.creation_status ?? "unknown",
+          opts.fullDetail ? now : 0,
+          now,
+          now,
+          opts.fullDetail ? 1 : 0,
+        ),
+    );
+  }
+  await runBatches(db, bookStmts);
+  const idRowsAll: {
+    id: number;
+    book_id: string;
+    title: string;
+    author: string;
+    abstract: string;
+  }[] = [];
+  for (let i = 0; i < cards.length; i += 80) {
+    const part = cards.slice(i, i + 80);
+    const ids = await db
+      .prepare(
+        `SELECT id, book_id, title, author, abstract FROM tomato_books WHERE book_id IN (${part.map(() => "?").join(",")})`,
+      )
+      .bind(...part.map((c) => c.book_id))
+      .all<{
+        id: number;
+        book_id: string;
+        title: string;
+        author: string;
+        abstract: string;
+      }>();
+    idRowsAll.push(...ids.results);
+  }
+  const ftsStmts: D1PreparedStatement[] = [];
+  for (const r of idRowsAll) {
+    const card = cards.find((c) => c.book_id === r.book_id);
+    ftsStmts.push(
+      db.prepare("DELETE FROM tomato_book_fts WHERE rowid = ?").bind(r.id),
+      db
+        .prepare(
+          "INSERT INTO tomato_book_fts (rowid, title_bi, author_bi, abstract_bi, tags_bi) VALUES (?,?,?,?,?)",
+        )
+        .bind(
+          r.id,
+          tokenizeForIndex(r.title),
+          tokenizeForIndex(card?.author ?? r.author),
+          tokenizeForIndex(r.abstract || card?.abstract || ""),
+          tokenizeForIndex((card?.category ?? "") + " " + (card?.author ?? "")),
+        ),
+    );
+  }
+  await runBatches(db, ftsStmts);
+}
+
+export async function syncDirectoryRows(
+  db: D1Database,
+  bookId: string,
+  items: NormalizedTocItem[],
+  tocMd5: string,
+  now: number,
+): Promise<{ changed: number; total: number }> {
+  await ensureBookRow(db, bookId, now);
+  const existing = await db
+    .prepare(
+      "SELECT item_id, title, volume_name, upstream_version, chapter_order FROM tomato_chapters WHERE book_id = ?",
+    )
+    .bind(bookId)
+    .all<{
+      item_id: string;
+      title: string;
+      volume_name: string;
+      upstream_version: string;
+      chapter_order: number;
+    }>();
+  const oldMap = new Map(existing.results.map((r) => [r.item_id, r]));
+  const stmts: D1PreparedStatement[] = [];
+  const changedIds: string[] = [];
+  items.forEach((it, idx) => {
+    const order = Number.isFinite(it.order) ? it.order : idx;
+    const prev = oldMap.get(it.item_id);
+    if (
+      prev &&
+      prev.title === it.title &&
+      prev.volume_name === (it.volume_name ?? "") &&
+      prev.upstream_version === it.version &&
+      prev.chapter_order === order
+    )
+      return;
+    changedIds.push(it.item_id);
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO tomato_chapters (book_id, item_id, chapter_order, volume_name, title, upstream_version, word_count, content_md5, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(item_id) DO UPDATE SET
+             book_id=excluded.book_id,
+             chapter_order=excluded.chapter_order,
+             volume_name=excluded.volume_name,
+             title=excluded.title,
+             upstream_version=excluded.upstream_version,
+             word_count=COALESCE(excluded.word_count, tomato_chapters.word_count),
+             content_md5=COALESCE(excluded.content_md5, tomato_chapters.content_md5),
+             updated_at=excluded.updated_at`,
+        )
+        .bind(
+          bookId,
+          it.item_id,
+          order,
+          it.volume_name ?? "",
+          it.title,
+          it.version ?? "",
+          it.word_count ?? null,
+          it.content_md5 ?? "",
+          now,
+        ),
+    );
+  });
+  stmts.push(
+    db
+      .prepare(
+        "UPDATE tomato_books SET chapter_count = ?, toc_md5 = CASE WHEN ? != '' THEN ? ELSE toc_md5 END, toc_fetched_at = ?, updated_at = ? WHERE book_id = ?",
+      )
+      .bind(items.length, tocMd5, tocMd5, now, now, bookId),
+  );
+  await runBatches(db, stmts);
+
+  if (changedIds.length) {
+    const merged: {
+      id: number;
+      item_id: string;
+      title: string;
+      volume_name: string;
+    }[] = [];
+    for (let i = 0; i < changedIds.length; i += 80) {
+      const part = changedIds.slice(i, i + 80);
+      const idRows = await db
+        .prepare(
+          `SELECT id, item_id, title, volume_name FROM tomato_chapters WHERE book_id = ? AND item_id IN (${part.map(() => "?").join(",")})`,
+        )
+        .bind(bookId, ...part)
+        .all<{
+          id: number;
+          item_id: string;
+          title: string;
+          volume_name: string;
+        }>();
+      merged.push(...idRows.results);
+    }
+    const ftsStmts: D1PreparedStatement[] = [];
+    for (const r of merged) {
+      ftsStmts.push(
+        db
+          .prepare("DELETE FROM tomato_chapter_title_fts WHERE rowid = ?")
+          .bind(r.id),
+        db
+          .prepare(
+            "INSERT INTO tomato_chapter_title_fts (rowid, title_bi, volume_bi) VALUES (?,?,?)",
+          )
+          .bind(
+            r.id,
+            tokenizeForIndex(r.title),
+            tokenizeForIndex(r.volume_name),
+          ),
+      );
+    }
+    await runBatches(db, ftsStmts);
+  }
+  return { changed: changedIds.length, total: items.length };
+}
+
+export async function ensureBookRow(
+  db: D1Database,
+  bookId: string,
+  now: number,
+  title = "",
+): Promise<void> {
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?,?,?,?)",
+    )
+    .bind(bookId, title.slice(0, 200), now, now)
+    .run();
+}
+
+export type StoredChapterJson = {
+  v: 1;
+  book_id: string;
+  item_id: string;
+  title: string;
+  upstream_version: string;
+  source_route: string;
+  fetched_at: string;
+  paragraphs: { idx: number; text: string }[];
+  images: { url: string; alt?: string }[];
+  char_count: number;
+};
+
+export async function readStoredChapter(
+  library: LibraryBlobStore,
+  key: string,
+): Promise<StoredChapterJson | null> {
+  const obj = await library.get(key);
+  if (!obj) return null;
+  try {
+    return JSON.parse(
+      new TextDecoder().decode(gunzipBytes(obj.bytes)),
+    ) as StoredChapterJson;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveChapterBody(
+  db: D1Database,
+  library: LibraryBlobStore,
+  input: {
+    bookId: string;
+    itemId: string;
+    title: string;
+    upstreamVersion?: string;
+    sourceRoute: string;
+    parsed: ParsedChapter;
+    forceIndex?: boolean;
+    now: number;
+  },
+): Promise<{
+  contentHash: string;
+  r2Key: string;
+  indexed: boolean;
+  budgetLimited: boolean;
+}> {
+  const { parsed, now } = input;
+  if (!parsed.valid || !parsed.plainText.trim() || parsed.puaCount !== 0)
+    throw new TomatoError(
+      "INVALID_RESPONSE",
+      "Chapter failed body verification",
+    );
+  await ensureBookRow(db, input.bookId, now, input.title);
+  const title = input.title || parsedTitleFallback(parsed);
+  const payload: StoredChapterJson = {
+    v: 1,
+    book_id: input.bookId,
+    item_id: input.itemId,
+    title,
+    upstream_version: input.upstreamVersion ?? "",
+    source_route: input.sourceRoute,
+    fetched_at: new Date(now).toISOString(),
+    paragraphs: parsed.paragraphs,
+    images: parsed.images,
+    char_count: parsed.plainText.length,
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(payload));
+  const contentHash = sha256hex(jsonBytes);
+  const r2Key = chapterKeyParts(input.bookId, input.itemId, contentHash);
+  await library.put(r2Key, gzipBytes(jsonBytes), {
+    contentType: "application/gzip",
+    onlyIfAbsent: true,
+    customMetadata: {
+      "book-id": input.bookId,
+      "item-id": input.itemId,
+      "content-hash": contentHash,
+      "source-route": input.sourceRoute,
+    },
+  });
+
+  const book = await db
+    .prepare("SELECT id, fulltext_indexed FROM tomato_books WHERE book_id = ?")
+    .bind(input.bookId)
+    .first<{ id: number; fulltext_indexed: number }>();
+  // Ensure a chapter row exists (FK for versions) and get its rowid + old FTS bytes.
+  const chapterUp = db
+    .prepare(
+      `INSERT INTO tomato_chapters (book_id, item_id, chapter_order, title, upstream_version, body_source_version, active_r2_key, active_content_hash, active_para_count, active_char_count, body_source_route, body_fetched_at, updated_at)
+       VALUES (?, ?, COALESCE((SELECT MAX(chapter_order)+1 FROM tomato_chapters WHERE book_id=?), 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(item_id) DO UPDATE SET
+         active_r2_key=excluded.active_r2_key,
+         active_content_hash=excluded.active_content_hash,
+         active_para_count=excluded.active_para_count,
+         active_char_count=excluded.active_char_count,
+         body_source_route=excluded.body_source_route,
+         body_fetched_at=excluded.body_fetched_at,
+         body_source_version=CASE WHEN excluded.body_source_version != '' THEN excluded.body_source_version ELSE tomato_chapters.body_source_version END,
+         title=CASE WHEN excluded.title != '' THEN excluded.title ELSE tomato_chapters.title END,
+         updated_at=excluded.updated_at`,
+    )
+    .bind(
+      input.bookId,
+      input.itemId,
+      input.bookId,
+      title,
+      input.upstreamVersion ?? "",
+      input.upstreamVersion ?? "",
+      r2Key,
+      contentHash,
+      parsed.paragraphs.length,
+      parsed.plainText.length,
+      input.sourceRoute,
+      now,
+      now,
+    );
+  await chapterUp.run();
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO tomato_chapter_versions (book_id, item_id, upstream_version, content_hash, r2_key, byte_size, char_count, para_count, source_route, fetched_at)
+       SELECT book_id, item_id, ?, ?, ?, ?, ?, ?, ?, ? FROM tomato_chapters WHERE item_id = ?`,
+    )
+    .bind(
+      input.upstreamVersion ?? "",
+      contentHash,
+      r2Key,
+      jsonBytes.byteLength,
+      parsed.plainText.length,
+      parsed.paragraphs.length,
+      input.sourceRoute,
+      now,
+      input.itemId,
+    )
+    .run();
+
+  const ch = await db
+    .prepare(
+      "SELECT id, body_indexed_hash, body_indexed_bytes FROM tomato_chapters WHERE item_id = ?",
+    )
+    .bind(input.itemId)
+    .first<{
+      id: number;
+      body_indexed_hash: string | null;
+      body_indexed_bytes: number;
+    }>();
+  const state = await db
+    .prepare("SELECT chapter_body_fts_bytes FROM tomato_app_state WHERE id = 1")
+    .first<{ chapter_body_fts_bytes: number }>();
+  const currentBytes = state?.chapter_body_fts_bytes ?? 0;
+  const wantIndex =
+    Boolean(input.forceIndex) || (book?.fulltext_indexed ?? 0) === 1;
+  const tokens = wantIndex ? tokenizeForIndex(parsed.plainText) : "";
+  const estBytes = Math.ceil(new TextEncoder().encode(tokens).byteLength * 1.5);
+  const delta = (ch?.body_indexed_bytes ?? 0) * -1 + estBytes;
+  const budgetOk =
+    currentBytes - (ch?.body_indexed_bytes ?? 0) + estBytes <=
+    FTS_SOFT_BUDGET_BYTES;
+
+  if (wantIndex && budgetOk) {
+    const unchanged =
+      ch?.body_indexed_hash === contentHash && (ch.body_indexed_bytes ?? 0) > 0;
+    if (!unchanged) {
+      await db.batch([
+        db
+          .prepare("DELETE FROM tomato_chapter_body_fts WHERE rowid = ?")
+          .bind(ch!.id),
+        db
+          .prepare(
+            "INSERT INTO tomato_chapter_body_fts (rowid, body_bi) VALUES (?, ?)",
+          )
+          .bind(ch!.id, tokens),
+        db
+          .prepare(
+            "UPDATE tomato_chapters SET body_indexed_hash = ?, body_indexed_bytes = ? WHERE id = ?",
+          )
+          .bind(contentHash, estBytes, ch!.id),
+        db
+          .prepare(
+            "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes + ?), updated_at = ? WHERE id = 1",
+          )
+          .bind(delta, now),
+      ]);
+    }
+    return { contentHash, r2Key, indexed: true, budgetLimited: false };
+  }
+
+  if (ch && ch.body_indexed_hash) {
+    await db.batch([
+      db
+        .prepare("DELETE FROM tomato_chapter_body_fts WHERE rowid = ?")
+        .bind(ch.id),
+      db
+        .prepare(
+          "UPDATE tomato_chapters SET body_indexed_hash = NULL, body_indexed_bytes = 0 WHERE id = ?",
+        )
+        .bind(ch.id),
+      db
+        .prepare(
+          "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes - ?), updated_at = ? WHERE id = 1",
+        )
+        .bind(ch.body_indexed_bytes, now),
+    ]);
+  }
+  return {
+    contentHash,
+    r2Key,
+    indexed: false,
+    budgetLimited: wantIndex && !budgetOk,
+  };
+}
+
+function parsedTitleFallback(p: ParsedChapter): string {
+  return p.paragraphs[0]?.text.slice(0, 40) ?? "";
+}
+
+export async function removeBodyFtsForBook(
+  db: D1Database,
+  bookId: string,
+  now: number,
+): Promise<number> {
+  const rows = await db
+    .prepare(
+      "SELECT id, body_indexed_bytes FROM tomato_chapters WHERE book_id = ? AND body_indexed_hash IS NOT NULL",
+    )
+    .bind(bookId)
+    .all<{ id: number; body_indexed_bytes: number }>();
+  let freed = 0;
+  const stmts = rows.results.map((r) => {
+    freed += r.body_indexed_bytes;
+    return db
+      .prepare("DELETE FROM tomato_chapter_body_fts WHERE rowid = ?")
+      .bind(r.id);
+  });
+  stmts.push(
+    db
+      .prepare(
+        "UPDATE tomato_chapters SET body_indexed_hash = NULL, body_indexed_bytes = 0 WHERE book_id = ?",
+      )
+      .bind(bookId),
+  );
+  stmts.push(
+    db
+      .prepare(
+        "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes - ?), updated_at = ? WHERE id = 1",
+      )
+      .bind(freed, now),
+  );
+  await runBatches(db, stmts);
+  return rows.results.length;
+}

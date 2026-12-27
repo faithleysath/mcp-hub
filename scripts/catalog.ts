@@ -67,7 +67,9 @@ export function buildCatalog(registry = manifests) {
           "catalog-schema: URL input",
         );
       if (
-        /^(put|create|complete|extend|delete|revoke)_/.test(t.name) ||
+        /^(put|create|complete|extend|delete|revoke|post|update|manage)_/.test(
+          t.name,
+        ) ||
         Object.hasOwn(t.inputSchema.properties ?? {}, "delivery")
       )
         assert.ok(
@@ -77,7 +79,7 @@ export function buildCatalog(registry = manifests) {
           "catalog-schema: writable tool",
         );
       assert.ok(
-        /^(get|list|resolve|search|find|discover|call|put|create|complete|extend|delete|revoke|summarize|describe|transcribe|extract|inspect|embed|rerank)(_[a-z0-9]+)*$/.test(
+        /^(get|list|resolve|search|find|discover|call|put|create|complete|extend|delete|revoke|post|update|manage|summarize|describe|transcribe|extract|inspect|embed|rerank)(_[a-z0-9]+)*$/.test(
           t.name,
         ) &&
           !names.has(slug + "." + t.name) &&

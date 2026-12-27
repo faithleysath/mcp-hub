@@ -1,0 +1,1382 @@
+import { TomatoError } from "../errors";
+import {
+  buildCmRequest,
+  buildDhRequest,
+  decryptCmResponse,
+  decryptDhResponse,
+  decodeChapterItem,
+  parseChapterHtml,
+  UA_ANDROID_BROWSER,
+  UA_NOVEL_DETAIL,
+  type ParsedChapter,
+} from "./device";
+import { b64encode } from "./crypto";
+import {
+  BaseEngine,
+  H_SINF_A,
+  H_SINF_B,
+  H_SINF_C,
+  H_SSDK,
+} from "./engine-base";
+
+export type NormalizedTocItem = {
+  item_id: string;
+  title: string;
+  order: number;
+  volume_name: string;
+  version: string;
+  word_count?: number;
+  content_md5?: string;
+};
+
+export type DecodedChapter = {
+  parsed: ParsedChapter;
+  title: string;
+  route: "104" | "154" | "155" | "156";
+  upstreamVersion: string;
+  trace: string[];
+};
+
+export class PublicRecipes extends BaseEngine {
+  async search(
+    mode: "search" | "suggest" | "hot" | "cue" | "character",
+    args: {
+      query?: string;
+      tab?: "all" | "book" | "fulltext";
+      offset: number;
+      limit: number;
+    },
+  ): Promise<{ json: any; trace: string[]; viaFallback?: string[] }> {
+    const trace: string[] = [];
+    if (mode === "search") {
+      const tabType =
+        args.tab === "all" ? "1" : args.tab === "fulltext" ? "5" : "3";
+      try {
+        const r = await this.run(
+          {
+            apiId: "API-070",
+            lane: "public",
+            host: H_SINF_B,
+            path: "/reading/bookapi/search/tab/v",
+            sign: "maicy",
+            bag: "reading724",
+            query: {
+              query: args.query!,
+              tab_type: tabType,
+              offset: String(args.offset),
+              count: String(args.limit),
+              passback: "0",
+              search_source: "1",
+              bookshelf_search_plan: "4",
+              user_is_login: "0",
+              bookstore_tab: "2",
+              use_lynx: "false",
+              use_correct: "true",
+              tab_name: "store",
+            },
+          },
+          trace,
+        );
+        if (
+          r.status === 200 &&
+          r.json !== null &&
+          r.code === 0 &&
+          (Array.isArray(r.json?.search_tabs) || r.json?.data !== undefined)
+        )
+          return { json: r.json, trace };
+      } catch {
+        // Fall through to independent SSDK search domain.
+      }
+      const dev = await this.device("maicy");
+      const suffix = `enterfrom_aid=&enter_from=inner_search&app_name=news_article&version_name=7.0.8&app_version=7.0.8&channel=tt_huawei2019_yz&version_code=708&device_platform=android&parent_enterfrom=novel_list&novel_host=&aid=13&scm_version=1.0.0.4112&device_type=25053RT47C&device_brand=Redmi&language=zh&os_api=35&os_version=15&openudid=${dev.openudid}&update_version_code=70899&plugin=0&tma_jssdk_version=1.10.0.0&rom_version=miui__os2.0.209.0.volcnxm`;
+      const r2 = await this.run(
+        {
+          apiId: "API-160",
+          lane: "public",
+          host: "https://api.fanqiesdk.com",
+          path: "/api/novel/channel/homepage/search/search/v1/",
+          sign: "maicy",
+          rawQuery: `q=${encodeURIComponent(args.query ?? "")}&offset=${args.offset}&${suffix}`,
+          headers: { "User-Agent": "com.ss.android.article.news/13400" },
+          cookieMode: "none",
+        },
+        trace,
+      );
+      if (r2.status !== 200 || r2.code !== 0 || !r2.json)
+        throw new TomatoError("RATE_LIMITED", "Search upstream unavailable", {
+          retryable: true,
+          trace,
+        });
+      return { json: r2.json, trace, viaFallback: ["API-160"] };
+    }
+    if (mode === "suggest") {
+      const r = await this.run(
+        {
+          apiId: "API-071",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/bookapi/search/suggest/v",
+          sign: "maicy",
+          bag: "reading724",
+          query: { q: args.query ?? "" },
+        },
+        trace,
+      );
+      return { json: r.json ?? {}, trace };
+    }
+    if (mode === "hot") {
+      const r = await this.run(
+        {
+          apiId: "API-072",
+          lane: "public",
+          host: H_SINF_C,
+          path: "/reading/bookapi/search/rank_list/v:version/",
+          sign: "maicy",
+          bag: "reading724",
+          query: { show_type: "472" },
+        },
+        trace,
+      );
+      return { json: r.json ?? {}, trace };
+    }
+    if (mode === "cue") {
+      const r = await this.run(
+        {
+          apiId: "API-073",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/bookapi/search/cue/v",
+          sign: "maicy",
+          bag: "reading724",
+          query: {
+            cue_type: "0",
+            bookstore_tab: "2",
+            user_is_login: "0",
+            search_source: "1",
+          },
+        },
+        trace,
+      );
+      return { json: r.json ?? {}, trace };
+    }
+    const dev = await this.device("maicy");
+    const r = await this.run(
+      {
+        apiId: "API-087",
+        lane: "public",
+        method: "POST",
+        host: H_SSDK,
+        path: "/novel/articleapi/character/list/v1/",
+        sign: "none",
+        rawQuery: `aid=1967&query=${encodeURIComponent(args.query ?? "")}&limit=${args.limit}&device_id=${dev.device_id}`,
+        cookieMode: "none",
+      },
+      trace,
+    );
+    return { json: r.json ?? {}, trace };
+  }
+
+  async discover(
+    mode: "categories" | "category_books" | "mall" | "rank" | "short_stories",
+    args: {
+      gender?: "male" | "female";
+      selection?: Record<string, string | undefined>;
+      personalized?: boolean;
+      tab_type?: number;
+      cell_id?: string;
+      offset: number;
+      limit: number;
+    },
+  ): Promise<{ json: any; trace: string[]; lane: "public" | "user" }> {
+    const trace: string[] = [];
+    if (mode === "categories") {
+      const r = await this.run(
+        {
+          apiId: "API-077",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/bookapi/new_category/front/v",
+          sign: "maicy",
+          bag: "reading724",
+          query: {
+            category_tab: args.gender === "female" ? "2" : "1",
+            need_hot: "0",
+            last_chose_tab: "1",
+            source: "0",
+            distinct_style: "0",
+            new_category_tab: "1",
+            sub_category_tab: "0",
+            req_scene: "0",
+            category_tab_v2: "1",
+            last_choose_tab_v2: "1",
+            category_new_page_715: "1",
+          },
+        },
+        trace,
+      );
+      return { json: r.json ?? {}, trace, lane: "public" };
+    }
+    if (mode === "category_books") {
+      const r = await this.run(
+        {
+          apiId: "API-079",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/bookapi/new_category/landing/v/",
+          sign: "maicy",
+          bag: "reading724",
+          query: {
+            ...(args.selection ?? {}),
+            offset: String(args.offset),
+          },
+        },
+        trace,
+      );
+      return { json: r.json ?? {}, trace, lane: "public" };
+    }
+    if (mode === "mall") {
+      const user = Boolean(args.personalized);
+      const r = await this.run(
+        {
+          apiId: user ? "API-082" : "API-081",
+          lane: user ? "user" : "public",
+          host: H_SINF_B,
+          path: "/reading/bookapi/bookmall/tab/v",
+          sign: "maicy",
+          bag: "reading724",
+          query: {
+            tab_type: String(args.tab_type ?? 2),
+            client_req_type: "1",
+            tab_index: "0",
+            last_tab_index: "0",
+            last_tab_type: "0",
+            offset: String(args.offset),
+            client_template: "0",
+            screen_width_px: "1281",
+          },
+        },
+        trace,
+      );
+      return { json: r.json ?? {}, trace, lane: user ? "user" : "public" };
+    }
+    if (mode === "rank") {
+      const r = await this.run(
+        {
+          apiId: "API-085",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/bookapi/bookmall/cell/change/v1/",
+          sign: "maicy",
+          bag: "reading724",
+          query: {
+            cell_gender: "2",
+            main_algo_type: "101,100,108,207,109,102,200,208,188,111,205",
+            genre_tab: "2",
+            gender_list_type: "1",
+            change_type: "1",
+            rank_list_sub_tab_type_list: "1,2",
+            algo_type: "101",
+            web_page_version_code: "1",
+            tab_type: String(args.tab_type ?? 2),
+            list_gender: "1",
+            limit: String(args.limit),
+            genre_tab_name_list: "小说,出版,短剧,漫剧,听书,短篇",
+            support_gender_list: "true",
+            ...(args.cell_id ? { cell_id: args.cell_id } : {}),
+            rank_sub_info_type: "0",
+            offset: String(args.offset),
+            rank_sub_info_id: "0",
+          },
+        },
+        trace,
+      );
+      return { json: r.json ?? {}, trace, lane: "public" };
+    }
+    const r = await this.run(
+      {
+        apiId: "API-086",
+        lane: "public",
+        host: H_SINF_A,
+        path: "/reading/ugc/feed/cell_data/v",
+        sign: "none",
+        rawQuery: `offset=${args.offset}&tab_type_new=8&aid=1967`,
+        cookieMode: "none",
+      },
+      trace,
+    );
+    return { json: r.json ?? {}, trace, lane: "public" };
+  }
+
+  async bookDetail(bookId: string): Promise<{ data: any; trace: string[] }> {
+    const trace: string[] = [];
+    const r = await this.run(
+      {
+        apiId: "API-088",
+        lane: "public",
+        host: H_SINF_B,
+        path: "/reading/bookapi/detail/v",
+        sign: "maicy",
+        bag: "reading724",
+        query: { book_id: bookId },
+        headers: { "User-Agent": UA_ANDROID_BROWSER },
+      },
+      trace,
+    );
+    if (r.status !== 200 || r.code !== 0 || !r.json?.data?.book_name)
+      throw new TomatoError("NOT_FOUND", "Book is unavailable", {
+        retryable: false,
+        httpStatus: r.status,
+        trace,
+      });
+    return { data: r.json.data, trace };
+  }
+
+  async bookView(
+    view: "related" | "author" | "share" | "short_url" | "urge" | "short_story",
+    args: {
+      book_id?: string;
+      item_id?: string;
+      author_id?: string;
+      post_id?: string;
+      url?: string;
+      limit: number;
+      offset: number;
+    },
+  ): Promise<{ data: any; trace: string[] }> {
+    const trace: string[] = [];
+    if (view === "related") {
+      const dev = await this.device("maicy");
+      const r = await this.run(
+        {
+          apiId: "API-094",
+          lane: "public",
+          host: H_SSDK,
+          path: "/reading/reader/recommend/book/",
+          sign: "none",
+          bag: "raw",
+          queryOrder: "urlsearch",
+          query: {
+            bookId: args.book_id!,
+            book_num: String(args.limit),
+            enablePage: "false",
+            genreType: "1",
+            offset: String(args.offset),
+            aid: "1967",
+            device_id: dev.device_id,
+          },
+          cookieMode: "none",
+        },
+        trace,
+      );
+      return { data: r.json ?? {}, trace };
+    }
+    if (view === "author") {
+      const r = await this.run(
+        {
+          apiId: "API-096",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/user/basic_info/get/v",
+          sign: "maicy",
+          bag: "reading724",
+          query: { user_id: args.author_id! },
+        },
+        trace,
+      );
+      return { data: r.json?.data ?? r.json ?? {}, trace };
+    }
+    if (view === "share" || view === "short_url") {
+      const sh = await this.run(
+        {
+          apiId: "API-098",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/user/share/info/v",
+          sign: "maicy",
+          bag: "reading724",
+          query: {
+            tone_id: "0",
+            share_type: "0",
+            group_id: args.book_id!,
+            only_share_status: "false",
+            status: "0",
+          },
+        },
+        trace,
+      );
+      const d = sh.json?.data ?? {};
+      if (view === "share")
+        return {
+          data: {
+            share_url: String(d.share_url || ""),
+            schema: String(d.schema || ""),
+            copy_text: String(d.copy_link_text || d.copy_text || ""),
+          },
+          trace,
+        };
+      let target = "";
+      if (args.url) {
+        try {
+          const u = new URL(args.url);
+          if (
+            u.protocol === "https:" &&
+            u.hostname === "changdunovel.com" &&
+            u.pathname.startsWith("/wap/")
+          )
+            target = u.toString();
+        } catch {
+          target = "";
+        }
+      }
+      if (!target) target = String(d.share_url || "");
+      const su = new URL(target || "https://invalid.local");
+      if (
+        su.protocol !== "https:" ||
+        su.hostname !== "changdunovel.com" ||
+        !su.pathname.startsWith("/wap/")
+      )
+        throw new TomatoError(
+          "INVALID_RESPONSE",
+          "Official changdunovel share target is unavailable",
+          { trace },
+        );
+      const r = await this.run(
+        {
+          apiId: "API-099",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/user/share/short_url/",
+          sign: "maicy",
+          bag: "reading724",
+          query: { target },
+        },
+        trace,
+      );
+      return { data: { short_url: String(r.json?.data || "") }, trace };
+    }
+    if (view === "urge") {
+      const dev = await this.device("maicy");
+      const r = await this.run(
+        {
+          apiId: "API-100",
+          lane: "public",
+          host: H_SSDK,
+          path: "/reading/ugc/urge_update/get/v:version/",
+          sign: "none",
+          bag: "raw",
+          queryOrder: "urlsearch",
+          query: {
+            book_id: args.book_id!,
+            item_id: args.item_id!,
+            urge_type: "1",
+            aid: "1967",
+            device_id: dev.device_id,
+          },
+          cookieMode: "none",
+        },
+        trace,
+      );
+      return {
+        data: {
+          total_count: Number(r.json?.data?.total_cnt ?? 0),
+          item_id: String(args.item_id!),
+        },
+        trace,
+      };
+    }
+    const r = await this.run(
+      {
+        apiId: "API-102",
+        lane: "public",
+        host: "https://api3-normal-sinfonlinea.fqnovel.com",
+        path: "/reading/ugc/postdata/detail/v",
+        sign: "maicy",
+        bag: "raw",
+        query: {
+          relative_id: "0",
+          source_type: "16",
+          relative_type: "5",
+          post_id: args.post_id!,
+          ac: "wifi",
+          channel: "43536133a",
+          aid: "1967",
+          app_name: "novelapp",
+          version_code: "70932",
+          version_name: "7.0.9.32",
+          device_platform: "android",
+          os: "android",
+          ssmix: "a",
+          device_type: "2112123AC",
+          device_brand: "Xiaomi",
+          language: "zh",
+          os_api: "33",
+          os_version: "13",
+          manifest_version_code: "70932",
+          resolution: "1080*2313",
+          dpi: "440",
+          update_version_code: "70932",
+          host_abi: "armeabi-v7a",
+          dragon_device_type: "phone",
+          pv_player: "70932",
+          compliance_status: "0",
+          need_personal_recommend: "1",
+          player_so_load: "1",
+          is_android_pad_screen: "0",
+          rom_version: "miui_V816_V816.0.10.0.TLDCNXM",
+        },
+        headers: {
+          "User-Agent": UA_NOVEL_DETAIL,
+          "x-vc-bdturing-sdk-version": "4.0.3.cn",
+          "passport-sdk-version": "5051451",
+          "x-ss-dp": "1967",
+        },
+      },
+      trace,
+    );
+    return { data: r.json?.data ?? {}, trace };
+  }
+
+  async resolveLink(rawUrl: string): Promise<{
+    book_id: string;
+    item_id?: string;
+    canonical_url: string;
+    trace: string[];
+    live: boolean;
+  }> {
+    const trace: string[] = [];
+    let u: URL;
+    try {
+      u = new URL(rawUrl);
+    } catch {
+      throw new TomatoError("INVALID_ARGUMENTS", "Invalid URL");
+    }
+    const pageMatch = /^\/page\/(\d{6,24})\/?$/.exec(u.pathname);
+    if (
+      u.protocol === "https:" &&
+      (u.hostname === "fanqienovel.com" ||
+        u.hostname === "www.fanqienovel.com") &&
+      pageMatch
+    ) {
+      const itemId = u.searchParams.get("item_id");
+      return {
+        book_id: pageMatch[1]!,
+        ...(itemId && /^\d{1,24}$/.test(itemId) ? { item_id: itemId } : {}),
+        canonical_url: `https://fanqienovel.com/page/${pageMatch[1]}`,
+        trace,
+        live: false,
+      };
+    }
+    if (
+      u.protocol === "https:" &&
+      u.hostname === "changdunovel.com" &&
+      !u.username &&
+      !u.password &&
+      /^\/t\/[A-Za-z0-9_-]+\/?$/.test(u.pathname)
+    ) {
+      const r = await this.run(
+        {
+          apiId: "API-103",
+          lane: "public",
+          host: u.origin,
+          path: u.pathname,
+          sign: "none",
+          rawQuery: "",
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15",
+          },
+          cookieMode: "none",
+        },
+        trace,
+      );
+      const loc = r.headers.get("location");
+      if (r.status >= 300 && r.status < 400 && loc) {
+        const target = new URL(loc, u);
+        const bid =
+          target.searchParams.get("book_id") ||
+          /\/page\/(\d{6,24})/.exec(target.pathname)?.[1];
+        if (bid && /^\d{6,24}$/.test(bid)) {
+          const iid = target.searchParams.get("item_id") || undefined;
+          return {
+            book_id: bid,
+            ...(iid && /^\d+$/.test(iid) ? { item_id: iid } : {}),
+            canonical_url: `https://fanqienovel.com/page/${bid}`,
+            trace,
+            live: true,
+          };
+        }
+      }
+      throw new TomatoError(
+        "NOT_FOUND",
+        "Short link did not resolve to a book",
+        {
+          trace,
+        },
+      );
+    }
+    throw new TomatoError(
+      "INVALID_ARGUMENTS",
+      "Only fanqienovel.com/page or changdunovel.com/t links are supported",
+    );
+  }
+
+  async directory(
+    bookId: string,
+  ): Promise<{
+    items: NormalizedTocItem[];
+    tocMd5: string;
+    trace: string[];
+    viaFallback?: boolean;
+  }> {
+    const trace: string[] = [];
+    try {
+      const r = await this.run(
+        {
+          apiId: "API-089",
+          lane: "public",
+          host: H_SINF_B,
+          path: "/reading/bookapi/directory/all_items/v",
+          sign: "maicy",
+          bag: "reading724",
+          query: {
+            book_type: "0",
+            item_data_list_md5: "",
+            catalog_data_md5: "",
+            book_id: bookId,
+            book_info_md5: "",
+            need_version: "true",
+          },
+          headers: { "User-Agent": UA_ANDROID_BROWSER },
+        },
+        trace,
+      );
+      const list = r.json?.data?.item_data_list;
+      if (r.status === 200 && r.code === 0 && Array.isArray(list)) {
+        return {
+          items: normalizeToc(list),
+          tocMd5: String(
+            r.json.data.toc_md5 || r.json.data.item_data_list_md5 || "",
+          ),
+          trace,
+        };
+      }
+    } catch {
+      // Try fallback directory endpoint below.
+    }
+    const dev = await this.device("maicy");
+    const rawQuery = `app_name=news_article&version_name=7.0.8&app_version=7.0.8&device_id=${dev.device_id}&channel=tt_huawei2019_yz&version_code=708&device_platform=android&parent_enterfrom=&book_id=${bookId}&aid=13&device_type=25053RT47C&os_version=15&openudid=${dev.openudid}&manifest_version_code=708&update_version_code=70899`;
+    const r2 = await this.run(
+      {
+        apiId: "API-157",
+        lane: "public",
+        host: "https://novel.snssdk.com",
+        path: "/api/novel/book/directory/list/v1/",
+        sign: "maicy",
+        rawQuery,
+        headers: { "User-Agent": "com.ss.android.article.news" },
+        cookieMode: "none",
+      },
+      trace,
+    );
+    const list2 =
+      r2.json?.data?.item_list || r2.json?.data?.item_data_list || [];
+    if (
+      r2.status !== 200 ||
+      r2.code !== 0 ||
+      !Array.isArray(list2) ||
+      !list2.length
+    )
+      throw new TomatoError("RATE_LIMITED", "Directory upstream unavailable", {
+        retryable: true,
+        trace,
+      });
+    return {
+      items: normalizeToc(list2),
+      tocMd5: "",
+      trace,
+      viaFallback: true,
+    };
+  }
+
+  async itemInfo(
+    itemIds: string[],
+    bookId?: string,
+  ): Promise<{ data: any[]; trace: string[] }> {
+    const trace: string[] = [];
+    const r = await this.run(
+      {
+        apiId: "API-090",
+        lane: "public",
+        host: H_SINF_C,
+        path: "/reading/bookapi/directory/all_infos/v",
+        sign: "maicy",
+        bag: "reading724",
+        query: {
+          item_ids: itemIds.join(","),
+          ...(bookId ? { book_id: bookId } : {}),
+        },
+        headers: { "User-Agent": UA_NOVEL_DETAIL },
+      },
+      trace,
+    );
+    const d = r.json?.data;
+    const arr = Array.isArray(d)
+      ? d
+      : d && typeof d === "object"
+        ? Object.values(d)
+        : [];
+    return { data: arr, trace };
+  }
+
+  async summaries(
+    bookId: string,
+    itemIds: string[],
+  ): Promise<{ data: any; trace: string[] }> {
+    const trace: string[] = [];
+    const r = await this.run(
+      {
+        apiId: "API-092",
+        lane: "public",
+        host: H_SINF_B,
+        path: "/reading/reader/item_summary/mget/v",
+        sign: "maicy",
+        bag: "reading724",
+        query: { book_id: bookId, item_ids: itemIds.join(",") },
+      },
+      trace,
+    );
+    return { data: r.json?.data ?? {}, trace };
+  }
+
+  async searchBookText(
+    bookId: string,
+    query: string,
+    offset: number,
+    limit: number,
+  ): Promise<{ json: any; trace: string[] }> {
+    const trace: string[] = [];
+    const dev = await this.device("maicy");
+    const r = await this.run(
+      {
+        apiId: "API-101",
+        lane: "public",
+        host: H_SSDK,
+        path: "/reading/bookapi/search/reader_content/v:version/",
+        sign: "none",
+        bag: "raw",
+        queryOrder: "urlsearch",
+        query: {
+          book_id: bookId,
+          query,
+          count: String(limit),
+          nextOffset: String(offset),
+          forwardOffset: "0",
+          isForward: "false",
+          line_num: "10",
+          show_line_num: "10",
+          aid: "1967",
+          device_id: dev.device_id,
+        },
+        cookieMode: "none",
+      },
+      trace,
+    );
+    return { json: r.json ?? {}, trace };
+  }
+
+  async fetchBatch155(
+    bookId: string,
+    itemIds: string[],
+    trace: string[] = [],
+  ): Promise<{
+    topCode: number;
+    httpStatus: number;
+    cleanCount: number;
+    items: Record<
+      string,
+      {
+        text: string;
+        plainText: string;
+        puaCount: number;
+        title: string;
+        clean: boolean;
+      }
+    >;
+  }> {
+    if (itemIds.length < 1 || itemIds.length > 30)
+      throw new TomatoError(
+        "LIMIT_EXCEEDED",
+        "batch_full requires between 1 and 30 chapters",
+      );
+    const r = await this.run(
+      {
+        apiId: "API-155",
+        lane: "public",
+        host: H_SINF_A,
+        path: "/reading/reader/batch_full/v",
+        method: "GET",
+        sign: "j3",
+        bag: "j3",
+        deviceKind: "j3",
+        query: {
+          item_ids: itemIds.join(","),
+          book_id: bookId,
+          req_type: "1",
+          key_register_ts: "0",
+        },
+        cookieMode: "none",
+      },
+      trace,
+    );
+    const dev = await this.device("j3");
+    const topCode =
+      typeof r.json?.code === "number"
+        ? r.json.code
+        : r.code !== null
+          ? Number(r.code)
+          : -1;
+    const data = r.json?.data;
+    const rawEntries: [string, any][] =
+      data && typeof data === "object"
+        ? Array.isArray(data)
+          ? data.map((v, i) => [String(v?.item_id || itemIds[i] || i), v])
+          : Object.entries(data)
+        : [];
+    const items: Record<
+      string,
+      {
+        text: string;
+        plainText: string;
+        puaCount: number;
+        title: string;
+        clean: boolean;
+      }
+    > = {};
+    for (const [id, it] of rawEntries) {
+      const dec = decodeChapterItem(it, dev.keyBytes);
+      const text = dec.text ?? "";
+      const parsed = dec.ok && text ? parseChapterHtml(text) : null;
+      const clean = Boolean(
+        it &&
+        (it.code === undefined || Number(it.code) === 0) &&
+        dec.ok &&
+        parsed &&
+        parsed.valid,
+      );
+      const keyId = String(it?.item_id || id);
+      items[keyId] = {
+        text: clean ? text : "",
+        plainText: clean ? parsed!.plainText : "",
+        puaCount: dec.puaCount || 0,
+        title: String(it?.title || dec.title || ""),
+        clean,
+      };
+    }
+    const cleanCount = itemIds.filter((id) => items[id]?.clean).length;
+    return { topCode, httpStatus: r.status, cleanCount, items };
+  }
+
+  async readChapter(bookId: string, itemId: string): Promise<DecodedChapter> {
+    const trace: string[] = [];
+    const failures: string[] = [];
+
+    // 1. API-104 DH channel (zero Cookie)
+    try {
+      const dev = await this.device("maicy");
+      const dh = buildDhRequest(itemId, dev);
+      const u = new URL(dh.url);
+      const r = await this.run(
+        {
+          apiId: "API-104",
+          lane: "public",
+          host: u.origin,
+          path: u.pathname,
+          sign: "none",
+          rawQuery: u.search.slice(1),
+          headers: dh.headers,
+          cookieMode: "none",
+          timeoutMs: 25000,
+        },
+        trace,
+      );
+      const html = decryptDhResponse(r.status, r.headers, r.json, dh.priv);
+      if (html) {
+        const parsed = parseChapterHtml(html);
+        if (parsed.valid)
+          return {
+            parsed,
+            title: "",
+            route: "104",
+            upstreamVersion: "",
+            trace,
+          };
+      }
+      failures.push("API-104:EMPTY");
+    } catch {
+      failures.push("API-104:ERR");
+    }
+
+    // 2. API-154 J3 full/v
+    try {
+      const dev = await this.device("j3");
+      const r = await this.run(
+        {
+          apiId: "API-154",
+          lane: "public",
+          host: H_SINF_A,
+          path: "/reading/reader/full/v",
+          sign: "j3",
+          bag: "j3",
+          deviceKind: "j3",
+          query: {
+            book_id: bookId,
+            item_id: itemId,
+            keyver: String(dev.keyver || 0),
+          },
+          cookieMode: "none",
+        },
+        trace,
+      );
+      const dec = decodeChapterItem(r.json?.data, dev.keyBytes);
+      if (dec.ok && dec.text) {
+        const parsed = parseChapterHtml(dec.text);
+        if (parsed.valid)
+          return {
+            parsed,
+            title: String(dec.title || r.json?.data?.title || ""),
+            route: "154",
+            upstreamVersion: String(r.json?.data?.version || ""),
+            trace,
+          };
+      }
+      failures.push("API-154:DECRYPT");
+    } catch {
+      failures.push("API-154:ERR");
+    }
+
+    // 3. API-155 single item batch_full
+    try {
+      const b = await this.fetchBatch155(bookId, [itemId], trace);
+      const got = b.items[itemId];
+      if (b.topCode === 0 && got?.clean && got.text) {
+        return {
+          parsed: parseChapterHtml(got.text),
+          title: got.title,
+          route: "155",
+          upstreamVersion: "",
+          trace,
+        };
+      }
+      failures.push(`API-155:${b.topCode}`);
+    } catch {
+      failures.push("API-155:ERR");
+    }
+
+    // 4. API-156 CM full/mget
+    try {
+      const dev = await this.device("maicy");
+      const cm = buildCmRequest(bookId, [itemId], dev);
+      const u = new URL(cm.url);
+      const r = await this.run(
+        {
+          apiId: "API-156",
+          lane: "public",
+          host: u.origin,
+          path: u.pathname,
+          sign: "none",
+          rawQuery: u.search.slice(1),
+          method: "POST",
+          bodyB64: b64encode(cm.bodyBytes),
+          headers: cm.headers,
+          cookieMode: "none",
+          timeoutMs: 25000,
+        },
+        trace,
+      );
+      const map = decryptCmResponse(r.json, cm.priv);
+      const got = map[itemId];
+      if (got?.ok && got.text) {
+        const parsed = parseChapterHtml(got.text);
+        if (parsed.valid)
+          return {
+            parsed,
+            title: String(got.title || ""),
+            route: "156",
+            upstreamVersion: "",
+            trace,
+          };
+      }
+      failures.push("API-156:DECRYPT");
+    } catch {
+      failures.push("API-156:ERR");
+    }
+
+    throw new TomatoError(
+      "NOT_FOUND",
+      "Chapter body is unavailable across all read channels",
+      { trace, retryable: true },
+    );
+  }
+
+  async communityRead(
+    kind: string,
+    args: Record<string, any>,
+    trace: string[] = [],
+  ): Promise<{ json: any; trace: string[]; fallbackUsed?: boolean }> {
+    const lim = String(args.limit ?? 20);
+    const off = String(args.offset ?? 0);
+    const sortNum = args.sort === "latest" ? 2 : 1;
+    const dev = await this.device("maicy");
+    const unsignedQuery = (q: Record<string, unknown>) => ({
+      ...(q as Record<string, unknown>),
+      aid: "1967",
+      device_id: dev.device_id,
+    });
+    const unsignedGet = async (
+      apiId: string,
+      path: string,
+      query: Record<string, unknown>,
+    ) =>
+      this.run(
+        {
+          apiId,
+          lane: "public",
+          host: H_SSDK,
+          path,
+          sign: "none",
+          bag: "raw",
+          queryOrder: "urlsearch",
+          query: unsignedQuery(query),
+          cookieMode: "none",
+        },
+        trace,
+      );
+
+    switch (kind) {
+      case "book_reviews": {
+        const bodyObj = {
+          business_param: {
+            book_id: args.book_id,
+            comment_sort_debug: false,
+            end_offset_time: 0,
+            fold_type: 1,
+            item_count: 0,
+            item_version: "",
+            max_item_count: 0,
+            need_danmaku_occlusion_face_data: false,
+            para_index: 0,
+            playlet_item_duration: 0,
+            read_item_count: 0,
+            req_type: 0,
+            start_offset_time: 0,
+            need_count: true,
+          },
+          comment_source: 1,
+          comment_type: 2,
+          count: args.limit ?? 20,
+          group_id: args.book_id,
+          group_type: 1,
+          server_channel: 7,
+          sort: sortNum,
+        };
+        const r = await this.run(
+          {
+            apiId: "API-105",
+            lane: "public",
+            method: "POST",
+            host: H_SINF_B,
+            path: `/novel/commentapi/comment/list/${args.book_id}/v1`,
+            sign: "maicy",
+            bag: "reading724",
+            bodyObj,
+          },
+          trace,
+        );
+        if (r.code === 110001 || r.code === "110001") {
+          const fb = await this.run(
+            {
+              apiId: "API-106",
+              lane: "public",
+              host: "https://api3-normal-sinfonlineb.fqnovel.com",
+              path: "/reading/ugc/novel_comment/book/v/",
+              sign: "maicy",
+              bag: "raw",
+              query: {
+                app_name: "novelapp",
+                channel: "0",
+                book_id: args.book_id,
+                device_type: "Honor10",
+                aid: "1967",
+                version_name: "5.1.5.32",
+                count: lim,
+                os_version: "9.3.5",
+                device_platform: "android",
+                version_code: "515",
+                device_id: dev.device_id,
+                offset: off,
+              },
+            },
+            trace,
+          );
+          return { json: fb.json ?? {}, trace, fallbackUsed: true };
+        }
+        return { json: r.json ?? {}, trace };
+      }
+      case "chapter_comments": {
+        const r = await unsignedGet(
+          "API-109",
+          "/reading/ugc/novel_comment/item/v:version/",
+          {
+            book_id: args.book_id,
+            item_id: args.item_id,
+            offset: off,
+            count: lim,
+            need_reply: "0",
+          },
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "para_counts": {
+        const r = await this.run(
+          {
+            apiId: "API-110",
+            lane: "public",
+            method: "POST",
+            host: H_SINF_B,
+            path: `/novel/commentapi/idea/list/${args.item_id}/v1/`,
+            sign: "maicy",
+            bag: "reading724",
+            bodyObj: {
+              comment_source: 3,
+              compliance_status: 0,
+              item_id: args.item_id,
+              item_version: args.item_version ?? "",
+              server_channel: 7,
+            },
+          },
+          trace,
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "para_comments": {
+        const bodyObj = {
+          business_param: {
+            book_id: args.book_id,
+            item_version: args.item_version ?? "",
+            para_index: Number(args.para_index ?? 0),
+            fold_type: 1,
+            need_count: true,
+            comment_sort_debug: false,
+            end_offset_time: 0,
+            item_count: 0,
+            max_item_count: 0,
+            need_danmaku_occlusion_face_data: false,
+            playlet_item_duration: 0,
+            read_item_count: 0,
+            req_type: 0,
+            start_offset_time: 0,
+          },
+          comment_source: 2,
+          comment_type: 1,
+          count: args.limit ?? 20,
+          group_id: args.item_id,
+          group_type: 15,
+          server_channel: 38,
+          sort: sortNum,
+        };
+        const r = await this.run(
+          {
+            apiId: "API-111",
+            lane: "public",
+            method: "POST",
+            host: H_SINF_B,
+            path: `/novel/commentapi/comment/list/${args.item_id}/v1`,
+            sign: "maicy",
+            bag: "reading724",
+            bodyObj,
+          },
+          trace,
+        );
+        if (r.code === 110001 || r.code === "110001") {
+          const fb = await this.run(
+            {
+              apiId: "API-159",
+              lane: "public",
+              host: H_SINF_B,
+              path: "/reading/ugc/idea/comment_list/v/",
+              sign: "maicy",
+              bag: "reading724",
+              query: {
+                book_id: args.book_id,
+                item_id: args.item_id,
+                para_index: String(args.para_index ?? 0),
+                item_version: args.item_version ?? "",
+                count: lim,
+                offset: off,
+                sort: "1",
+              },
+            },
+            trace,
+          );
+          return { json: fb.json ?? {}, trace, fallbackUsed: true };
+        }
+        return { json: r.json ?? {}, trace };
+      }
+      case "bullet_comments": {
+        const r = await unsignedGet(
+          "API-112",
+          "/reading/ugc/item/bullet/comment/v:version/",
+          { item_id: args.item_id, offset: off, count: lim },
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "replies": {
+        const space = args.reply_space ?? "book";
+        const tuple =
+          space === "paragraph"
+            ? {
+                comment_source: 503,
+                comment_type: 1,
+                group_type: 1,
+                server_channel: 38,
+              }
+            : space === "sub_reply"
+              ? {
+                  comment_source: 1002,
+                  comment_type: 2,
+                  group_type: 1,
+                  server_channel: 7,
+                }
+              : {
+                  comment_source: 501,
+                  comment_type: 2,
+                  group_type: 1,
+                  server_channel: 7,
+                };
+        const r = await this.run(
+          {
+            apiId: "API-113",
+            lane: "public",
+            method: "POST",
+            host: H_SINF_B,
+            path: `/novel/commentapi/reply/list/${args.comment_id}/v1/`,
+            sign: "maicy",
+            bag: "reading724",
+            bodyObj: {
+              business_param: {
+                book_id: args.book_id,
+                need_count: true,
+                ...(args.ref_reply_id
+                  ? { ref_reply_id: args.ref_reply_id }
+                  : {}),
+              },
+              comment_id: args.comment_id,
+              count: args.limit ?? 20,
+              group_id: args.book_id ?? args.comment_id,
+              ...(space === "sub_reply" && args.ref_reply_id
+                ? { ref_reply_id: args.ref_reply_id }
+                : {}),
+              ...tuple,
+            },
+          },
+          trace,
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "highlights": {
+        const r = await unsignedGet(
+          "API-114",
+          "/reading/reader/book/highlight/v:version/",
+          {
+            book_id: args.book_id,
+          },
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "excerpts": {
+        const r = await this.run(
+          {
+            apiId: "API-115",
+            lane: "public",
+            host: H_SINF_B,
+            path: "/reading/bookapi/excerpt/list/v",
+            sign: "maicy",
+            bag: "reading724",
+            query: { book_id: args.book_id, limit: lim, offset: off },
+          },
+          trace,
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "circle_topics": {
+        const r = await unsignedGet(
+          "API-116",
+          "/reading/ugc/book/circle/topic/v:version/",
+          {
+            book_id: args.book_id,
+            offset: off,
+            count: lim,
+          },
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "circle_comments": {
+        const r = await unsignedGet(
+          "API-117",
+          "/reading/ugc/book/circle/comment/v:version/",
+          { book_id: args.book_id, offset: off, count: lim },
+        );
+        return { json: r.json ?? {}, trace };
+      }
+      case "circle_forum":
+      default: {
+        const r = await this.run(
+          {
+            apiId: "API-118",
+            lane: "public",
+            method: "POST",
+            host: H_SINF_B,
+            path: "/reading/ugc/item/mix_data/get/v",
+            sign: "maicy",
+            bag: "reading724",
+            query: { resolution: "1280*2772" },
+            bodyObj: {
+              author_user_id: String(args.author_user_id ?? "0"),
+              book_id: args.book_id,
+              count: 0,
+              include_other_item_data: false,
+              item_id: args.item_id,
+              should_not_impr: false,
+              source_type: 38,
+            },
+          },
+          trace,
+        );
+        return { json: r.json ?? {}, trace };
+      }
+    }
+  }
+}
+
+function normalizeToc(list: any[]): NormalizedTocItem[] {
+  return list
+    .map((it, idx) => ({
+      item_id: String(it?.item_id || it?.id || ""),
+      title: String(it?.title || it?.item_title || ""),
+      order: Number.isFinite(Number(it?.order ?? it?.index))
+        ? Number(it?.order ?? it?.index)
+        : idx,
+      volume_name: String(it?.volume_name || ""),
+      version: String(
+        it?.version ||
+          it?.content_md5 ||
+          `fallback-${idx}-${String(it?.title || "").length}`,
+      ),
+      ...(it?.word_number !== undefined || it?.chapter_word_number !== undefined
+        ? { word_count: Number(it.word_number ?? it.chapter_word_number) }
+        : {}),
+      ...(it?.content_md5 ? { content_md5: String(it.content_md5) } : {}),
+    }))
+    .filter((x) => /^\d{1,24}$/.test(x.item_id))
+    .map((x, i) => ({ ...x, order: x.order >= 0 ? x.order : i }));
+}

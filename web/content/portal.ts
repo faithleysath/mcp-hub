@@ -44,7 +44,7 @@ export const cards: Record<
     order: 1,
     height: 225,
     title: "番茄小说",
-    description: "从榜单找书，按章节阅读正文和书评。",
+    description: "搜书找榜、读正文管书架，建本地永久书库。",
   },
   "netease-music": {
     order: 2,
@@ -71,6 +71,6 @@ export const metrics: Record<ServiceSlug, string[]> = {
   files: ["单文件 ≤ 100 MiB", "容量 10 GiB", "最多 2000 个"],
   ai: ["图片 ≤ 4 MiB", "转写 ≤ 60s", "转写并发 1"],
   bilibili: ["媒体 100 GiB/日", "转写并发 1", "香港出口 100 次/分 · 并发 3"],
-  "tomato-novel": ["排队 ≤ 8", "超时 27s", "正文请求串行"],
+  "tomato-novel": ["17 个读写分离工具", "双车道串行", "整书慢速归档"],
   "netease-music": ["封面可保存", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
 };

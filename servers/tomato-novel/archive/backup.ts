@@ -1,0 +1,178 @@
+import { gunzipBytes, gzipBytes } from "../protocol/crypto";
+import type { LibraryBlobStore } from "../ports";
+
+export const BACKUP_KEEP_WEEKS = 8;
+export const BACKUP_TABLES = [
+  "tomato_books",
+  "tomato_chapters",
+  "tomato_chapter_versions",
+  "tomato_shelf",
+  "tomato_progress",
+  "tomato_read_chapters",
+  "tomato_marks",
+  "tomato_snapshots",
+  "tomato_archive_jobs",
+] as const;
+
+export type BackupTable = (typeof BACKUP_TABLES)[number];
+
+const PK_MAP: Record<BackupTable, string> = {
+  tomato_books: "book_id",
+  tomato_chapters: "item_id",
+  tomato_chapter_versions: "id",
+  tomato_shelf: "book_id",
+  tomato_progress: "book_id",
+  tomato_read_chapters: "book_id, item_id",
+  tomato_marks: "id",
+  tomato_snapshots: "cache_key",
+  tomato_archive_jobs: "book_id",
+};
+
+export function isoWeekKey(ms: number): string {
+  const d = new Date(ms);
+  const date = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+  );
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(
+    ((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7,
+  );
+  return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+export function isWeeklyBackupDue(
+  nowMs: number,
+  lastWeek: string | null,
+): boolean {
+  const d = new Date(nowMs);
+  const day = d.getUTCDay(); // Mon=1
+  const mondayOffset = (day + 6) % 7;
+  const monday3 = Date.UTC(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate() - mondayOffset,
+    3,
+    0,
+    0,
+    0,
+  );
+  if (nowMs < monday3) return false;
+  return lastWeek !== isoWeekKey(nowMs);
+}
+
+export async function exportWeeklySnapshot(
+  db: D1Database,
+  library: LibraryBlobStore,
+  nowMs: number,
+): Promise<{ week: string; tables: Record<string, number> }> {
+  const week = isoWeekKey(nowMs);
+  const counts: Record<string, number> = {};
+  for (const table of BACKUP_TABLES) {
+    const rows = await db
+      .prepare(`SELECT * FROM ${table}`)
+      .all<Record<string, unknown>>();
+    const lines = rows.results.map((r) => JSON.stringify(r)).join("\n");
+    const body = gzipBytes(new TextEncoder().encode(lines ? lines + "\n" : ""));
+    counts[table] = rows.results.length;
+    await library.put(`tomato/snapshots/${week}/${table}.jsonl.gz`, body, {
+      contentType: "application/gzip",
+      onlyIfAbsent: false,
+    });
+  }
+  // Manifest committed last so a visible manifest implies complete table objects.
+  const manifest = JSON.stringify({
+    format: 1,
+    week,
+    exported_at: new Date(nowMs).toISOString(),
+    tables: BACKUP_TABLES,
+    counts: counts,
+  });
+  await library.put(
+    `tomato/snapshots/${week}/manifest.json`,
+    new TextEncoder().encode(manifest),
+    { contentType: "application/json", onlyIfAbsent: false },
+  );
+
+  await db
+    .prepare(
+      "UPDATE tomato_app_state SET snapshot_week = ?, snapshot_at = ?, updated_at = ? WHERE id = 1",
+    )
+    .bind(week, nowMs, nowMs)
+    .run();
+
+  // Retain only the newest 8 weekly directories.
+  let cursor: string | undefined;
+  const allKeys: string[] = [];
+  do {
+    const page = await library.list("tomato/snapshots/", cursor, 1000);
+    allKeys.push(...page.keys);
+    cursor = page.cursor;
+  } while (cursor);
+  const weeks = new Set<string>();
+  for (const k of allKeys) {
+    const parts = k.split("/");
+    if (parts.length >= 4 && parts[2]) weeks.add(parts[2]);
+  }
+  const sorted = [...weeks].sort().reverse();
+  const staleWeeks = new Set(sorted.slice(BACKUP_KEEP_WEEKS));
+  const toDelete = allKeys.filter((k) => staleWeeks.has(k.split("/")[2] ?? ""));
+  for (let i = 0; i < toDelete.length; i += 100)
+    await library.delete(toDelete.slice(i, i + 100));
+
+  return { week, tables: counts };
+}
+
+export async function restoreWeeklySnapshot(
+  db: D1Database,
+  library: LibraryBlobStore,
+  week: string,
+): Promise<{ week: string; restored: Record<string, number> }> {
+  if (!/^\d{4}-W\d{2}$/.test(week)) throw new Error("Invalid backup week key");
+  const manifestObj = await library.get(
+    `tomato/snapshots/${week}/manifest.json`,
+  );
+  if (!manifestObj) throw new Error("Backup manifest not found");
+  const manifest = JSON.parse(new TextDecoder().decode(manifestObj.bytes)) as {
+    tables: BackupTable[];
+    counts: Record<string, number>;
+  };
+  const restored: Record<string, number> = {};
+
+  for (const table of BACKUP_TABLES) {
+    if (!manifest.tables.includes(table)) continue;
+    const obj = await library.get(`tomato/snapshots/${week}/${table}.jsonl.gz`);
+    if (!obj) continue;
+    const text = new TextDecoder().decode(gunzipBytes(obj.bytes));
+    const lines = text.split("\n").filter((l) => l.trim());
+    const pkCols = PK_MAP[table].split(", ");
+    const stmts: D1PreparedStatement[] = [];
+    for (const line of lines) {
+      const row = JSON.parse(line) as Record<string, unknown>;
+      const cols = Object.keys(row).filter((c) => /^[a-z][a-z0-9_]*$/.test(c));
+      const updates = cols
+        .filter((c) => !pkCols.includes(c))
+        .map((c) => `${c}=excluded.${c}`)
+        .join(", ");
+      const sql = updates
+        ? `INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")}) ON CONFLICT(${pkCols.join(",")}) DO UPDATE SET ${updates}`
+        : `INSERT OR IGNORE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`;
+      stmts.push(
+        db
+          .prepare(sql)
+          .bind(...cols.map((c) => row[c] as string | number | null)),
+      );
+    }
+    for (let i = 0; i < stmts.length; i += 40)
+      await db.batch(stmts.slice(i, i + 40));
+    restored[table] = lines.length;
+  }
+  await db
+    .prepare(
+      "UPDATE tomato_app_state SET snapshot_week = ?, snapshot_at = ?, updated_at = ? WHERE id = 1",
+    )
+    .bind(week, Date.now(), Date.now())
+    .run();
+  return { week, restored };
+}

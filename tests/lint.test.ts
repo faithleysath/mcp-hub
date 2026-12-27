@@ -110,6 +110,12 @@ it("allows only the intended exits", () => {
     ),
   ).toEqual([]);
   expect(lint(api, "gateway/policy/ai.ts", "env.AI.run()")).toEqual([]);
+  expect(lint(api, "gateway/x.ts", "env.LIBRARY.get(key)")).toContain(
+    "library",
+  );
+  expect(
+    lint(api, "gateway/policy/library.ts", "env.LIBRARY.get(key)"),
+  ).toEqual([]);
 });
 it.each([
   "<style>",
@@ -180,7 +186,7 @@ it("guards server files, private workers and host-specific fetch", () => {
       "tools.ts",
       ...(service.kind === "remote"
         ? ["main.ts"]
-        : service.kind === "service"
+        : String(service.kind) === "service"
           ? ["wrangler.jsonc"]
           : []),
     ])
@@ -195,7 +201,7 @@ it("guards server files, private workers and host-specific fetch", () => {
             (p) => String(p).endsWith("/" + f) || existsSync(p),
           ),
         ).toContain("server-contract");
-    if (service.kind === "service")
+    if (String(service.kind) === "service")
       for (const key of ["main", "workers_dev", "preview_urls"])
         expect(
           serverContract(
@@ -340,7 +346,7 @@ it("guards scoped examples, non-payload signatures", () => {
       catalogTools: [
         {
           service: "tomato-novel",
-          name: "call_read_api",
+          name: "fake_template_probe",
           inputSchema: {
             type: "object",
             properties: {
@@ -360,7 +366,9 @@ it("guards scoped examples, non-payload signatures", () => {
           e.startsWith("hub:" + slug + ".run_code: tool-too-long"),
         ),
       ).toBe(true);
-    expect(errors).toContain("tomato-novel.call_read_api: signature-unknown");
+    expect(errors).toContain(
+      "tomato-novel.fake_template_probe: signature-unknown",
+    );
   } finally {
     run.description = original;
   }

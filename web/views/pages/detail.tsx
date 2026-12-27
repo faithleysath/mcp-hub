@@ -7,6 +7,7 @@ import {
 } from "../../content/portal";
 import { toolTitles, toolDescriptions } from "../../content/tool-titles.zh-CN";
 import { keywords } from "../../../shared/tool-keywords";
+import { appAccounts } from "../../../shared/app-accounts";
 import type { Entry } from "../../../catalog";
 import { Icon, ToolIconDefs, ToolIconUse } from "../icons";
 import {
@@ -46,6 +47,7 @@ export function Detail({
   tools: Tool[];
   url: AssetUrl;
 }) {
+  const appMeta = appAccounts[e.slug as keyof typeof appAccounts];
   return (
     <div class="wrap inner">
       <a class="crumb row" href="/servers">
@@ -64,12 +66,39 @@ export function Detail({
             ))}
           </div>
           <p>{cards[e.slug].description}</p>
-          <div class="row">
-            <button class="primary" id="connect">
-              <Icon id="plug" />
-              接入服务
-            </button>
-          </div>
+          {appMeta ? (
+            <>
+              <div class="row entry">
+                <button
+                  class="primary"
+                  id="connect"
+                  type="button"
+                  aria-haspopup="dialog"
+                >
+                  <Icon id="plug" />
+                  接入服务
+                </button>
+                <button
+                  id="open-account"
+                  class="login"
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-controls="manage"
+                >
+                  <Icon id="person" n={18} />
+                  管理应用账号
+                </button>
+              </div>
+              <small id="hint">连接番茄账号，供此服务使用。</small>
+            </>
+          ) : (
+            <div class="row">
+              <button class="primary" id="connect">
+                <Icon id="plug" />
+                接入服务
+              </button>
+            </div>
+          )}
           <p class="warn" hidden></p>
           <details class="fold">
             <summary>使用限制</summary>
@@ -101,6 +130,34 @@ export function Detail({
         </div>
         <ConnectBox slug={e.slug} />
       </dialog>
+      {appMeta ? (
+        <dialog
+          id="manage"
+          aria-labelledby="manage-title"
+          aria-describedby="app-name"
+          data-slug={e.slug}
+          data-cat-url={url("/cat.svg")}
+        >
+          <div class="row spread">
+            <div class="row">
+              <h2 id="manage-title" tabindex="-1">
+                管理应用账号
+              </h2>
+              <span class="tag" id="app-name">
+                {appMeta.appName}
+              </span>
+            </div>
+            <CloseButton />
+          </div>
+          <div id="message" role="alert" hidden>
+            <span></span>
+            <button id="retry" class="plain" type="button">
+              重试
+            </button>
+          </div>
+          <div id="account-view"></div>
+        </dialog>
+      ) : null}
     </div>
   );
 }

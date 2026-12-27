@@ -74,29 +74,29 @@ it("queues six concurrent requests behind four host slots", async () => {
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
 it.each([
-  ["书圈", "get_book_circle"],
-  ["巅峰榜", "get_rank_board"],
-  ["划线", "get_book_quotes"],
+  ["书圈", "list_community"],
+  ["巅峰榜", "discover_catalog"],
+  ["划线", "list_community"],
   ["弹幕", "get_danmaku"],
   ["番剧", "get_season"],
-  ["duanping", "get_chapter_reviews"],
+  ["duanping", "list_community"],
   ["bangumi", "get_season"],
-  ["段评", "get_chapter_reviews"],
-  ["book club", "get_book_circle"],
-  ["peak rankings", "get_rank_board"],
+  ["段评", "list_community"],
+  ["book club", "list_community"],
+  ["peak rankings", "discover_catalog"],
   ["bullet comments", "get_danmaku"],
   ["anime", "get_season"],
   ["subtitles", "get_subtitles"],
   ["cloudmusic playlists", "get_playlist"],
   ["wyy 热评", "get_comments"],
   ["网易云 hot comments", "get_comments"],
-  ["highlights", "get_book_quotes"],
-  ["番茄 目录", "get_book_directory"],
-  ["番茄小说 目录", "get_book_directory"],
+  ["highlights", "list_community"],
+  ["番茄 目录", "get_directory"],
+  ["番茄小说 目录", "get_directory"],
   ["哔哩哔哩 字幕", "get_subtitles"],
   ["B站 字幕", "get_subtitles"],
   ["网易云 歌词", "get_lyrics"],
-  ["目录 get_book_directory", "get_book_directory"],
+  ["目录 get_directory", "get_directory"],
   ["定点截帧 resolve_link", "resolve_link"],
 ])("discovers %s", (query, name) => {
   expect(
@@ -109,9 +109,9 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
   ).toBe("summarize_text");
   const page = search({ query: "搜索", detail: true, limit: 3 });
   expect(page.items.map((t) => t.name)).toEqual([
-    "search_works",
-    "get_hot_search",
-    "search_characters",
+    "search_books",
+    "search_book_text",
+    "search_library",
   ]);
   expect(
     search({ query: "搜索", detail: true, cursor: page.next_cursor }).items.map(
@@ -164,18 +164,17 @@ it("keeps direct matches narrow and combines recovery with access notices", () =
   expect(search({ query: "zzzz_missing" }, access).notice).toContain(
     access.notice + " No matches",
   );
-  expect(search({ tool: "get_category_results" }).items[0].signature).toContain(
-    "filters?:Record<string, string>",
+  expect(search({ tool: "get_book" }).items[0].signature).toContain(
+    "book_id?:string",
   );
   expect(search({ tool: "call_read_api" }).items[0].signature).toContain(
     "api_id:",
   );
 });
 it("renders nullable JSON Schema type arrays as unions", () => {
-  const rank = search({ tool: "get_rank_board" }).items[0].signature;
-  expect(rank).toContain("rank_name:string|null");
-  expect(rank).toContain("next_offset?:number|null");
-  expect(search({ tool: "get_category_results" }).items[0].signature).toContain(
+  const rank = search({ tool: "get_directory" }).items[0].signature;
+  expect(rank).toContain("next_offset:number|null");
+  expect(search({ tool: "list_community" }).items[0].signature).toContain(
     "next_cursor:string|null",
   );
 });
@@ -241,11 +240,7 @@ it("SDK handshake, images and notification", async () => {
   const env = {
     DB: fixture().DB,
     BILIBILI_ORIGIN_KEY: "test",
-    TOMATO_NOVEL: {
-      fetch: vi.fn(async () =>
-        Response.json({ result: { content: [{ type: "text", text: "ok" }] } }),
-      ),
-    },
+    TOMATO_RUNTIME: {},
   } as unknown as Env;
   const overview = {
     video: "av123",
@@ -346,7 +341,7 @@ it("SDK handshake, images and notification", async () => {
     );
   }
   const result = await invoke(
-    "await hub.tomato_novel.get_hot_search();return await hub.call('bilibili','get_overview',{video:'av123'})",
+    "await hub.bilibili.get_overview({video:'av123'});return await hub.call('bilibili','get_overview',{video:'av123'})",
   );
   expect(JSON.parse((result.content as any)[0].text).value).toMatchObject({
     ...overview,
@@ -416,7 +411,7 @@ it.each([
   "categorizes %s without guessing an ambiguous field",
   async (message, expected) => {
     await expect(
-      execute("await hub.tomato_novel.get_chapter_comments({})", async () =>
+      execute("await hub.tomato_novel.list_community({})", async () =>
         Response.json({
           result: {
             isError: true,
@@ -468,22 +463,21 @@ it("discovers only scoped tools synchronously without spending business calls", 
   const invoke = vi.fn(async () => Response.json({ result: { content: [] } }));
   const script = (code: string) => execute(code, invoke, access);
   const result = await script(
-    `return [hub.api(),hub.api("tomato_novel"),await hub.api("tomato-novel.get-hot-search"),hub.api({limit:1}),hub.api("bilibili"),hub.api("tomato_novel.get_book_detail"),hub.api("netease-music")]`,
+    `return [hub.api(),hub.api("tomato_novel"),await hub.api("tomato-novel.search-books"),hub.api({limit:1}),hub.api("bilibili"),hub.api("tomato_novel.get_book"),hub.api("netease-music")]`,
   );
   expect(result.structuredContent.value).toEqual([
-    [{ service: "tomato-novel", name: expect.any(String), count: 24 }],
+    [{ service: "tomato-novel", name: expect.any(String), count: 17 }],
     search({ service: "tomato_novel", limit: 50 }, access),
-    search({ tool: "tomato-novel.get_hot_search", detail: true }, access)
+    search({ tool: "tomato-novel.search_books", detail: true }, access)
       .items[0],
     search({ limit: 1 }, access),
     search({ service: "bilibili", limit: 50 }, access),
-    search({ tool: "tomato-novel.get_book_detail", detail: true }, access)
-      .items[0],
+    search({ tool: "tomato-novel.get_book", detail: true }, access).items[0],
     search({ service: "netease-music", limit: 50 }, access),
   ]);
   expect(invoke).not.toHaveBeenCalled();
   await script(
-    "for(let i=0;i<20;i++)hub.api();for(let i=0;i<16;i++)await hub.tomato_novel.get_hot_search()",
+    "for(let i=0;i<20;i++)hub.api();for(let i=0;i<16;i++)await hub.tomato_novel.search_books()",
   );
   expect(invoke).toHaveBeenCalledTimes(16);
   await expect(
@@ -539,7 +533,7 @@ it("exports only returned handles in first-use order and rejects forged handles"
   }));
   const script = (code: string) =>
     execute(
-      "const {images:i}=await hub.tomato_novel.get_hot_search();" + code,
+      "const {images:i}=await hub.tomato_novel.search_books();" + code,
       async () => Response.json({ result: { content } }),
     );
   expect(
@@ -568,9 +562,9 @@ it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
           headers: { "Retry-After": "17" },
         }),
       );
-    const tool = "tomato-novel.get_hot_search";
+    const tool = "tomato-novel.search_books";
     const result = execute(
-      "const f=()=>hub.tomato_novel.get_hot_search({private:'SECRET'});await f();" +
+      "const f=()=>hub.tomato_novel.search_books({private:'SECRET'});await f();" +
         end,
       invoke,
     );
@@ -604,7 +598,7 @@ it.each([false, true])(
       invoke.mockResolvedValueOnce(Response.json({ result: { content: [] } }));
     await expect(
       execute(
-        `const f=hub.tomato_novel.get_hot_search;
+        `const f=hub.tomato_novel.search_books;
          const first=f(); f(); f(); f(); f(); f();
          ${awaitFirst ? "await first;" : ""}
          throw new Error("stop")`,
@@ -636,7 +630,7 @@ it("excludes queued calls and marks only in-flight calls unconfirmed on hard sto
     .mockImplementation(() => new Promise(() => {}));
   await expect(
     execute(
-      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled([f(),f(),f(),f(),f()])",
+      "const f=hub.tomato_novel.search_books;await Promise.allSettled([f(),f(),f(),f(),f()])",
       invoke,
     ),
   ).rejects.toMatchObject({
@@ -674,12 +668,12 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
   });
   const r = await execute(
     `
-    const f=hub.tomato_novel.get_hot_search;
+    const f=hub.tomato_novel.search_books;
     try{await f({fail:true})}catch(e){console.warn(e.message)}
     const pair=await Promise.allSettled([f(null),f({plain:true})]);
     console.info("one");console.error("two");print("three");
     const data=await f();
-    const raw=await hub.raw.tomato_novel.get_hot_search();
+    const raw=await hub.raw.tomato_novel.search_books();
     return [pair[0].status,pair[1].value,data,raw.content[0].text,raw.content[1]]
   `,
     invoke,
@@ -696,7 +690,7 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
       expect.objectContaining({ content_index: 2 }),
     ],
     logs: [
-      "tomato-novel.get_hot_search: NOT_FOUND: item not found; check the identifier.",
+      "tomato-novel.search_books: NOT_FOUND: item not found; check the identifier.",
       "one",
       "two",
       "three",
@@ -713,9 +707,9 @@ it("only forwards host-approved diagnostics for uncaught tool errors", async () 
         message: "Invalid arguments\nhttps://internal/private SECRET",
       },
     });
-  const call = "await hub.tomato_novel.get_hot_search()";
+  const call = "await hub.tomato_novel.search_books()";
   await expect(execute(call, invoke)).rejects.toThrow(
-    /^tomato-novel.get_hot_search: INVALID_ARGUMENTS: [^\n]{1,140}$/,
+    /^tomato-novel.search_books: INVALID_ARGUMENTS: [^\n]{1,140}$/,
   );
   const caught = await execute(
     "try{" + call + "}catch(e){return e.message}",
@@ -741,7 +735,7 @@ it("hard-stops on a busy transcription slot even when the guest catches errors",
   ).rejects.toThrow("BUSY");
 });
 it("never lets guest catches swallow policy failures, interrupts or cancellation", async () => {
-  const code = "try{await hub.tomato_novel.get_hot_search()}catch{}return 1";
+  const code = "try{await hub.tomato_novel.search_books()}catch{}return 1";
   for (const [expected, reply] of [
     ["RATE_LIMITED", new Response(null, { status: 429 })],
     [

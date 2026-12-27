@@ -1,9 +1,14 @@
 {
   "compatibility_date": "2026-12-19",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
   "workers_dev": false,
   "triggers": {
-    "crons": ["17 * * * *"]
+    "crons": [
+      "17 * * * *"
+    ]
   },
   "preview_urls": false,
   "observability": {
@@ -11,12 +16,14 @@
   },
   "name": "mcp-hub",
   "main": "worker.ts",
-  "services": [
-    {
-      "binding": "TOMATO_NOVEL",
-      "service": "tomato-novel-mcp"
-    }
-  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TOMATO_RUNTIME",
+        "class_name": "TomatoRuntimeDO"
+      }
+    ]
+  },
   "assets": {
     "directory": "../dist",
     "html_handling": "drop-trailing-slash",
@@ -24,7 +31,16 @@
     "binding": "ASSETS",
     "run_worker_first": true
   },
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "mcp-hub-files" }],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "mcp-hub-files"
+    },
+    {
+      "binding": "LIBRARY",
+      "bucket_name": "mcp-hub-library"
+    }
+  ],
   "ai": {
     "binding": "AI"
   },
@@ -34,21 +50,35 @@
       "database_name": "mcp-hub-solo",
       "database_id": "6a5c1291-e4e1-4d83-9fb7-f638c94843b5",
       "migrations_dir": "migrations"
+    },
+    {
+      "binding": "TOMATO_DB",
+      "database_name": "mcp-hub-tomato",
+      "database_id": "bb5ff341-591e-4e39-b0fb-b68aefc27588",
+      "migrations_dir": "migrations-tomato"
     }
   ],
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": ["FeedbackLedger"]
+      "new_sqlite_classes": [
+        "FeedbackLedger"
+      ]
     },
     {
       "tag": "v2",
-      "new_sqlite_classes": ["UserDO"]
+      "new_sqlite_classes": [
+        "UserDO"
+      ]
     },
     {
       "tag": "v3",
-      "new_sqlite_classes": ["RateLimitDO"],
-      "deleted_classes": ["UserDO"]
+      "new_sqlite_classes": [
+        "RateLimitDO"
+      ],
+      "deleted_classes": [
+        "UserDO"
+      ]
     },
     {
       "tag": "v4",
@@ -61,11 +91,21 @@
     },
     {
       "tag": "v5",
-      "deleted_classes": ["RateLimitDO"]
+      "deleted_classes": [
+        "RateLimitDO"
+      ]
     },
     {
       "tag": "v6",
-      "deleted_classes": ["HubLedger"]
+      "deleted_classes": [
+        "HubLedger"
+      ]
+    },
+    {
+      "tag": "v7",
+      "new_sqlite_classes": [
+        "TomatoRuntimeDO"
+      ]
     }
   ],
   "ratelimits": [

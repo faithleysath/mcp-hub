@@ -2,8 +2,11 @@ export interface Env {
   media?: import("./codemode/vault").Media;
   trace?: { trace_id: string; call_id: string; onUnknownSpeech?: () => void };
   DB: D1Database;
+  TOMATO_DB: D1Database;
   ASSETS: Fetcher;
   FILES: R2Bucket;
+  LIBRARY: R2Bucket;
+  TOMATO_RUNTIME: DurableObjectNamespace;
   DOWNLOAD_ORIGIN?: string;
   R2_ACCOUNT_ID?: string;
   R2_ACCESS_KEY_ID?: string;
@@ -15,5 +18,5 @@ export interface Env {
   AI: Ai;
   ELEVENLABS_API_KEY?: string;
   BILIBILI_ORIGIN_KEY: string;
-  TOMATO_NOVEL: Fetcher;
+  CREDENTIAL_ENC_KEY?: string;
 }

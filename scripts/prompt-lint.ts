@@ -6,7 +6,6 @@ import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 import { protocol } from "../gateway/mcp/protocol";
-import { listReadApis } from "../servers/tomato-novel/read-apis";
 import { listTemplates } from "../servers/netease-music/read-apis";
 
 export const PROMPT_HYGIENE_SERVICES = services.map((s) => s.slug);
@@ -313,25 +312,19 @@ export function lintAllPrompts(options: {
     }),
   );
 
-  for (const t of listReadApis().items)
-    checkForbidden("tomato-novel.read-apis." + t.api_id, t.title, errors);
   for (const t of listTemplates().results)
     checkForbidden("netease-music.read-apis." + t.api_id, t.title, errors);
 
-  for (const [service, items] of [
-    ["tomato-novel", listReadApis().items],
-    ["netease-music", listTemplates().results],
-  ] as const) {
-    const call = options.catalogTools.find(
-      (t) => t.service === service && t.name === "call_read_api",
-    );
-    if (
-      call &&
-      JSON.stringify(call.inputSchema?.properties?.api_id?.enum) !==
-        JSON.stringify(items.map((t) => t.api_id))
-    )
-      errors.push(service + ": template enum drift");
-  }
+  const musicItems = listTemplates().results;
+  const musicCall = options.catalogTools.find(
+    (t) => t.service === "netease-music" && t.name === "call_read_api",
+  );
+  if (
+    musicCall &&
+    JSON.stringify(musicCall.inputSchema?.properties?.api_id?.enum) !==
+      JSON.stringify(musicItems.map((t) => t.api_id))
+  )
+    errors.push("netease-music: template enum drift");
   const all = scope();
   for (const slug of [undefined, ...services.map((s) => s.slug)]) {
     const access = slug

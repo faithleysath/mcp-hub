@@ -87,6 +87,9 @@ export const ariaValues = {
 const ariaText = [
   "aria-label",
   "aria-labelledby",
+  "aria-describedby",
+  "aria-haspopup",
+  "aria-controls",
   "aria-keyshortcuts",
 ] as const;
 const aria = [...ariaText, ...Object.keys(ariaValues)];
@@ -113,7 +116,15 @@ export const svgAttrs = [
   "stroke-dasharray",
   "d",
 ] as const;
-export const common = ["id", "class", "title", "role", "lang", "dir"] as const;
+export const common = [
+  "id",
+  "class",
+  "title",
+  "role",
+  "lang",
+  "dir",
+  "tabindex",
+] as const;
 export const attributes = {
   a: ["href"],
   link: ["rel", "as", "href", "crossorigin", "type"],

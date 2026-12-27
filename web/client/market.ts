@@ -1,5 +1,6 @@
 import { $, all, el, showDialog, button, on } from "./ui.js";
 import { base, connect } from "./connect";
+import { appAccount } from "./app-account";
 export function market() {
   const grid = $("#wall"),
     search = $<HTMLInputElement>("input[type=search]"),
@@ -62,6 +63,7 @@ export function market() {
   if (detail) {
     connect($(".connect"), base + "/" + detail.dataset.slug);
     on($("#connect"), (trigger) => showDialog($("#setup"), trigger));
+    if (detail.dataset.slug && $("#manage")) appAccount(detail.dataset.slug);
   }
   layout();
 }

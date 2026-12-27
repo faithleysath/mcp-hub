@@ -1,0 +1,563 @@
+import { it, expect, vi, beforeEach } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { createCipheriv } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(
+      public ctx: unknown,
+      public env: unknown,
+    ) {}
+  },
+}));
+
+const memObjects = new Map<string, Uint8Array>();
+vi.mock("../../gateway/policy/library", () => ({
+  libraryStore: () => ({
+    async put(
+      key: string,
+      body: Uint8Array,
+      opts?: { onlyIfAbsent?: boolean },
+    ) {
+      if (opts?.onlyIfAbsent !== false && memObjects.has(key)) return false;
+      memObjects.set(key, body);
+      return true;
+    },
+    async get(key: string) {
+      const b = memObjects.get(key);
+      return b ? { key, bytes: b } : null;
+    },
+    async delete(keys: string | string[]) {
+      for (const k of Array.isArray(keys) ? keys : [keys]) memObjects.delete(k);
+    },
+    async list(prefix: string) {
+      return {
+        keys: [...memObjects.keys()].filter((k) => k.startsWith(prefix)),
+        truncated: false,
+      };
+    },
+  }),
+  chapterBodyKey: (b: string, i: string, h: string) =>
+    `tomato/chapters/${b}/${i}/${h}.json.gz`,
+}));
+
+import { TomatoRuntimeDO } from "../../gateway/adapters/tomato/runtime-do";
+import type {
+  HttpTransport,
+  TransportRequest,
+  TransportResponse,
+} from "../../servers/tomato-novel/protocol/transport";
+
+function d1FromSqlite(db: DatabaseSync) {
+  function makeStmt(sql: string) {
+    let bound: any[] = [];
+    const s: any = {
+      bind(...args: any[]) {
+        bound = args;
+        return s;
+      },
+      async first(col?: string) {
+        const r = db.prepare(sql).get(...bound) as any;
+        return r ? (col ? r[col] : r) : null;
+      },
+      async all() {
+        return { results: db.prepare(sql).all(...bound), success: true };
+      },
+      async run() {
+        const info = db.prepare(sql).run(...bound);
+        return { results: [], success: true, meta: info };
+      },
+    };
+    return s;
+  }
+  return {
+    prepare: makeStmt,
+    async batch(stmts: any[]) {
+      db.exec("BEGIN");
+      try {
+        const out: any[] = [];
+        for (const s of stmts) out.push(await s.run());
+        db.exec("COMMIT");
+        return out;
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  } as unknown as D1Database;
+}
+
+function makeDoSql(db: DatabaseSync) {
+  return {
+    exec(query: string, ...params: unknown[]) {
+      const clean = query.trim().toUpperCase();
+      const rows =
+        clean.startsWith("SELECT") || clean.startsWith("PRAGMA")
+          ? db.prepare(query).all(...(params as any[]))
+          : (db.prepare(query).run(...(params as any[])), []);
+      return { toArray: () => rows };
+    },
+  };
+}
+
+function trRes(
+  status: number,
+  bodyText: string,
+  headers: Record<string, string> = {},
+): TransportResponse {
+  const bytes = new TextEncoder().encode(bodyText);
+  const h = new Headers(headers);
+  return {
+    status,
+    headers: h,
+    setCookies: h.getSetCookie(),
+    body: bytes,
+    json() {
+      return JSON.parse(bodyText);
+    },
+    text() {
+      return bodyText;
+    },
+  };
+}
+
+const KEY_B64 = (() => {
+  const master = Buffer.from("ac25c67ddd8f38c1b37a2348828e222e", "hex");
+  const iv = Buffer.alloc(16, 5);
+  const c = createCipheriv("aes-128-cbc", master, iv);
+  return Buffer.concat([
+    iv,
+    c.update(Buffer.from("0123456789abcdef")),
+    c.final(),
+  ]).toString("base64");
+})();
+
+const SECRET_COOKIE = "supersecretcookievalue123456789";
+const QR_TOKEN = "qr-secret-token-XYZ987";
+const CHAPTER_MARK = "秘密章节暗号句落霞与孤鹜齐飞秋水共长天一色神秘标记";
+
+function buildFakeTransport(state: {
+  qrMode: string;
+  logoutCalls: number;
+  pollCalls: number;
+  deadSessions: Set<string>;
+}): HttpTransport {
+  return {
+    async send(req: TransportRequest): Promise<TransportResponse> {
+      const u = new URL(req.url);
+      const p = u.pathname;
+      const cookie = req.headers["Cookie"] ?? req.headers["cookie"] ?? "";
+      const sid = /sessionid=([^;]+)/.exec(cookie)?.[1] ?? "";
+
+      if (p.includes("device_register")) {
+        return trRes(
+          200,
+          JSON.stringify({
+            device_id_str: "7123456789012345678",
+            install_id_str: "8123456789012345678",
+          }),
+        );
+      }
+      if (p.includes("app_alert_check"))
+        return trRes(200, '{"message":"success"}');
+      if (p.includes("privilege/add")) return trRes(200, '{"code":0}');
+      if (p.includes("crypt/registerkey"))
+        return trRes(
+          200,
+          JSON.stringify({ code: 0, data: { key: KEY_B64, keyver: 1 } }),
+        );
+
+      if (p.includes("get_qrcode")) {
+        return trRes(
+          200,
+          JSON.stringify({
+            message: "success",
+            data: {
+              token: QR_TOKEN,
+              qrcode: "data:image/png;base64," + "A".repeat(600),
+              qrcode_index_url: `https://reading.snssdk.com/ucenter_web/app/sdk-next?token=${QR_TOKEN}&src=fq`,
+              expire_time: Math.floor(Date.now() / 1000) + 50,
+              captcha: "",
+              error_code: 0,
+            },
+          }),
+        );
+      }
+      if (p.includes("check_qrconnect")) {
+        state.pollCalls++;
+        if (state.qrMode === "scanned")
+          return trRes(
+            200,
+            JSON.stringify({ code: 0, data: { status: "scanned" } }),
+          );
+        if (state.qrMode === "success")
+          return trRes(
+            200,
+            JSON.stringify({
+              code: 0,
+              data: {
+                status: "success",
+                redirect_url: "https://fanqienovel.com/passport/qr-done",
+                user_data: {},
+              },
+            }),
+          );
+        return trRes(200, JSON.stringify({ code: 0, data: { status: "new" } }));
+      }
+      if (p.includes("qr-done")) {
+        const h = new Headers({ Location: "https://fanqienovel.com/" });
+        h.append("Set-Cookie", `sessionid=${SECRET_COOKIE}; Path=/`);
+        h.append(
+          "Set-Cookie",
+          "passport_csrf_token=qr-csrf-secret-777; Path=/",
+        );
+        return {
+          status: 302,
+          headers: h,
+          setCookies: h.getSetCookie(),
+          body: new Uint8Array(0),
+          json() {
+            return null;
+          },
+          text() {
+            return "";
+          },
+        };
+      }
+      if (p.includes("passport/web/logout")) {
+        state.logoutCalls++;
+        if (sid) state.deadSessions.add(sid);
+        return trRes(302, "", { Location: "https://fanqienovel.com/" });
+      }
+      if (p.includes("/api/user/info/v2")) {
+        if (!sid || sid.startsWith("bad-") || state.deadSessions.has(sid))
+          return trRes(200, '{"code":-1}');
+        return trRes(
+          200,
+          JSON.stringify({
+            code: 0,
+            data: { id: 900123456, name: "书友阿青" },
+          }),
+        );
+      }
+      if (p.endsWith("/reader/content/v1")) {
+        const html = `<p idx="0">${CHAPTER_MARK}，这是第一段足够长度的正文内容，确保通过正文解密长度门槛与校验。</p><p idx="2">第二段平静的日常描写。</p>`;
+        return trRes(200, JSON.stringify({ code: 0, data: { content: html } }));
+      }
+      return trRes(200, '{"code":0}');
+    },
+  };
+}
+
+function makeHarness() {
+  const doDb = new DatabaseSync(":memory:");
+  const libDb = new DatabaseSync(":memory:");
+  const sqlText = readFileSync(
+    "gateway/migrations-tomato/0001_library.sql",
+    "utf8",
+  );
+  libDb.exec(sqlText);
+
+  let alarm: number | null = null;
+  const ctx = {
+    storage: {
+      sql: makeDoSql(doDb),
+      async getAlarm() {
+        return alarm;
+      },
+      async setAlarm(t: number | null) {
+        alarm = t;
+      },
+    },
+  };
+  const env = {
+    CREDENTIAL_ENC_KEY: Buffer.from(
+      "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "hex",
+    ).toString("base64"),
+    TOMATO_DB: d1FromSqlite(libDb),
+    LIBRARY: {} as R2Bucket,
+    DB: d1FromSqlite(new DatabaseSync(":memory:")),
+  };
+  const state = {
+    qrMode: "new",
+    logoutCalls: 0,
+    pollCalls: 0,
+    deadSessions: new Set<string>(),
+  };
+  const fakeT = buildFakeTransport(state);
+  const runtime = new TomatoRuntimeDO(
+    ctx as unknown as DurableObjectState,
+    env as any,
+  );
+  (runtime as any).transport = fakeT;
+  const getAlarm = () => alarm;
+  const setAlarm = (v: number | null) => {
+    alarm = v;
+  };
+  return { runtime, env, doDb, libDb, state, getAlarm, setAlarm };
+}
+
+function scanDoTables(doDb: DatabaseSync): string {
+  const tables = doDb
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .all() as { name: string }[];
+  return tables
+    .map((t) => JSON.stringify(doDb.prepare(`SELECT * FROM ${t.name}`).all()))
+    .join("\n");
+}
+
+it("keeps encrypted credentials, device keys, QR attempts and chapter text out of DO SQLite plaintext", async () => {
+  const h = makeHarness();
+  const qr = await h.runtime.startQrLogin("owner-hash-A");
+  expect(qr.ok).toBe(true);
+  const qrVal = (qr as any).value;
+  expect(qrVal.matrix.length).toBe(qrVal.size);
+  expect(JSON.stringify(qrVal)).not.toContain(QR_TOKEN);
+
+  // Cross-owner isolation and 1.5s upstream poll throttle.
+  const denied = await h.runtime.pollQrLogin("owner-hash-B", qrVal.attempt_id);
+  expect(denied).toMatchObject({ ok: false, status: 404 });
+  const p1 = await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
+  expect((p1 as any).value.status).toBe("new");
+  const pollsAfterFirst = h.state.pollCalls;
+  await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
+  expect(h.state.pollCalls).toBe(pollsAfterFirst);
+
+  h.state.qrMode = "scanned";
+  h.doDb.prepare("UPDATE login_attempts SET last_poll_at = 0").run();
+  const p2 = await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
+  expect((p2 as any).value.status).toBe("scanned");
+
+  h.state.qrMode = "success";
+  h.doDb.prepare("UPDATE login_attempts SET last_poll_at = 0").run();
+  const p3 = await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
+  expect(p3.ok).toBe(true);
+  expect((p3 as any).value.status).toBe("confirmed");
+  expect((p3 as any).value.account.connected).toBe(true);
+  expect(JSON.stringify(p3)).not.toContain(SECRET_COOKIE);
+
+  const rowAfterQr = h.doDb
+    .prepare(
+      "SELECT status, state_cipher FROM login_attempts WHERE attempt_id = ?",
+    )
+    .get(qrVal.attempt_id) as any;
+  expect(rowAfterQr.status).toBe("confirmed");
+  expect(rowAfterQr.state_cipher).toBe("");
+
+  // Cookie connect bad does not overwrite good; good cookie replaces encrypted jar.
+  const goodManual = await h.runtime.connectCookie(
+    `sessionid=manual-cookie-secret-abcdef; passport_csrf_token=manualcsrf`,
+  );
+  expect(goodManual.ok).toBe(true);
+  const beforeBadCipher = (
+    h.doDb.prepare("SELECT jar_cipher FROM credential WHERE id=1").get() as any
+  ).jar_cipher;
+  const bad = await h.runtime.connectCookie(
+    "sessionid=bad-cookie-abcdef0123456789",
+  );
+  expect(bad).toMatchObject({
+    ok: false,
+    status: 422,
+    code: "CREDENTIAL_INVALID",
+  });
+  const afterBadCipher = (
+    h.doDb.prepare("SELECT jar_cipher FROM credential WHERE id=1").get() as any
+  ).jar_cipher;
+  expect(afterBadCipher).toBe(beforeBadCipher);
+  expect(String(afterBadCipher)).toMatch(/^v1\./);
+
+  // Read chapter body via protocol RPC: decrypted body returned, never stored in DO SQLite.
+  const chRes = await h.runtime.invokeMethod({
+    target: "pub",
+    method: "readChapter",
+    args: ["7422707296066604094", "7777777777777777777"],
+  });
+  expect(chRes.ok).toBe(true);
+  expect(JSON.stringify((chRes as any).value)).toContain(CHAPTER_MARK);
+
+  // Trigger device pool init explicitly and check encrypted device payload + key cipher.
+  const dev = await (h.runtime as any).getDevice(
+    "j3",
+    AbortSignal.timeout(30000),
+  );
+  expect(dev.keyBytes.byteLength).toBeGreaterThanOrEqual(16);
+
+  const dump = scanDoTables(h.doDb);
+  for (const needle of [
+    SECRET_COOKIE,
+    "manual-cookie-secret-abcdef",
+    "manualcsrf",
+    "qr-csrf-secret-777",
+    QR_TOKEN,
+    CHAPTER_MARK,
+    "秘密章节",
+    dev.device_id,
+    dev.install_id,
+    Buffer.from(dev.keyBytes).toString("base64"),
+    Buffer.from(dev.keyBytes).toString("hex"),
+  ])
+    expect(dump).not.toContain(needle);
+
+  // Disconnect default must NOT call API-148.
+  const disc = await h.runtime.disconnectSession(false);
+  expect(disc).toMatchObject({
+    ok: true,
+    value: { upstream_logout: "not_requested" },
+  });
+  expect(h.state.logoutCalls).toBe(0);
+
+  await h.runtime.connectCookie(`sessionid=another-cookie-value-999888777`);
+  const discRemote = await h.runtime.disconnectSession(true);
+  expect(discRemote).toMatchObject({
+    ok: true,
+    value: { upstream_logout: "confirmed" },
+  });
+  expect(h.state.logoutCalls).toBe(1);
+}, 30_000);
+
+it("serializes lanes FIFO with start-to-start pacing and enforces queue cap", async () => {
+  const h = makeHarness();
+  const order: number[] = [];
+  const times: number[] = [];
+  const tasks = Array.from({ length: 4 }, (_, i) =>
+    (h.runtime as any).runInLane("public", 25, async () => {
+      order.push(i);
+      times.push(Date.now());
+      await new Promise((r) => setTimeout(r, 5));
+      return i;
+    }),
+  );
+  await Promise.all(tasks);
+  expect(order).toEqual([0, 1, 2, 3]);
+  for (let i = 1; i < times.length; i++)
+    expect(times[i]! - times[i - 1]!).toBeGreaterThanOrEqual(20);
+
+  // Queue cap 16 -> BUSY for 17th.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const held = Array.from({ length: 16 }, () =>
+    (h.runtime as any)
+      .runInLane("user", 0, () => gate)
+      .catch((e: unknown) => e),
+  );
+  await new Promise((r) => setTimeout(r, 10));
+  await expect(
+    (h.runtime as any).runInLane("user", 0, async () => 1),
+  ).rejects.toMatchObject({ code: "BUSY" });
+  release();
+  await Promise.all(held);
+});
+
+it("reconcileFromCron re-arms lost alarms for active jobs", async () => {
+  const h = makeHarness();
+  const now = Date.now();
+  await h.env.TOMATO_DB.batch([
+    (h.env.TOMATO_DB as any)
+      .prepare(
+        "INSERT INTO tomato_books (book_id, title, created_at, updated_at) VALUES ('7422707296066604094', '书', ?, ?)",
+      )
+      .bind(now, now),
+    (h.env.TOMATO_DB as any)
+      .prepare(
+        "INSERT INTO tomato_archive_jobs (book_id, status, next_run_at, created_at, updated_at) VALUES ('7422707296066604094', 'queued', ?, ?, ?)",
+      )
+      .bind(now - 1000, now, now),
+  ]);
+  h.setAlarm(null);
+  const r = await h.runtime.reconcileFromCron();
+  expect(r.rearmed_jobs).toBeGreaterThanOrEqual(1);
+  expect(h.getAlarm()).not.toBeNull();
+  expect((await h.runtime.getRuntimeSummary()).next_alarm_at).not.toBeNull();
+});
+
+it("keeps DO SQLite strictly runtime-only (4 tables) and chains Alarm slices", async () => {
+  const h = makeHarness();
+  const now = Date.now();
+  const bookId = "7422707296066608888";
+  const items = Array.from({ length: 200 }, (_, i) => ({
+    item_id: String(9600000000000000000n + BigInt(i)),
+    title: `第${i + 1}章`,
+    version: "v1",
+  }));
+
+  // Add upstream directory & batch_full to fake transport.
+  const baseT = (h.runtime as any).transport;
+  (h.runtime as any).transport = {
+    async send(req: any) {
+      const u = new URL(req.url);
+      if (u.pathname.includes("/directory/all_items/v")) {
+        return trRes(
+          200,
+          JSON.stringify({ code: 0, data: { item_data_list: items } }),
+        );
+      }
+      if (u.pathname.includes("/reader/batch_full/v")) {
+        const ids = (u.searchParams.get("item_ids") || "")
+          .split(",")
+          .filter(Boolean);
+        const data: Record<string, any> = {};
+        for (const id of ids)
+          data[id] = {
+            code: 0,
+            crypt_status: 1,
+            content: `<p idx="0">闹钟切片正文第${id.slice(-2)}章宁姚在剑气长城上修炼剑术对抗妖族大军的波澜壮阔故事段落，此处特意加长文字以确保整体字符串长度稳稳超过五十个字符满足落盘验收门槛。</p>`,
+          };
+        return trRes(200, JSON.stringify({ code: 0, data }));
+      }
+      return baseT.send(req);
+    },
+  };
+
+  await h.env.TOMATO_DB.batch([
+    (h.env.TOMATO_DB as any)
+      .prepare(
+        "INSERT INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '闹钟书', ?, ?)",
+      )
+      .bind(bookId, now, now),
+    (h.env.TOMATO_DB as any)
+      .prepare(
+        "INSERT INTO tomato_archive_jobs (book_id, status, start_order, cursor_order, batch_size, batches_per_slice, pacing_ms, next_run_at, created_at, updated_at) VALUES (?, 'queued', 0, 0, 30, 4, 1250, 0, ?, ?)",
+      )
+      .bind(bookId, now, now),
+  ]);
+
+  const tables = h.doDb
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .all()
+    .map((r: any) => r.name);
+  expect(tables).toEqual([
+    "credential",
+    "devices",
+    "login_attempts",
+    "runtime_state",
+  ]);
+
+  await h.runtime.alarm();
+  const j1 = await h.env.TOMATO_DB.prepare(
+    "SELECT status, cursor_order, completed_chapters FROM tomato_archive_jobs WHERE book_id = ?",
+  )
+    .bind(bookId)
+    .first<any>();
+  expect(j1.status).not.toBe("completed");
+  expect(j1.cursor_order).toBe(120); // 4 batches * 30 chapters per slice
+  expect(h.getAlarm()).not.toBeNull(); // self-chained next Alarm scheduled
+  const meta = h.doDb
+    .prepare("SELECT v FROM runtime_state WHERE k='alarm_meta'")
+    .get() as any;
+  expect(meta.v).toContain("next_expected_at");
+
+  // Run next chained Alarm to advance further without manual seeding.
+  await h.runtime.alarm();
+  const j2 = await h.env.TOMATO_DB.prepare(
+    "SELECT completed_chapters FROM tomato_archive_jobs WHERE book_id = ?",
+  )
+    .bind(bookId)
+    .first<any>();
+  expect(j2.completed_chapters).toBeGreaterThan(j1.completed_chapters);
+}, 60_000);

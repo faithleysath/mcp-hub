@@ -154,10 +154,10 @@ it("keeps pricing off the market and preserves service titles", async () => {
     catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
   );
   expect(market).toContain(
-    "tomato-novel.get_chapter_content Chapter content 章节正文",
+    "tomato-novel.get_chapter Read chapter text 章节正文",
   );
   expect(html["servers/tomato-novel.html"]).toContain(
-    "<b>get_chapter_content</b><span>章节正文</span>",
+    "<b>get_chapter</b><span>章节正文</span>",
   );
   expect(html["servers/tomato-novel.html"]).toContain(
     "阅读正文和插图，可按关键词定位片段或查看前后章。",

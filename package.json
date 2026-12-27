@@ -13,7 +13,7 @@
     "test": "vitest run",
     "build": "tsx scripts/build.ts && npm run build-bilibili",
     "build-bilibili": "node scripts/build-bilibili.ts",
-    "dry": "wrangler deploy --dry-run -c servers/tomato-novel/wrangler.jsonc && wrangler deploy --dry-run -c gateway/wrangler.jsonc",
+    "dry": "wrangler deploy --dry-run -c gateway/wrangler.jsonc",
     "verify-mcp-hub": "npm run lint && npm run typecheck && npm run catalog:check && npm test && npm run build && npm run dry"
   },
   "dependencies": {

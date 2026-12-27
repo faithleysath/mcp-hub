@@ -1,160 +1,248 @@
-import { makeFreshness, TOMATO_TTL } from "../../shared/tomato";
-import { sha256Hex as digest } from "../../shared/crypto";
+import { z } from "zod";
+import { toolFailure } from "../../shared/failure";
+import { Fault } from "../../shared/failure";
+import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
+import { executeTomatoTool } from "../../servers/tomato-novel/tools/handlers";
+import { TOOL_API_IDS } from "../../servers/tomato-novel/protocol/catalog-ids";
+import { TomatoError } from "../../servers/tomato-novel/errors";
+import type { TomatoApi } from "../../servers/tomato-novel/ports";
+import type { PublicRecipes } from "../../servers/tomato-novel/protocol/engine-public";
+import type { UserRecipes } from "../../servers/tomato-novel/protocol/engine-user";
+import { libraryStore } from "../policy/library";
 import type { Env } from "../env";
+import type { ToolResponse } from "../codemode/vault";
+import type { TomatoRuntimeRpc } from "./tomato/rpc-types";
 
-const ttl = new Map<string, number>();
-for (const [name, seconds] of Object.entries(TOMATO_TTL)) {
-  if (seconds > 0) {
-    ttl.set(name, seconds);
-  }
-}
+type AdapterCall = {
+  internal?: boolean;
+  env: Env;
+  ctx: ExecutionContext;
+  signal: AbortSignal;
+  headers: Headers;
+  id: string | number;
+  tool: string;
+  data: { params: { arguments: unknown } };
+  body: Uint8Array;
+};
 
-export function canonical(args: unknown) {
-  return JSON.stringify(args, (_, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, v[k]]),
-        )
-      : v,
-  );
-}
-const prefix = "https://mcp.isok.dev/_tomato/v6/";
-async function read(key: string) {
-  try {
-    return await (await caches.default.match(key))?.json<any>();
-  } catch {
-    return undefined;
-  }
-}
-function save(
-  ctx: ExecutionContext,
-  key: string,
-  value: unknown,
-  seconds: number,
-) {
-  if (typeof caches === "undefined" || seconds < 1) return;
-  ctx.waitUntil(
-    caches.default
-      .put(
-        key,
-        Response.json(value, {
-          headers: { "Cache-Control": "public, max-age=" + seconds },
-        }),
-      )
-      .catch(() => {}),
-  );
-}
+const WRITE_TOOLS = new Set([
+  "post_community",
+  "update_shelf",
+  "put_progress",
+  "put_mark",
+  "manage_library",
+]);
 
-function valid(tool: string, result: any) {
-  if (!result || result.isError || result.content?.[0]?.type !== "text")
-    return false;
-  const v = result.structuredContent;
-  if (
-    !v ||
-    v.error ||
-    v.code ||
-    v.available === false ||
-    v.message ||
-    v.returned === 0
-  )
-    return false;
-  switch (tool) {
-    case "get_chapter_content":
-      return !!v.content?.trim() && v.content_decrypted === true;
-    case "get_book_detail":
-      return !!v.id && !!v.title?.trim();
-    case "get_item_info":
-    case "resolve_link":
-      return /^\d+$/.test(v.book_id);
-    default:
-      return Array.isArray(v.items) && v.items.length > 0;
-  }
+function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
+  const makeProxy = (target: "pub" | "usr") =>
+    new Proxy(
+      {},
+      {
+        get(_t, prop) {
+          if (typeof prop !== "string") return undefined;
+          return async (...args: unknown[]) => {
+            const res = await stub.invokeMethod({
+              target,
+              method: prop,
+              args,
+            });
+            if (res.ok) return res.value;
+            throw new TomatoError(res.code, res.safeMessage, {
+              retryable: res.retryable,
+              retryAfterSec: res.retryAfterSec,
+              httpStatus: res.httpStatus,
+              upstreamCode: res.upstreamCode,
+              trace: res.trace,
+            });
+          };
+        },
+      },
+    ) as PublicRecipes & UserRecipes;
+  return {
+    pub: makeProxy("pub") as unknown as TomatoApi["pub"],
+    usr: makeProxy("usr") as unknown as TomatoApi["usr"],
+  };
 }
 
-function remaining(result: any, seconds: number) {
-  const f = result?.structuredContent?.freshness;
-  if (!f) return 0;
-  const ttl = Math.min(seconds, f.ttl_sec);
-  return Math.min(
-    ttl,
-    (Date.parse(f.fetched_at) + ttl * 1000 - Date.now()) / 1000,
-  );
+function sanitizeTrace(trace: string[]): string[] {
+  return trace
+    .filter((t) => typeof t === "string" && t.length <= 80)
+    .map((t) => t.replace(/[^A-Za-z0-9:_-]/g, ""))
+    .filter((t) => /^API-\d+:/.test(t))
+    .slice(0, 64);
 }
 
-export async function tomato(
-  env: Env,
-  ctx: ExecutionContext,
-  headers: Headers,
-  signal: AbortSignal,
-  id: string | number,
-  tool: string,
-  args: unknown,
-  body: Uint8Array,
-) {
-  const reply = (result: object, status: string) =>
-    Response.json(
-      { jsonrpc: "2.0", id, result },
-      { headers: { "X-MCP-Cache": status } },
+export async function tomato(c: AdapterCall): Promise<ToolResponse> {
+  const { id, tool, env } = c;
+  const ns = env.TOMATO_RUNTIME;
+  if (!ns)
+    return failure(
+      c,
+      new TomatoError("MAINTENANCE", "Tomato runtime unavailable", {
+        retryable: true,
+      }),
     );
-  async function call(name: string, input: unknown, bytes: Uint8Array) {
-    const seconds = ttl.get(name);
-    const key = seconds
-      ? prefix + name + "/" + (await digest(canonical(input ?? {})))
-      : "";
-    if (key) {
-      const hit = await read(key);
-      if (remaining(hit, seconds!) > 0) {
-        const data = hit.structuredContent;
-        const f = data.freshness;
-        data.freshness = makeFreshness(f.ttl_sec, true, f.fetched_at);
-        return reply(
-          { ...hit, content: [{ type: "text", text: JSON.stringify(data) }] },
-          "hit",
-        );
-      }
-    }
-    signal.throwIfAborted();
-    const res = await sendTomato(env, headers, bytes, signal);
-    if (
-      key &&
-      seconds &&
-      res.status === 200 &&
-      res.headers.get("X-MCP-Outcome") === "ok"
-    ) {
-      try {
-        const msg = await res.clone().json<any>();
-        if (
-          msg.id === id &&
-          msg.jsonrpc === "2.0" &&
-          !msg.error &&
-          valid(name, msg.result)
-        ) {
-          const left = Math.floor(remaining(msg.result, seconds));
-          if (left > 0) save(ctx, key, msg.result, left);
-          return reply(msg.result, "miss");
-        }
-      } catch {
-        /* Preserve the original upstream response on non-cacheable data. */
-      }
-    }
-    return res;
+  const stub = ns.get(
+    ns.idFromName("tomato-runtime"),
+  ) as unknown as TomatoRuntimeRpc;
+  const def = tomatoTools.find((t) => t.name === tool);
+  const parsed = def?.inputSchemaObj.safeParse(c.data.params.arguments ?? {});
+
+  const metaBase = (sc?: Record<string, any>) => ({
+    "dev.isok/tomato": {
+      source: sc?.source ?? "upstream",
+      lane: sc?.lane ?? "public",
+      window_sec: sc?.freshness?.ttl_sec ?? 0,
+      fetched_at: sc?.freshness?.fetched_at ?? new Date().toISOString(),
+      last_verified_at: null,
+      stale: Boolean(sc?.stale),
+      degraded: Boolean(sc?.degraded),
+      refresh_attempted:
+        !sc || sc.source === "upstream" || sc.refresh_attempted === true,
+      refreshed: sc?.source === "upstream" && sc?.freshness?.cached === false,
+      force_refresh: Boolean(
+        parsed?.success
+          ? (parsed.data as Record<string, any>).force_refresh
+          : false,
+      ),
+      local_only: false,
+      refresh_error_code: null,
+      upstream_trace: [] as string[],
+      upstream_api_ids: TOOL_API_IDS[tool] ?? [],
+      extra: {},
+    },
+  });
+
+  if (!def || !parsed?.success)
+    return failure(
+      c,
+      new TomatoError("INVALID_ARGUMENTS", "Invalid tool or arguments"),
+    );
+
+  try {
+    const ctx: Parameters<typeof executeTomatoTool>[2] = {
+      db: env.TOMATO_DB,
+      library: libraryStore(env),
+      api: remoteApi(stub),
+      signal: AbortSignal.any([c.signal, AbortSignal.timeout(120_000)]),
+      now: Date.now,
+      wakeArchive: async () => {
+        await stub.wakeArchive();
+      },
+      runArchiveSliceNow: async (bookId: string) =>
+        stub.runArchiveSlice(bookId),
+      verifyAccount: async () => {
+        const r = await stub.verifySession();
+        if (!r.ok)
+          throw new TomatoError("REQUEST_FAILED", r.message, {
+            retryable: r.retryable ?? true,
+            retryAfterSec: r.retryAfterSec,
+          });
+        return {
+          connected: r.value.connected,
+          session_status: r.value.session_status,
+          account_id: r.value.account_id,
+          display_name: r.value.display_name,
+          last_verified_at: r.value.last_verified_at,
+        };
+      },
+    };
+    const { data, trace } = await executeTomatoTool(
+      tool,
+      parsed.data as Record<string, any>,
+      ctx,
+    );
+    const structuredContent = def.output.parse(data) as Record<string, any>;
+    const meta = metaBase(structuredContent);
+    meta["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
+    const headers = {
+      "X-MCP-Outcome": "ok",
+      "X-MCP-Cache": WRITE_TOOLS.has(tool)
+        ? "bypass"
+        : structuredContent.freshness.cached
+          ? "hit"
+          : "miss",
+    };
+    if (c.internal)
+      return Object.assign(new Response(null, { headers }), {
+        inline: { structuredContent, images: [] },
+      }) as ToolResponse;
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          structuredContent,
+          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+          _meta: meta,
+        },
+      },
+      { headers },
+    ) as ToolResponse;
+  } catch (e) {
+    return failure(c, e, metaBase());
   }
-  return call(tool, args, body);
 }
-export function sendTomato(
-  env: Env,
-  headers: Headers,
-  body: Uint8Array,
-  signal: AbortSignal,
-) {
-  return env.TOMATO_NOVEL.fetch(
-    new Request("https://internal/mcp", {
-      method: "POST",
-      headers,
-      body,
-      signal,
-    }),
-  );
+
+function failure(
+  c: AdapterCall,
+  e: unknown,
+  meta?: Record<string, any>,
+): ToolResponse {
+  let code = "REQUEST_FAILED";
+  let message = "Tool execution failed; retry later";
+  let retryable = false;
+  let retryAfter: number | undefined;
+  let trace: string[] = [];
+  if (e instanceof TomatoError) {
+    code = e.code;
+    message = e.safeMessage;
+    retryable = e.retryable;
+    retryAfter = e.retryAfterSec;
+    trace = e.opts.trace ?? [];
+  } else if (e instanceof Fault) {
+    code = e.code;
+    message = e.code;
+    retryable = false;
+  } else if (e instanceof z.ZodError) {
+    code = "INVALID_RESPONSE";
+    message = "Tool output failed schema validation";
+  }
+  const headers = { "X-MCP-Outcome": "tool_error", "X-MCP-Cache": "bypass" };
+  if (meta && trace.length && (meta as any)["dev.isok/tomato"])
+    (meta as any)["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
+  const result: Record<string, any> = {
+    isError: true,
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify(toolFailure(code, message, retryable, retryAfter)),
+      },
+    ],
+    _meta: meta ?? {
+      "dev.isok/tomato": {
+        source: "upstream",
+        lane: "public",
+        window_sec: 0,
+        fetched_at: new Date().toISOString(),
+        last_verified_at: null,
+        stale: false,
+        degraded: true,
+        refresh_attempted: true,
+        refreshed: false,
+        force_refresh: false,
+        local_only: false,
+        refresh_error_code: code,
+        upstream_trace: sanitizeTrace(trace),
+        upstream_api_ids: TOOL_API_IDS[c.tool] ?? [],
+        extra: {},
+      },
+    },
+  };
+  if (meta && (meta as any)["dev.isok/tomato"])
+    (meta as any)["dev.isok/tomato"].refresh_error_code = code;
+  return Response.json(
+    { jsonrpc: "2.0", id: c.id, result },
+    { headers },
+  ) as ToolResponse;
 }

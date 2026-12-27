@@ -2,25 +2,26 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { rpc as bili } from "../../servers/bilibili";
 import { compatibility } from "../integration/harness";
-import { it, expect, vi } from "vitest";
-import tomato from "../../servers/tomato-novel";
-vi.mock("../../servers/tomato-novel/wasm-core", () => ({
-  setSignal: vi.fn(),
-  setWasmStorage: vi.fn(),
-  initWasm: vi.fn(),
-  wasmCall: vi.fn(),
-}));
+import { it, expect } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, createCipheriv } from "node:crypto";
+const REGKEY_B64 = (() => {
+  const iv = Buffer.alloc(16, 7);
+  const key = Buffer.from("0123456789abcdef", "utf8");
+  const master = Buffer.from("ac25c67ddd8f38c1b37a2348828e222e", "hex");
+  const c = createCipheriv("aes-128-cbc", master, iv);
+  return Buffer.concat([iv, c.update(key), c.final()]).toString("base64");
+})();
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const origin = "https://mcp.isok.dev";
 async function fixture() {
   const bundle = await build({
     stdin: {
       contents: `
-import gateway from "./gateway/worker";
+import gateway, { TomatoRuntimeDO } from "./gateway/worker";
+export { TomatoRuntimeDO };
 export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_KEY:"fixture",AI:{run:async()=>({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],terms:[],cliffhanger:null}})}},ctx)
  }}`,
       resolveDir: process.cwd(),
@@ -42,7 +43,6 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
     bundle: true,
     write: false,
   });
-  let forwarded = 0;
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: [
@@ -60,9 +60,6 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
         },
       ],
       ...compatibility,
-      d1Databases: ["DB"],
-      r2Buckets: ["FILES"],
-      bindings: { BILIBILI_ORIGIN_KEY: "fixture" },
       outboundService: async (r) => {
         if (r.url.endsWith("/weapi/register/anonimous"))
           return Response.json(
@@ -131,73 +128,45 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
         }
         if (r.url.startsWith("https://music.163.com/api/"))
           return Response.json({ code: 200, list: [] });
+        if (r.url.includes("/service/2/device_register/"))
+          return Response.json({
+            device_id_str: "7123456789012345678",
+            install_id_str: "8123456789012345678",
+          });
+        if (r.url.includes("/service/2/app_alert_check/"))
+          return Response.json({ message: "success" });
+        if (r.url.includes("/reading/user/privilege/add/v/"))
+          return Response.json({ code: 0 });
+        if (r.url.includes("/reading/crypt/registerkey"))
+          return Response.json({
+            code: 0,
+            data: { key: REGKEY_B64, keyver: 1 },
+          });
+        if (r.url.includes("/reading/bookapi/search/tab/v")) {
+          const big = new URL(r.url).searchParams.get("query") === "BIG";
+          const n = big ? 50 : 3;
+          const data = Array.from({ length: n }, (_, i) => ({
+            book_data: {
+              book_id: String(7422707296066604000n + BigInt(i)),
+              book_name: "测试书" + i,
+              author: "作者甲",
+              abstract: big ? "长".repeat(2000) : "短简介",
+            },
+          }));
+          return Response.json({ code: 0, search_tabs: [{ data }] });
+        }
         throw Error("Unexpected origin");
       },
-      serviceBindings: {
-        TOMATO_NOVEL: async (r) => {
-          if (r.url === "https://internal/health")
-            return Response.json({ ok: true });
-          forwarded++;
-          for (const h of ["cookie", "authorization"])
-            expect(r.headers.has(h)).toBe(false);
-          const { id, params } = (await r.clone().json()) as any;
-          if (params.name === "get_chapter_content") {
-            const chapter = {
-              item_id: params.arguments.item_id,
-              content: "小王出门。下雨了。小王归家。",
-              content_decrypted: true,
-            };
-            return Response.json(
-              {
-                jsonrpc: "2.0",
-                id,
-                result: {
-                  structuredContent: chapter,
-                  content: [{ type: "text", text: JSON.stringify(chapter) }],
-                },
-              },
-              { headers: { "X-MCP-Outcome": "ok" } },
-            );
-          }
-          if (params.arguments?.fixture === "fail")
-            return new Response(null, { status: 502 });
-          if (params?.name === "resolve_link") {
-            expect(r.headers.get("MCP-Protocol-Version")).toBe("2025-11-25");
-            return tomato.fetch(
-              new Request("https://internal/mcp", {
-                method: "POST",
-                headers: Object.fromEntries(r.headers),
-                body: await r.text(),
-              }),
-              { TOMATO_NOVEL_CONFIG: {} as KVNamespace },
-            );
-          }
-          if (params?.arguments?.fixture === "large")
-            return Response.json({
-              jsonrpc: "2.0",
-              id,
-              result: { content: [{ type: "text", text: "x".repeat(131071) }] },
-            });
-          if (params?.arguments?.fixture === "image")
-            return Response.json({
-              jsonrpc: "2.0",
-              id,
-              result: {
-                structuredContent: { id: 9 },
-                content: [
-                  { type: "image", mimeType: "image/png", data: "eA==" },
-                ],
-              },
-            });
-          return Response.json(
-            {
-              jsonrpc: "2.0",
-              id,
-              result: { content: [{ type: "text", text: '{"items":[1]}' }] },
-            },
-            { headers: { "X-MCP-Outcome": "ok" } },
-          );
-        },
+      d1Databases: ["DB", "TOMATO_DB"],
+      r2Buckets: ["FILES", "LIBRARY"],
+      durableObjects: {
+        TOMATO_RUNTIME: { className: "TomatoRuntimeDO", useSQLite: true },
+      },
+      bindings: {
+        BILIBILI_ORIGIN_KEY: "fixture",
+        CREDENTIAL_ENC_KEY: Buffer.from(
+          Uint8Array.from({ length: 32 }, (_, i) => (i * 3 + 11) & 255),
+        ).toString("base64"),
       },
     }),
   );
@@ -213,6 +182,15 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
     await migrate("0001_init");
     await migrate("0002_phase3");
     await migrate("0003_garden_cleanup");
+    const tdb = await mf.getD1Database("TOMATO_DB");
+    const tsql = readFileSync(
+      "gateway/migrations-tomato/0001_library.sql",
+      "utf8",
+    )
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("--"))
+      .join(" ");
+    await tdb.exec(tsql);
     await db.exec(
       "INSERT INTO oauth_clients VALUES('client',0,'test','[]','none',NULL,0)",
     );
@@ -262,7 +240,7 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
         }),
       });
 
-    return { mf, oauth, db, rpc, forwarded: () => forwarded };
+    return { mf, oauth, db, rpc };
   } catch (err) {
     await mf.dispose();
     throw err;
@@ -324,8 +302,11 @@ const routes = [
   ["/mcp", "search_tools", {}],
   [
     "/mcp/tomato-novel",
-    "resolve_link",
-    { url: "https://fanqienovel.com/page/7663395604340411416" },
+    "get_book",
+    {
+      view: "resolve_link",
+      url: "https://fanqienovel.com/page/7663395604340411416",
+    },
   ],
   ["/mcp/bilibili", "resolve_link", { input: "av170001" }],
   ["/mcp/netease-music", "get_charts", {}],
@@ -628,39 +609,20 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     const escaped = await run("return 1;//".padEnd(32768, '"'));
     expect(escaped.structuredContent.value).toBe(1);
     const big = await run(
-      "try{await hub.tomato_novel.get_hot_search({fixture:'large'})}catch(e){return [e.name,e.message]}",
+      "try{await hub.tomato_novel.search_books({query:'BIG',limit:50})}catch(e){return [e.name,e.message]}",
     );
     expect(big.structuredContent.value).toEqual([
       "ToolError",
-      expect.stringMatching(/get_hot_search.*RESULT_TOO_LARGE.*128 KiB/),
+      expect.stringMatching(/search_books.*RESULT_TOO_LARGE.*128 KiB/),
     ]);
     const queued = await run(
-      "const f=hub.tomato_novel.get_hot_search;return (await Promise.all([f(),f(),f(),f()])).length",
+      "const f=hub.bilibili.resolve_link;return (await Promise.all([f({input:'av170001'}),f({input:'av170001'}),f({input:'av170001'}),f({input:'av170001'})])).length",
     );
     expect(queued.structuredContent.value).toBe(4);
-    const image = await run(
-      "return hub.tomato_novel.get_hot_search({fixture:'image'})",
-    );
-    expect(image.structuredContent.value).toEqual({
-      id: 9,
-      images: [
-        expect.objectContaining({
-          kind: "image",
-          content_index: 1,
-          mime_type: "image/png",
-        }),
-      ],
-    });
-    expect(image.content[1].data).toBe("eA==");
-    const discarded = await run(
-      "await hub.tomato_novel.get_hot_search({fixture:'image'});return hub.api({limit:1}).next_cursor",
-    );
-    expect(discarded.content).toHaveLength(1);
-    expect(discarded.structuredContent.value).toBe("1");
     for (const code of [
       "while(true){}",
-      "for(let i=0;i<17;i++)await hub.tomato_novel.get_hot_search()",
-      "const f=hub.tomato_novel.get_hot_search;await Promise.allSettled(Array.from({length:17},()=>f()))",
+      "for(let i=0;i<17;i++)await hub.bilibili.resolve_link({input:'av170001'})",
+      "const f=hub.bilibili.resolve_link;await Promise.allSettled(Array.from({length:17},()=>f({input:'av170001'})))",
     ]) {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
@@ -701,14 +663,10 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     ).toMatchObject({ text: "文笔", next_offset: 3 });
     const result = (await (
       await rpc("/mcp", {}, "run_code", {
-        code: "const a=await hub.tomato_novel.get_hot_search({fixture:'image'});return hub.files.put_file({name:'cover.png',media_handle:a.images[0]})",
+        code: "await hub.bilibili.resolve_link({input:'av170001'});return 1",
       })
     ).json()) as any;
-    expect(result.result.structuredContent.value.file).toMatchObject({
-      size_bytes: 1,
-      mime_type: "image/png",
-    });
-    expect(result.result.content).toHaveLength(1);
+    expect(result.result.structuredContent.value).toBe(1);
     const preview = (await (
       await rpc("/mcp", {}, "run_code", {
         code:

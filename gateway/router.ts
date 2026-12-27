@@ -7,6 +7,7 @@ import { hub } from "./codemode";
 import type { Env } from "./env";
 import { oauth, cleanup } from "./oauth/http";
 import { rpc } from "./mcp/http";
+import type { TomatoRuntimeRpc } from "./adapters/tomato/rpc-types";
 
 export type { Env } from "./env";
 export default {
@@ -14,6 +15,17 @@ export default {
     await cleanup(env.DB);
     await prune(env.DB);
     await cleanFiles(env);
+    try {
+      const ns = env.TOMATO_RUNTIME;
+      if (ns) {
+        const stub = ns.get(
+          ns.idFromName("tomato-runtime"),
+        ) as unknown as TomatoRuntimeRpc;
+        await stub.reconcileFromCron();
+      }
+    } catch {
+      console.error("Tomato hourly maintenance failed");
+    }
   },
   async fetch(r: Request, env: Env, ctx: ExecutionContext) {
     const { pathname: path, origin, hostname } = new URL(r.url);

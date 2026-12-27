@@ -117,8 +117,7 @@ export const adapters: Record<ServiceSlug, Adapter> = {
   files: (c) =>
     inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i, c.signal)),
   ai: (c) => inline(c, aiTools, (a, i) => ai(c.env, c.tool, a, i, c.signal)),
-  "tomato-novel": ({ env, ctx, headers, signal, id, tool, data, body }) =>
-    tomato(env, ctx, headers, signal, id, tool, data.params.arguments, body),
+  "tomato-novel": (c) => tomato(c),
   bilibili: (c) => {
     const { signal, env, data, body, id, tool, ctx } = c;
     const entries = Object.values(mediaTools);

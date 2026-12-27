@@ -25,18 +25,42 @@ export function artifact(path: string, src: string) {
 }
 export function configErrors(w: any) {
   const errors: string[] = [];
+  const r2 = w.r2_buckets ?? [];
+  const dbs = w.d1_databases ?? [];
+  const doBindings = w.durable_objects?.bindings ?? [];
+  const v7 = (w.migrations ?? []).find((m: { tag: string }) => m.tag === "v7");
   if (
     w.route !== undefined ||
     w.routes !== undefined ||
+    w.services !== undefined ||
     w.assets?.binding !== "ASSETS" ||
     w.assets?.run_worker_first !== true ||
-    w.r2_buckets?.length !== 1 ||
-    w.r2_buckets[0].binding !== "FILES" ||
-    w.r2_buckets[0].bucket_name !== "mcp-hub-files" ||
+    r2.length !== 2 ||
+    !r2.some(
+      (b: { binding: string; bucket_name: string }) =>
+        b.binding === "FILES" && b.bucket_name === "mcp-hub-files",
+    ) ||
+    !r2.some(
+      (b: { binding: string; bucket_name: string }) =>
+        b.binding === "LIBRARY" && b.bucket_name === "mcp-hub-library",
+    ) ||
     w.workers_dev !== false ||
     w.preview_urls !== false ||
-    w.d1_databases?.find((v: { binding: string }) => v.binding === "DB")
-      ?.migrations_dir !== "migrations"
+    dbs.length !== 2 ||
+    dbs.find((v: { binding: string }) => v.binding === "DB")?.migrations_dir !==
+      "migrations" ||
+    dbs.find((v: { binding: string }) => v.binding === "DB")?.database_name !==
+      "mcp-hub-solo" ||
+    dbs.find((v: { binding: string }) => v.binding === "TOMATO_DB")
+      ?.migrations_dir !== "migrations-tomato" ||
+    dbs.find((v: { binding: string }) => v.binding === "TOMATO_DB")
+      ?.database_name !== "mcp-hub-tomato" ||
+    !doBindings.some(
+      (b: { name: string; class_name: string }) =>
+        b.name === "TOMATO_RUNTIME" && b.class_name === "TomatoRuntimeDO",
+    ) ||
+    !v7?.new_sqlite_classes?.includes("TomatoRuntimeDO") ||
+    JSON.stringify(w.triggers?.crons) !== JSON.stringify(["17 * * * *"])
   )
     errors.push("wrangler");
 
@@ -117,6 +141,19 @@ export function lint(
     /\{[^{}]*\bFILES\b[^{}]*\}\s*=/.test(src)
   )
     errors.add("files");
+  if (
+    path !== "gateway/policy/library.ts" &&
+    /\{[^{}]*\bLIBRARY\b[^{}]*\}\s*=/.test(src)
+  )
+    errors.add("library");
+  if (
+    ![
+      "gateway/adapters/tomato/runtime-do.ts",
+      "gateway/adapters/tomato/vault-crypto.ts",
+    ].includes(path) &&
+    /\.CREDENTIAL_ENC_KEY\b/.test(src)
+  )
+    errors.add("credential-vault");
   if (
     /^(gateway|servers|shared)\//.test(path) &&
     /(?:\.test|\.exec)\(\s*(?:\w+\??\.)?(?:message|hint|error)\b|\.message\.(?:includes|match|startsWith)\(/.test(
@@ -363,6 +400,8 @@ export function lint(
       const access = prop(n);
       if (/\.FILES$/.test(access) && path !== "gateway/policy/files.ts")
         errors.add("files");
+      if (/\.LIBRARY$/.test(access) && path !== "gateway/policy/library.ts")
+        errors.add("library");
       if (
         client &&
         /\.(innerHTML|outerHTML|cssText|style|insertAdjacentHTML)$/.test(access)

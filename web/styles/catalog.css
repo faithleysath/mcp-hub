@@ -480,3 +480,328 @@ aside p {
     font-size: 23px;
   }
 }
+
+/* Application account modal (scoped to #manage and .detail .entry). */
+.detail .entry {
+  flex-wrap: wrap;
+}
+.detail .entry .login {
+  min-height: 50px;
+  padding-inline: 17px;
+  font-weight: 550;
+}
+#hint {
+  display: block;
+  margin-top: 12px;
+}
+#hint.linked {
+  color: var(--success);
+}
+#manage {
+  max-height: min(
+    90dvh,
+    calc(100dvh - 64px - 2 * env(safe-area-inset-bottom))
+  );
+}
+#manage[open] {
+  transform: none;
+}
+#manage #manage-title:focus {
+  outline: none;
+}
+#manage .close {
+  margin-right: -8px;
+}
+#manage #account-view {
+  margin-top: 16px;
+}
+#manage #account-view p {
+  margin: 0;
+}
+#manage #message:not([hidden]) {
+  margin-top: 12px;
+  padding: 4px 6px 4px 14px;
+  background: var(--danger-tint);
+  border-radius: var(--radius-control);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+#manage #message button {
+  flex: none;
+  color: var(--danger);
+  font-size: 14px;
+  padding-inline: 8px;
+}
+#manage .methods {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#manage .methods:has(:nth-child(4)) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#manage .methods [aria-selected="true"] {
+  color: var(--paper);
+  background: var(--ink);
+}
+#manage .center {
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+}
+#manage .center h3 {
+  margin: 0;
+}
+#manage .intro {
+  padding: 28px 0 2px;
+}
+#manage .intro .primary {
+  margin-top: 8px;
+}
+#manage .mascot {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--yellow) 62%, var(--white));
+}
+#manage .mascot img {
+  width: 72px;
+}
+#manage .wait {
+  min-height: 168px;
+}
+#manage .wait .loader {
+  flex-direction: column;
+  gap: 14px;
+}
+#manage .wait .loader .art {
+  width: 64px;
+}
+#manage .scan {
+  gap: 8px;
+  padding-top: 6px;
+}
+#manage .qr-paper {
+  width: 224px;
+  height: 224px;
+  background: var(--contrast);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  margin: 0 auto 10px;
+  display: grid;
+  place-items: center;
+}
+#manage .qr-paper > svg {
+  width: 196px;
+  height: 196px;
+  fill: var(--ink);
+  shape-rendering: crispEdges;
+}
+#manage .qr-paper .art {
+  width: 90px;
+}
+#manage .qr-paper.done {
+  background: var(--success-tint);
+  border-color: var(--line);
+}
+#manage .qr-paper.stale {
+  background: var(--muted);
+  border-color: var(--line);
+}
+#manage .qr-paper.stale > svg {
+  width: 58px;
+  height: 58px;
+}
+#manage .scan small {
+  font-variant-numeric: tabular-nums;
+}
+#manage .scan .plain,
+#manage .back {
+  color: var(--dim);
+}
+#manage .scan .primary {
+  margin-top: 10px;
+}
+#manage #account-view .notice {
+  color: var(--success);
+  font-size: 14px;
+  margin: 0 0 12px;
+}
+#manage .fields {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+#manage .fields label {
+  display: grid;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 14px;
+}
+#manage .fields input,
+#manage .fields textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 50px;
+  background: var(--white);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 12px 14px;
+}
+#manage .fields textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+  min-height: 116px;
+}
+#manage .fields input::placeholder,
+#manage .fields textarea::placeholder {
+  color: var(--dim);
+}
+#manage .fields .row > label {
+  min-width: 0;
+  flex: 1;
+}
+#manage .fields .row {
+  align-items: end;
+}
+#manage .fields .row button {
+  min-height: 50px;
+  font-size: 14px;
+  flex: none;
+}
+#manage #account-view .fields small {
+  line-height: 1.6;
+}
+#manage .profile {
+  background: var(--white);
+  border: var(--border);
+  border-radius: var(--radius-control);
+  padding: 18px;
+}
+#manage .profile .avatar {
+  width: 50px;
+  flex: none;
+}
+#manage .profile .avatar .art {
+  width: 46px;
+  height: auto;
+}
+#manage .profile strong {
+  display: block;
+  font-size: 19px;
+}
+#manage .profile code {
+  color: var(--dim);
+  font-size: 13px;
+}
+#manage .profile .live {
+  gap: 9px;
+  color: var(--success);
+  margin-left: auto;
+  white-space: nowrap;
+}
+#manage .profile dl {
+  border-top: var(--border);
+  padding-top: 14px;
+  margin: 14px 0 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+#manage .profile dt {
+  color: var(--dim);
+}
+#manage .profile dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#manage .manage-actions {
+  margin: 20px 0;
+  gap: 24px;
+}
+#manage .danger summary,
+#manage .danger[open] summary {
+  color: var(--danger);
+  font-size: 15px;
+}
+#manage .danger {
+  border-bottom: 0;
+}
+#manage #account-view .confirm-box p {
+  margin-bottom: 14px;
+  font-size: 14px;
+}
+#manage .confirm-box {
+  padding: 4px 0 8px;
+}
+#manage .confirm-box .row {
+  gap: 20px;
+}
+#manage .primary.destructive {
+  background: var(--danger);
+}
+#manage .primary.destructive:enabled:hover {
+  background: var(--danger-hover);
+}
+#manage #account-view .keep {
+  margin-top: 10px;
+  display: block;
+}
+@media (width <= 900px) {
+  .detail .entry .login {
+    padding-inline: 12px;
+  }
+}
+@media (width <= 520px) {
+  .detail .entry .login {
+    padding-inline: 14px;
+  }
+  #manage h2 {
+    font-size: 21px;
+  }
+  #manage .methods button {
+    font-size: 13px;
+    --focus-offset: 1px;
+  }
+  #manage .methods:has(:nth-child(4)) {
+    grid-template-columns: 1fr 1.16fr 1fr 0.92fr;
+  }
+  #manage .profile {
+    padding: 14px;
+  }
+  #manage .intro {
+    padding-top: 24px;
+  }
+  #manage .profile .avatar {
+    width: 42px;
+  }
+  #manage .profile .live {
+    font-size: 13px;
+  }
+}
+@media (width <= 370px) {
+  .detail .entry .login svg,
+  #manage .profile .avatar {
+    display: none;
+  }
+  .detail .entry .primary {
+    padding-inline: 14px;
+  }
+  #manage .methods:has(:nth-child(4)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #manage h2 {
+    font-size: 19px;
+  }
+}

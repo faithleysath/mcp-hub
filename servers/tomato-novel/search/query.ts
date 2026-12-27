@@ -1,0 +1,276 @@
+import { TomatoError } from "../errors";
+import type { LibraryBlobStore } from "../ports";
+import { buildFtsQuery } from "./bigram";
+import { readStoredChapter } from "../storage/library-store";
+
+export type SearchHit = {
+  hit_type: "book" | "chapter_title" | "body" | "mark";
+  book_id: string;
+  book_title: string;
+  item_id?: string;
+  chapter_order?: number;
+  chapter_title?: string;
+  para_index?: number;
+  snippet: string;
+  score: number;
+};
+
+function clipAround(text: string, needle: string, span = 90): string {
+  const idx = needle ? text.indexOf(needle) : -1;
+  if (idx < 0) return text.slice(0, 240);
+  const start = Math.max(0, idx - span);
+  const end = Math.min(text.length, idx + needle.length + span);
+  return (
+    (start > 0 ? "…" : "") +
+    text.slice(start, end) +
+    (end < text.length ? "…" : "")
+  );
+}
+
+export async function searchLibraryIndex(opts: {
+  db: D1Database;
+  library: LibraryBlobStore;
+  query: string;
+  scope: "all" | "books" | "chapters" | "bodies" | "marks";
+  book_id?: string;
+  offset: number;
+  limit: number;
+  now: number;
+}): Promise<{
+  items: SearchHit[];
+  degraded: boolean;
+  message: string | null;
+  bodyIndexRatio: number;
+  has_more: boolean;
+  next_offset: number | null;
+}> {
+  const q = buildFtsQuery(opts.query, { allowSingleHan: true });
+  if (!q.match)
+    throw new TomatoError(
+      "INVALID_ARGUMENTS",
+      "Query needs searchable letters or Han characters",
+    );
+  const bookId = opts.book_id ?? null;
+  const scopes =
+    opts.scope === "all"
+      ? (["books", "chapters", "bodies", "marks"] as const)
+      : ([opts.scope] as const);
+  const hits: SearchHit[] = [];
+  let candidateCapHit = false;
+  const CAND_CAP = 32;
+  const R2_READ_CAP = 32;
+
+  const counts = await opts.db
+    .prepare(
+      `SELECT
+         SUM(CASE WHEN active_r2_key IS NOT NULL THEN 1 ELSE 0 END) AS local_bodies,
+         SUM(CASE WHEN active_r2_key IS NOT NULL AND body_indexed_hash IS NOT NULL THEN 1 ELSE 0 END) AS body_fts_chapters
+       FROM tomato_chapters WHERE (?1 IS NULL OR book_id = ?1)`,
+    )
+    .bind(bookId)
+    .first<{ local_bodies: number | null; body_fts_chapters: number | null }>();
+  const localBodies = counts?.local_bodies ?? 0;
+  const ftsChapters = counts?.body_fts_chapters ?? 0;
+  const ratio = localBodies === 0 ? 1 : ftsChapters / localBodies;
+
+  if (scopes.includes("books")) {
+    const rows = await opts.db
+      .prepare(
+        `SELECT b.book_id, b.title, b.abstract, bm25(tomato_book_fts) AS score
+         FROM tomato_book_fts JOIN tomato_books b ON b.id = tomato_book_fts.rowid
+         WHERE tomato_book_fts MATCH ? AND (? IS NULL OR b.book_id = ?)
+         ORDER BY score ASC LIMIT ?`,
+      )
+      .bind(q.match, bookId, bookId, CAND_CAP)
+      .all<{
+        book_id: string;
+        title: string;
+        abstract: string;
+        score: number;
+      }>();
+    if (rows.results.length >= CAND_CAP) candidateCapHit = true;
+    for (const r of rows.results)
+      hits.push({
+        hit_type: "book",
+        book_id: r.book_id,
+        book_title: r.title,
+        snippet: clipAround(
+          `${r.title} ${r.abstract}`,
+          opts.query.trim(),
+          100,
+        ).slice(0, 400),
+        score: Number(r.score) || 0,
+      });
+  }
+
+  if (scopes.includes("chapters")) {
+    const rows = await opts.db
+      .prepare(
+        `SELECT c.book_id, c.item_id, c.chapter_order, c.title, COALESCE(b.title, '') AS book_title, bm25(tomato_chapter_title_fts) AS score
+         FROM tomato_chapter_title_fts JOIN tomato_chapters c ON c.id = tomato_chapter_title_fts.rowid
+         LEFT JOIN tomato_books b ON b.book_id = c.book_id
+         WHERE tomato_chapter_title_fts MATCH ? AND (? IS NULL OR c.book_id = ?)
+         ORDER BY score ASC LIMIT ?`,
+      )
+      .bind(q.match, bookId, bookId, CAND_CAP)
+      .all<{
+        book_id: string;
+        item_id: string;
+        chapter_order: number;
+        title: string;
+        book_title: string;
+        score: number;
+      }>();
+    if (rows.results.length >= CAND_CAP) candidateCapHit = true;
+    for (const r of rows.results)
+      hits.push({
+        hit_type: "chapter_title",
+        book_id: r.book_id,
+        book_title: r.book_title,
+        item_id: r.item_id,
+        chapter_order: r.chapter_order,
+        chapter_title: r.title,
+        snippet: r.title.slice(0, 300),
+        score: Number(r.score) || 0,
+      });
+  }
+
+  if (scopes.includes("marks")) {
+    const rows = await opts.db
+      .prepare(
+        `SELECT m.book_id, m.item_id, m.quote_text, m.note_text, COALESCE(b.title, '') AS book_title, bm25(tomato_mark_fts) AS score
+         FROM tomato_mark_fts JOIN tomato_marks m ON m.seq = tomato_mark_fts.rowid
+         LEFT JOIN tomato_books b ON b.book_id = m.book_id
+         WHERE tomato_mark_fts MATCH ? AND m.deleted_at IS NULL AND (? IS NULL OR m.book_id = ?)
+         ORDER BY score ASC LIMIT ?`,
+      )
+      .bind(q.match, bookId, bookId, CAND_CAP)
+      .all<{
+        book_id: string;
+        item_id: string;
+        quote_text: string;
+        note_text: string;
+        book_title: string;
+        score: number;
+      }>();
+    if (rows.results.length >= CAND_CAP) candidateCapHit = true;
+    for (const r of rows.results)
+      hits.push({
+        hit_type: "mark",
+        book_id: r.book_id,
+        book_title: r.book_title,
+        ...(r.item_id ? { item_id: r.item_id } : {}),
+        snippet: `${r.quote_text} ${r.note_text}`.trim().slice(0, 400),
+        score: Number(r.score) || 0,
+      });
+  }
+
+  if (scopes.includes("bodies")) {
+    const candidates = await opts.db
+      .prepare(
+        `SELECT c.id, c.book_id, c.item_id, c.chapter_order, c.title, c.active_r2_key, COALESCE(b.title, '') AS book_title,
+                bm25(tomato_chapter_body_fts) AS score
+         FROM tomato_chapter_body_fts JOIN tomato_chapters c ON c.id = tomato_chapter_body_fts.rowid
+         LEFT JOIN tomato_books b ON b.book_id = c.book_id
+         WHERE tomato_chapter_body_fts MATCH ? AND (? IS NULL OR c.book_id = ?)
+           AND c.active_r2_key IS NOT NULL
+         ORDER BY score ASC LIMIT ?`,
+      )
+      .bind(q.match, bookId, bookId, CAND_CAP)
+      .all<{
+        id: number;
+        book_id: string;
+        item_id: string;
+        chapter_order: number;
+        title: string;
+        active_r2_key: string;
+        book_title: string;
+        score: number;
+      }>();
+    if (candidates.results.length >= CAND_CAP) candidateCapHit = true;
+    const slice = candidates.results.slice(0, R2_READ_CAP);
+    const loaded = await Promise.all(
+      slice.map(async (c) => ({
+        row: c,
+        body: await readStoredChapter(opts.library, c.active_r2_key),
+      })),
+    );
+    const rawTerm = opts.query.trim().toLowerCase();
+    for (const { row, body } of loaded) {
+      if (!body) continue;
+      let firstParaIdx: number | undefined;
+      let matchCount = 0;
+      let firstParaText = "";
+      for (const p of body.paragraphs) {
+        const lower = p.text.toLowerCase();
+        if (lower.includes(rawTerm)) {
+          const occurrences = lower.split(rawTerm).length - 1;
+          matchCount += occurrences;
+          if (firstParaIdx === undefined) {
+            firstParaIdx = p.idx;
+            firstParaText = p.text;
+          }
+        }
+      }
+      if (matchCount === 0) {
+        // Multi-term fallback: all terms must appear in the chapter.
+        const fullLower = body.paragraphs
+          .map((p) => p.text.toLowerCase())
+          .join("\n");
+        if (q.terms.length > 1 && q.terms.every((t) => fullLower.includes(t))) {
+          for (const p of body.paragraphs) {
+            if (p.text.toLowerCase().includes(q.terms[0]!)) {
+              firstParaIdx = p.idx;
+              firstParaText = p.text;
+              matchCount = 1;
+              break;
+            }
+          }
+        }
+      }
+      if (matchCount === 0 || firstParaIdx === undefined) continue;
+      hits.push({
+        hit_type: "body",
+        book_id: row.book_id,
+        book_title: row.book_title || body.title,
+        item_id: row.item_id,
+        chapter_order: row.chapter_order,
+        chapter_title: row.title || body.title,
+        para_index: firstParaIdx,
+        snippet: clipAround(
+          firstParaText,
+          q.terms[0] ?? opts.query.trim(),
+          100,
+        ).slice(0, 600),
+        score: Number(row.score) || 0,
+      });
+    }
+  }
+
+  hits.sort(
+    (a, b) =>
+      a.score - b.score ||
+      a.book_id.localeCompare(b.book_id) ||
+      String(a.item_id ?? "").localeCompare(String(b.item_id ?? "")),
+  );
+  const total = hits.length;
+  const items = hits.slice(opts.offset, opts.offset + opts.limit);
+  const hasMore = opts.offset + items.length < total || candidateCapHit;
+  const nextOffset = hasMore
+    ? items.length
+      ? opts.offset + items.length
+      : opts.offset + opts.limit
+    : null;
+  return {
+    has_more: hasMore,
+    next_offset: nextOffset,
+    items,
+    degraded: candidateCapHit,
+    message: candidateCapHit
+      ? "Candidate limit reached; narrow by book_id for complete coverage"
+      : localBodies > 0 && ftsChapters < localBodies
+        ? `Full-text index covers ${ftsChapters} of ${localBodies} archived chapters`
+        : null,
+    bodyIndexRatio: ratio,
+  };
+}
