@@ -45,7 +45,8 @@ import type {
   TomatoToolContext,
 } from "../../servers/tomato-novel/ports";
 
-const it30 = (name: string, fn: () => Promise<unknown>) => it(name, fn, 60_000);
+const it30 = (name: string, fn: () => Promise<unknown>, timeout = 60_000) =>
+  it(name, fn, timeout);
 
 let mf: Miniflare;
 let tdb: D1Database;
