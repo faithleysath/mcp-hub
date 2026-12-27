@@ -86,7 +86,7 @@ const progressItem = z.strictObject({
   item_id: z.string(),
   chapter_order: z.int().optional(),
   chapter_title: z.string().optional(),
-  paragraph_id: z.string(),
+  paragraph_id: z.int().nullable(),
   paragraph_offset: z.int(),
   progress_rate: z.number(),
   read_timestamp_ms: z.int(),
@@ -172,7 +172,7 @@ export const tools = [
     name: "discover_catalog",
     title: "Browse categories and bookstore",
     description:
-      "Browse categories, filtered books (selection), public or personalized bookstore, rank cards, or short stories.",
+      "Browse categories, filtered books, mall cards, or short stories. Rank mode uses a mall cell_id.",
     annotations: ro,
     input: z.strictObject({
       mode: z
@@ -198,7 +198,7 @@ export const tools = [
       cell_id: z
         .string()
         .optional()
-        .describe("Optional rank card ID from mall mode"),
+        .describe("Rank card ID from mall rank_cards; needed for rank mode"),
       ...pageInput,
       force_refresh: forceInput,
     }),
@@ -427,7 +427,7 @@ export const tools = [
     name: "search_book_text",
     title: "Search inside a novel",
     description:
-      "Run live upstream full-text search inside one novel; for archived books also check search_library.",
+      "Run live upstream text search in one novel; items group highlights by chapter and total counts hits. Also check search_library.",
     annotations: ro,
     input: z.strictObject({
       book_id: idStr.describe("Target novel ID"),
@@ -463,7 +463,7 @@ export const tools = [
     name: "list_community",
     title: "List novel community content",
     description:
-      "Read book reviews, chapter or paragraph comments and counts, bullets, replies, highlights, excerpts, circle feeds, or forum ID.",
+      "Read reviews, comments and counts, bullets, replies, highlights, excerpts, topics, or forum ID. Chapter comment replies use reply_space=chapter.",
     annotations: ro,
     input: z.strictObject({
       kind: z
@@ -493,9 +493,9 @@ export const tools = [
         ),
       item_version: z
         .string()
-        .max(64)
+        .max(256)
         .optional()
-        .describe("Chapter version override from local TOC when omitted"),
+        .describe("Opaque chapter version from TOC (may contain hyphens)"),
       para_index: z
         .int()
         .min(0)
@@ -504,9 +504,9 @@ export const tools = [
         .describe("Paragraph idx from get_chapter (para_comments)"),
       comment_id: idStr.optional().describe("Parent comment ID (replies)"),
       reply_space: z
-        .enum(["book", "paragraph", "sub_reply"])
+        .enum(["book", "chapter", "paragraph", "sub_reply"])
         .default("book")
-        .describe("Reply space for replies kind"),
+        .describe("Parent space; use chapter for chapter comment replies"),
       ref_reply_id: idStr
         .optional()
         .describe("Nested reply ID when reply_space is sub_reply"),
@@ -757,7 +757,7 @@ export const tools = [
     output: z.strictObject({
       book_id: z.string(),
       item_id: z.string(),
-      paragraph_id: z.string(),
+      paragraph_id: z.int().nullable(),
       paragraph_offset: z.int(),
       progress_rate: z.number(),
       read_timestamp_ms: z.int(),
@@ -804,6 +804,7 @@ export const tools = [
             book_id: z.string(),
             title: z.string(),
             remote_highlights: z.int(),
+            remote_bookmarks: z.int(),
             local_notes: z.int(),
             local_bookmarks: z.int(),
           }),

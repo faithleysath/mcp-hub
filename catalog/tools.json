@@ -325,7 +325,7 @@
     "service": "tomato-novel",
     "name": "discover_catalog",
     "title": "Browse categories and bookstore",
-    "description": "Browse categories, filtered books (selection), public or personalized bookstore, rank cards, or short stories.",
+    "description": "Browse categories, filtered books, mall cards, or short stories. Rank mode uses a mall cell_id.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -399,7 +399,7 @@
           "maximum": 50
         },
         "cell_id": {
-          "description": "Optional rank card ID from mall mode",
+          "description": "Rank card ID from mall rank_cards; needed for rank mode",
           "type": "string"
         },
         "offset": {
@@ -1595,7 +1595,7 @@
     "service": "tomato-novel",
     "name": "search_book_text",
     "title": "Search inside a novel",
-    "description": "Run live upstream full-text search inside one novel; for archived books also check search_library.",
+    "description": "Run live upstream text search in one novel; items group highlights by chapter and total counts hits. Also check search_library.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1787,7 +1787,7 @@
     "service": "tomato-novel",
     "name": "list_community",
     "title": "List novel community content",
-    "description": "Read book reviews, chapter or paragraph comments and counts, bullets, replies, highlights, excerpts, circle feeds, or forum ID.",
+    "description": "Read reviews, comments and counts, bullets, replies, highlights, excerpts, topics, or forum ID. Chapter comment replies use reply_space=chapter.",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1826,9 +1826,9 @@
           "pattern": "^\\d{1,24}$"
         },
         "item_version": {
-          "description": "Chapter version override from local TOC when omitted",
+          "description": "Opaque chapter version from TOC (may contain hyphens)",
           "type": "string",
-          "maxLength": 64
+          "maxLength": 256
         },
         "para_index": {
           "description": "Paragraph idx from get_chapter (para_comments)",
@@ -1843,10 +1843,11 @@
         },
         "reply_space": {
           "default": "book",
-          "description": "Reply space for replies kind",
+          "description": "Parent space; use chapter for chapter comment replies",
           "type": "string",
           "enum": [
             "book",
+            "chapter",
             "paragraph",
             "sub_reply"
           ]
@@ -2771,7 +2772,16 @@
                 "type": "string"
               },
               "paragraph_id": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "paragraph_offset": {
                 "type": "integer",
@@ -2968,7 +2978,16 @@
           "type": "string"
         },
         "paragraph_id": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "paragraph_offset": {
           "type": "integer",
@@ -3159,6 +3178,11 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "remote_bookmarks": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "local_notes": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -3174,6 +3198,7 @@
               "book_id",
               "title",
               "remote_highlights",
+              "remote_bookmarks",
               "local_notes",
               "local_bookmarks"
             ],

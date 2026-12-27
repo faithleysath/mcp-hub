@@ -1,0 +1,726 @@
+{
+  "code": 0,
+  "message": "请求成功",
+  "data": {
+    "comment_list_info": {
+      "cursor": "5",
+      "has_more": true,
+      "total": 47
+    },
+    "reply_list": [
+      {
+        "Common": {
+          "comment_type": 20,
+          "content": {
+            "text": "那确实很会赤了"
+          },
+          "create_timestamp": 1787646713,
+          "group_id": "6982529841564224526",
+          "service_id": 2,
+          "status": 1,
+          "user_info": {
+            "base_info": {
+              "couple_avatar": "",
+              "description": "闲来无事",
+              "encode_user_id": "#c1967_FIXTURE_TOKEN",
+              "gender": 2,
+              "is_ai_bot": false,
+              "is_cancelled": false,
+              "profile_gender": 2,
+              "user_avatar": "https://example.invalid/redacted.jpg",
+              "user_id": "10000000000011",
+              "user_name": "公开用户2"
+            },
+            "expand_extra": {},
+            "user_id": "10000000000013",
+            "user_relation": {},
+            "user_tag": {}
+          }
+        },
+        "expand": {
+          "book_id": "6982529841564224526",
+          "common_stat": {},
+          "creator_id": "10000000000014",
+          "extra": {
+            "comment_jump_schema": ""
+          }
+        },
+        "reply_id": "7677872242711167769",
+        "reply_to_comment_id": "7674109485000115006",
+        "reply_to_reply_id": "",
+        "reply_to_user_info": {},
+        "stat": {
+          "digg_count": 73,
+          "reply_count": 4
+        },
+        "sub_reply": [
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "一点"
+              },
+              "create_timestamp": 1787964845,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 0,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 2,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000015",
+                  "user_name": "公开用户6"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000017",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000018",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7679228807980729150",
+            "reply_to_comment_id": "7677872242711167769",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 2,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "."
+              },
+              "create_timestamp": 1789326221,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 1,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 1,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000019",
+                  "user_name": "公开用户10"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000021",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000022",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7685059019480826649",
+            "reply_to_comment_id": "7677872242711167769",
+            "reply_to_reply_id": "7679228807980729150",
+            "reply_to_user_info": {
+              "base_info": {
+                "couple_avatar": "",
+                "description": "",
+                "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                "gender": 0,
+                "is_ai_bot": false,
+                "is_cancelled": false,
+                "profile_gender": 2,
+                "user_avatar": "https://example.invalid/redacted.jpg",
+                "user_id": "10000000000023",
+                "user_name": "公开用户14"
+              },
+              "expand_extra": {},
+              "user_id": "10000000000025",
+              "user_relation": {},
+              "user_tag": {}
+            },
+            "stat": {
+              "digg_count": 1,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "[笑][笑][害羞][笑]"
+              },
+              "create_timestamp": 1791225474,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 0,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 2,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000026",
+                  "user_name": "公开用户17"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000028",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000029",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7693223194748748606",
+            "reply_to_comment_id": "7677872242711167769",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 1,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "！ ！，"
+              },
+              "create_timestamp": 1791226192,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 0,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 2,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000030",
+                  "user_name": "公开用户21"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000032",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000033",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7693232997249729342",
+            "reply_to_comment_id": "7677872242711167769",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 0,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          }
+        ],
+        "user_action": {
+          "author": 0,
+          "user_digg": false,
+          "user_disagree": false
+        }
+      },
+      {
+        "Common": {
+          "comment_type": 20,
+          "content": {
+            "text": "[爱慕]12块"
+          },
+          "create_timestamp": 1787237840,
+          "group_id": "6982529841564224526",
+          "service_id": 2,
+          "status": 1,
+          "user_info": {
+            "base_info": {
+              "couple_avatar": "",
+              "description": "",
+              "encode_user_id": "#c1967_FIXTURE_TOKEN",
+              "gender": 0,
+              "is_ai_bot": false,
+              "is_cancelled": false,
+              "profile_gender": 0,
+              "user_avatar": "https://example.invalid/redacted.jpg",
+              "user_id": "10000000000034",
+              "user_name": "公开用户25"
+            },
+            "expand_extra": {},
+            "user_id": "10000000000036",
+            "user_relation": {},
+            "user_tag": {}
+          }
+        },
+        "expand": {
+          "book_id": "6982529841564224526",
+          "common_stat": {},
+          "creator_id": "10000000000037",
+          "extra": {
+            "comment_jump_schema": ""
+          },
+          "is_first_comment": true
+        },
+        "reply_id": "7676122166170338072",
+        "reply_to_comment_id": "7674109485000115006",
+        "reply_to_reply_id": "",
+        "reply_to_user_info": {},
+        "stat": {
+          "digg_count": 34,
+          "reply_count": 7
+        },
+        "sub_reply": [
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "这么值钱[爱慕]"
+              },
+              "create_timestamp": 1787361727,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 0,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 2,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000038",
+                  "user_name": "公开用户29"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000040",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000041",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7676646234741080856",
+            "reply_to_comment_id": "7676122166170338072",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 3,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "/一1️⃣：.r[什么]：少[微笑][微笑][微笑][微笑][微笑][偷笑][笑][爱慕]ew：[笑][爱慕][笑][笑][什么][爱慕].二.[爱慕]：[爱慕][飞吻]。[爱慕][爱慕]一.[偷笑][偷笑][偷笑]人[偷笑]一.…."
+              },
+              "create_timestamp": 1787644967,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 0,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 2,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000042",
+                  "user_name": "公开用户33"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000044",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000045",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7677869008926966552",
+            "reply_to_comment_id": "7676122166170338072",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 5,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "了三"
+              },
+              "create_timestamp": 1787705306,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 1,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 2,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000046",
+                  "user_name": "公开用户37"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000048",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000049",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7678120370981946137",
+            "reply_to_comment_id": "7676122166170338072",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 6,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "[爱慕]几千万路途乐   0太"
+              },
+              "create_timestamp": 1787791466,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 0,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 2,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000050",
+                  "user_name": "公开用户41"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000052",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000053",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7678491759274623806",
+            "reply_to_comment_id": "7676122166170338072",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 3,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "i::"
+              },
+              "create_timestamp": 1787890551,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 0,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 0,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000054",
+                  "user_name": "公开用户45"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000056",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000057",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7678923785995191064",
+            "reply_to_comment_id": "7676122166170338072",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 1,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "[什么]"
+              },
+              "create_timestamp": 1788234775,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 1,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 0,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000058",
+                  "user_name": "公开用户49"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000060",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000061",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7680390064142893886",
+            "reply_to_comment_id": "7676122166170338072",
+            "reply_to_reply_id": "7677869008926966552",
+            "reply_to_user_info": {
+              "base_info": {
+                "couple_avatar": "",
+                "description": "",
+                "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                "gender": 0,
+                "is_ai_bot": false,
+                "is_cancelled": false,
+                "profile_gender": 2,
+                "user_avatar": "https://example.invalid/redacted.jpg",
+                "user_id": "10000000000062",
+                "user_name": "公开用户53"
+              },
+              "expand_extra": {},
+              "user_id": "10000000000064",
+              "user_relation": {},
+              "user_tag": {}
+            },
+            "stat": {
+              "digg_count": 2,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          },
+          {
+            "Common": {
+              "comment_type": 20,
+              "content": {
+                "text": "[什么]"
+              },
+              "create_timestamp": 1788706441,
+              "group_id": "6982529841564224526",
+              "service_id": 2,
+              "status": 1,
+              "user_info": {
+                "base_info": {
+                  "couple_avatar": "",
+                  "description": "",
+                  "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                  "gender": 2,
+                  "is_ai_bot": false,
+                  "is_cancelled": false,
+                  "profile_gender": 1,
+                  "user_avatar": "https://example.invalid/redacted.jpg",
+                  "user_id": "10000000000065",
+                  "user_name": "公开用户56"
+                },
+                "expand_extra": {},
+                "user_id": "10000000000067",
+                "user_relation": {},
+                "user_tag": {}
+              }
+            },
+            "expand": {
+              "book_id": "6982529841564224526",
+              "common_stat": {},
+              "creator_id": "10000000000068",
+              "extra": {
+                "comment_jump_schema": ""
+              }
+            },
+            "reply_id": "7682420540523873048",
+            "reply_to_comment_id": "7676122166170338072",
+            "reply_to_reply_id": "",
+            "reply_to_user_info": {},
+            "stat": {
+              "digg_count": 1,
+              "reply_count": 0
+            },
+            "sub_reply": [],
+            "user_action": {
+              "author": 0,
+              "user_digg": false,
+              "user_disagree": false
+            }
+          }
+        ],
+        "user_action": {
+          "author": 0,
+          "user_digg": false,
+          "user_disagree": false
+        }
+      }
+    ]
+  }
+}

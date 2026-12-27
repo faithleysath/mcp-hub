@@ -1,0 +1,195 @@
+{
+  "code": 0,
+  "message": "请求成功",
+  "data": {
+    "common_list_info": {
+      "cursor": "10",
+      "has_more": true,
+      "log_extra": {
+        "recommend_info": "{\"channel_id\":\"\",\"request_id\":\"202612280205584E5E28D41998204F6E37\"}"
+      },
+      "total": 57431
+    },
+    "data_list": [
+      {
+        "comment": {
+          "comment_id": "7580021182278533912",
+          "common": {
+            "comment_type": -513,
+            "content": {
+              "image_data_list": {
+                "image_data": [
+                  {
+                    "aigc_image_id": "7580032875903533080",
+                    "expand_web_url": "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/34f084d4081c4163bbebf5829f625958~tplv-s85hriknmn-aigc-watermark.jpeg?lk3s=afabcc2b&x-expires=1800988021&x-signature=plNV7sf3GkbueOvpfzd9s4NwBho%3D",
+                    "format": "",
+                    "height": 1512,
+                    "web_uri": "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/34f084d4081c4163bbebf5829f625958~tplv-s85hriknmn-aigc-watermark-expand:516:0.jpeg?lk3s=afabcc2b&x-expires=1800988021&x-signature=I7rB874%2BSfHA0TBYlSXXkA31zvU%3D",
+                    "web_url": "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/34f084d4081c4163bbebf5829f625958~tplv-s85hriknmn-aigc-watermark.jpeg?lk3s=afabcc2b&x-expires=1800988021&x-signature=plNV7sf3GkbueOvpfzd9s4NwBho%3D",
+                    "width": 1080
+                  }
+                ]
+              },
+              "text": "我不信25年12月还有人给我点赞[笑]"
+            },
+            "content_type": 2,
+            "create_timestamp": 1764864301,
+            "group_id": "6982735801973113351",
+            "service_id": 1,
+            "status": 1,
+            "user_info": {
+              "base_info": {
+                "couple_avatar": "",
+                "description": "有没有看戏神斩神人鱼过敏原信息素魔道天官渣反伪渣放学哈利波特破云盗笔十日愚戏的",
+                "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                "gender": 0,
+                "is_ai_bot": false,
+                "is_cancelled": false,
+                "profile_gender": 0,
+                "user_avatar": "https://example.invalid/redacted.jpg",
+                "user_id": "10000000000011",
+                "user_name": "公开用户2"
+              },
+              "expand_extra": {},
+              "user_id": "10000000000013",
+              "user_relation": {},
+              "user_tag": {}
+            }
+          },
+          "expand": {
+            "book_id": "6982529841564224526",
+            "book_info_list": [],
+            "comment_pos": {
+              "end_para_index": 0,
+              "end_word_pos": 5,
+              "start_para_index": 0,
+              "start_word_pos": 0
+            },
+            "common_stat": {},
+            "creator_id": "10000000000014",
+            "extra": {
+              "comment_jump_schema": "",
+              "novelapp_read_item_cnt": "0"
+            },
+            "item_version": "c63f0e6195259adec926ae3209291854_1_1099f2b8324de5f-3fbc6c682cbeca071b7db0138448befa",
+            "log_extra": {
+              "request_info": "{\"aigc_parent_cid\":\"7580021182278533912\",\"aigc_root_cid\":\"7580021182278533912\"}"
+            },
+            "para_src_content": "炎炎八月。",
+            "position_info_v2": {
+              "end_container_index": 0,
+              "end_element_index": 0,
+              "end_element_offset": 5,
+              "start_container_index": 0,
+              "start_element_index": 0,
+              "start_element_offset": 0
+            },
+            "relate_info_list": [],
+            "reply_show_count": 1,
+            "reply_show_row": 3,
+            "show_boost": 0
+          },
+          "stat": {
+            "digg_count": 3013,
+            "forwarded_count": 0,
+            "listen_duration": 0,
+            "read_book_count": 0,
+            "read_duration": 0,
+            "reply_count": 120,
+            "show_pv": 35797
+          },
+          "user_action": {
+            "author": 0,
+            "is_author_stick": false,
+            "stick_position": 0,
+            "user_digg": false,
+            "user_disagree": false
+          }
+        },
+        "data_type": 4
+      },
+      {
+        "comment": {
+          "comment_id": "7720460447581307710",
+          "common": {
+            "comment_type": 0,
+            "content": {
+              "image_data_list": {},
+              "text": "我不信26年12月18日还有人给我点赞[奸笑]"
+            },
+            "content_type": 0,
+            "create_timestamp": 1797565890,
+            "group_id": "6982735801973113351",
+            "service_id": 1,
+            "status": 1,
+            "user_info": {
+              "base_info": {
+                "couple_avatar": "",
+                "description": "",
+                "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                "gender": 0,
+                "is_ai_bot": false,
+                "is_cancelled": false,
+                "profile_gender": 1,
+                "user_avatar": "https://example.invalid/redacted.jpg",
+                "user_id": "10000000000015",
+                "user_name": "公开用户6"
+              },
+              "expand_extra": {},
+              "user_id": "10000000000017",
+              "user_relation": {},
+              "user_tag": {}
+            }
+          },
+          "expand": {
+            "book_id": "6982529841564224526",
+            "book_info_list": [],
+            "comment_pos": {
+              "end_para_index": 0,
+              "end_word_pos": 5,
+              "start_para_index": 0,
+              "start_word_pos": 0
+            },
+            "common_stat": {},
+            "creator_id": "10000000000018",
+            "extra": {
+              "comment_jump_schema": "",
+              "novelapp_read_item_cnt": "0"
+            },
+            "item_version": "c63f0e6195259adec926ae3209291854_1_1099f2b8324de5f-3fbc6c682cbeca071b7db0138448befa",
+            "para_src_content": "炎炎八月。\n",
+            "position_info_v2": {
+              "end_container_index": 0,
+              "end_element_index": 0,
+              "end_element_offset": 4,
+              "start_container_index": 0,
+              "start_element_index": 0,
+              "start_element_offset": 0
+            },
+            "relate_info_list": [],
+            "reply_show_count": 1,
+            "reply_show_row": 3,
+            "show_boost": 0
+          },
+          "stat": {
+            "digg_count": 45,
+            "forwarded_count": 0,
+            "listen_duration": 0,
+            "read_book_count": 0,
+            "read_duration": 11,
+            "reply_count": 5,
+            "show_pv": 100
+          },
+          "user_action": {
+            "author": 0,
+            "is_author_stick": false,
+            "stick_position": 0,
+            "user_digg": false,
+            "user_disagree": false
+          }
+        },
+        "data_type": 4
+      }
+    ]
+  }
+}

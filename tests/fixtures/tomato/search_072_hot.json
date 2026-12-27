@@ -1,0 +1,176 @@
+{
+  "code": 0,
+  "message": "",
+  "data": [
+    {
+      "cell_name": "番茄热搜榜",
+      "search_tag_data": [
+        {
+          "tag_title": "9.9高分的小说！！！！",
+          "tag_type": 0,
+          "is_hot": false,
+          "tag_id": "",
+          "tag_url": "dragon1967://search?directQueryWord=9.9高分的小说！！！！",
+          "pic_url": "https://example.invalid/redacted.jpg",
+          "tag_attached": "持续高热·23685430热搜值",
+          "search_source_id": "rank_list#1798394777D6CA9C32#0##",
+          "recommend_info": "持续高热",
+          "query_types": null,
+          "display_tag": [
+            {
+              "text": "霸榜",
+              "bg_gradient_color": {
+                "light": [
+                  "#F432071A"
+                ],
+                "dark": [
+                  "#F432071A"
+                ]
+              },
+              "text_gradient_color": {
+                "light": [
+                  "#F43207"
+                ],
+                "dark": [
+                  "#C72906"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "tag_title": "神通者",
+          "tag_type": 0,
+          "is_hot": false,
+          "tag_id": "",
+          "tag_url": "dragon1967://search?directQueryWord=神通者",
+          "pic_url": "https://example.invalid/redacted.jpg",
+          "tag_attached": "巅峰榜NO.2·3673559热搜值",
+          "search_source_id": "rank_list#1798394777D6CA9C32#1##",
+          "recommend_info": "巅峰榜NO.2",
+          "query_types": null,
+          "display_tag": [
+            {
+              "text": "巅峰榜",
+              "bg_gradient_color": {
+                "light": [
+                  "#D7A4611A"
+                ],
+                "dark": [
+                  "#A8804C33"
+                ]
+              },
+              "text_gradient_color": {
+                "light": [
+                  "#D7A461"
+                ],
+                "dark": [
+                  "#A8804C"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "tag_title": "全球死考",
+          "tag_type": 0,
+          "is_hot": false,
+          "tag_id": "",
+          "tag_url": "dragon1967://search?directQueryWord=全球死考",
+          "pic_url": "https://example.invalid/redacted.jpg",
+          "tag_attached": "持续高热·3486909热搜值",
+          "search_source_id": "rank_list#1798394777D6CA9C32#2##",
+          "recommend_info": "持续高热",
+          "query_types": null,
+          "display_tag": [
+            {
+              "text": "霸榜",
+              "bg_gradient_color": {
+                "light": [
+                  "#F432071A"
+                ],
+                "dark": [
+                  "#F432071A"
+                ]
+              },
+              "text_gradient_color": {
+                "light": [
+                  "#F43207"
+                ],
+                "dark": [
+                  "#C72906"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "tag_title": "七年错付，我不再等了",
+          "tag_type": 0,
+          "is_hot": false,
+          "tag_id": "",
+          "tag_url": "dragon1967://search?directQueryWord=七年错付，我不再等了",
+          "pic_url": "https://example.invalid/redacted.jpg",
+          "tag_attached": "热门好剧·3390531热搜值",
+          "search_source_id": "rank_list#1798394777D6CA9C32#3##",
+          "recommend_info": "热门好剧",
+          "query_types": null,
+          "display_tag": [
+            {
+              "text": "爆剧",
+              "bg_gradient_color": {
+                "light": [
+                  "#FA67251A"
+                ],
+                "dark": [
+                  "#CC561F33"
+                ]
+              },
+              "text_gradient_color": {
+                "light": [
+                  "#FA6725"
+                ],
+                "dark": [
+                  "#CC561F"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "tag_title": "崩铁",
+          "tag_type": 0,
+          "is_hot": false,
+          "tag_id": "",
+          "tag_url": "dragon1967://search?directQueryWord=崩铁",
+          "pic_url": "https://example.invalid/redacted.jpg",
+          "tag_attached": "持续高热·2551384热搜值",
+          "search_source_id": "rank_list#1798394777D6CA9C32#4##",
+          "recommend_info": "持续高热",
+          "query_types": null,
+          "display_tag": [
+            {
+              "text": "霸榜",
+              "bg_gradient_color": {
+                "light": [
+                  "#F432071A"
+                ],
+                "dark": [
+                  "#F432071A"
+                ]
+              },
+              "text_gradient_color": {
+                "light": [
+                  "#F43207"
+                ],
+                "dark": [
+                  "#C72906"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

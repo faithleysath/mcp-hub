@@ -63,9 +63,10 @@ export async function searchLibraryIndex(opts: {
   const counts = await opts.db
     .prepare(
       `SELECT
-         SUM(CASE WHEN active_r2_key IS NOT NULL THEN 1 ELSE 0 END) AS local_bodies,
-         SUM(CASE WHEN active_r2_key IS NOT NULL AND body_indexed_hash IS NOT NULL THEN 1 ELSE 0 END) AS body_fts_chapters
-       FROM tomato_chapters WHERE (?1 IS NULL OR book_id = ?1)`,
+         SUM(CASE WHEN c.active_r2_key IS NOT NULL THEN 1 ELSE 0 END) AS local_bodies,
+         SUM(CASE WHEN c.active_r2_key IS NOT NULL AND c.body_indexed_hash IS NOT NULL THEN 1 ELSE 0 END) AS body_fts_chapters
+       FROM tomato_chapters c JOIN tomato_books b ON b.book_id = c.book_id
+       WHERE b.fulltext_indexed = 1 AND (?1 IS NULL OR c.book_id = ?1)`,
     )
     .bind(bookId)
     .first<{ local_bodies: number | null; body_fts_chapters: number | null }>();

@@ -577,6 +577,13 @@ async function readLocalProgress(
   return { items: rows.results.map(mapProgressRow), total: count?.n ?? 0 };
 }
 
+function parseParagraphId(v: unknown): number | null {
+  const s = v === null || v === undefined ? "" : String(v).trim();
+  if (!/^\d{1,5}$/.test(s)) return null;
+  const n = Number(s);
+  return n <= 50000 ? n : null;
+}
+
 function mapProgressRow(r: any) {
   return {
     book_id: String(r.book_id),
@@ -588,7 +595,7 @@ function mapProgressRow(r: any) {
       ? { chapter_order: Number(r.chapter_order) }
       : {}),
     chapter_title: String(r.chapter_title || ""),
-    paragraph_id: String(r.paragraph_id ?? "0"),
+    paragraph_id: parseParagraphId(r.paragraph_id),
     paragraph_offset: Number(r.paragraph_offset) || 0,
     progress_rate: Number(r.progress_rate) || 0,
     read_timestamp_ms: Number(r.read_timestamp_ms) || 0,
@@ -732,8 +739,9 @@ export async function handleGetProgress(
                 ? toInt(x.chapter_index)
                 : null,
             cleanText(x?.chapter_title ?? x?.item_title, 200),
-            String(x?.paragraph_id ?? "0"),
-            toInt(x?.paragraph_offset, 0),
+            String(x?.paragraph_id ?? ""),
+            toInt(x?.paragraph_offset, 0) ||
+              toInt(x?.progress_pos_info_v2?.start_element_offset, 0),
             Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
             toInt(x?.read_timestamp_ms, now),
             now,
@@ -849,7 +857,7 @@ export async function handlePutProgress(
   return {
     book_id: args.book_id,
     item_id: args.item_id,
-    paragraph_id: String(args.paragraph_id),
+    paragraph_id: args.paragraph_id,
     paragraph_offset: args.paragraph_offset ?? 0,
     progress_rate: rate,
     read_timestamp_ms: ts,
@@ -896,6 +904,7 @@ export async function handleListMarks(
                 book_id: String(row?.data?.book_id ?? ""),
                 title: cleanText(row?.data?.book_name, 200),
                 remote_highlights: toInt(row?.underline_num, 0),
+                remote_bookmarks: toInt(row?.bookmark_num, 0),
               }))
               .filter((x: any) => /^\d+$/.test(x.book_id));
             return {
@@ -1051,6 +1060,7 @@ async function mergeMarkedBooks(
     .prepare(
       `SELECT m.book_id, COALESCE(MAX(b.title), '') AS title,
          SUM(CASE WHEN m.origin='remote' AND m.kind='highlight' THEN 1 ELSE 0 END) AS rh,
+         SUM(CASE WHEN m.origin='remote' AND m.kind='bookmark' THEN 1 ELSE 0 END) AS rb,
          SUM(CASE WHEN m.origin='local' AND m.kind='note' THEN 1 ELSE 0 END) AS ln,
          SUM(CASE WHEN m.origin='local' AND m.kind='bookmark' THEN 1 ELSE 0 END) AS lb
        FROM tomato_marks m LEFT JOIN tomato_books b ON b.book_id = m.book_id
@@ -1067,6 +1077,7 @@ async function mergeMarkedBooks(
       book_id: String(b.book_id),
       title: b.title || String(prev?.title ?? ""),
       rh: Math.max(Number(b.remote_highlights) || 0, Number(prev?.rh) || 0),
+      rb: Math.max(Number(b.remote_bookmarks) || 0, Number(prev?.rb) || 0),
       ln: Number(prev?.ln) || 0,
       lb: Number(prev?.lb) || 0,
     });
@@ -1078,7 +1089,7 @@ async function mergeMarkedBooks(
       if (origin === "remote")
         return remoteIds.size
           ? remoteIds.has(String(r.book_id))
-          : Number(r.rh) > 0;
+          : Number(r.rh) > 0 || Number(r.rb) > 0;
       return true;
     })
     .sort((a, b) => String(a.book_id).localeCompare(String(b.book_id)))
@@ -1086,6 +1097,7 @@ async function mergeMarkedBooks(
       book_id: String(b.book_id),
       title: String(b.title ?? ""),
       remote_highlights: Number(b.rh) || 0,
+      remote_bookmarks: Number(b.rb) || 0,
       local_notes: Number(b.ln) || 0,
       local_bookmarks: Number(b.lb) || 0,
     }));

@@ -449,7 +449,7 @@ export class UserRecipes {
               progress_pos_info_v2: {
                 start_container_index: para,
                 start_element_index: 0,
-                start_element_offset: 0,
+                start_element_offset: input.paragraph_offset,
               },
               genre_type: 0,
               tone_id: 0,

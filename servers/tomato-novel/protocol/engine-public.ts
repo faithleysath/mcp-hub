@@ -81,9 +81,59 @@ export class PublicRecipes extends BaseEngine {
           r.status === 200 &&
           r.json !== null &&
           r.code === 0 &&
-          (Array.isArray(r.json?.search_tabs) || r.json?.data !== undefined)
+          (tabType === "5"
+            ? Array.isArray(r.json?.search_tabs) &&
+              r.json.search_tabs.some(
+                (t: any) =>
+                  Number(t?.tab_type) === 5 &&
+                  Array.isArray(t?.data) &&
+                  t.data.length > 0,
+              )
+            : Array.isArray(r.json?.search_tabs) || r.json?.data !== undefined)
         )
           return { json: r.json, trace };
+        if (tabType === "5") {
+          try {
+            const rj = await this.run(
+              {
+                apiId: "API-070",
+                lane: "public",
+                host: H_SINF_A,
+                path: "/reading/bookapi/search/tab/v",
+                method: "GET",
+                sign: "j3",
+                bag: "j3",
+                deviceKind: "j3",
+                cookieMode: "none",
+                query: {
+                  query: args.query ?? "",
+                  offset: String(args.offset),
+                  passback: "0",
+                  tab_type: "5",
+                  count: String(args.limit),
+                  search_source: "1",
+                  tab_name: "store",
+                  user_is_login: "0",
+                },
+              },
+              trace,
+            );
+            if (
+              rj.status === 200 &&
+              rj.code === 0 &&
+              Array.isArray(rj.json?.search_tabs) &&
+              rj.json.search_tabs.some(
+                (t: any) =>
+                  Number(t?.tab_type) === 5 &&
+                  Array.isArray(t?.data) &&
+                  t.data.length > 0,
+              )
+            )
+              return { json: rj.json, trace, viaFallback: ["API-070:J3"] };
+          } catch {
+            // Fall through to SSDK search domain.
+          }
+        }
       } catch {
         // Fall through to independent SSDK search domain.
       }
@@ -357,10 +407,10 @@ export class PublicRecipes extends BaseEngine {
           queryOrder: "urlsearch",
           query: {
             bookId: args.book_id!,
-            book_num: String(args.limit),
+            book_num: "20",
             enablePage: "false",
             genreType: "1",
-            offset: String(args.offset),
+            offset: "0",
             aid: "1967",
             device_id: dev.device_id,
           },
@@ -1248,19 +1298,26 @@ export class PublicRecipes extends BaseEngine {
                 group_type: 1,
                 server_channel: 38,
               }
-            : space === "sub_reply"
+            : space === "chapter"
               ? {
-                  comment_source: 1002,
-                  comment_type: 2,
+                  comment_source: 501,
+                  comment_type: 3,
                   group_type: 1,
                   server_channel: 7,
                 }
-              : {
-                  comment_source: 501,
-                  comment_type: 2,
-                  group_type: 1,
-                  server_channel: 7,
-                };
+              : space === "sub_reply"
+                ? {
+                    comment_source: 1002,
+                    comment_type: 2,
+                    group_type: 1,
+                    server_channel: 7,
+                  }
+                : {
+                    comment_source: 501,
+                    comment_type: 2,
+                    group_type: 1,
+                    server_channel: 7,
+                  };
         const r = await this.run(
           {
             apiId: "API-113",
@@ -1318,14 +1375,21 @@ export class PublicRecipes extends BaseEngine {
         return { json: r.json ?? {}, trace };
       }
       case "circle_topics": {
-        const r = await unsignedGet(
-          "API-116",
-          "/reading/ugc/book/circle/topic/v:version/",
+        const r = await this.run(
           {
-            book_id: args.book_id,
-            offset: off,
-            count: lim,
+            apiId: "API-116",
+            lane: "public",
+            host: H_SINF_B,
+            path: "/reading/ugc/book/circle/topic/v:version/",
+            sign: "maicy",
+            bag: "reading724",
+            query: {
+              book_id: args.book_id,
+              offset: off,
+              count: lim,
+            },
           },
+          trace,
         );
         return { json: r.json ?? {}, trace };
       }

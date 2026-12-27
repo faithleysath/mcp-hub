@@ -352,8 +352,10 @@ export async function ensureBookRow(
     .run();
 }
 
+export const CHAPTER_BODY_FORMAT_VERSION = 2 as const;
+
 export type StoredChapterJson = {
-  v: 1;
+  v: 2;
   book_id: string;
   item_id: string;
   title: string;
@@ -372,9 +374,10 @@ export async function readStoredChapter(
   const obj = await library.get(key);
   if (!obj) return null;
   try {
-    return JSON.parse(
+    const parsed = JSON.parse(
       new TextDecoder().decode(gunzipBytes(obj.bytes)),
     ) as StoredChapterJson;
+    return parsed?.v === CHAPTER_BODY_FORMAT_VERSION ? parsed : null;
   } catch {
     return null;
   }
@@ -408,7 +411,7 @@ export async function saveChapterBody(
   await ensureBookRow(db, input.bookId, now, input.title);
   const title = input.title || parsedTitleFallback(parsed);
   const payload: StoredChapterJson = {
-    v: 1,
+    v: CHAPTER_BODY_FORMAT_VERSION,
     book_id: input.bookId,
     item_id: input.itemId,
     title,
@@ -422,6 +425,7 @@ export async function saveChapterBody(
   const contentHash = sha256hex(
     new TextEncoder().encode(
       JSON.stringify({
+        v: CHAPTER_BODY_FORMAT_VERSION,
         title: payload.title,
         paragraphs: payload.paragraphs,
         images: payload.images,

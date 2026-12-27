@@ -1,9 +1,10 @@
 import { TomatoError } from "../errors";
 import {
+  readStoredChapter,
   removeBodyFtsForBook,
+  saveChapterBody,
   FTS_SOFT_BUDGET_BYTES,
 } from "../storage/library-store";
-import { gunzipBytes } from "../protocol/crypto";
 import { tokenizeForIndex } from "../search/bigram";
 import { searchLibraryIndex } from "../search/query";
 import type { TomatoToolContext } from "../ports";
@@ -255,6 +256,117 @@ export async function handleGetLibraryStatus(
   };
 }
 
+const MAX_STALE_BODY_REFRESH_PER_CALL = 60;
+
+async function backfillBookBodyFts(
+  ctx: TomatoToolContext,
+  bookId: string,
+  now: number,
+) {
+  const attempted = new Set<string>();
+  let budgetStop = false;
+  let staleRefreshes = 0;
+  while (!budgetStop) {
+    const rows = await ctx.db
+      .prepare(
+        "SELECT id, item_id, title, upstream_version, active_r2_key, body_indexed_bytes FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL AND body_indexed_hash IS NULL ORDER BY chapter_order ASC LIMIT 100",
+      )
+      .bind(bookId)
+      .all<Record<string, any>>();
+    const pending = rows.results.filter(
+      (r) => !attempted.has(String(r.item_id)),
+    );
+    if (!pending.length) break;
+    for (const r of pending) {
+      attempted.add(String(r.item_id));
+      const itemId = String(r.item_id);
+      const body = await readStoredChapter(
+        ctx.library,
+        String(r.active_r2_key),
+      );
+      if (!body) {
+        if (
+          staleRefreshes >= MAX_STALE_BODY_REFRESH_PER_CALL ||
+          typeof ctx.api.pub?.readChapter !== "function"
+        )
+          continue;
+        staleRefreshes++;
+        try {
+          const ch = await ctx.api.pub.readChapter(bookId, itemId);
+          await saveChapterBody(ctx.db, ctx.library, {
+            bookId,
+            itemId,
+            title: String(r.title || ch.title || ""),
+            upstreamVersion: r.upstream_version
+              ? String(r.upstream_version)
+              : ch.upstreamVersion,
+            sourceRoute: ch.route,
+            parsed: ch.parsed,
+            now: ctx.now(),
+          });
+        } catch {
+          // Leave unindexed; counted in remaining below.
+        }
+        continue;
+      }
+      const tokens = tokenizeForIndex(
+        body.paragraphs.map((p) => p.text).join("\n"),
+      );
+      const est = Math.ceil(new TextEncoder().encode(tokens).byteLength * 1.5);
+      const prevBytes = Number(r.body_indexed_bytes) || 0;
+      const delta = est - prevBytes;
+      const state = await ctx.db
+        .prepare(
+          "SELECT chapter_body_fts_bytes FROM tomato_app_state WHERE id = 1",
+        )
+        .first<{ chapter_body_fts_bytes: number }>();
+      if (
+        (state?.chapter_body_fts_bytes ?? 0) + delta >
+        FTS_SOFT_BUDGET_BYTES
+      ) {
+        budgetStop = true;
+        break;
+      }
+      await ctx.db.batch([
+        ctx.db
+          .prepare("DELETE FROM tomato_chapter_body_fts WHERE rowid = ?")
+          .bind(r.id),
+        ctx.db
+          .prepare(
+            "INSERT INTO tomato_chapter_body_fts (rowid, body_bi) VALUES (?,?)",
+          )
+          .bind(r.id, tokens),
+        ctx.db
+          .prepare(
+            "UPDATE tomato_chapters SET body_indexed_hash = active_content_hash, body_indexed_bytes = ? WHERE id = ?",
+          )
+          .bind(est, r.id),
+        ctx.db
+          .prepare(
+            "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes + ?), updated_at = ? WHERE id = 1",
+          )
+          .bind(delta, now),
+      ]);
+    }
+  }
+  const idxRow = await ctx.db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND body_indexed_hash IS NOT NULL",
+    )
+    .bind(bookId)
+    .first<{ n: number }>();
+  const remRow = await ctx.db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL AND body_indexed_hash IS NULL",
+    )
+    .bind(bookId)
+    .first<{ n: number }>();
+  return {
+    indexedChapters: idxRow?.n ?? 0,
+    remaining: remRow?.n ?? 0,
+  };
+}
+
 export async function handleManageLibrary(
   args: Record<string, any>,
   ctx: TomatoToolContext,
@@ -286,13 +398,15 @@ export async function handleManageLibrary(
         now,
       )
       .run();
-    if (args.build_fulltext_index !== false)
+    if (args.build_fulltext_index !== false) {
       await ctx.db
         .prepare(
           "UPDATE tomato_books SET fulltext_indexed = 1 WHERE book_id = ?",
         )
         .bind(bookId)
         .run();
+      await backfillBookBodyFts(ctx, bookId, now);
+    }
     await ctx.wakeArchive();
     const j = await getJob(ctx.db, bookId);
     return {
@@ -346,78 +460,10 @@ export async function handleManageLibrary(
     if (!enable) {
       await removeBodyFtsForBook(ctx.db, bookId, now);
     } else {
-      const rows = await ctx.db
-        .prepare(
-          "SELECT id, title, active_r2_key FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL AND body_indexed_hash IS NULL ORDER BY chapter_order ASC LIMIT 100",
-        )
-        .bind(bookId)
-        .all<Record<string, any>>();
-      for (const r of rows.results) {
-        const obj = await ctx.library.get(String(r.active_r2_key));
-        if (!obj) continue;
-        try {
-          // Reuse stored chapter JSON to index existing R2 bodies without network.
-          const body = JSON.parse(
-            new TextDecoder().decode(gunzipBytes(obj.bytes)),
-          ) as {
-            paragraphs: { idx: number; text: string }[];
-          };
-          const tokens = tokenizeForIndex(
-            body.paragraphs.map((p) => p.text).join("\n"),
-          );
-          const est = Math.ceil(
-            new TextEncoder().encode(tokens).byteLength * 1.5,
-          );
-          const state = await ctx.db
-            .prepare(
-              "SELECT chapter_body_fts_bytes FROM tomato_app_state WHERE id = 1",
-            )
-            .first<{ chapter_body_fts_bytes: number }>();
-          if (
-            (state?.chapter_body_fts_bytes ?? 0) + est >
-            FTS_SOFT_BUDGET_BYTES
-          )
-            break;
-          await ctx.db.batch([
-            ctx.db
-              .prepare("DELETE FROM tomato_chapter_body_fts WHERE rowid = ?")
-              .bind(r.id),
-            ctx.db
-              .prepare(
-                "INSERT INTO tomato_chapter_body_fts (rowid, body_bi) VALUES (?,?)",
-              )
-              .bind(r.id, tokens),
-            ctx.db
-              .prepare(
-                "UPDATE tomato_chapters SET body_indexed_hash = active_content_hash, body_indexed_bytes = ? WHERE id = ?",
-              )
-              .bind(est, r.id),
-            ctx.db
-              .prepare(
-                "UPDATE tomato_app_state SET chapter_body_fts_bytes = chapter_body_fts_bytes + ?, updated_at = ? WHERE id = 1",
-              )
-              .bind(est, now),
-          ]);
-        } catch {
-          continue;
-        }
-      }
-      const idxRow = await ctx.db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND body_indexed_hash IS NOT NULL",
-        )
-        .bind(bookId)
-        .first<{ n: number }>();
-      const remRow = await ctx.db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL AND body_indexed_hash IS NULL",
-        )
-        .bind(bookId)
-        .first<{ n: number }>();
-      indexedChapters = idxRow?.n ?? 0;
-      const remaining = remRow?.n ?? 0;
-      if (remaining > 0)
-        statusMessage = `${remaining} archived chapters remain unindexed; call enable_fulltext_index again`;
+      const bf = await backfillBookBodyFts(ctx, bookId, now);
+      indexedChapters = bf.indexedChapters;
+      if (bf.remaining > 0)
+        statusMessage = `${bf.remaining} chapters remain unindexed; call enable_fulltext_index again`;
     }
   } else if (action === "purge_book_bodies") {
     if (args.confirm_purge !== true)

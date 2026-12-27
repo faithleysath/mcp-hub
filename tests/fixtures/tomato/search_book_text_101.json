@@ -1,0 +1,47 @@
+{
+  "code": 0,
+  "data": {
+    "query": "昆仑山脉",
+    "total": 12,
+    "has_more": 0,
+    "nextOffset": 12,
+    "forwardOffset": 0,
+    "search_result": [
+      {
+        "chapter_title": "第1章 浩然天下",
+        "item_id": "7422904810468295192",
+        "order_id": 3,
+        "search_high_light": [
+          {
+            "text": "古老的昆仑山脉，巍峨绵延，如一条横空的巨龙，一头撞入人族腹地。",
+            "content_highlight_list": [
+              {
+                "highlight_position": {
+                  "startOffset": 3,
+                  "endOffset": 6
+                },
+                "content_redirect_position": {
+                  "startParaId": 0,
+                  "startOffset": 3,
+                  "endParaId": 0,
+                  "endOffset": 6
+                },
+                "content_redirect_position_v2": {
+                  "start_container_index": 0,
+                  "start_element_index": 0,
+                  "start_element_offset": 3,
+                  "end_container_index": 0,
+                  "end_element_index": 0,
+                  "end_element_offset": 6
+                }
+              }
+            ],
+            "content_hit_type": 0
+          }
+        ],
+        "content": "",
+        "version": "194af5c866db361aecaa21b7c3a45307"
+      }
+    ]
+  }
+}

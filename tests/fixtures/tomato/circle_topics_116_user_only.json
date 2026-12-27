@@ -1,0 +1,130 @@
+{
+  "code": 0,
+  "data": {
+    "op_topic": [],
+    "user_topic": [
+      {
+        "topic_title": "【cp预测】是否想过给你喜欢的cp整一个后续？",
+        "topic_content": "{\"materials\":[],\"skeleton\":{\"data\":\"<p>来，各位大佬笔给你，给他们整个岔路？后续发展吧</p>\",\"type\":\"html\"}}",
+        "topic_cover": "https://example.invalid/redacted.jpg",
+        "topic_schema": {},
+        "create_time": "1728611450",
+        "comment_count": 0,
+        "last_add_comment_time": "0",
+        "with_book_count": 0,
+        "visit_count": 130,
+        "status": 1,
+        "topic_id": "7424329225664070170",
+        "gender": 0,
+        "server_topic_tags": [
+          3
+        ],
+        "user_id": "10000000000011",
+        "topic_type": 9,
+        "digg_count": 0,
+        "post_comment_schema": {},
+        "book_id": "7422707296066604094",
+        "user_digg": false,
+        "book_count": 0,
+        "topic_type_str": "9",
+        "card_tips": "0个帖子",
+        "pure_content": "来，各位大佬笔给你，给他们整个岔路？后续发展吧",
+        "forum_id": "7424283585059951385",
+        "origin_type": 1,
+        "forwarded_count": 0,
+        "text_exts": [
+          {
+            "tp": 0,
+            "text": "来，各位大佬笔给你，给他们整个岔路？后续发展吧"
+          }
+        ],
+        "show_pv": 400,
+        "review_feature": {
+          "reading_comment_rudely_score": "0.097015",
+          "content_story": "other",
+          "qs_v1": "0",
+          "reading_neg_book_comment_score": "0.035645",
+          "reading_quantui_score": "0.003630",
+          "reading_quantui_score_v5": "0.028630",
+          "attach_book_forum_id": "7424283585059951385",
+          "fanqie_shuquan_negative_scorer": "0.000237",
+          "reading_quantui_score_v2": "0.000006",
+          "forum_content_model_label": "positive_but_not_good",
+          "reading_quantui_score_v4": "0.028630",
+          "fanqie_comment_negative_scorer": "0.000007"
+        },
+        "select_status": 3,
+        "tag_topic_id": "7229784987631944248",
+        "tag_topic_tag": "【cp预测】是否想过给你喜欢的cp整一个后续？",
+        "has_follow": null,
+        "color_dominate": "#f8c8d8",
+        "highlight_tags": null,
+        "book_list_cover": null,
+        "newest_reply_time": "0",
+        "cover_template_params": null
+      },
+      {
+        "topic_title": "刚开始看书，能不能一句话告诉我这本书值得看么？",
+        "topic_content": "{\"materials\":[],\"skeleton\":{\"data\":\"<p>大家都来说说呗</p>\",\"type\":\"html\"}}",
+        "topic_cover": "https://example.invalid/redacted.jpg",
+        "topic_schema": {},
+        "create_time": "1728611449",
+        "comment_count": 0,
+        "last_add_comment_time": "0",
+        "with_book_count": 0,
+        "visit_count": 132,
+        "status": 1,
+        "topic_id": "7424329260564840997",
+        "gender": 0,
+        "server_topic_tags": [
+          3
+        ],
+        "user_id": "10000000000012",
+        "topic_type": 9,
+        "digg_count": 0,
+        "post_comment_schema": {},
+        "book_id": "7422707296066604094",
+        "user_digg": false,
+        "book_count": 0,
+        "topic_type_str": "9",
+        "card_tips": "0个帖子",
+        "pure_content": "大家都来说说呗",
+        "forum_id": "7424283585059951385",
+        "origin_type": 1,
+        "forwarded_count": 0,
+        "text_exts": [
+          {
+            "tp": 0,
+            "text": "大家都来说说呗"
+          }
+        ],
+        "show_pv": 102,
+        "review_feature": {
+          "fanqie_shuquan_negative_scorer": "0.000358",
+          "reading_quantui_score_v2": "0.000223",
+          "reading_quantui_score_v4": "0.101620",
+          "reading_quantui_score_v5": "0.101620",
+          "content_story": "other",
+          "qs_v1": "0",
+          "fanqie_comment_negative_scorer": "0.000022",
+          "forum_content_model_label": "positive_but_not_good",
+          "reading_neg_book_comment_score": "0.009819",
+          "reading_quantui_score": "0.165039",
+          "attach_book_forum_id": "7424283585059951385",
+          "reading_comment_rudely_score": "0.132106"
+        },
+        "select_status": 3,
+        "tag_topic_id": "7229853497779290683",
+        "tag_topic_tag": "刚开始看书，能不能一句话告诉我这本书值得看么？",
+        "has_follow": null,
+        "color_dominate": "#f8c8d8",
+        "highlight_tags": null,
+        "book_list_cover": null,
+        "newest_reply_time": "0",
+        "cover_template_params": null
+      }
+    ],
+    "has_more": false,
+    "next_offset": 8
+  }
+}

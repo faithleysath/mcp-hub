@@ -1,4 +1,5 @@
 import { collectBookCards, normalizeBookCard } from "../storage/library-store";
+import { decodeHtmlEntities } from "../protocol/device";
 
 export function toInt(v: unknown, fallback = 0): number {
   if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
@@ -14,14 +15,12 @@ export function cleanText(v: unknown, max = 2000): string {
       : typeof v === "number" || typeof v === "boolean"
         ? String(v)
         : "";
-  return s
-    .replace(/<img\b[^>]*>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
+  return decodeHtmlEntities(
+    s
+      .replace(/<img\b[^>]*>/gi, "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, ""),
+  )
     .trim()
     .slice(0, max);
 }
@@ -172,7 +171,16 @@ export function parseMallChannels(json: any) {
     for (const cell of t?.cell_data ?? []) {
       const cid = cell?.cell_id_str ?? cell?.cell_id;
       const ct = cleanText(cell?.title ?? cell?.cell_name, 60);
-      if (cid && ct && !seenRank.has(String(cid)) && rank_cards.length < 20) {
+      const isRank =
+        !/猜你喜欢|推荐/.test(ct) &&
+        (/排行榜|榜单/.test(ct) || Boolean(cell?.rank_with_category_data));
+      if (
+        isRank &&
+        cid &&
+        ct &&
+        !seenRank.has(String(cid)) &&
+        rank_cards.length < 20
+      ) {
         seenRank.add(String(cid));
         rank_cards.push({ cell_id: String(cid), title: ct });
       }
@@ -182,13 +190,26 @@ export function parseMallChannels(json: any) {
 }
 
 export function parseHotTerms(json: any) {
-  const arr = Array.isArray(json?.data) ? json.data : [];
-  return arr
-    .map((x: any, i: number) => ({
-      title: cleanText(x?.tag_title ?? x?.tag_title_text ?? x?.title, 80),
-      heat: toInt(x?.tag_attached ?? x?.hot_value ?? x?.heat, 0),
-      rank: toInt(x?.rank ?? x?.position, i + 1),
-    }))
+  const raw = Array.isArray(json?.data) ? json.data : [];
+  const list = raw.some((x: any) => Array.isArray(x?.search_tag_data))
+    ? raw.flatMap((x: any) =>
+        Array.isArray(x?.search_tag_data) ? x.search_tag_data : [],
+      )
+    : raw;
+  return list
+    .map((x: any, i: number) => {
+      const attached =
+        typeof x?.tag_attached === "string" ? x.tag_attached : "";
+      const m = /(\d+)\s*热搜值/.exec(attached);
+      const heat = m
+        ? toInt(m[1], 0)
+        : toInt(x?.hot_value ?? x?.heat ?? x?.tag_attached, 0);
+      return {
+        title: cleanText(x?.tag_title ?? x?.tag_title_text ?? x?.title, 80),
+        heat,
+        rank: toInt(x?.rank, i + 1),
+      };
+    })
     .filter((x: any) => x.title)
     .slice(0, 60);
 }
@@ -207,53 +228,119 @@ export function parseSuggestions(json: any) {
     .slice(0, 20);
 }
 
-export function parseSearchBooks(json: any) {
+export function parseSearchBooks(json: any, tabType?: number) {
   if (Array.isArray(json?.search_tabs)) {
+    if (tabType !== undefined) {
+      const wanted = json.search_tabs.find(
+        (t: any) => Number(t?.tab_type) === tabType,
+      );
+      if (wanted && Array.isArray(wanted.data))
+        return collectBookCards(wanted.data, 50);
+      if (wanted && wanted.data === null) return [];
+    }
     const cards = collectBookCards(json.search_tabs, 50);
     return cards;
   }
   return bookCards(json?.data ?? json);
 }
 
+export function rawCommunityListLength(json: any, kind?: string): number {
+  const d = json?.data;
+  if (!d || typeof d !== "object") return 0;
+  if (kind === "excerpts")
+    return Array.isArray(d.excerpt_data) ? d.excerpt_data.length : 0;
+  if (kind === "circle_topics") {
+    if (Array.isArray(d.user_topic) && d.user_topic.length)
+      return d.user_topic.length;
+    return Array.isArray(d.op_topic) ? d.op_topic.length : 0;
+  }
+  if (Array.isArray(d.data_list)) return d.data_list.length;
+  if (Array.isArray(d.comment)) return d.comment.length;
+  if (Array.isArray(d.comments)) return d.comments.length;
+  if (Array.isArray(d.reply_list)) return d.reply_list.length;
+  if (Array.isArray(d)) return d.length;
+  return 0;
+}
+
 export function parseComments(json: any) {
   const d = json?.data;
   let raw: any[] = [];
-  if (Array.isArray(d?.data_list))
-    raw = d.data_list.map((x: any) => x?.comment || x);
+  if (Array.isArray(d?.data_list)) raw = d.data_list;
   else if (Array.isArray(d?.comment)) raw = d.comment;
   else if (Array.isArray(d?.comments)) raw = d.comments;
-  else if (Array.isArray(d?.reply_list))
-    raw = d.reply_list.map((x: any) => x?.comment || x);
+  else if (Array.isArray(d?.reply_list)) raw = d.reply_list;
   else if (Array.isArray(d)) raw = d;
   const items = raw
-    .map((c: any) => {
-      const cid = String(c?.comment_id ?? c?.id ?? c?.cid ?? "");
-      const text = cleanText(c?.text ?? c?.content ?? c?.para_content, 2000);
-      if (!text) return null;
-      const pi = Number(c?.para_index);
-      const rawUid = c?.user_id ?? c?.user_info?.user_id;
+    .map((w: any) => {
+      const c = w?.comment && typeof w.comment === "object" ? w.comment : w;
+      if (!c || typeof c !== "object") return null;
+      const cidRaw =
+        c.comment_id ?? c.reply_id ?? c.id ?? c.cid ?? c.comment_id_str;
+      const cid = cidRaw !== undefined && cidRaw !== null ? String(cidRaw) : "";
+      const text = cleanText(
+        c.common?.content?.text ??
+          c.Common?.content?.text ??
+          c.text ??
+          (typeof c.content === "string" ? c.content : undefined) ??
+          c.para_content,
+        2000,
+      );
+      if (!text || !cid) return null;
+      const cUser = c.common?.user_info ?? c.Common?.user_info ?? c.user_info;
+      const piRaw =
+        c.para_index ??
+        c.expand?.comment_pos?.start_para_index ??
+        c.position_info_v2?.start_container_index;
+      const pi = Number(piRaw);
+      const rawUid = cUser?.user_id ?? cUser?.base_info?.user_id ?? c.user_id;
       const uid =
         rawUid !== undefined && rawUid !== null ? String(rawUid).trim() : "";
       return {
-        comment_id: cid || String(toInt(c?.comment_id_str, 0)),
+        comment_id: cid,
         text,
         author_name: cleanText(
-          c?.user_name ?? c?.author_name ?? c?.nickname ?? c?.user_info?.name,
+          cUser?.base_info?.user_name ??
+            cUser?.user_name ??
+            c.user_name ??
+            c.author_name ??
+            c.nickname ??
+            cUser?.name,
           80,
         ),
-        like_count: toInt(c?.digg_count ?? c?.digg_cnt ?? c?.like_count, 0),
-        reply_count: toInt(c?.reply_count ?? c?.reply_num, 0),
-        ...(uid && uid.length <= 32 ? { author_user_id: uid } : {}),
-        ...(Number.isFinite(pi) && c?.para_index !== undefined
+        like_count: toInt(
+          c.stat?.digg_count ?? c.digg_count ?? c.digg_cnt ?? c.like_count,
+          0,
+        ),
+        reply_count: toInt(
+          c.stat?.reply_count ?? c.reply_count ?? c.reply_num,
+          0,
+        ),
+        ...(/^\d{1,32}$/.test(uid) ? { author_user_id: uid } : {}),
+        ...(piRaw !== undefined && piRaw !== null && Number.isFinite(pi)
           ? { para_index: pi }
           : {}),
       };
     })
     .filter((x: any): x is NonNullable<typeof x> => Boolean(x && x.comment_id));
-  const totalRaw = d?.common_list_info?.total ?? d?.total ?? d?.total_count;
+  const totalRaw =
+    d?.common_list_info?.total ??
+    d?.comment_list_info?.total ??
+    d?.total ??
+    d?.total_count ??
+    d?.comment_cnt ??
+    d?.count;
   const scoreExtra = d?.extra ?? {};
-  const rawCursor = d?.common_list_info?.cursor ?? d?.cursor ?? d?.next_cursor;
-  const rawHasMore = d?.common_list_info?.has_more ?? d?.has_more;
+  const scoreCnt = scoreExtra.score_cnt ?? d?.score_cnt;
+  const scoreText = scoreExtra.score_text ?? d?.score_text;
+  const rawCursor =
+    d?.common_list_info?.cursor ??
+    d?.comment_list_info?.cursor ??
+    d?.cursor ??
+    d?.next_cursor;
+  const rawHasMore =
+    d?.common_list_info?.has_more ??
+    d?.comment_list_info?.has_more ??
+    d?.has_more;
   return {
     comments: items,
     total: totalRaw !== undefined ? toInt(totalRaw, items.length) : undefined,
@@ -266,10 +353,10 @@ export function parseComments(json: any) {
             ? false
             : undefined,
     score_summary:
-      scoreExtra.score_cnt !== undefined || scoreExtra.score_text !== undefined
+      scoreCnt !== undefined || scoreText !== undefined
         ? {
-            score_count: toInt(scoreExtra.score_cnt, 0),
-            score_text: cleanText(scoreExtra.score_text, 80),
+            score_count: toInt(scoreCnt, 0),
+            score_text: cleanText(scoreText, 80),
           }
         : undefined,
     nextRawCursor:
@@ -302,14 +389,29 @@ export function parseHighlights(json: any, excerptMode: boolean) {
     const arr = d?.excerpt_data || d?.list || (Array.isArray(d) ? d : []);
     for (const x of Array.isArray(arr) ? arr : []) {
       const t = cleanText(
-        x?.content ?? x?.excerpt ?? x?.abstract ?? x?.para_content,
+        x?.cell_abstract ??
+          x?.content ??
+          x?.excerpt ??
+          x?.abstract ??
+          x?.para_content,
         1000,
       );
       if (!t) continue;
-      const pi = Number(x?.para_index);
+      let piRaw = x?.para_index;
+      if (
+        piRaw === undefined &&
+        typeof x?.cell_url === "string" &&
+        x.cell_url.includes("?")
+      ) {
+        const sp = new URLSearchParams(
+          x.cell_url.slice(x.cell_url.indexOf("?") + 1),
+        ).get("startParaId");
+        if (sp !== null && sp !== "") piRaw = Number(sp);
+      }
+      const pi = Number(piRaw);
       out.push({
         text: t,
-        ...(Number.isFinite(pi) && x?.para_index !== undefined
+        ...(piRaw !== undefined && piRaw !== null && Number.isFinite(pi)
           ? { para_index: pi }
           : {}),
       });
@@ -344,15 +446,24 @@ export function parseHighlights(json: any, excerptMode: boolean) {
 export function parseTopics(json: any) {
   const d = json?.data;
   const arr =
-    d?.op_topic ||
-    d?.user_topic ||
-    d?.topic_list ||
-    (Array.isArray(d) ? d : []);
+    Array.isArray(d?.user_topic) && d.user_topic.length
+      ? d.user_topic
+      : Array.isArray(d?.op_topic) && d.op_topic.length
+        ? d.op_topic
+        : Array.isArray(d?.topic_list)
+          ? d.topic_list
+          : Array.isArray(d)
+            ? d
+            : [];
   const out: { topic_id: string; title: string }[] = [];
-  for (const t of Array.isArray(arr) ? arr : []) {
+  const seen = new Set<string>();
+  for (const t of arr) {
     const id = String(t?.topic_id ?? t?.id ?? "");
     const title = cleanText(t?.title ?? t?.topic_title ?? t?.name, 100);
-    if (id && title) out.push({ topic_id: id, title });
+    if (id && title && !seen.has(id)) {
+      seen.add(id);
+      out.push({ topic_id: id, title });
+    }
   }
   return out.slice(0, 50);
 }

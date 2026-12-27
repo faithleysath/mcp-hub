@@ -799,13 +799,36 @@ export type ParsedChapter = {
   reliableIdx: boolean;
 };
 
-function decodeEntities(s: string): string {
+const HTML_NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  mdash: "—",
+  hellip: "…",
+};
+
+export function decodeHtmlEntities(s: string): string {
   return s
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(
+      /&#(?:x([0-9a-fA-F]+)|(\d+));/g,
+      (raw, hex: string | undefined, dec: string | undefined) => {
+        const cp = Number.parseInt(hex ?? dec ?? "", hex ? 16 : 10);
+        if (
+          !Number.isFinite(cp) ||
+          cp <= 0 ||
+          cp > 0x10ffff ||
+          (cp >= 0xd800 && cp <= 0xdfff)
+        )
+          return raw;
+        return String.fromCodePoint(cp);
+      },
+    )
+    .replace(
+      /&([a-z]+);/gi,
+      (raw, name: string) => HTML_NAMED_ENTITIES[name.toLowerCase()] ?? raw,
+    )
     .replace(/&amp;/gi, "&");
 }
 
@@ -821,7 +844,7 @@ export function parseChapterHtml(html: string): ParsedChapter {
   for (const m of html.matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/gi)) {
     const attrs = m[1] || "";
     const inner = m[2] || "";
-    const clean = decodeEntities(
+    const clean = decodeHtmlEntities(
       inner
         .replace(/<img\b[^>]*>/gi, "")
         .replace(/<br\s*\/?>/gi, "\n")
@@ -836,7 +859,7 @@ export function parseChapterHtml(html: string): ParsedChapter {
     });
   }
   if (!paragraphs.length) {
-    const text = decodeEntities(html.replace(/<[^>]+>/g, "")).trim();
+    const text = decodeHtmlEntities(html.replace(/<[^>]+>/g, "")).trim();
     if (text) {
       text
         .split(/\n+/)

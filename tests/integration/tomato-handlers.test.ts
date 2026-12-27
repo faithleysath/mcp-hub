@@ -264,6 +264,11 @@ it("P1-6 get_book subview validation, local author_id priority and related pagin
               book_name: "相似书甲",
               author: "乙",
             },
+            {
+              book_id: nextId(),
+              book_name: "相似书乙",
+              author: "丙",
+            },
           ],
         },
         trace: [],
@@ -307,6 +312,15 @@ it("P1-6 get_book subview validation, local author_id priority and related pagin
   expect(related.returned).toBe(1);
   expect(related.has_more).toBe(true);
   expect(related.next_offset).toBe(1);
+  const related2: any = await handleGetBook(
+    { view: "related", book_id: bid, offset: 1, limit: 1 },
+    ctx,
+  );
+  expect(related2.related_books[0].book_id).not.toBe(
+    related.related_books[0].book_id,
+  );
+  expect(related2.has_more).toBe(false);
+  expect(related2.next_offset).toBeNull();
 
   // urge auto-resolves item_id from local chapters and validates when none exist.
   const bidNoCh = bookId();
@@ -751,7 +765,7 @@ it("Additional real D1 handlers: get_directory item_info/summaries, search_book_
     },
     ctx,
   );
-  expect(pp.paragraph_id).toBe("2");
+  expect(pp.paragraph_id).toBe(2);
   expect(pp.synced_to_app).toBe(true);
 
   await handleUpdateShelf({ action: "add", book_ids: [bid] }, ctx);
