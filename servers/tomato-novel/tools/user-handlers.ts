@@ -922,36 +922,45 @@ export async function handleListMarks(
         };
       }
       if (args.book_id) {
-        const state = await ctx.db
-          .prepare("SELECT marks_fetched_at FROM tomato_app_state WHERE id = 1")
-          .first<{ marks_fetched_at: number | null }>();
-        const lastFetched = Number(state?.marks_fetched_at ?? 0);
-        const freshMirror =
-          lastFetched > 0 &&
-          ctx.now() - lastFetched <= FRESHNESS_SECONDS.tenMin * 1000;
-        if (!freshMirror || args.force_refresh) {
-          const r = await ctx.api.usr.marksRemote("items", {
-            book_id: args.book_id,
-            offset: 0,
-            limit: 100,
-            next_id: "0",
-          });
-          syncTrace = r.trace;
-          const d = r.json?.data ?? {};
-          const list =
-            d.bookmark_data ||
-            d.data_list ||
-            d.list ||
-            (Array.isArray(d) ? d : []);
-          if (Array.isArray(list) && list.length) {
-            await upsertRemoteMarks(ctx.db, args.book_id, list, ctx.now());
-          }
-          await ctx.db
-            .prepare(
-              "UPDATE tomato_app_state SET marks_fetched_at = ?, updated_at = ? WHERE id = 1",
-            )
-            .bind(ctx.now(), ctx.now())
-            .run();
+        const snap = await readWithSnapshot({
+          db: ctx.db,
+          lane: "user",
+          accountScope: await accountScope(ctx),
+          apiId: "API-145",
+          entityId: args.book_id,
+          tier: "F5",
+          windowSec: FRESHNESS_SECONDS.tenMin,
+          forceRefresh: args.force_refresh,
+          params: { view: "items", book_id: args.book_id },
+          now: ctx.now(),
+          fetcher: async () => {
+            const r = await ctx.api.usr.marksRemote("items", {
+              book_id: args.book_id,
+              offset: 0,
+              limit: 100,
+              next_id: "0",
+            });
+            const d = r.json?.data ?? {};
+            const list =
+              d.bookmark_data ||
+              d.data_list ||
+              d.list ||
+              (Array.isArray(d) ? d : []);
+            if (Array.isArray(list) && list.length) {
+              await upsertRemoteMarks(ctx.db, args.book_id, list, ctx.now());
+            }
+            return {
+              value: { count: Array.isArray(list) ? list.length : 0 },
+              meaningful: Array.isArray(list) && list.length > 0,
+              trace: r.trace,
+              lane: "user",
+            };
+          },
+        });
+        syncTrace = snap.meta.trace;
+        if (snap.meta.stale && snap.meta.degraded) {
+          degraded = true;
+          message = snap.meta.message;
         }
       }
     } catch (e) {

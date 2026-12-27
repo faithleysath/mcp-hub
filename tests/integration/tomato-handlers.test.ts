@@ -1472,3 +1472,63 @@ it("P2-1 weekly restore rebuilds book, chapter title, and mark FTS indexes", asy
   expect(await countMatch("mark", "霁月孤舟")).toBeGreaterThanOrEqual(1);
   void handleSearchLibrary;
 }, 60_000);
+
+it("list_marks(view=items) F5 cache is isolated per book and account, so a second book still syncs remotely", async () => {
+  const bookA = bookId();
+  const bookB = bookId();
+  const itemA = nextId();
+  const itemB = nextId();
+  let now = nowMs();
+  const calls: Array<{ kind: string; book_id?: string }> = [];
+  const marksRemote = vi.fn(async (kind: string, opts: any) => {
+    calls.push({ kind, book_id: opts?.book_id });
+    const isA = opts?.book_id === bookA;
+    return {
+      json: {
+        code: 0,
+        data: {
+          bookmark_data: [
+            {
+              bookmark_id: "bm-" + opts?.book_id,
+              item_id: isA ? itemA : itemB,
+              para_content: isA
+                ? "A书专属远端划线段落内容甲"
+                : "B书专属远端划线段落内容乙",
+              bookmark_form_type: 2,
+              para_index: isA ? 3 : 8,
+            },
+          ],
+        },
+      },
+      trace: ["API-145:0"],
+    };
+  });
+  const ctx = makeCtx({ now: () => now, usr: { marksRemote } });
+  const countApiCalls = (bid: string) =>
+    calls.filter((c) => c.kind === "items" && c.book_id === bid).length;
+
+  const firstA: any = await handleListMarks(
+    { view: "items", origin: "remote", kind: "all", book_id: bookA },
+    ctx,
+  );
+  expect(firstA.items?.[0]?.quote_text).toContain("A书专属");
+  expect(countApiCalls(bookA)).toBe(1);
+
+  now += 30_000; // 30s later, still inside 10-minute F5 window
+  const secondA: any = await handleListMarks(
+    { view: "items", origin: "remote", kind: "all", book_id: bookA },
+    ctx,
+  );
+  expect(secondA.items?.[0]?.quote_text).toContain("A书专属");
+  expect(countApiCalls(bookA)).toBe(1); // F5 snapshot hit, no upstream call
+
+  // Never-synced book B must NOT inherit A's freshness.
+  const firstB: any = await handleListMarks(
+    { view: "items", origin: "remote", kind: "all", book_id: bookB },
+    ctx,
+  );
+  expect(countApiCalls(bookB)).toBe(1);
+  expect(firstB.items?.[0]?.book_id).toBe(bookB);
+  expect(firstB.items?.[0]?.quote_text).toContain("B书专属");
+  expect(countApiCalls(bookA)).toBe(1);
+}, 60_000);
