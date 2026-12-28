@@ -490,18 +490,8 @@ aside p {
   padding-inline: 17px;
   font-weight: 550;
 }
-#hint {
-  display: block;
-  margin-top: 12px;
-}
-#hint.linked {
-  color: var(--success);
-}
 #manage {
-  max-height: min(
-    90dvh,
-    calc(100dvh - 64px - 2 * env(safe-area-inset-bottom))
-  );
+  max-height: min(90dvh, calc(100dvh - 64px - 2 * env(safe-area-inset-bottom)));
 }
 #manage[open] {
   transform: none;

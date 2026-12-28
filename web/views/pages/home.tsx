@@ -68,10 +68,6 @@ export function Home({ url }: { url: AssetUrl }) {
           <h2>如何接入</h2>
           <CloseButton />
         </div>
-        <p>
-          聚合入口可调用所有已开启的工具，包括文件写入、删除、分享和 AI
-          处理。仅向可信客户端授权。
-        </p>
         <ConnectBox />
       </dialog>
     </>

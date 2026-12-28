@@ -12,7 +12,7 @@ export function Consent({ url }: { url: AssetUrl }) {
       <main class="permission" data-state="ready" data-nonce="{{nonce}}">
         <ConsentArt />
         <section id="fallback">
-          <p>授权页需要加载脚本才能继续。如果长时间没有响应，请返回后重试。</p>
+          <p>请启用 JavaScript 后继续授权。</p>
           <a class="primary" href="/account">
             返回我的空间
           </a>

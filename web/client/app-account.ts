@@ -57,7 +57,7 @@ const LABELS: Record<LoginMethod, string> = {
   qr: "扫码登录",
   sms: "短信验证码",
   password: "账号密码",
-  cookie: "Cookie 兜底",
+  cookie: "Cookie",
 };
 
 function maskUid(uid: string | null): string {
@@ -102,7 +102,6 @@ export function appAccount(slug: string) {
   const retryBtn = $<HTMLButtonElement>("#retry", message);
   const titleEl = $<HTMLHeadingElement>("#manage-title", box);
   const appNameEl = $<HTMLSpanElement>("#app-name", box);
-  const hint = $("#hint");
 
   let csrf = "";
   let statusDto: StatusDto | null = null;
@@ -372,16 +371,6 @@ export function appAccount(slug: string) {
     view.append(pane);
   }
 
-  function updateHint() {
-    if (!hint) return;
-    const on = Boolean(account?.connected);
-    hint.classList.toggle("linked", on);
-    hint.textContent = on
-      ? "已连接番茄账号" +
-        (account?.display_name ? " · " + account.display_name : "")
-      : "连接番茄账号，供此服务使用。";
-  }
-
   function appLabel(): string {
     return statusDto?.app_name || String(appNameEl.textContent || "番茄小说");
   }
@@ -417,7 +406,6 @@ export function appAccount(slug: string) {
             : "",
         );
       }
-      updateHint();
     } catch (e) {
       if (isAborted(e, token) || !box.open) return;
       if (e instanceof HttpError && e.status === 401) {
@@ -436,16 +424,10 @@ export function appAccount(slug: string) {
   function showGuest() {
     reset("guest");
     account = null;
-    updateHint();
     const content = el("div", "", "center intro");
     const link = el("a", "使用 GitHub 登录", "primary");
     link.href = "/auth/github";
-    content.append(
-      mascot(),
-      el("h3", "请先登录 MCP Hub"),
-      el("p", "使用维护者的 GitHub 账号登录后，即可管理应用账号。"),
-      link,
-    );
+    content.append(mascot(), el("h3", "请先登录 MCP Hub"), link);
     view.append(content);
   }
 
@@ -489,9 +471,7 @@ export function appAccount(slug: string) {
     };
 
     for (const key of methods) {
-      const label =
-        key === "cookie" && methods.length === 4 ? "Cookie" : LABELS[key];
-      const b = el("button", label);
+      const b = el("button", LABELS[key]);
       b.type = "button";
       b.setAttribute("role", "tab");
       b.id = "tab-" + key;
@@ -528,7 +508,6 @@ export function appAccount(slug: string) {
       panel.className = "center intro";
       panel.append(
         mascot(),
-        el("p", "用" + appLabel() + " App 扫码，在手机上确认登录。"),
         btn("获取二维码", () => startQr(), "primary"),
       );
     } else {
@@ -608,17 +587,13 @@ export function appAccount(slug: string) {
         undefined,
         true,
       );
-      const tip = el(
-        "small",
-        account
-          ? "验证成功后才会替换现有连接。"
-          : "Cookie 仅用于上游验活，Hub 只保存加密密文。",
-      );
-      panel.append(label, tip);
+      panel.append(label);
+      if (account) panel.append(el("small", "验证成功后才会替换现有连接。"));
     } else if (method === "sms") {
       const phoneLabel = field("手机号", "11 位手机号", "tel", "1[0-9]{10}");
       const codeLabel = field("短信验证码", "6 位数字", "text", "[0-9]{4,8}");
-      const tip = el("small", "验证码将发送至上方手机号。");
+      const tip = el("small");
+      tip.hidden = true;
       tip.setAttribute("role", "status");
       const send = btn(
         "发送验证码",
@@ -648,9 +623,8 @@ export function appAccount(slug: string) {
               );
               send.disabled = remain > 0;
               send.textContent = remain ? remain + " 秒后重发" : "发送验证码";
-              tip.textContent = remain
-                ? "验证码已发送，请查收短信。"
-                : "验证码将发送至上方手机号。";
+              tip.hidden = !remain;
+              tip.textContent = remain ? "验证码已发送，请查收短信。" : "";
               if (!remain) {
                 clearInterval(coolTimer);
                 coolTimer = undefined;
@@ -731,7 +705,6 @@ export function appAccount(slug: string) {
         opAbort = null;
         account = data.account;
         renderConnected("连接成功");
-        updateHint();
       } catch (e) {
         if (!box.open || token !== flowToken || ctrl.signal.aborted) return;
         opAbort = null;
@@ -898,7 +871,6 @@ export function appAccount(slug: string) {
         qrMatrix = null;
         stopTimers();
         renderConnected("连接成功");
-        updateHint();
         return;
       }
       if (data.status === "expired") {
@@ -916,8 +888,9 @@ export function appAccount(slug: string) {
         alertBar(
           data.error_code === "SUPERSEDED_BY_NEWER_LOGIN"
             ? "账号已在其他窗口完成连接。"
-            : "扫码登录未完成验证，请刷新二维码重试。",
+            : "扫码登录未完成验证。",
           () => void startQr(),
+          "刷新二维码",
         );
         return;
       }
@@ -995,7 +968,6 @@ export function appAccount(slug: string) {
           if (account.connected) renderConnected("验活成功，连接正常");
           else {
             disconnected(undefined, "登录已失效，请重新连接。");
-            updateHint();
           }
         } catch (e) {
           if (!box.open || token !== flowToken) return;
@@ -1050,7 +1022,6 @@ export function appAccount(slug: string) {
             );
             if (!box.open || token !== flowToken) return;
             account = null;
-            updateHint();
             disconnected(
               "qr",
               result.upstream_logout === "unconfirmed"
@@ -1076,7 +1047,7 @@ export function appAccount(slug: string) {
             ? "将注销" +
                 appLabel() +
                 "的登录会话并解绑，其他设备可能需要重新登录。"
-            : "仅删除 Hub 保存的登录密文，其他设备仍保持登录。",
+            : "仅移除 Hub 中的登录状态，其他设备保持登录。",
         ),
         (() => {
           const r = el("div", "", "row");

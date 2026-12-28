@@ -62,7 +62,7 @@ export async function account() {
     $("#seed").hidden = guest || !!deadline;
     $("#pair").hidden = !deadline;
     $("#seed span").textContent = count ? "种一朵新花" : "种下第一朵花";
-    $("#summary").textContent = deadline ? "已开启 10 分钟单次配对" : "";
+    $("#summary").textContent = "";
     $("#paired-count").hidden = count < pageSize;
     $("#paired-count").textContent = `已有 ${count} 个客户端`;
     const total = Math.max(

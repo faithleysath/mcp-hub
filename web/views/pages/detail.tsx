@@ -67,30 +67,27 @@ export function Detail({
           </div>
           <p>{cards[e.slug].description}</p>
           {appMeta ? (
-            <>
-              <div class="row entry">
-                <button
-                  class="primary"
-                  id="connect"
-                  type="button"
-                  aria-haspopup="dialog"
-                >
-                  <Icon id="plug" />
-                  接入服务
-                </button>
-                <button
-                  id="open-account"
-                  class="login"
-                  type="button"
-                  aria-haspopup="dialog"
-                  aria-controls="manage"
-                >
-                  <Icon id="person" n={18} />
-                  管理应用账号
-                </button>
-              </div>
-              <small id="hint">连接番茄账号，供此服务使用。</small>
-            </>
+            <div class="row entry">
+              <button
+                class="primary"
+                id="connect"
+                type="button"
+                aria-haspopup="dialog"
+              >
+                <Icon id="plug" />
+                接入服务
+              </button>
+              <button
+                id="open-account"
+                class="login"
+                type="button"
+                aria-haspopup="dialog"
+                aria-controls="manage"
+              >
+                <Icon id="person" n={18} />
+                管理应用账号
+              </button>
+            </div>
           ) : (
             <div class="row">
               <button class="primary" id="connect">
