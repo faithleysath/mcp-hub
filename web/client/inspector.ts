@@ -87,11 +87,12 @@ function spanRange(low?: number, high?: number, exclusive?: number) {
 function notesFor(schema: Schema) {
   const { s } = unpack(schema);
   const notes = span("notes-cell");
-  if (s.description) {
-    const desc = span("doc", s.description);
-    desc.lang = "en";
-    notes.append(desc);
-  }
+  const doc = (text: string) => {
+    const node = span("doc", text);
+    node.lang = /\p{Script=Han}/u.test(text) ? "zh-CN" : "en";
+    return node;
+  };
+  if (s.description) notes.append(doc(s.description));
   if (s.enum) {
     const chips = span("choices");
     for (const v of s.enum) {
@@ -128,7 +129,7 @@ function notesFor(schema: Schema) {
   }
   constraints(s);
   if (s.items && s.items.type !== "object") {
-    if (s.items.description) notes.append(span("doc", s.items.description));
+    if (s.items.description) notes.append(doc(s.items.description));
     constraints(s.items, "单项");
   }
   return notes;
@@ -254,11 +255,11 @@ function jsonView(data: unknown) {
   });
   return pre;
 }
-function rawPanel(t: Contract) {
+function rawPanel(t: Contract, briefText?: string) {
   const raw = el("div", "original");
   const heading = (zh: string, id: string) => el("h3", "", zh, code(id));
   const prose = el("p", "", t.description);
-  prose.lang = "en";
+  prose.lang = /\p{Script=Han}/u.test(t.description) ? "zh-CN" : "en";
   const attrs = el("dl", "annotations");
   const labels: Record<string, string[]> = {
     readOnlyHint: ["只读", "可写入"],
@@ -276,12 +277,9 @@ function rawPanel(t: Contract) {
       ),
     );
   }
-  raw.append(
-    heading("工具说明", "description"),
-    prose,
-    heading("行为注解", "annotations"),
-    attrs,
-  );
+  if (briefText !== t.description)
+    raw.append(heading("工具说明", "description"), prose);
+  raw.append(heading("行为注解", "annotations"), attrs);
   for (const k of ["inputSchema", "outputSchema"] as const) {
     const section = fold(
       span(
@@ -322,7 +320,10 @@ function inspect(t: Contract, row: HTMLDetailsElement) {
   const configs: [string, HTMLElement, Schema?][] = [
     ["输入参数", input, t.inputSchema],
     ["返回结构", outputPanel(t.outputSchema), t.outputSchema],
-    ["原始契约", rawPanel(t)],
+    [
+      "原始契约",
+      rawPanel(t, content.querySelector(".brief")?.textContent ?? undefined),
+    ],
   ];
   configs.forEach(([label, view, schema], i) => {
     const button = el("button", "", label);

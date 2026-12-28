@@ -1,45 +1,51 @@
 export const keywords: Record<string, string> = {
-  "tomato-novel.search_books": "搜索小说 novel 搜书 书名 作者 热搜 联想词 角色",
+  "tomato-novel.search_books":
+    "搜索小说 搜小说 搜书 找小说 书名 作者 热搜 联想词 角色 novel search books hot suggest character",
   "tomato-novel.discover_catalog":
-    "分类 书城 榜单 排行榜 热门榜 新书榜 分类筛选 巅峰榜 推荐 短篇 peak rankings rank",
+    "分类 书城 榜单 排行榜 热门榜 新书榜 分类筛选 巅峰榜 推荐 短篇 category bookstore rank ranking peak rankings",
   "tomato-novel.get_book":
-    "作品详情 书详情 简介 标签 解析链接 解析短链 作者 关联推荐 分享链接 催更 book detail share",
+    "作品详情 书详情 简介 标签 解析链接 解析短链 作者 关联推荐 分享链接 短链 催更 book detail author share url resolve link",
   "tomato-novel.get_directory":
-    "章节目录 目录 章节列表 元信息 章节预览 章节摘要 本章说 章节数 toc chapter summary",
+    "章节目录 目录 章节列表 元信息 章节预览 章节摘要 本章说 章节数 toc directory chapter list summary",
   "tomato-novel.get_chapter":
-    "章节正文 段落 插图 阅读正文 读正文 看小说 章节内容 正文阅读 read text content",
+    "章节正文 段落 插图 阅读正文 读正文 看小说 章节内容 正文阅读 chapter content read text paragraphs",
   "tomato-novel.search_book_text":
-    "书内搜索 全文检索 关键词 单书搜索 搜正文 找片段 search chapter text",
+    "书内搜索 全文检索 关键词 单书搜索 搜正文 找片段 search book text chapter fulltext keyword",
   "tomato-novel.list_community":
-    "评论 书评 章评 段评 章节评论 书友圈 段评 duanping 弹幕 回复 划线 摘录 书圈 book club highlights reviews",
+    "评论 书评 章评 段评 本章说 章节评论 书友圈 duanping 弹幕 回复 划线 摘录 书圈 book club comment review chapter paragraph replies highlights bullet forum",
   "tomato-novel.post_community":
-    "发评论 评论 发书评 写书评 发段评 回复评论 回复 点赞 点踩 互动",
-  "tomato-novel.list_shelf": "书架 我的书架 在读 历史记录 分组 阅读历史",
+    "发评论 评论 发书评 写书评 发段评 段评 回复评论 回复 点赞 点踩 互动 post comment review paragraph reply like react",
+  "tomato-novel.list_shelf":
+    "书架 我的书架 在读 历史记录 分组 阅读历史 shelf bookshelf history",
   "tomato-novel.update_shelf":
-    "加书架 移出书架 收藏 删书 移动分组 整理书架 书架分组",
+    "加书架 移出书架 收藏 删书 移动分组 整理书架 书架分组 shelf add remove update bookshelf",
   "tomato-novel.get_progress":
-    "阅读进度 已读章节 续读 读到哪 进度同步 已读列表",
+    "阅读进度 已读章节 续读 读到哪 进度同步 已读列表 progress reading position",
   "tomato-novel.put_progress":
-    "同步进度 更新段落进度 上传进度 保存进度 同步手机",
+    "同步进度 更新段落进度 上传进度 保存进度 同步手机 sync progress update upload",
   "tomato-novel.list_marks":
-    "划线 书签 笔记 标注列表 我的划线 个人笔记 摘录 批注",
+    "划线 书签 笔记 标注列表 我的划线 个人笔记 摘录 批注 bookmark bookmarks highlight highlights marks notes",
   "tomato-novel.put_mark":
-    "本地笔记 书签 批注 写笔记 记笔记 加书签 删除笔记 bookmark highlight",
+    "本地笔记 书签 批注 写笔记 记笔记 加书签 删除笔记 local note bookmark highlight mark",
   "tomato-novel.search_library":
-    "本地书库检索 全文检索 离线中文搜索 离线搜索 搜书库 查笔记 书库搜索 本地搜索",
+    "本地书库检索 全文检索 离线中文搜索 离线搜索 搜书库 查笔记 书库搜索 本地搜索 library offline search local notes",
   "tomato-novel.get_library_status":
-    "书库状态 账号连接状态 归档进度 连接状态 登录状态 账号状态 归档任务",
+    "书库状态 账号连接状态 归档进度 连接状态 登录状态 账号状态 归档任务 账号连接 status account connect login",
   "tomato-novel.manage_library":
-    "整书归档 全文索引 永久书库 清理正文 归档 下载整书 缓存整书 建立索引 archive novel archive",
-  "files.put_file": "暂存文件",
-  "files.create_upload": "创建上传",
-  "files.complete_upload": "确认上传",
-  "files.list_files": "文件列表",
-  "files.get_file": "查看文件",
-  "files.extend_file": "文件续期",
-  "files.delete_file": "删除文件",
-  "files.create_link": "创建短链",
-  "files.revoke_link": "撤销分享",
+    "整书归档 全文索引 永久书库 清理正文 归档 下载整书 缓存整书 建立索引 archive novel index fulltext",
+  "files.put_file":
+    "暂存文件 上传文件 保存文本 暂存文本 图片保存 直存 file upload put save text base64",
+  "files.create_upload":
+    "创建上传 分步上传 预上传 大文件上传 直传地址 create upload reserve",
+  "files.complete_upload": "确认上传 完成上传 上传入库 complete finish upload",
+  "files.list_files": "文件列表 储物柜列表 查找文件 list files storage",
+  "files.get_file":
+    "查看文件 预览文件 读取文本 文件信息 get read file preview text image",
+  "files.extend_file": "文件续期 延寿 延长保留 extend retention expire",
+  "files.delete_file": "删除文件 清空文件 delete remove file",
+  "files.create_link":
+    "创建短链 分享链接 下载链接 签发短链 share download link url",
+  "files.revoke_link": "撤销分享 撤销短链 吊销链接 撤销链接 revoke link",
   "ai.list_models": "可用模型",
   "ai.summarize_text": "文本摘要 章节梗概 剧情",
   "ai.describe_image": "图片理解",

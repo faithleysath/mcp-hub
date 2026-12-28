@@ -177,13 +177,13 @@ it("keeps pricing off the market and preserves service titles", async () => {
     catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
   );
   expect(market).toContain(
-    "tomato-novel.get_chapter Read chapter text 章节正文",
+    "tomato-novel.get_chapter 章节正文阅读 章节正文",
   );
   expect(html["servers/tomato-novel.html"]).toContain(
     '<code>get_chapter</code><span class="zh">章节正文</span>',
   );
   expect(html["servers/tomato-novel.html"]).toContain(
-    "分页读取章节正文、精确段落号与插图，优先使用永久书库。",
+    "分页读取单章清洁正文段落与插图，优先返回已永久归档的正文。",
   );
   expect(html["servers/tomato-novel.html"]).not.toContain(
     "阅读正文和插图，可按关键词定位片段或查看前后章。",

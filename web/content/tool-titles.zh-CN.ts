@@ -95,36 +95,8 @@ export const toolTitles: Record<string, string> = {
   "netease-music.call_read_api": "补充查询",
 };
 
+// tomato-novel 与 files 直接复用 MCP 工具契约里的中文 description，这里只维护其余服务的翻译。
 export const toolDescriptions: Record<string, string> = {
-  "tomato-novel.search_books": "按关键词搜书、查联想词、热搜、轮播词与角色。",
-  "tomato-novel.discover_catalog": "浏览小说分类、公共或个性化书城与榜单短篇。",
-  "tomato-novel.get_book": "查书籍详情、作者、相似书、分享短链与链接解析。",
-  "tomato-novel.get_directory": "同步完整目录并读取章节元信息或平台预览。",
-  "tomato-novel.get_chapter":
-    "分页读取章节正文、精确段落号与插图，优先使用永久书库。",
-  "tomato-novel.search_book_text": "用上游原生检索在单本书内查找关键词片段。",
-  "tomato-novel.list_community":
-    "读书评、章评段评、弹幕、回复、划线与书圈动态。",
-  "tomato-novel.post_community": "发表书评段评、回复评论或进行赞踩互动。",
-  "tomato-novel.list_shelf": "读取个人书架分组与阅读历史并关联本地归档。",
-  "tomato-novel.update_shelf": "把书加入书架、移出书架或移动分组。",
-  "tomato-novel.get_progress": "读取段落级阅读进度和单书已读章节列表。",
-  "tomato-novel.put_progress": "把精确段落进度同步到番茄手机应用。",
-  "tomato-novel.list_marks": "合并查看远端划线与个人本地书签笔记。",
-  "tomato-novel.put_mark": "离线增删改本地书签与笔记，不动远端划线。",
-  "tomato-novel.search_library": "在本地永久书库检索书名、目录、笔记与正文。",
-  "tomato-novel.get_library_status": "查看账号连接、书库规模与整书归档进度。",
-  "tomato-novel.manage_library":
-    "启停整书慢速归档、开关全文索引或清理本地正文。",
-  "files.put_file": "保存小文本、二进制或本次运行的图片，可选签发短链。",
-  "files.create_upload": "预留容量，获取五分钟内可用的上传地址。",
-  "files.complete_upload": "校验文件后加入储物柜。",
-  "files.list_files": "按名称、类型或来源查找有效文件。",
-  "files.get_file": "查看文件信息、有效分享记录或预览文本与图片。",
-  "files.extend_file": "从现在起重新设置保留时间，最长30天。",
-  "files.delete_file": "删除文件并让所有分享立即失效。",
-  "files.create_link": "生成一次展示、随时可撤销的下载链接。",
-  "files.revoke_link": "撤销一条短链或文件的全部分享。",
   "ai.list_models": "查看已启用的模型与任务。",
   "ai.summarize_text": "为文本或文件生成简短摘要、结构化要点或剧情梗概。",
   "ai.describe_image": "描述图片内容或按提示提取信息。",
@@ -209,3 +181,14 @@ export const toolDescriptions: Record<string, string> = {
   "netease-music.call_read_api":
     "按模板编号和指定参数查询，不接受自定义网址或路径。",
 };
+
+export function portalToolDescription(t: {
+  id: string;
+  description: string;
+}): string {
+  return toolDescriptions[t.id] ?? t.description;
+}
+
+export function toolDescriptionLang(text: string): string {
+  return /\p{Script=Han}/u.test(text) ? "zh-CN" : "en";
+}

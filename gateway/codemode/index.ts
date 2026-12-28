@@ -5,6 +5,14 @@ import index from "../../catalog/tools.json";
 import { catalog, type Entry } from "../../catalog";
 import { tools, searchArgs } from "../../shared/tools";
 import { scope, type Scope } from "../mcp/scope";
+import {
+  RUN_CODE_CODE_DESCRIPTION,
+  RUN_CODE_DESCRIPTION,
+  RUN_CODE_VALUE_DESCRIPTION,
+  SEARCH_PARAM_DESCRIPTIONS,
+  SEARCH_TOOLS_DESCRIPTION,
+} from "./prompts";
+export { HUB_INSTRUCTIONS } from "./prompts";
 const all = scope();
 export { hub } from "../../shared/tools";
 function overview(access: Scope) {
@@ -15,6 +23,17 @@ function overview(access: Scope) {
       name: e.name,
       count: access.map[e.slug].length,
     }));
+}
+function describeParams(schema: any, descriptions: Record<string, string>) {
+  return {
+    ...schema,
+    properties: Object.fromEntries(
+      Object.entries(schema.properties ?? {}).map(([key, p]: [string, any]) => [
+        key,
+        { ...p, description: descriptions[key] ?? p?.description },
+      ]),
+    ),
+  };
 }
 export function hubTools(access: Scope) {
   const services = Object.keys(access.map);
@@ -31,26 +50,38 @@ export function hubTools(access: Scope) {
             !("required" in t.inputSchema && t.inputSchema.required?.length),
         );
         const example = simple ?? available[0];
-        if (!example) return tool;
         const args = simple ? "{}" : "args";
-        const call = `await hub.${normalize(example.service)}.${normalize(example.name)}(${args})`;
+        const suffix = example
+          ? ` 示例：return await hub.${normalize(example.service)}.${normalize(example.name)}(${args})。`
+          : "";
         return {
           ...tool,
-          description: tool.description + ` Example: return ${call}`,
+          title: "运行代码",
+          description: RUN_CODE_DESCRIPTION + suffix,
+          inputSchema: describeParams(tool.inputSchema, {
+            code: RUN_CODE_CODE_DESCRIPTION,
+          }),
+          outputSchema: describeParams(tool.outputSchema, {
+            value: RUN_CODE_VALUE_DESCRIPTION,
+          }),
         };
       }
+      const described = describeParams(
+        tool.inputSchema,
+        SEARCH_PARAM_DESCRIPTIONS,
+      );
       return {
         ...tool,
-        description:
-          tool.description + ` Available services: ${summary || "none"}.`,
+        title: "查找工具",
+        description: `${SEARCH_TOOLS_DESCRIPTION} 当前可用服务：${summary || "无"}。`,
         inputSchema: {
-          ...tool.inputSchema,
+          ...described,
           properties: {
-            ...tool.inputSchema.properties,
+            ...described.properties,
             service: {
               type: "string",
               ...service,
-              description: searchArgs.shape.service.description,
+              description: SEARCH_PARAM_DESCRIPTIONS.service,
             },
           },
         },
@@ -105,6 +136,7 @@ export function signature(p: any, path = "", depth = 8): string {
   return p.type === "integer" ? "number" : (p.type ?? "unknown");
 }
 const aliases: Record<string, string> = {
+  files: "临时储物柜 文件暂存 file storage",
   "tomato-novel": "番茄小说 fanqie novel",
   bilibili: "b站",
   "netease-music": "网易云 cloudmusic wyy",

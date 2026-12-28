@@ -2,6 +2,7 @@ import { meta, type Entry } from "../../catalog";
 import index from "../../catalog/tools.json";
 import { hub } from "../../shared/tools";
 import { hubTools } from "../codemode";
+import { HUB_INSTRUCTIONS } from "../codemode/prompts";
 import type { Scope } from "./scope";
 
 export const modern = "2026-07-28";
@@ -129,8 +130,7 @@ export function protocol(e: Endpoint, version: string) {
     e.kind === "hub"
       ? {
           serverInfo: { name: "mcp-hub", version: "3" },
-          instructions:
-            "Use short English terms in search_tools (detail=true for schemas). Never translate user queries. In run_code, discover via hub.api(); try/catch cannot catch MetaError.",
+          instructions: HUB_INSTRUCTIONS,
         }
       : meta[e.slug];
   const capabilities = { tools: {} };

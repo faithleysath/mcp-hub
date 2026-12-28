@@ -4,21 +4,22 @@ import { tools as hubTools } from "../shared/tools";
 import { hubTools as scopedTools, signature } from "../gateway/codemode";
 import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
-const bytes = (text: string) => Buffer.byteLength(text, "utf8");
+const chars = (text: string) => [...text].length;
 import { protocol } from "../gateway/mcp/protocol";
 import { listTemplates } from "../servers/netease-music/read-apis";
 
 export const PROMPT_HYGIENE_SERVICES = services.map((s) => s.slug);
 
+// Length limits are measured in Unicode code points so Chinese copy is not penalized by 3-byte UTF-8 encoding.
 export const PROMPT_LIMITS = {
   hub: {
     instructions: 240,
-    toolDescription: 336,
+    toolDescription: 240,
     paramDescription: 80,
   },
   service: {
-    instructions: 720,
-    toolDescription: 240,
+    instructions: 660,
+    toolDescription: 160,
     paramDescription: 96,
   },
 } as const;
@@ -95,6 +96,8 @@ const placeholder =
 
 function checkForbidden(label: string, text: string, errors: string[]) {
   if (/\/api\//i.test(text)) errors.push(label + ": internal-api-path");
+  if (/(?<![A-Za-z0-9])(?:R2|D1)(?![A-Za-z0-9])/.test(text))
+    errors.push(label + ": internal-storage-term");
   if (placeholder.test(text.trim())) errors.push(label + ": placeholder");
   const lower = text.toLowerCase();
   for (const term of FORBIDDEN_TERMS) {
@@ -120,9 +123,9 @@ function checkSchemaParams(
         if (!desc.trim()) {
           errors.push(`${pLabel}: param-empty`);
         } else {
-          if (bytes(desc) > maxParamDesc) {
+          if (chars(desc) > maxParamDesc) {
             errors.push(
-              `${pLabel}: param-too-long (${bytes(desc)}>${maxParamDesc})`,
+              `${pLabel}: param-too-long (${chars(desc)}>${maxParamDesc})`,
             );
           }
           if ("default" in prop && prop.default !== undefined) {
@@ -132,7 +135,7 @@ function checkSchemaParams(
           }
           if ("minimum" in prop || "maximum" in prop) {
             if (
-              /范围|最大|最小|上限|\b(?:range|min(?:imum)?|max(?:imum)?|at least|at most|up to|between)\b|\d+\s*(?:[–—~\-]|to)\s*\d+/i.test(
+              /范围|最大|最小|上限|至少|最多|\b(?:range|min(?:imum)?|max(?:imum)?|at least|at most|up to|between)\b|\d+\s*(?:[–—~\-]|to)\s*\d+/i.test(
                 desc,
               )
             ) {
@@ -235,9 +238,9 @@ export function lintPromptGroup(options: {
   if (!instructions || !instructions.trim()) {
     errors.push(`${scope}.instructions: empty`);
   } else {
-    if (bytes(instructions) > limits.instructions) {
+    if (chars(instructions) > limits.instructions) {
       errors.push(
-        `${scope}.instructions: too-long (${bytes(instructions)}>${limits.instructions})`,
+        `${scope}.instructions: too-long (${chars(instructions)}>${limits.instructions})`,
       );
     }
     checkForbidden(`${scope}.instructions`, instructions, errors);
@@ -255,9 +258,9 @@ export function lintPromptGroup(options: {
       if (tool.title && desc.trim() === tool.title.trim()) {
         errors.push(`${tLabel}: tool-equals-title`);
       }
-      if (bytes(desc) > limits.toolDescription) {
+      if (chars(desc) > limits.toolDescription) {
         errors.push(
-          `${tLabel}: tool-too-long (${bytes(desc)}>${limits.toolDescription})`,
+          `${tLabel}: tool-too-long (${chars(desc)}>${limits.toolDescription})`,
         );
       }
       checkForbidden(tLabel, desc, errors);
@@ -289,7 +292,7 @@ export function getHubPromptSnapshot(): {
   } as any) as { instructions: string };
   return {
     instructions: init.instructions,
-    tools: hubTools as unknown as PromptTool[],
+    tools: scopedTools(scope()).tools as unknown as PromptTool[],
   };
 }
 
@@ -309,6 +312,7 @@ export function lintAllPrompts(options: {
       instructions: hub.instructions,
       tools: hub.tools,
       limits: PROMPT_LIMITS.hub,
+      mounted: scope().map,
     }),
   );
 

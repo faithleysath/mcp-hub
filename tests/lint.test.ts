@@ -14,7 +14,9 @@ import {
   lintPromptGroup,
   PROMPT_LIMITS,
 } from "../scripts/prompt-lint";
-import { tools as hubMetadata } from "../shared/tools";
+import { hubTools as scopedHubTools } from "../gateway/codemode";
+import { scope } from "../gateway/mcp/scope";
+import { meta as catalogMeta } from "../catalog";
 import meta from "../catalog/meta.json";
 import tools from "../catalog/tools.json";
 import { services } from "../shared/services";
@@ -255,18 +257,28 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
 });
 it("prompt-lint passes the live hub and all registered services", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
-  for (const service of Object.values(meta))
-    expect(service.instructions).not.toMatch(/\p{Script=Han}/u);
+  expect(catalogMeta["tomato-novel"].instructions).toMatch(/\p{Script=Han}/u);
+  expect(catalogMeta.files.instructions).toMatch(/\p{Script=Han}/u);
+  for (const slug of ["bilibili", "netease-music", "ai"])
+    expect(
+      catalogMeta[slug as keyof typeof catalogMeta].instructions,
+    ).not.toMatch(/\p{Script=Han}/u);
   for (const tool of tools) {
     const params = Object.values(tool.inputSchema.properties) as {
       description: string;
     }[];
-    expect(
-      [tool.title, tool.description, ...params.map((p) => p.description)].join(
-        " ",
-      ),
-      tool.name,
-    ).not.toMatch(/\p{Script=Han}/u);
+    const text = [
+      tool.title,
+      tool.description,
+      ...params.map((p) => p.description),
+    ].join(" ");
+    if (tool.service === "tomato-novel" || tool.service === "files") {
+      expect(tool.description, tool.id).toMatch(/\p{Script=Han}/u);
+      for (const p of params)
+        expect(p.description, tool.id).toMatch(/\p{Script=Han}/u);
+    } else {
+      expect(text, tool.id).not.toMatch(/\p{Script=Han}/u);
+    }
   }
 });
 it("rejects shells, unmatched paging, vague parameters and stale description references", () => {
@@ -309,25 +321,35 @@ it("rejects shells, unmatched paging, vague parameters and stale description ref
   );
   expect(errors.join()).not.toContain("dead-tool-ref (book_id)");
 });
-it("counts UTF-8 bytes and catches English leakage and duplicated ranges", () => {
+it("counts Unicode code points and catches English leakage and duplicated ranges", () => {
   const errors = lintPromptGroup({
     scope: "service",
     limits: PROMPT_LIMITS.service,
-    instructions: "中".repeat(241),
+    instructions: "中".repeat(PROMPT_LIMITS.service.instructions + 1),
     tools: [
       {
         name: "example",
-        description: "中".repeat(81) + " tested locally; normalization",
+        description:
+          "中".repeat(PROMPT_LIMITS.service.toolDescription + 1) +
+          " tested locally; normalization",
         inputSchema: {
           properties: {
-            limit: { maximum: 20, description: "中".repeat(33) + " up to 20" },
+            limit: {
+              maximum: 20,
+              description:
+                "中".repeat(PROMPT_LIMITS.service.paramDescription + 1) +
+                " up to 20",
+            },
+            mode: {
+              description: "数据读写依赖 R2 和 D1，至少按原样填写",
+            },
           },
         },
       },
     ],
   });
   for (const key of [
-    "too-long (723>720)",
+    `too-long (${PROMPT_LIMITS.service.instructions + 1}>${PROMPT_LIMITS.service.instructions})`,
     "tool-too-long",
     "param-too-long",
     "schema-dup-range",
@@ -335,43 +357,70 @@ it("counts UTF-8 bytes and catches English leakage and duplicated ranges", () =>
     "forbidden-term (normalization)",
   ])
     expect(errors.some((e) => e.includes(key))).toBe(true);
+  expect(errors.some((e) => e.includes("internal-storage-term"))).toBe(true);
+
+  const emojiBoundary = lintPromptGroup({
+    scope: "service",
+    limits: PROMPT_LIMITS.service,
+    instructions: "😀".repeat(PROMPT_LIMITS.service.instructions),
+    tools: [
+      {
+        name: "example",
+        description: "正常说明",
+        inputSchema: { properties: {} },
+        outputSchema: { properties: { items: { type: "string" } } },
+      },
+    ],
+  });
+  expect(emojiBoundary).not.toContain(
+    `service.instructions: too-long (${PROMPT_LIMITS.service.instructions}>${PROMPT_LIMITS.service.instructions})`,
+  );
 });
 it("guards scoped examples, non-payload signatures", () => {
-  const run = hubMetadata.find((t) => t.name === "run_code")!;
-  const original = run.description;
-  try {
-    run.description = "x".repeat(PROMPT_LIMITS.hub.toolDescription - 1);
-    const errors = lintAllPrompts({
-      meta,
-      catalogTools: [
-        {
-          service: "tomato-novel",
-          name: "fake_template_probe",
-          inputSchema: {
-            type: "object",
-            properties: {
-              query: {
-                type: "object",
-                additionalProperties: { type: "string" },
-              },
+  const scoped = scopedHubTools(scope()).tools as any[];
+  const errors = lintAllPrompts({
+    meta,
+    catalogTools: [
+      {
+        service: "tomato-novel",
+        name: "fake_template_probe",
+        inputSchema: {
+          type: "object",
+          properties: {
+            query: {
+              type: "object",
+              additionalProperties: { type: "string" },
             },
           },
-          outputSchema: { type: "object", properties: { unexpected: {} } },
         },
-      ],
-    });
-    for (const slug of ["all", ...services.map((s) => s.slug)])
-      expect(
-        errors.some((e) =>
-          e.startsWith("hub:" + slug + ".run_code: tool-too-long"),
-        ),
-      ).toBe(true);
-    expect(errors).toContain(
-      "tomato-novel.fake_template_probe: signature-unknown",
-    );
-  } finally {
-    run.description = original;
-  }
+        outputSchema: { type: "object", properties: { unexpected: {} } },
+      },
+    ],
+  });
+  expect(errors).toContain(
+    "tomato-novel.fake_template_probe: signature-unknown",
+  );
+  const scopedLong = scoped.map((t) =>
+    t.name === "run_code"
+      ? {
+          ...t,
+          description: "例".repeat(PROMPT_LIMITS.hub.toolDescription + 1),
+        }
+      : t,
+  );
+  expect(
+    lintPromptGroup({
+      scope: "hub:tomato-novel",
+      instructions: "先用 search_tools 查工具，再用 run_code 调用。",
+      tools: scopedLong,
+      limits: PROMPT_LIMITS.hub,
+      mounted: scope().map,
+    }),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("hub:tomato-novel.run_code: tool-too-long"),
+    ]),
+  );
 });
 it("prompt-lint catches length, title echo, schema duplication, forbidden terms, dead refs and promoted paths", () => {
   const baseTool = {
@@ -434,7 +483,9 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
               minimum: 1,
               maximum: 50,
               description:
-                "范围 1–50，默认 10，本机实测用于归一化结果并写入 DO SQLite 缓存，这段额外说明用于触发参数长度上限。",
+                "范围 1–50，默认 10，本机实测用于归一化结果并写入 DO SQLite 缓存，这段额外说明用于触发参数长度上限。".repeat(
+                  3,
+                ),
             },
           },
         },

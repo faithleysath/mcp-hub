@@ -274,7 +274,10 @@ it("SDK handshake, images and notification", async () => {
     }),
   );
   const listed = (await client.listTools()).tools;
-  expect(JSON.stringify(listed)).not.toMatch(/\p{Script=Han}/u);
+  for (const t of listed) {
+    expect(t.title).toMatch(/\p{Script=Han}/u);
+    expect(t.description).toMatch(/\p{Script=Han}/u);
+  }
   for (const t of listed) {
     for (const param of Object.values(t.inputSchema.properties ?? {}))
       expect(param).toHaveProperty("description", expect.any(String));
@@ -321,7 +324,8 @@ it("SDK handshake, images and notification", async () => {
   });
   expect(search({ query: "tomato-novel get_video" }).items).toEqual([]);
   expect(listed.map((t) => t.name)).toEqual(["search_tools", "run_code"]);
-  expect(listed[1].description).toContain("Catch ToolError");
+  expect(listed[1].description).toContain("ToolError");
+  expect(listed[1].description).toContain("err.code");
   const invoke = (code: string) =>
     client.callTool({ name: "run_code", arguments: { code } });
   for (const [code, reason] of [

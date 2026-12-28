@@ -5,7 +5,11 @@ import {
   type Tool,
   type AssetUrl,
 } from "../../content/portal";
-import { toolTitles, toolDescriptions } from "../../content/tool-titles.zh-CN";
+import {
+  toolTitles,
+  portalToolDescription,
+  toolDescriptionLang,
+} from "../../content/tool-titles.zh-CN";
 import { keywords } from "../../../shared/tool-keywords";
 import { appAccounts } from "../../../shared/app-accounts";
 import { meta, type Entry } from "../../../catalog";
@@ -19,11 +23,12 @@ import {
 } from "../components";
 function ToolRow({ tool: t }: { tool: Tool }) {
   const { readOnlyHint: read, destructiveHint: risk } = t.annotations;
+  const brief = portalToolDescription(t);
   return (
     <details
       class="tool"
       id={t.name}
-      data-search={[t.title, keywords[t.id], t.description].join(" ")}
+      data-search={[t.title, toolTitles[t.id], keywords[t.id], brief].join(" ")}
     >
       <summary class="tool-title">
         <code>{t.name}</code>
@@ -36,7 +41,9 @@ function ToolRow({ tool: t }: { tool: Tool }) {
       </summary>
       <div class="params">
         {risk ? <span class="danger-note">可能破坏数据</span> : null}
-        <p class="brief">{toolDescriptions[t.id]}</p>
+        <p class="brief" lang={toolDescriptionLang(brief)}>
+          {brief}
+        </p>
       </div>
     </details>
   );
@@ -106,7 +113,10 @@ export function Detail({
                 MCP 说明 <code>instructions</code>
                 <Icon id="plus" n={18} />
               </summary>
-              <div class="instructions" lang="en">
+              <div
+                class="instructions"
+                lang={toolDescriptionLang(meta[e.slug].instructions ?? "")}
+              >
                 {meta[e.slug].instructions
                   ?.split(/(\b[a-z]+(?:_[a-z]+)+\b)/g)
                   .map((token) =>

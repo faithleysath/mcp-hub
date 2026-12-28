@@ -16,14 +16,17 @@ export function Servers({ groups, url }: { groups: Group[]; url: AssetUrl }) {
     column.height += cards[group.entry.slug].height;
   }
   const searchTerms = (t: Tool) =>
-    [
-      t.id,
-      t.title,
-      toolTitles[t.id],
-      toolDescriptions[t.id],
-      keywords[t.id],
-      t.description,
-    ].join(" ");
+    (t.service === "tomato-novel" || t.service === "files"
+      ? [t.id, t.title, toolTitles[t.id], keywords[t.id]]
+      : [
+          t.id,
+          t.title,
+          toolTitles[t.id],
+          toolDescriptions[t.id],
+          keywords[t.id],
+          t.description,
+        ]
+    ).join(" ");
   return (
     <div class="wrap inner">
       <div class="bar">

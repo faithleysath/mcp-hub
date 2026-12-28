@@ -1,5 +1,9 @@
 import { keywords } from "../shared/tool-keywords";
-import { toolTitles, toolDescriptions } from "../web/content/tool-titles.zh-CN";
+import {
+  toolTitles,
+  toolDescriptions,
+  portalToolDescription,
+} from "../web/content/tool-titles.zh-CN";
 import { basename, relative, join, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { readdir, mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
@@ -80,16 +84,23 @@ export async function assets() {
 export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
   const { url, discovery } = build ?? (await assets());
   const names = new Set(discovery.map((t) => t.id));
+  const singleSource = new Set(["tomato-novel", "files"]);
+  const translatedCount = discovery.filter(
+    (t) => !singleSource.has(t.service),
+  ).length;
   if (
     names.size !== discovery.length ||
-    [toolTitles, toolDescriptions, keywords].some(
-      (map) => names.size !== Object.keys(map).length,
-    ) ||
+    Object.keys(toolTitles).length !== names.size ||
+    Object.keys(keywords).length !== names.size ||
+    Object.keys(toolDescriptions).length !== translatedCount ||
     discovery.some(
       (t) =>
         t.id !== t.service + "." + t.name ||
         !toolTitles[t.id]?.trim() ||
-        !toolDescriptions[t.id]?.trim() ||
+        (singleSource.has(t.service)
+          ? t.id in toolDescriptions
+          : !toolDescriptions[t.id]?.trim()) ||
+        !portalToolDescription(t).trim() ||
         !keywords[t.id]?.trim(),
     )
   )
