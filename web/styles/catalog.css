@@ -956,308 +956,589 @@ details[open] > summary > svg:last-child {
   font-weight: 550;
 }
 #manage {
-  max-height: min(90dvh, calc(100dvh - 64px - 2 * env(safe-area-inset-bottom)));
-}
-#manage[open] {
+  --grain-opacity: 0.018;
+  --edge: 28px;
+  --space: 20px;
+  --gap: 12px;
+  --cut: 7px;
+  --stroke: color-mix(in srgb, var(--ink) 18%, var(--paper));
+  width: min(472px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 40px);
+  padding: 20px var(--edge) var(--edge);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  border-radius: 24px;
+  box-shadow:
+    0 22px 70px color-mix(in srgb, var(--ink) 20%, transparent),
+    0 2px 7px color-mix(in srgb, var(--ink) 7%, transparent);
+  transition: opacity 0.15s;
   transform: none;
+  font-variant-numeric: tabular-nums;
 }
-#manage #manage-title:focus {
-  outline: none;
+#manage::backdrop {
+  backdrop-filter: blur(5px);
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+#manage .topline {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 16px;
 }
 #manage .close {
-  margin-right: -8px;
+  margin: 0 -10px 0 auto;
 }
-#manage #account-view {
-  margin-top: 16px;
+#manage #manage-title {
+  font-size: 22px;
+  line-height: 1.4;
+  outline: none;
+  letter-spacing: -0.02em;
 }
-#manage #account-view p {
+#manage #app-name {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 14px;
+  color: var(--dim);
+  font-weight: 500;
+}
+#manage #app-name::before {
+  content: "";
+  width: 1px;
+  height: 15px;
+  transform: rotate(16deg);
+  background: var(--divider);
+}
+#manage :is(h3, p, dl, dd) {
   margin: 0;
 }
-#manage #message:not([hidden]) {
-  margin-top: 12px;
-  padding: 4px 6px 4px 14px;
-  background: var(--danger-tint);
-  border-radius: var(--radius-control);
+#manage #account-view {
+  line-height: 1.5;
+}
+#manage button {
+  min-width: 44px;
+  font-size: 15px;
+}
+#manage .action {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 8px;
+  border-radius: 13px;
+  background: var(--blue);
+  color: var(--contrast);
+  border: 1px solid transparent;
+}
+#manage .quiet {
+  border-color: var(--stroke);
+  background: var(--white);
+  color: var(--ink);
+}
+#manage .destroy {
+  background: var(--danger);
+}
+#manage .actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  margin-top: var(--space);
+}
+#manage .actions .action:only-child {
+  grid-column: 1 / -1;
+}
+#manage button:disabled {
+  cursor: default;
+}
+#manage .action[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+#manage .glyph {
+  width: 18px;
+  height: 18px;
+}
+@media (hover: hover) {
+  #manage .action:enabled:hover {
+    background: var(--blue-hover);
+  }
+  #manage .action.quiet:enabled:hover {
+    background: var(--muted);
+    border-color: var(--divider);
+  }
+  #manage .action.destroy:enabled:hover {
+    background: var(--danger-hover);
+  }
+}
+/* Perforated account slip */
+#manage .ticket {
+  border-radius: 16px;
+  background: var(--white);
+  border: 1px solid var(--stroke);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--ink) 4%, transparent);
+}
+#manage .ticket-head {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
+  padding: 21px var(--space) 20px;
+}
+#manage .ticket-head .art {
+  width: 65px;
+  margin-left: -4px;
+}
+#manage .who {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+#manage .who h3 {
+  font-size: 20px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#manage .who code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+#manage .signal {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--success);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+#manage .signal[data-state="ready"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 0 4px var(--success-tint);
+  margin-right: 3px;
+}
+#manage .signal[data-state="checking"] {
+  color: var(--blue);
+}
+#manage .signal:is([data-state="expired"], [data-state="error"]) {
+  color: var(--danger);
+}
+#manage .signal[data-state="ok"] .glyph {
+  animation: ink-check 0.32s ease-out;
+}
+#manage .seam {
+  position: relative;
+  margin: 0 var(--space);
+  height: 1px;
+  background: repeating-linear-gradient(
+    to right,
+    var(--stroke) 0 5px,
+    transparent 5px 9px
+  );
+}
+#manage .seam::before,
+#manage .seam::after {
+  content: "";
+  position: absolute;
+  width: var(--cut);
+  height: calc(2 * var(--cut));
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--paper);
+  border: 1px solid var(--stroke);
+}
+#manage .seam::before {
+  left: calc(-1px - var(--space));
+  border-radius: 0 12px 12px 0;
+  border-left: 0;
+}
+#manage .seam::after {
+  right: calc(-1px - var(--space));
+  border-radius: 12px 0 0 12px;
+  border-right: 0;
+}
+#manage .ticket-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 17px var(--space) 19px;
+}
+#manage .ticket-meta div + div {
+  padding-left: 24px;
+  border-left: var(--border);
+}
+#manage .ticket-meta dt {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#manage .ticket-meta .glyph {
+  height: 15px;
+  width: 15px;
+}
+#manage .ticket-meta dd {
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 550;
+  line-height: 24px;
+}
+#manage .ticket-meta dd.changed {
+  animation: ink-time 1.6s ease-out;
+}
+@keyframes ink-check {
+  from {
+    transform: scale(0.45) rotate(-20deg);
+  }
+  65% {
+    transform: scale(1.12);
+  }
+}
+@keyframes ink-time {
+  0%,
+  55% {
+    color: var(--success);
+  }
+}
+@keyframes refresh-wheel {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#manage .turning {
+  animation: refresh-wheel 0.95s linear infinite;
+}
+#manage .question {
+  padding: 18px var(--space);
+}
+#manage .question h3 {
+  line-height: 1.5;
+  font-size: 17px;
+}
+#manage .question p {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+#manage .question label {
+  margin-top: 10px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+  border-radius: 10px;
+  background: var(--muted);
+}
+#manage .question input {
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  margin: 0 -4px 0 -12px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+#manage .question input::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: var(--white);
+  border: 1px solid var(--subtle);
+  border-radius: 5px;
+  grid-area: 1 / 1;
+}
+#manage .question input:checked::before {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+#manage .question input:checked::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--contrast);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+  grid-area: 1 / 1;
+}
+#manage .back {
+  display: flex;
+  color: var(--dim);
+  margin: 8px auto -8px;
+}
+#manage .question label:has(:checked) {
+  color: var(--danger);
+  background: var(--danger-tint);
+}
+#manage .notice:not([hidden]) {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-}
-#manage #message button {
-  flex: none;
-  color: var(--danger);
+  gap: 8px;
+  border-radius: 10px;
   font-size: 14px;
-  padding-inline: 8px;
+  padding: 8px 12px;
+  background: var(--muted);
 }
-#manage .methods {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+#manage .notice[role="alert"] {
+  padding-block: 1px;
+  color: var(--danger);
+  background: var(--danger-tint);
 }
-#manage .methods:has(:nth-child(4)) {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+#manage .notice:not([hidden]) + * {
+  margin-top: 14px;
 }
-#manage .methods [aria-selected="true"] {
-  color: var(--paper);
-  background: var(--ink);
+#manage .notice button {
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
+/* Entry and login methods */
 #manage .center {
   text-align: center;
   display: grid;
   justify-items: center;
-  align-content: center;
+  gap: 16px;
+}
+#manage .loading {
+  padding: 22px 0 30px;
+  color: var(--dim);
+  font-size: 14px;
   gap: 12px;
 }
-#manage .center h3 {
-  margin: 0;
-}
-#manage .intro {
-  padding: 28px 0 2px;
-}
-#manage .intro .primary {
-  margin-top: 8px;
-}
-#manage .mascot {
-  width: 88px;
-  height: 88px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: color-mix(in oklab, var(--yellow) 62%, var(--white));
-}
-#manage .mascot img {
-  width: 72px;
-}
-#manage .wait {
-  min-height: 168px;
-}
-#manage .wait .loader {
-  flex-direction: column;
-  gap: 14px;
-}
-#manage .wait .loader .art {
+#manage .loading .art {
   width: 64px;
 }
-#manage .scan {
-  gap: 8px;
-  padding-top: 6px;
+#manage:has(.welcome) .topline {
+  position: absolute;
+  right: var(--edge);
 }
-#manage .qr-paper {
-  width: 224px;
-  height: 224px;
-  background: var(--contrast);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-control);
-  margin: 0 auto 10px;
+#manage:has(.welcome) .topline :is(h2, span) {
+  display: none;
+}
+#manage .welcome {
+  padding-top: 16px;
+  gap: 18px;
+}
+#manage .welcome .action {
+  background: var(--ink);
+  margin-top: 8px;
+}
+#manage .welcome .action:hover {
+  background: var(--body-ink);
+}
+#manage .welcome h2 {
+  font-size: 21px;
+  outline: none;
+}
+#manage .mascot {
+  width: 104px;
+  height: 104px;
   display: grid;
   place-items: center;
+  border-radius: 50%;
+  transform: rotate(-6deg);
 }
-#manage .qr-paper > svg {
-  width: 196px;
-  height: 196px;
+#manage .mascot img {
+  width: 88px;
+}
+#manage .methods {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  border-bottom: var(--border);
+}
+#manage .methods:has(:nth-child(4)) {
+  grid-template-columns: repeat(2, 1fr);
+  grid-auto-flow: row;
+}
+#manage .methods button {
+  position: relative;
+  color: var(--dim);
+  font-weight: 500;
+}
+#manage .methods button:is([aria-selected="true"], :hover) {
+  color: var(--blue);
+}
+#manage .methods button[aria-selected="true"] {
+  font-weight: 660;
+}
+#manage .methods button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  height: 3px;
+  background: currentColor;
+  width: 4em;
+  border-radius: 5px;
+  transform: rotate(-1deg);
+}
+#manage .scan-intro svg {
+  display: block;
+  width: 158px;
+  margin: 26px auto 24px;
+}
+#manage .scan {
+  padding-top: 22px;
+  gap: 14px;
+}
+#manage .qr {
+  width: 224px;
+  height: 224px;
+  border: var(--border);
+  border-radius: 16px;
+  background: var(--contrast);
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 14px;
+}
+#manage .qr > svg {
+  width: 100%;
+  height: auto;
   fill: var(--ink);
   shape-rendering: crispEdges;
 }
-#manage .qr-paper .art {
-  width: 90px;
+#manage .qr img {
+  width: 76px;
 }
-#manage .qr-paper.done {
-  background: var(--success-tint);
-  border-color: var(--line);
+#manage .qr.stale[role="alert"] {
+  color: var(--danger);
 }
-#manage .qr-paper.stale {
+#manage .qr.stale {
   background: var(--muted);
-  border-color: var(--line);
 }
-#manage .qr-paper.stale > svg {
-  width: 58px;
-  height: 58px;
-  shape-rendering: auto;
+#manage .qr.scanned {
+  background: var(--success-tint);
+  color: var(--success);
 }
-#manage .scan small {
-  font-variant-numeric: tabular-nums;
-}
-#manage .scan .plain,
-#manage .back {
+#manage .countdown {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
   color: var(--dim);
 }
-#manage .scan .primary {
-  margin-top: 10px;
+#manage .countdown strong {
+  color: var(--ink);
+  font-weight: 550;
 }
-#manage #account-view .notice {
-  color: var(--success);
-  font-size: 14px;
-  margin: 0 0 12px;
+#manage .countdown time {
+  font: 14px var(--font-mono);
+  color: var(--blue);
 }
 #manage .fields {
   display: grid;
-  gap: 16px;
+  gap: 14px;
   margin-top: 20px;
 }
-#manage .fields label {
-  display: grid;
-  gap: 7px;
-  font-weight: 600;
-  font-size: 14px;
-}
-#manage .fields input,
-#manage .fields textarea {
+#manage .fields :is(input, textarea) {
+  display: block;
   width: 100%;
   min-width: 0;
-  min-height: 50px;
-  background: var(--white);
   border: 1px solid var(--control-line);
-  border-radius: var(--radius-control);
-  color: var(--ink);
-  font-family: var(--font-body);
-  font-size: 16px;
-  line-height: 1.5;
-  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--white);
+  font: inherit;
+  color: inherit;
+  padding: 12px;
 }
 #manage .fields textarea {
   resize: vertical;
-  font-family: var(--font-mono);
-  min-height: 116px;
+  font: 16px/1.5 var(--font-mono);
 }
-#manage .fields input::placeholder,
-#manage .fields textarea::placeholder {
-  color: var(--dim);
+#manage .fields .sms-row {
+  display: flex;
+  gap: 10px;
 }
-#manage .fields .row > label {
-  min-width: 0;
-  flex: 1;
-}
-#manage .fields .row {
-  align-items: end;
-}
-#manage .fields .row button {
-  min-height: 50px;
+#manage .sms-row .quiet {
+  flex-shrink: 0;
+  width: auto;
+  padding-inline: 14px;
   font-size: 14px;
-  flex: none;
 }
-#manage #account-view .fields small {
-  line-height: 1.6;
-}
-#manage .profile {
-  background: var(--white);
-  border: var(--border);
-  border-radius: var(--radius-control);
-  padding: 18px;
-}
-#manage .profile .avatar {
-  width: 50px;
-  flex: none;
-}
-#manage .profile .avatar .art {
-  width: 46px;
-  height: auto;
-}
-#manage .profile strong {
-  display: block;
-  font-size: 19px;
-}
-#manage .profile code {
-  color: var(--dim);
-  font-size: 13px;
-}
-#manage .profile .live {
-  gap: 9px;
+#manage .fields small {
   color: var(--success);
-  margin-left: auto;
-  white-space: nowrap;
-}
-#manage .profile dl {
-  border-top: var(--border);
-  padding-top: 14px;
-  margin: 14px 0 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: 12px;
-  font-size: 14px;
-}
-#manage .profile dt {
-  color: var(--dim);
-}
-#manage .profile dd {
-  margin: 0;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-#manage .manage-actions {
-  margin: 20px 0;
-  gap: 24px;
-}
-#manage .danger summary,
-#manage .danger[open] summary {
-  color: var(--danger);
-  font-size: 15px;
-}
-#manage .danger {
-  border-bottom: 0;
-}
-#manage #account-view .confirm-box p {
-  margin-bottom: 14px;
-  font-size: 14px;
-}
-#manage .confirm-box {
-  padding: 4px 0 8px;
-}
-#manage .confirm-box .row {
-  gap: 20px;
-}
-#manage .primary.destructive {
-  background: var(--danger);
-}
-#manage .primary.destructive:enabled:hover {
-  background: var(--danger-hover);
-}
-#manage #account-view .keep {
-  margin-top: 10px;
-  display: block;
-}
-@media (width <= 900px) {
-  .detail .entry .login {
-    padding-inline: 12px;
-  }
 }
 @media (width <= 520px) {
-  .detail .entry .login {
-    padding-inline: 14px;
+  #manage {
+    --edge: 20px;
+    --space: 16px;
+    --gap: 10px;
+    --cut: 6px;
+    padding-top: 14px;
+    border-radius: 21px;
   }
-  #manage h2 {
-    font-size: 21px;
+  #manage .topline {
+    gap: 11px;
+    margin-bottom: 12px;
   }
-  #manage .methods button {
+  #manage #app-name {
     font-size: 13px;
-    --focus-offset: 1px;
+    gap: 11px;
   }
-  #manage .methods:has(:nth-child(4)) {
-    grid-template-columns: 1fr 1.16fr 1fr 0.92fr;
+  #manage #manage-title {
+    font-size: 20px;
   }
-  #manage .profile {
-    padding: 14px;
+  #manage .ticket-head {
+    gap: 9px;
+    padding-block: 18px;
   }
-  #manage .intro {
-    padding-top: 24px;
+  #manage .ticket-head .art {
+    width: 51px;
   }
-  #manage .profile .avatar {
-    width: 42px;
+  #manage .who h3 {
+    font-size: 18px;
   }
-  #manage .profile .live {
+  #manage .who code {
+    font-size: 12px;
+  }
+  #manage .signal {
     font-size: 13px;
+    gap: 5px;
+  }
+  #manage .ticket-meta {
+    padding-block: 14px 15px;
+  }
+  #manage .ticket-meta div + div {
+    padding-left: 18px;
+  }
+  #manage .ticket-meta dd {
+    font-size: 15px;
+  }
+  #manage .action {
+    gap: 6px;
+  }
+  #manage .action.destroy {
+    font-size: 14px;
   }
 }
 @media (width <= 370px) {
-  .detail .entry .login svg,
-  #manage .profile .avatar {
-    display: none;
+  #manage {
+    --edge: 14px;
+    --space: 12px;
+    width: calc(100% - 20px);
   }
-  .detail .entry .primary {
-    padding-inline: 14px;
+  #manage .ticket-head .art {
+    width: 40px;
   }
-  #manage .methods:has(:nth-child(4)) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  #manage .ticket-meta div + div {
+    padding-left: 12px;
   }
-  #manage h2 {
-    font-size: 19px;
+  #manage .action {
+    font-size: 14px;
   }
 }

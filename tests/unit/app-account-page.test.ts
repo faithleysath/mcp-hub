@@ -1,5 +1,4 @@
 import { it, expect } from "vitest";
-import { readFileSync } from "node:fs";
 import { assets, pages } from "../../scripts/build";
 import { artifact } from "../../scripts/lint";
 
@@ -14,6 +13,7 @@ it("renders the account modal only on tomato detail with zero demo markup or inl
   expect(tomato).toContain('role="alert"');
   expect(tomato).toContain('data-cat-url="/assets/cat.');
   expect(tomato).not.toContain('id="hint"');
+  expect(tomato).not.toContain('class="tag status" role="status"');
   expect(html["index.html"]).not.toContain("仅向可信客户端授权");
   expect(tomato).not.toContain('id="demo"');
   expect(tomato).not.toContain("填入示例");
@@ -28,7 +28,11 @@ it("renders the account modal only on tomato detail with zero demo markup or inl
 
   const cssPath = [...build.files.keys()].find((k) => k.endsWith(".css"))!;
   const css = new TextDecoder().decode(build.files.get(cssPath)!);
-  expect(css).toContain("#manage .qr-paper");
+  expect(css).toContain("#manage .qr > svg");
+  expect(css).toContain("#manage .seam::before");
+  expect(css).toContain("#manage .seam::after");
+  expect(tomato).toContain('<span id="app-name">番茄小说</span>');
+  expect(tomato).toContain('id="scan-art"');
   expect(css).not.toContain("#demo");
   expect(css).not.toContain("#hint");
   expect(artifact("dist/style.css", css)).toEqual([]);
@@ -39,21 +43,4 @@ it("renders the account modal only on tomato detail with zero demo markup or inl
       new TextDecoder().decode(build.files.get(k)!).includes("/api/me/apps/"),
   );
   expect(jsPath).toBeTruthy();
-});
-
-it("matches prototype verify inert state, stale QR shape-rendering, and single tab focus", async () => {
-  const build = await assets();
-  const cssPath = [...build.files.keys()].find((k) => k.endsWith(".css"))!;
-  const css = new TextDecoder().decode(build.files.get(cssPath)!);
-  expect(css).toMatch(
-    /#manage \.qr-paper\.stale > svg\s*\{[^}]*shape-rendering:\s*auto[^}]*\}/,
-  );
-
-  const src = readFileSync("web/client/app-account.ts", "utf8");
-  expect(src).toContain("danger.inert = true;");
-  expect(src).toContain("unlink.disabled = true;");
-  expect(src).toContain("danger.inert = false;");
-  expect(src).toContain("unlink.disabled = false;");
-  const focusExpr = "$(`#tab-${key}`, box)?.focus({ preventScroll: true });";
-  expect(src.split(focusExpr).length - 1).toBe(1);
 });

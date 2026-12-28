@@ -3,7 +3,7 @@ import { renderQrSvg } from "./app-qr";
 
 type LoginMethod = "qr" | "password" | "sms" | "cookie";
 type Mode = "loading" | "guest" | "disconnected" | "pending" | "connected";
-type Stage = "waiting" | "scanned" | "expired" | "checking";
+type Stage = "waiting" | "scanned" | "expired" | "failed" | "checking";
 
 type SafeAccount = {
   connected: boolean;
@@ -55,10 +55,52 @@ class HttpError extends Error {
 
 const LABELS: Record<LoginMethod, string> = {
   qr: "扫码登录",
-  sms: "短信验证码",
+  sms: "短信登录",
   password: "账号密码",
   cookie: "Cookie",
 };
+
+const paths = {
+  qr: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h2v3h-2zM20 14h1v3M14 21h3m3-1h1v1",
+  cookie: "M21 13A9 9 0 1 1 11 3q-1 7 5 6 0 5 5 4M8 9h.2m3 4h.2m-3 3h.2m7 1h.2",
+  sms: "M4 4h16q2 0 2 2v10q0 2-2 2H9l-6 4v-4q-1 0-1-2V6q0-2 2-2ZM7 10h10m-10 4h6",
+  password: "M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3",
+  time: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+  refresh:
+    "M20 9A8.5 8.5 0 0 0 5 7M20 4v5h-5M4 15a8.5 8.5 0 0 0 15 2M4 20v-5h5",
+  broken:
+    "M14 6l2-2a4 4 0 0 1 6 6l-4 4q-2 2-5 1M10 18l-2 2a4 4 0 0 1-6-6l4-4q2-2 5-1M3 3l18 18",
+  login: "M14 4h5q2 0 2 2v12q0 2-2 2h-5M2 12h13m-5-5 5 5-5 5",
+  error: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v6m0 3v.2",
+  ok: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6",
+  github:
+    "M9 22v-4c-4 1-4-2-6-3m12 7v-4q0-1-.6-1.8c4-.5 7-2 7-7 0-1.5-.5-2.7-1.6-3.8q.4-1.6-.2-3.4-1.5 0-4 1.6a14 14 0 0 0-7.2 0Q6 2 4.4 2q-.6 1.8-.2 3.4A5 5 0 0 0 2.6 9c0 5 3 6.7 7 7.2Q9 17 9 18",
+};
+function icon(key: keyof typeof paths) {
+  const ns = "http://www.w3.org/2000/svg",
+    svg = document.createElementNS(ns, "svg"),
+    p = document.createElementNS(ns, "path");
+  for (const [name, value] of Object.entries({
+    viewBox: "0 0 24 24",
+    "aria-hidden": "true",
+    class: "glyph",
+    stroke: "currentColor",
+    fill: "none",
+    "stroke-width": 1.85,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+  }))
+    svg.setAttribute(name, String(value));
+  p.setAttribute("d", paths[key]);
+  svg.append(p);
+  return svg;
+}
+
+function group(cls: string, ...nodes: Node[]) {
+  const div = el("div", "", cls);
+  div.append(...nodes);
+  return div;
+}
 
 function maskUid(uid: string | null): string {
   if (!uid) return "已脱敏";
@@ -172,11 +214,19 @@ export function appAccount(slug: string) {
     scrubInputs();
     clearAlert();
     mode = next;
+    box.setAttribute(
+      "aria-labelledby",
+      mode === "guest" ? "guest-title" : "manage-title",
+    );
+    if (mode === "guest") box.removeAttribute("aria-describedby");
+    else box.setAttribute("aria-describedby", "app-name");
     stage = step;
     view.replaceChildren();
     view.setAttribute(
       "aria-busy",
-      String(mode === "loading" || stage === "checking"),
+      String(
+        mode === "loading" || (mode === "pending" && stage === "checking"),
+      ),
     );
     box.scrollTop = 0;
     const active = document.activeElement as HTMLElement | null;
@@ -219,6 +269,10 @@ export function appAccount(slug: string) {
     view.replaceChildren();
     view.setAttribute("aria-busy", "false");
     if (oldAttempt) bestEffortCancelAttempt(oldAttempt);
+    csrf = "";
+    statusDto = null;
+    account = null;
+    method = "qr";
   }
 
   box.addEventListener("close", leave);
@@ -347,13 +401,22 @@ export function appAccount(slug: string) {
       : document.createDocumentFragment();
   }
 
-  function mascot(): HTMLDivElement {
-    const wrap = el("div", "", "mascot");
+  function action(
+    label: string,
+    fn: () => unknown,
+    symbol?: keyof typeof paths,
+    variant = "",
+  ) {
+    const button = btn(label, fn, variant ? "action " + variant : "action");
+    if (symbol) button.prepend(icon(symbol));
+    return button;
+  }
+
+  function cat() {
     const img = el("img");
     img.src = box.dataset.catUrl || "/cat.svg";
     img.alt = "";
-    wrap.append(img);
-    return wrap;
+    return img;
   }
 
   function statusNote(text: string) {
@@ -363,11 +426,8 @@ export function appAccount(slug: string) {
   }
 
   function waiting(text: string) {
-    const pane = el("div", "", "center wait");
+    const pane = group("center loading loader", bloom(), el("span", text));
     pane.setAttribute("role", "status");
-    const loader = el("div", "", "loader");
-    loader.append(bloom(), text);
-    pane.append(loader);
     view.append(pane);
   }
 
@@ -394,18 +454,12 @@ export function appAccount(slug: string) {
       statusDto = st;
       appNameEl.textContent = st.app_name || appLabel();
       qrPollMs = st.qr_poll_interval_ms || 2000;
-      if (st.account.connected) {
-        account = st.account;
-        renderConnected();
-      } else {
-        account = null;
-        disconnected(
-          undefined,
-          st.account.session_status === "expired"
-            ? "登录状态已失效，请重新连接。"
-            : "",
-        );
-      }
+      account =
+        st.account.connected || st.account.session_status === "expired"
+          ? st.account
+          : null;
+      if (account) renderConnected();
+      else disconnected();
     } catch (e) {
       if (isAborted(e, token) || !box.open) return;
       if (e instanceof HttpError && e.status === 401) {
@@ -424,20 +478,16 @@ export function appAccount(slug: string) {
   function showGuest() {
     reset("guest");
     account = null;
-    const content = el("div", "", "center intro");
-    const link = el("a", "使用 GitHub 登录", "primary");
+    const headline = el("h2", "登录 MCP Hub");
+    headline.id = "guest-title";
+    headline.tabIndex = -1;
+    const link = el("a", "使用 GitHub 登录", "primary action");
     link.href = "/auth/github";
-    content.append(mascot(), el("h3", "请先登录 MCP Hub"), link);
-    view.append(content);
-  }
-
-  function home() {
-    if (!csrf) {
-      showGuest();
-      return;
-    }
-    if (account?.connected) renderConnected();
-    else disconnected();
+    link.prepend(icon("github"));
+    view.append(
+      group("center welcome", group("mascot poster1", cat()), headline, link),
+    );
+    headline.focus({ preventScroll: true });
   }
 
   function disconnected(selected?: LoginMethod, notice = "") {
@@ -453,7 +503,19 @@ export function appAccount(slug: string) {
           : methods[0]!;
     method = nextMethod;
     if (notice) view.append(statusNote(notice));
-    const tabs = el("div", "", "clients methods");
+    const panel = loginTabs(methods);
+    if (method === "qr") {
+      panel.className = "scan-intro";
+      panel.append(
+        $<HTMLTemplateElement>("#scan-art", box).content.cloneNode(true),
+        action("获取二维码", startQr, "qr"),
+      );
+    } else renderFields(panel);
+    if (account) view.append(btn("返回账号", renderConnected, "plain back"));
+  }
+
+  function loginTabs(methods: LoginMethod[]) {
+    const tabs = el("div", "", "methods");
     const panel = el("div");
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "登录方式");
@@ -478,8 +540,7 @@ export function appAccount(slug: string) {
       b.setAttribute("aria-controls", panel.id);
       b.addEventListener("click", () => {
         if (method !== key) {
-          disconnected(key);
-          clearAlert();
+          cancelFlow(key);
         }
         $(`#tab-${key}`, box)?.focus({ preventScroll: true });
       });
@@ -499,162 +560,130 @@ export function appAccount(slug: string) {
       if (pos === undefined) return;
       e.preventDefault();
       const target = choices[pos]!;
-      disconnected(target);
-      clearAlert();
+      if (target !== method) cancelFlow(target);
       $(`#tab-${target}`, box)?.focus({ preventScroll: true });
     });
     view.append(tabs, panel);
-    if (method === "qr") {
-      panel.className = "center intro";
-      panel.append(
-        mascot(),
-        btn("获取二维码", () => startQr(), "primary"),
-      );
-    } else {
-      renderFields(panel, methods);
-    }
-    if (account?.connected) {
-      view.append(btn("返回原连接", () => renderConnected(), "plain back"));
-    }
+    return panel;
   }
 
-  function renderFields(panel: HTMLElement, _choices: LoginMethod[]) {
+  function renderFields(panel: HTMLElement) {
     panel.className = "fields";
     const inputs: HTMLInputElement[] = [];
     let challengeId = "";
-    let lastSent = 0;
-    let cooldown: (() => void) | null = null;
-
-    function field(
-      title: string,
-      placeholder: string,
-      type: string,
-      pattern?: string,
-      isArea = false,
-    ): HTMLLabelElement {
-      const label = el("label", title);
-      const input = isArea ? el("textarea") : el("input");
-      if (!isArea) {
-        const inp = input as HTMLInputElement;
-        inp.type = type;
-        if (pattern) inp.pattern = pattern;
-        if (type === "tel") {
-          inp.inputMode = "numeric";
-          inp.maxLength = 24;
-        }
-        inputs.push(inp);
-      } else {
-        const ta = input as HTMLTextAreaElement;
-        ta.rows = 3;
-        ta.maxLength = 16384;
-      }
-      input.autocomplete = "off";
-      input.spellcheck = false;
+    const submit = action("登录并连接", verifyMethod);
+    const cookie = el("textarea");
+    let sentPhone = "";
+    function field(label: string, type: string, pattern?: string) {
+      const input = el("input");
+      input.type = type;
+      input.placeholder = label;
+      input.setAttribute("aria-label", label);
+      input.autocomplete = type === "password" ? "current-password" : "off";
       input.required = true;
-      input.placeholder = placeholder;
-      input.addEventListener("input", update);
-      input.addEventListener("keydown", (ev: Event) => {
-        const e = ev as KeyboardEvent;
-        if (!isArea && e.key === "Enter" && !e.isComposing && valid()) {
-          e.preventDefault();
-          submit.click();
-        }
-      });
-      label.append(input);
-      return label;
-    }
-
-    const submit = btn("验证并连接", () => verifyMethod(), "primary");
-    function allControls(): (HTMLInputElement | HTMLTextAreaElement)[] {
-      return [...panel.querySelectorAll<HTMLInputElement>("input, textarea")];
-    }
-    function valid(): boolean {
-      const list = allControls();
-      return (
-        list.length > 0 &&
-        list.every((c) => c.validity.valid && c.value.trim().length > 0)
-      );
+      if (pattern) {
+        input.pattern = pattern;
+        input.inputMode = "numeric";
+      }
+      inputs.push(input);
+      return input;
     }
     function update() {
-      submit.disabled = !valid();
+      submit.disabled =
+        method === "cookie"
+          ? !cookie.value.trim()
+          : inputs.some(
+              (input) =>
+                input.disabled || !input.validity.valid || !input.value.trim(),
+            );
     }
-
     if (method === "cookie") {
-      const label = field(
-        "Cookie",
-        "粘贴番茄网页登录后的完整 Cookie",
-        "textarea",
-        undefined,
-        true,
-      );
-      panel.append(label);
-      if (account) panel.append(el("small", "验证成功后才会替换现有连接。"));
+      cookie.rows = 4;
+      cookie.maxLength = statusDto!.limits.cookie_max_chars;
+      cookie.placeholder = "粘贴 Cookie";
+      cookie.setAttribute("aria-label", "Cookie");
+      cookie.autocomplete = "off";
+      cookie.spellcheck = false;
+      panel.append(cookie);
     } else if (method === "sms") {
-      const phoneLabel = field("手机号", "11 位手机号", "tel", "1[0-9]{10}");
-      const codeLabel = field("短信验证码", "6 位数字", "text", "[0-9]{4,8}");
-      const tip = el("small");
-      tip.hidden = true;
-      tip.setAttribute("role", "status");
-      const send = btn(
+      const phone = field("手机号", "tel", "1[0-9]{10}");
+      phone.maxLength = 11;
+      const code = field("短信验证码", "text", "[0-9]{6}");
+      code.maxLength = 6;
+      const note = el("small");
+      note.setAttribute("role", "status");
+      let until = 0;
+      const send = action(
         "发送验证码",
         async () => {
           clearAlert();
-          const phone = (
-            phoneLabel.querySelector("input") as HTMLInputElement
-          ).value.trim();
+          const token = flowToken;
+          const ctrl = (opAbort = new AbortController());
+          send.disabled = phone.disabled = true;
+          update();
           try {
-            const res = await request<{
+            const data = await request<{
               challenge_id: string;
               resend_after_sec: number;
-            }>(`/api/me/apps/${encodeURIComponent(slug)}/start`, "POST", {
-              method: "sms",
-              phone,
-              area_code: "+86",
-            });
-            challengeId = res.challenge_id;
-            lastSent = Date.now();
-            codeLabel.querySelector("input")?.focus();
-            cooldown?.();
-            clearInterval(coolTimer);
-            cooldown = () => {
-              const remain = Math.max(
-                0,
-                Math.ceil((lastSent + 60000 - Date.now()) / 1000),
-              );
-              send.disabled = remain > 0;
-              send.textContent = remain ? remain + " 秒后重发" : "发送验证码";
-              tip.hidden = !remain;
-              tip.textContent = remain ? "验证码已发送，请查收短信。" : "";
-              if (!remain) {
-                clearInterval(coolTimer);
-                coolTimer = undefined;
-              }
-            };
-            cooldown();
-            coolTimer = setInterval(cooldown, 500);
-          } catch (e) {
-            if (e instanceof Error && e.name === "AbortError") return;
-            const err =
-              e instanceof HttpError ? e : new HttpError(0, "TIMEOUT", "t");
-            alertBar(err.message, null);
+            }>(
+              `/api/me/apps/${encodeURIComponent(slug)}/start`,
+              "POST",
+              { method: "sms", phone: phone.value, area_code: "+86" },
+              ctrl.signal,
+            );
+            if (token !== flowToken || !box.open) return;
+            challengeId = data.challenge_id;
+            sentPhone = phone.value;
+            code.value = "";
+            until = Date.now() + data.resend_after_sec * 1000;
+            note.textContent =
+              "验证码已发送至尾号 " + sentPhone.slice(-4) + " 的手机";
+            coolTimer = setInterval(updateSms, 500);
+          } finally {
+            if (token === flowToken && box.open) {
+              phone.disabled = false;
+              updateSms();
+              code.focus();
+            }
           }
         },
-        "login",
+        undefined,
+        "quiet",
       );
-      const codeRow = el("div", "", "row");
-      codeRow.append(codeLabel, send);
-      panel.append(phoneLabel, codeRow, tip);
+      function updateSms() {
+        const seconds = Math.ceil((until - Date.now()) / 1000);
+        if (seconds <= 0) clearInterval(coolTimer);
+        send.disabled = seconds > 0 || !phone.validity.valid;
+        send.textContent =
+          seconds > 0
+            ? seconds + " 秒后重发"
+            : sentPhone
+              ? "重新发送"
+              : "发送验证码";
+        note.hidden = code.disabled = !sentPhone || phone.value !== sentPhone;
+        update();
+      }
+      phone.addEventListener("input", updateSms);
+      updateSms();
+      panel.append(group("sms-row", phone, send), code, note);
     } else {
-      panel.append(
-        field("账号", "输入登录账号", "text"),
-        field("密码", "输入登录密码", "password"),
-        el("small", "密码仅用于本次登录验证，不会保存在 Hub。"),
-      );
-      const pass = panel.querySelector(
-        'input[type="password"]',
-      ) as HTMLInputElement | null;
-      if (pass) pass.autocomplete = "current-password";
+      const user = field("账号", "text"),
+        pass = field("密码", "password");
+      pass.maxLength = statusDto!.limits.password_max_chars;
+      panel.append(user, pass);
     }
+    panel.addEventListener("input", update);
+    panel.addEventListener("keydown", (e) => {
+      if (
+        method !== "cookie" &&
+        e.key === "Enter" &&
+        !e.isComposing &&
+        e.target instanceof HTMLInputElement
+      ) {
+        e.preventDefault();
+        submit.click();
+      }
+    });
     panel.append(submit);
     update();
 
@@ -665,9 +694,7 @@ export function appAccount(slug: string) {
       const userVal = inputVals[0] ?? "";
       const passVal = inputVals[1] ?? "";
       const codeVal = inputVals[1] ?? "";
-      const cookieVal =
-        (panel.querySelector("textarea") as HTMLTextAreaElement | null)
-          ?.value ?? "";
+      const cookieVal = cookie.value;
 
       reset("pending", "checking");
       const ctrl = new AbortController();
@@ -704,7 +731,7 @@ export function appAccount(slug: string) {
         if (!box.open || token !== flowToken) return;
         opAbort = null;
         account = data.account;
-        renderConnected("连接成功");
+        renderConnected();
       } catch (e) {
         if (!box.open || token !== flowToken || ctrl.signal.aborted) return;
         opAbort = null;
@@ -725,7 +752,7 @@ export function appAccount(slug: string) {
     }
   }
 
-  function cancelFlow() {
+  function cancelFlow(selected = method) {
     flowToken++;
     stopTimers();
     opAbort?.abort();
@@ -736,7 +763,7 @@ export function appAccount(slug: string) {
     qrEnd = 0;
     scrubInputs();
     if (id) bestEffortCancelAttempt(id);
-    home();
+    disconnected(selected);
   }
 
   async function startQr() {
@@ -759,7 +786,6 @@ export function appAccount(slug: string) {
         ctrl.signal,
       );
       if (!box.open || token !== flowToken) return;
-      opAbort = null;
       attemptId = data.attempt_id;
       qrMatrix = data.matrix;
       qrEnd = data.expires_at;
@@ -774,78 +800,64 @@ export function appAccount(slug: string) {
     }
   }
 
-  function drawQrPane(step: "waiting" | "scanned" | "expired") {
+  function drawQrPane(step: Exclude<Stage, "checking">) {
     stage = step;
     clearInterval(tickTimer);
-    tickTimer = undefined;
+    clearAlert();
     view.replaceChildren();
     view.setAttribute("aria-busy", "false");
-    const pane = el("div", "", "center scan");
-    const paper = el("div", "", "qr-paper");
-    const title = el("h3");
-    title.setAttribute("role", "status");
-    pane.append(paper, title);
-
-    if (step === "expired") {
+    const pane = loginTabs(statusDto!.methods);
+    pane.className = "center scan";
+    const paper = group("qr");
+    pane.append(paper);
+    view.append(btn("取消扫码", () => cancelFlow(), "plain back"));
+    if (step === "expired" || step === "failed") {
+      const failed = step === "failed";
       paper.classList.add("stale");
-      const ns = "http://www.w3.org/2000/svg";
-      const icon = document.createElementNS(ns, "svg");
-      icon.setAttribute("width", "58");
-      icon.setAttribute("height", "58");
-      icon.setAttribute("viewBox", "0 0 24 24");
-      icon.setAttribute("aria-hidden", "true");
-      const hand = document.createElementNS(ns, "path");
-      hand.setAttribute(
-        "d",
-        "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 6v6l4 2",
+      paper.setAttribute("role", failed ? "alert" : "status");
+      paper.append(cat(), el("strong", failed ? "扫码失败" : "二维码已过期"));
+      pane.append(
+        action(failed ? "重新获取二维码" : "刷新二维码", startQr, "refresh"),
       );
-      hand.setAttribute("fill", "none");
-      hand.setAttribute("stroke", "currentColor");
-      hand.setAttribute("stroke-linecap", "round");
-      icon.append(hand);
-      paper.append(icon);
-      title.textContent = "二维码已过期";
-      pane.append(btn("刷新二维码", () => startQr(), "primary"));
-    } else if (step === "scanned") {
-      paper.classList.add("done");
-      paper.append(bloom());
-      title.textContent = "已扫码，请在手机上确认";
-    } else {
-      if (qrMatrix) paper.append(renderQrSvg(qrMatrix));
-      title.textContent = "请用" + appLabel() + " App 扫码";
+      return;
     }
-
-    if (step !== "expired") {
-      const countdown = el("small");
-      pane.append(countdown);
-      const tick = () => {
-        const remaining = Math.max(0, Math.ceil((qrEnd - Date.now()) / 1000));
-        if (remaining <= 0) {
-          expireQr();
-          return;
-        }
-        countdown.textContent =
-          (step === "waiting" ? "等待扫码" : "等待确认") +
-          " · " +
-          remaining +
-          " 秒后过期";
-      };
-      tickTimer = setInterval(tick, 200);
-      tick();
+    if (step === "scanned") {
+      qrMatrix = null;
+      paper.classList.add("scanned");
+      paper.setAttribute("role", "status");
+      paper.append(cat(), el("strong", "已扫码，请在手机确认"));
+    } else if (qrMatrix) paper.append(renderQrSvg(qrMatrix));
+    const time = el("time");
+    pane.append(
+      group(
+        "countdown",
+        el(
+          "strong",
+          step === "scanned" ? "等待确认" : "用" + appLabel() + "扫码",
+        ),
+        time,
+      ),
+    );
+    function tick() {
+      const left = Math.ceil((qrEnd - Date.now()) / 1000);
+      if (left <= 0) return expireQr();
+      time.textContent = [Math.floor(left / 60), left % 60]
+        .map((n) => String(n).padStart(2, "0"))
+        .join(":");
     }
-    pane.append(btn("取消并返回", () => cancelFlow(), "plain back"));
-    view.append(pane);
+    tickTimer = setInterval(tick, 500);
+    tick();
   }
 
-  function expireQr() {
-    if (!attemptId && mode !== "pending") return;
+  function expireQr(step: "expired" | "failed" = "expired") {
     const old = attemptId;
     flowToken++;
     stopTimers();
+    abortOps();
     attemptId = "";
     qrMatrix = null;
     if (old) bestEffortCancelAttempt(old);
-    drawQrPane("expired");
+    drawQrPane(step);
   }
 
   function schedulePoll(ms: number, token: number) {
@@ -861,6 +873,7 @@ export function appAccount(slug: string) {
         `/api/me/apps/${encodeURIComponent(slug)}/poll`,
         "POST",
         { attempt_id: currentAttempt },
+        opAbort?.signal,
       );
       if (!box.open || token !== flowToken || attemptId !== currentAttempt)
         return;
@@ -870,7 +883,7 @@ export function appAccount(slug: string) {
         attemptId = "";
         qrMatrix = null;
         stopTimers();
-        renderConnected("连接成功");
+        renderConnected();
         return;
       }
       if (data.status === "expired") {
@@ -878,20 +891,8 @@ export function appAccount(slug: string) {
         return;
       }
       if (data.status === "failed") {
-        const old = attemptId;
-        attemptId = "";
-        qrMatrix = null;
-        flowToken++;
-        stopTimers();
-        if (old) bestEffortCancelAttempt(old);
-        disconnected("qr");
-        alertBar(
-          data.error_code === "SUPERSEDED_BY_NEWER_LOGIN"
-            ? "账号已在其他窗口完成连接。"
-            : "扫码登录未完成验证。",
-          () => void startQr(),
-          "刷新二维码",
-        );
+        expireQr("failed");
+        if (data.error_code === "SUPERSEDED_BY_NEWER_LOGIN") void load();
         return;
       }
       if (data.status === "scanned" && stage !== "scanned")
@@ -911,113 +912,133 @@ export function appAccount(slug: string) {
     }
   }
 
-  function renderConnected(note = "") {
+  function renderConnected() {
+    if (!account) return disconnected();
     reset("connected");
-    if (!account) {
-      disconnected();
-      return;
-    }
-    if (note) view.append(statusNote(note));
-    const profile = el("div", "", "profile");
-    const avatar = el("div", "", "avatar");
-    avatar.append(bloom());
-    const who = el("div");
-    who.append(
-      el("strong", account.display_name || "已连接账号"),
+    const signal = el("span", "", "signal");
+    signal.setAttribute("role", "status");
+    signal.setAttribute("aria-atomic", "true");
+    const who = group(
+      "who",
+      el("h3", account.display_name || "已连接账号"),
       el("code", "UID " + maskUid(account.account_id)),
     );
-    const live = el("span", "", "live");
-    live.append(el("i"), "已连接");
-    const info = el("dl");
-    const via = el("dd");
-    const methodLabel =
-      account.auth_method && LABELS[account.auth_method]
-        ? LABELS[account.auth_method]
-        : "扫码登录";
-    via.append(el("span", methodLabel, "tag"));
-    info.append(
-      el("dt", "登录方式"),
-      via,
-      el("dt", "上次验活"),
-      el("dd", formatTime(account.last_verified_at)),
+    const ticket = group(
+      "ticket",
+      group("ticket-head", bloom(), who, signal),
+      group("seam"),
     );
-    const head = el("div", "", "row");
-    head.append(avatar, who, live);
-    profile.append(head, info);
+    const meta = el("dl", "", "ticket-meta");
+    function field(symbol: keyof typeof paths, label: string, value: string) {
+      const term = el("dt", label),
+        item = el("dd", value);
+      term.prepend(icon(symbol));
+      meta.append(group("", term, item));
+      return item;
+    }
+    const via = account.auth_method ?? "qr";
+    field(via, "登录方式", LABELS[via]);
+    const time = field(
+      "time",
+      "上次验活",
+      formatTime(account.last_verified_at),
+    );
+    ticket.append(meta);
+    const unlink = action("解绑账号", confirmUnlink, "broken", "quiet");
+    const check = action("立即验活", () =>
+      account?.session_status === "expired" ? disconnected() : verify(),
+    );
+    const actions = group("actions", unlink, check);
+    view.append(ticket, actions);
 
-    const actions = el("div", "", "row manage-actions");
-    const check = btn(
-      "立即验活",
-      async () => {
-        clearAlert();
-        danger.open = false;
-        danger.inert = true;
-        unlink.disabled = true;
-        check.disabled = true;
-        check.setAttribute("aria-busy", "true");
-        check.textContent = "验活中…";
-        const token = flowToken;
-        try {
-          const data = await request<{ account: SafeAccount }>(
-            `/api/me/apps/${encodeURIComponent(slug)}/verify`,
-            "POST",
-            {},
-          );
-          if (!box.open || token !== flowToken) return;
-          account = data.account;
-          if (account.connected) renderConnected("验活成功，连接正常");
-          else {
-            disconnected(undefined, "登录已失效，请重新连接。");
-          }
-        } catch (e) {
-          if (!box.open || token !== flowToken) return;
-          danger.inert = false;
-          unlink.disabled = false;
-          check.disabled = false;
-          check.removeAttribute("aria-busy");
-          check.textContent = "立即验活";
-          const err =
-            e instanceof HttpError ? e : new HttpError(0, "TIMEOUT", "t");
-          alertBar(err.message, () => void check.click(), "重试");
+    function result(state: "ready" | "checking" | "ok" | "expired" | "error") {
+      const labels = {
+        ready: "已连接",
+        checking: "验活中",
+        ok: "验活正常",
+        expired: "已失效",
+        error: "验活超时",
+      };
+      signal.dataset.state = state;
+      signal.textContent = labels[state];
+      if (state !== "ready") {
+        const glyph = icon(
+          state === "checking" ? "refresh" : state === "ok" ? "ok" : "error",
+        );
+        if (state === "checking") glyph.classList.add("turning");
+        signal.prepend(glyph);
+      }
+      check.disabled = unlink.disabled = state === "checking";
+      check.setAttribute("aria-busy", String(check.disabled));
+      check.textContent =
+        state === "expired"
+          ? "重新登录"
+          : state === "error"
+            ? "重试验活"
+            : "立即验活";
+      check.prepend(icon(state === "expired" ? "login" : "refresh"));
+      time.classList.toggle("changed", state === "ok");
+    }
+    result(account.session_status === "expired" ? "expired" : "ready");
+
+    async function verify() {
+      const token = flowToken;
+      result("checking");
+      try {
+        const data = await request<{ account: SafeAccount }>(
+          `/api/me/apps/${encodeURIComponent(slug)}/verify`,
+          "POST",
+          {},
+        );
+        if (!box.open || token !== flowToken) return;
+        account = data.account;
+        if (account.session_status === "unbound") {
+          account = null;
+          return disconnected();
         }
-      },
-      "primary",
-    );
-    const unlink = btn("解绑账号", () => {
-      clearAlert();
-      danger.open = false;
-      actions.hidden = true;
-      local.hidden = false;
-      $(".plain", local)?.focus({ preventScroll: true });
-    });
+        time.textContent = formatTime(account.last_verified_at);
+        result(
+          account.connected
+            ? "ok"
+            : account.session_status === "expired"
+              ? "expired"
+              : "error",
+        );
+      } catch (e) {
+        if (!box.open || token !== flowToken) return;
+        if (e instanceof HttpError && e.status === 401) return showGuest();
+        result("error");
+      }
+    }
 
-    function confirm(upstream: boolean) {
-      const block = el("div", "", "confirm-box");
-      const back = btn(
+    function confirmUnlink() {
+      const detail = el("p", "仅断开 MCP Hub 的连接。");
+      const question = group("question", el("h3", "解绑这个账号？"), detail);
+      const toggle = el("input");
+      toggle.type = "checkbox";
+      const cancel = action(
         "取消",
         () => {
-          if (upstream) {
-            danger.open = false;
-            $("summary", danger)?.focus();
-          } else {
-            block.hidden = true;
-            actions.hidden = false;
-            unlink.focus({ preventScroll: true });
-          }
+          clearAlert();
+          question.replaceWith(meta);
+          actions.replaceChildren(unlink, check);
+          unlink.focus({ preventScroll: true });
         },
-        "plain back",
+        undefined,
+        "quiet",
       );
-      const yes = btn(
-        upstream ? "确认注销并解绑" : "确认解绑",
+      const accept = action(
+        "确认解绑",
         async () => {
-          yes.disabled = true;
+          clearAlert();
+          accept.disabled = cancel.disabled = toggle.disabled = true;
+          accept.textContent = "正在解绑…";
           const token = flowToken;
           try {
             const result = await request<{
-              disconnected: true;
-              upstream_logout: string;
+              upstream_logout: "confirmed" | "unconfirmed" | "not_requested";
             }>(
-              `/api/me/apps/${encodeURIComponent(slug)}?upstream_logout=${upstream ? "true" : "false"}`,
+              `/api/me/apps/${encodeURIComponent(slug)}?upstream_logout=${toggle.checked}`,
               "DELETE",
             );
             if (!box.open || token !== flowToken) return;
@@ -1025,51 +1046,43 @@ export function appAccount(slug: string) {
             disconnected(
               "qr",
               result.upstream_logout === "unconfirmed"
-                ? "已解绑本机连接，上游注销结果未确认。"
-                : upstream
-                  ? "已注销上游登录并解绑。"
-                  : "已解绑，其他设备仍保持登录。",
+                ? "已解绑，上游注销结果未确认。"
+                : result.upstream_logout === "confirmed"
+                  ? "已解绑并注销上游登录"
+                  : "账号已解绑",
             );
           } catch (e) {
-            yes.disabled = false;
             if (!box.open || token !== flowToken) return;
-            const err =
-              e instanceof HttpError ? e : new HttpError(0, "TIMEOUT", "t");
-            alertBar(err.message, () => void yes.click(), "重试");
+            if (e instanceof HttpError && e.status === 401) return showGuest();
+            confirmUnlinkAfterFailure();
           }
         },
-        "primary destructive",
+        undefined,
+        "destroy",
       );
-      block.append(
-        el(
-          "p",
-          upstream
-            ? "将注销" +
-                appLabel() +
-                "的登录会话并解绑，其他设备可能需要重新登录。"
-            : "仅移除 Hub 中的登录状态，其他设备保持登录。",
-        ),
-        (() => {
-          const r = el("div", "", "row");
-          r.append(yes, back);
-          return r;
-        })(),
-      );
-      return block;
-    }
-
-    actions.append(check, unlink);
-    const danger = el("details", "", "fold danger");
-    const local = confirm(false);
-    local.hidden = true;
-    danger.append(el("summary", "同时注销上游登录"), confirm(true));
-    danger.addEventListener("toggle", () => {
-      if (danger.open) {
-        local.hidden = true;
-        actions.hidden = false;
+      function confirmUnlinkAfterFailure() {
+        cancel.disabled = false;
+        toggle.disabled = accept.disabled = false;
+        toggle.checked = false;
+        describe();
+        alertBar("未能解绑，请重新确认", () => cancel.click(), "返回");
       }
-    });
-    view.append(profile, actions, local, danger);
+      function describe() {
+        detail.textContent = toggle.checked
+          ? "其他设备可能需要重新登录。"
+          : "仅断开 MCP Hub 的连接。";
+        accept.textContent = toggle.checked ? "确认注销并解绑" : "确认解绑";
+      }
+      if (slug === "tomato-novel") {
+        const label = el("label", "同时注销上游登录");
+        label.prepend(toggle);
+        question.append(label);
+        toggle.addEventListener("change", describe);
+      }
+      meta.replaceWith(question);
+      actions.replaceChildren(cancel, accept);
+      cancel.focus({ preventScroll: true });
+    }
   }
 
   entry.addEventListener("click", () => {

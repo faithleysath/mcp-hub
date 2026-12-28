@@ -160,6 +160,17 @@ it.each([false, true])(
   },
 );
 
+it("does not fetch on a detail page without a status badge", () => {
+  const { node, doc } = fixture();
+  vi.spyOn(doc, "querySelector").mockImplementation((s) =>
+    s === "#wall" ? null! : node(s),
+  );
+  vi.spyOn(doc, "querySelectorAll").mockReturnValue([]);
+  vi.stubGlobal("fetch", vi.fn());
+  market();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it.each([
   ["在线", true],
   ["离线", false],
