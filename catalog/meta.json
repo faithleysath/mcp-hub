@@ -4,7 +4,7 @@
       "name": "tomato-novel",
       "version": "2.0.0"
     },
-    "instructions": "book_id、item_id 用十进制字符串传递，勿转成数字；取自 search_books、get_book、get_directory，分享链接先用 get_book 解析。单书实时搜正文用 search_book_text；查已归档正文、章节标题或笔记用离线的 search_library。段落锚点统一取 get_chapter 返回的 idx：段评传 list_community、post_community 的 para_index，本地笔记传 put_mark 的 para_index，同步进度传 put_progress 的 paragraph_id（带 book_id、item_id）。归档正文与快照永久保存、不随时间过期，只有显式清理才删正文；结合 freshness、source 与 stale、degraded 说明数据新旧，上游失败降级时告知可能滞后，确需强刷再传 force_refresh。书架、进度、远端标注与发帖需连接番茄账号；未连接或凭证失效时调 get_library_status 取 connect_url 给用户。put_mark 纯本地、不动远端；post_community 绝不自动重试，超时或中断先查 list_community 防重发。翻页把 next_offset 传回 offset、next_cursor 传回 cursor，保持筛选不变直到为 null。整书归档用 manage_library，进度查 get_library_status。"
+    "instructions": "书号 book_id 和章节号 item_id 保留十进制原串，分别从搜书结果和目录获取。段落定位用 get_chapter 的 idx，段评与标注填 para_index，进度填 paragraph_id。翻页把 next_offset 或 next_cursor 传给对应的 offset 或 cursor，遇 null 停止。归档和快照长期保留。按 freshness 判断时效，降级时提示可能滞后，强刷失败也可能返回旧数据。书架、进度、远端标注和发帖需连接番茄账号，失效或未连接时将 get_library_status 的 connect_url 提供给用户。"
   },
   "bilibili": {
     "serverInfo": {
@@ -25,7 +25,7 @@
       "name": "files",
       "version": "1.0.0"
     },
-    "instructions": "私人临时储物柜，文件到期自动清理；只在用户明确要求时外发下载链接，完整链接地址不要写进日志或无关输出。小文本、base64 二进制或本次 run_code 的图片句柄用 put_file 一步存入拿到 file_id；体量超直存限额时先 create_upload 拿短时有效的 upload_url，按原字节数与 MIME 类型单次 PUT 直传后再调 complete_upload 校验入库。查找与读取用 list_files 和 get_file：text 模式分段预览文本并续传 next_offset，image 模式预览小图；get_file 只列有效短链摘要、不重复返回完整地址。外发下载用 create_link 或存入时的 create_link 参数，链接完整地址只在签发响应里出现一次，之后凭 link_id 管理。延寿用 extend_file（从当前重算到期，不顺延已发短链），撤销单条或全部短链用 revoke_link，彻底删除文件并使短链全部失效用 delete_file。跨工具交付时串联 file_id，删除与撤销前先确认用户意图。"
+    "instructions": "文件私有，凭 file_id 跨工具使用，未指定保留期时存放 72 小时，到期自动清理。分步上传时向 upload_url 单次 PUT 原文件，再确认入库。短链最晚随文件到期，完整地址仅在签发时返回，勿写入日志，仅按用户明确要求外发。"
   },
   "ai": {
     "serverInfo": {

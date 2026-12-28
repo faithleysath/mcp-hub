@@ -1,4 +1,5 @@
 import { it, expect, afterAll } from "vitest";
+import { passed, reviewSchema } from "../scripts/prompt-review";
 import { API } from "typescript/sync";
 import {
   styleLint,
@@ -255,6 +256,202 @@ it("catalog-schema rejects incomplete metadata, duplicate names and invalid cont
   ])
     expect(check({ tools: [{ ...t, ...patch }] })).toThrow("catalog-schema");
 });
+it("limits distinct mentions above 40% only for larger localized services", () => {
+  const tools = Array.from({ length: 10 }, (_, i) => ({
+    name: "test_" + i,
+    description: "查阅资料。",
+    outputSchema: { properties: { result: { description: "结果。" } } },
+  }));
+  const check = (scope: string, n: number, count: number) =>
+    lintPromptGroup({
+      scope,
+      tools: tools.slice(0, n),
+      limits: PROMPT_LIMITS.service,
+      instructions:
+        "test_0 " +
+        tools
+          .slice(0, count)
+          .map((t) => t.name)
+          .join(" "),
+    });
+  expect(check("files", 10, 4)).toEqual([]);
+  expect(check("future", 10, 5).join()).toContain(
+    "instructions-tool-mention-ratio",
+  );
+  expect(check("hub", 2, 2)).toEqual([]);
+  for (const slug of ["bilibili", "netease-music", "ai"])
+    expect(check(slug, 10, 10)).toEqual([]);
+});
+
+it("checks nested inputs and outputs, allowing constants and conditional updates", () => {
+  const options = {
+    scope: "files",
+    limits: PROMPT_LIMITS.service,
+    instructions: "查看文件。",
+    tools: [
+      {
+        name: "get_sample",
+        description: "获取文件。",
+        inputSchema: {
+          properties: {
+            data: {
+              description: "文件。",
+              items: {
+                properties: {
+                  missing: {},
+                  kind: { const: "image" },
+                  $media: {},
+                  old: { description: "参见 get_old_tool。" },
+                  mode: { description: "更新时省略沿用原类型。", default: "a" },
+                },
+              },
+            },
+          },
+        },
+        outputSchema: {
+          properties: {
+            rows: {
+              items: {
+                properties: {
+                  id: { description: "Private ID" },
+                  title: { description: "取自 old_tool，回传，WASM。" },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+  };
+  const errors = lintPromptGroup(options);
+  for (const id of [
+    "missing-param-desc",
+    "dead-tool-ref (get_old_tool)",
+    "output-language",
+    "output-input-perspective",
+    "dead-tool-ref (old_tool)",
+    "forbidden-term",
+  ])
+    expect(errors.join()).toContain(id);
+  expect(errors.filter((e) => e.includes("missing-param-desc"))).toHaveLength(
+    1,
+  );
+  expect(errors.join()).not.toContain("schema-dup-default");
+  expect(
+    lintPromptGroup({ ...options, scope: "ai", instructions: "x".repeat(660) }),
+  ).toEqual([]);
+});
+
+it("recognizes required and default paraphrases", () => {
+  for (const [req, def] of [
+    ["必传", "省略时"],
+    ["不可省略", "省略则"],
+    ["必须传", "留空"],
+  ]) {
+    const errors = lintPromptGroup({
+      scope: "files",
+      instructions: "文件。",
+      limits: PROMPT_LIMITS.service,
+      tools: [
+        {
+          name: "sample",
+          description: "读文件。",
+          inputSchema: {
+            required: ["id"],
+            properties: {
+              id: { description: req },
+              mode: { default: "a", description: def + "用甲。" },
+            },
+          },
+          outputSchema: { properties: { result: {} } },
+        },
+      ],
+    });
+    expect(errors.join()).toContain("schema-dup-required");
+    expect(errors.join()).toContain("schema-dup-default");
+  }
+});
+
+it("warns without blocking on long clones, verbatim overlap and enum lists", () => {
+  const warnings: string[] = [];
+  const errors = lintPromptGroup({
+    scope: "files",
+    warnings,
+    instructions: "请保留所有原始文件。",
+    limits: PROMPT_LIMITS.service,
+    tools: [
+      {
+        name: "sample",
+        description: "请保留所有原始文件以便下载。",
+        inputSchema: {
+          properties: {
+            ...Object.fromEntries(
+              ["a", "b", "c", "d"].map((k) => [
+                k,
+                { description: "跳过此前保存的所有结果并重新请求最新内容。" },
+              ]),
+            ),
+            mode: { enum: ["hot", "new"], description: "hot 热门、new 最新。" },
+            tab: { enum: ["cue", "hot"], description: "cue 指提示词。" },
+          },
+        },
+        outputSchema: { properties: { result: {} } },
+      },
+    ],
+  });
+  expect(errors).toEqual([]);
+  expect(warnings).toHaveLength(3);
+  for (const id of [
+    "param-desc-clone-count",
+    "cross-layer-ngram-overlap",
+    "schema-dup-enum-literals",
+  ])
+    expect(warnings.join()).toContain(id);
+});
+
+it("checks hub signatures and reports the full hub only once", () => {
+  const errors = lintAllPrompts({
+    meta: {},
+    catalogTools: [],
+    services: [],
+    hub: {
+      instructions: "查询。",
+      tools: [
+        {
+          name: "sample",
+          description: "查询。",
+          inputSchema: { type: "object" },
+          outputSchema: { type: "object", properties: { result: {} } },
+        },
+      ],
+    },
+  });
+  expect(errors.filter((e) => e.includes("signature-unknown"))).toEqual([
+    "hub.sample: signature-unknown",
+  ]);
+  expect(errors.join()).not.toContain("hub:all");
+});
+
+it("requires strict PASS and zero blocks from magpie", () => {
+  const ok = reviewSchema.parse({ verdict: "PASS", blocks: [], nits: [] });
+  expect(passed(ok)).toBe(true);
+  expect(passed({ ...ok, verdict: "FAIL" })).toBe(false);
+  expect(
+    passed({
+      ...ok,
+      blocks: [
+        { location: "位置", rule: "规则", reason: "原因", suggestion: "建议" },
+      ],
+    }),
+  ).toBe(false);
+  for (const bad of [
+    { ...ok, extra: true },
+    { ...ok, blocks: [{}] },
+    { ...ok, nits: undefined },
+  ])
+    expect(reviewSchema.safeParse(bad).success).toBe(false);
+});
+
 it("prompt-lint passes the live hub and all registered services", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
   expect(catalogMeta["tomato-novel"].instructions).toMatch(/\p{Script=Han}/u);

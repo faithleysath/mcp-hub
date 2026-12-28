@@ -94,6 +94,8 @@ it("keeps hub tools localized and bound to scoped examples and service enums", (
     expect(tools.map((t) => t.name)).toEqual(["search_tools", "run_code"]);
     expect(tools[0].description).toContain("当前可用服务");
     expect(tools[1].description).toMatch(/示例：return await hub\./);
+    if (slug === "tomato-novel")
+      expect(tools[1].description).toContain('search_books({mode:"hot"})');
     const schema = tools[0].inputSchema as any;
     expect(schema.properties.service.enum).toEqual([slug]);
   }

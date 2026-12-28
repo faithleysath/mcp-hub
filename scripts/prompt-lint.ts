@@ -18,7 +18,7 @@ export const PROMPT_LIMITS = {
     paramDescription: 80,
   },
   service: {
-    instructions: 660,
+    instructions: 320,
     toolDescription: 160,
     paramDescription: 96,
   },
@@ -50,7 +50,13 @@ export const FORBIDDEN_TERMS: readonly string[] = [
   "Durable Objects SQLite",
 ];
 
+export const englishServices = new Set(["bilibili", "netease-music", "ai"]);
+
 type SchemaNode = {
+  const?: unknown;
+  anyOf?: SchemaNode[];
+  oneOf?: SchemaNode[];
+  allOf?: SchemaNode[];
   enum?: unknown[];
   type?: string | string[];
   description?: string;
@@ -82,13 +88,13 @@ export type PromptMeta = Record<
 
 function collectFieldNames(schema: SchemaNode | undefined, out: Set<string>) {
   if (!schema || typeof schema !== "object") return;
-  if (schema.properties && typeof schema.properties === "object") {
-    for (const [k, v] of Object.entries(schema.properties)) {
-      out.add(k);
-      collectFieldNames(v, out);
-    }
+  for (const [key, child] of Object.entries(schema.properties ?? {})) {
+    out.add(key);
+    collectFieldNames(child, out);
   }
-  if (schema.items) collectFieldNames(schema.items, out);
+  for (const value of schema.enum ?? [])
+    if (typeof value === "string") out.add(value);
+  for (const child of branches(schema)) collectFieldNames(child, out);
 }
 
 const placeholder =
@@ -107,19 +113,57 @@ function checkForbidden(label: string, text: string, errors: string[]) {
   }
 }
 
+function branches(schema: SchemaNode) {
+  return [
+    ...(schema.items ? [schema.items] : []),
+    ...(typeof schema.additionalProperties === "object"
+      ? [schema.additionalProperties]
+      : []),
+    ...(schema.anyOf ?? []),
+    ...(schema.oneOf ?? []),
+    ...(schema.allOf ?? []),
+  ];
+}
+
 function checkSchemaParams(
   label: string,
   schema: SchemaNode | undefined,
   maxParamDesc: number,
   errors: string[],
+  strict?: {
+    refs: (label: string, text: string) => void;
+    copies: Map<string, number>;
+    warnings: string[];
+    output?: boolean;
+  },
 ) {
   if (!schema || typeof schema !== "object") return;
+  const text = schema.description;
+  if (strict && typeof text === "string") {
+    strict.refs(label, text);
+    if (strict.output) {
+      checkForbidden(label, text, errors);
+      if (!text.trim()) errors.push(label + ": param-empty");
+      else if (!/\p{Script=Han}/u.test(text))
+        errors.push(label + ": output-language");
+      if (/取自|回传|用于传入|原样透传|保留自返回/.test(text))
+        errors.push(label + ": output-input-perspective");
+    }
+  }
   const required = new Set(schema.required ?? []);
   if (schema.properties && typeof schema.properties === "object") {
     for (const [key, prop] of Object.entries(schema.properties)) {
       const pLabel = `${label}.${key}`;
       const desc = prop?.description;
-      if (typeof desc === "string") {
+      if (
+        strict &&
+        !strict.output &&
+        !desc?.trim() &&
+        key !== "$media" &&
+        prop.const === undefined
+      )
+        errors.push(pLabel + ": missing-param-desc");
+      if (!strict?.output && typeof desc === "string") {
         if (!desc.trim()) {
           errors.push(`${pLabel}: param-empty`);
         } else {
@@ -129,7 +173,11 @@ function checkSchemaParams(
             );
           }
           if ("default" in prop && prop.default !== undefined) {
-            if (/默认|\bdefault\b/i.test(desc)) {
+            if (
+              /默认|\bdefault\b/i.test(desc) ||
+              (strict &&
+                /(?<!时)(?:省略时|省略则|留空|不传时|不传则)/.test(desc))
+            ) {
               errors.push(`${pLabel}: schema-dup-default`);
             }
           }
@@ -143,19 +191,40 @@ function checkSchemaParams(
             }
           }
           if (required.has(key)) {
-            if (/必填|必须提供|\brequired\b/i.test(desc)) {
+            if (
+              /必填|必须提供|\brequired\b/i.test(desc) ||
+              (strict && /必传|不可省略|必须传/.test(desc))
+            ) {
               errors.push(`${pLabel}: schema-dup-required`);
             }
           }
           checkForbidden(pLabel, desc, errors);
+          if (strict) {
+            const copies = (strict.copies.get(desc) ?? 0) + 1;
+            strict.copies.set(desc, copies);
+            if (copies === 4 && chars(desc) >= 15)
+              strict.warnings.push(
+                pLabel + ": param-desc-clone-count (" + desc + ")",
+              );
+            const values = prop.enum ?? [];
+            const words = new Set(desc.match(/[A-Za-z][\w-]*/g));
+            if (
+              values.length >= 2 &&
+              values.every((v) => typeof v === "string" && words.has(v))
+            )
+              strict.warnings.push(pLabel + ": schema-dup-enum-literals");
+          }
         }
       }
-      checkSchemaParams(pLabel, prop, maxParamDesc, errors);
+      checkSchemaParams(pLabel, prop, maxParamDesc, errors, strict);
     }
   }
-  if (schema.items) {
-    checkSchemaParams(`${label}[]`, schema.items, maxParamDesc, errors);
-  }
+  for (const child of strict
+    ? branches(schema)
+    : schema.items
+      ? [schema.items]
+      : [])
+    checkSchemaParams(label + "[]", child, maxParamDesc, errors, strict);
 }
 
 function referenceNames(tools: PromptTool[]) {
@@ -179,12 +248,18 @@ const metadata = new Set([
   "notice",
 ]);
 
-function checkContract(label: string, tool: PromptTool, errors: string[]) {
+function checkContract(
+  label: string,
+  tool: PromptTool,
+  errors: string[],
+  legacy: boolean,
+) {
   const input = tool.inputSchema?.properties ?? {};
-  for (const [key, prop] of Object.entries(input)) {
-    if (!prop.description?.trim())
-      errors.push(label + "." + key + ": missing-param-desc");
-  }
+  if (legacy)
+    for (const [key, prop] of Object.entries(input)) {
+      if (!prop.description?.trim())
+        errors.push(label + "." + key + ": missing-param-desc");
+    }
   if ("count" in input) errors.push(label + ": use limit instead of count");
   const output = tool.outputSchema?.properties ?? {};
   // Only business properties are governed here. MCP envelopes and OAuth are protocol-owned.
@@ -219,10 +294,17 @@ export function lintPromptGroup(options: {
   tools: PromptTool[];
   limits: (typeof PROMPT_LIMITS)["hub"] | (typeof PROMPT_LIMITS)["service"];
   mounted?: Record<string, string[]>;
+  warnings?: string[];
 }): string[] {
   const { scope, instructions, tools, limits } = options;
   const errors: string[] = [];
 
+  const legacy = englishServices.has(scope);
+  const budget = legacy ? 660 : limits.instructions;
+  const warnings = options.warnings ?? [];
+  const strict = legacy
+    ? undefined
+    : { refs: checkRefs, copies: new Map<string, number>(), warnings };
   const known = referenceNames(tools);
   for (const [slug, names] of Object.entries(options.mounted ?? {})) {
     known.add(slug.replaceAll("-", "_"));
@@ -238,18 +320,31 @@ export function lintPromptGroup(options: {
   if (!instructions || !instructions.trim()) {
     errors.push(`${scope}.instructions: empty`);
   } else {
-    if (chars(instructions) > limits.instructions) {
+    if (chars(instructions) > budget) {
       errors.push(
-        `${scope}.instructions: too-long (${chars(instructions)}>${limits.instructions})`,
+        `${scope}.instructions: too-long (${chars(instructions)}>${budget})`,
       );
     }
     checkForbidden(`${scope}.instructions`, instructions, errors);
     checkRefs(`${scope}.instructions`, instructions);
+    if (!legacy && tools.length >= 6) {
+      const words = new Set(instructions.match(/\w+/g));
+      const mentioned = tools.filter((t) => words.has(t.name)).length;
+      if (mentioned / tools.length > 0.4)
+        errors.push(
+          scope +
+            ": instructions-tool-mention-ratio (" +
+            mentioned +
+            "/" +
+            tools.length +
+            ")",
+        );
+    }
   }
 
   for (const tool of tools) {
     const tLabel = `${scope}.${tool.name}`;
-    checkContract(tLabel, tool, errors);
+    checkContract(tLabel, tool, errors, legacy);
     if (tool.title) checkForbidden(tLabel + ".title", tool.title, errors);
     const desc = tool.description ?? "";
     if (!desc.trim()) {
@@ -265,13 +360,31 @@ export function lintPromptGroup(options: {
       }
       checkForbidden(tLabel, desc, errors);
       checkRefs(tLabel, desc);
+      if (!legacy) {
+        const overlap = [...desc.matchAll(/(?=(\p{Script=Han}{8}))/gu)].find(
+          (m) => instructions.includes(m[1]),
+        );
+        if (overlap)
+          warnings.push(
+            tLabel + ": cross-layer-ngram-overlap (" + overlap[1] + ")",
+          );
+      }
     }
     checkSchemaParams(
       tLabel,
       tool.inputSchema,
       limits.paramDescription,
       errors,
+      strict,
     );
+    if (strict)
+      checkSchemaParams(
+        tLabel + ".output",
+        tool.outputSchema,
+        limits.paramDescription,
+        errors,
+        { ...strict, output: true },
+      );
   }
 
   return errors;
@@ -301,6 +414,7 @@ export function lintAllPrompts(options: {
   catalogTools: PromptTool[];
   hub?: { instructions: string; tools: PromptTool[] };
   services?: readonly string[];
+  warnings?: string[];
 }): string[] {
   const hub = options.hub ?? getHubPromptSnapshot();
   const targetServices = options.services ?? PROMPT_HYGIENE_SERVICES;
@@ -313,6 +427,7 @@ export function lintAllPrompts(options: {
       tools: hub.tools,
       limits: PROMPT_LIMITS.hub,
       mounted: scope().map,
+      warnings: options.warnings,
     }),
   );
 
@@ -329,18 +444,16 @@ export function lintAllPrompts(options: {
       JSON.stringify(musicItems.map((t) => t.api_id))
   )
     errors.push("netease-music: template enum drift");
-  const all = scope();
-  for (const slug of [undefined, ...services.map((s) => s.slug)]) {
-    const access = slug
-      ? scope(
-          Object.fromEntries(
-            services.map((s) => [s.slug, { enabled: s.slug === slug }]),
-          ),
-        )
-      : all;
+  for (const { slug } of services) {
+    const access = scope(
+      Object.fromEntries(
+        services.map((s) => [s.slug, { enabled: s.slug === slug }]),
+      ),
+    );
     errors.push(
       ...lintPromptGroup({
-        scope: "hub:" + (slug ?? "all"),
+        scope: "hub:" + slug,
+        warnings: options.warnings,
         instructions: hub.instructions,
         tools: scopedTools(access).tools as unknown as PromptTool[],
         mounted: access.map,
@@ -349,10 +462,21 @@ export function lintAllPrompts(options: {
     );
   }
 
-  for (const tool of options.catalogTools) {
+  for (const tool of [
+    ...options.catalogTools,
+    ...hub.tools.map((t) => ({ ...t, service: "hub" })),
+  ]) {
     const label = tool.service + "." + tool.name;
     const input = signature(tool.inputSchema ?? {});
-    const output = signature(tool.outputSchema ?? {}, label);
+    let output = signature(tool.outputSchema ?? {}, label);
+    // The hub carries arbitrary JSON results and opaque schema documents.
+    if (label === "hub.run_code")
+      output = output.replace(/^{value:unknown(?=[,}])/, "{value:JSON");
+    if (label === "hub.search_tools")
+      output = output.replace(
+        /\b(inputSchema|outputSchema)\?:\{\}/g,
+        "$1?:Schema",
+      );
     if (/(?<!")\bunknown\b(?!")/.test(input + output))
       errors.push(label + ": signature-unknown");
     const emptyArgs =
@@ -370,6 +494,7 @@ export function lintAllPrompts(options: {
         instructions,
         tools: svcTools,
         limits: PROMPT_LIMITS.service,
+        warnings: options.warnings,
       }),
     );
   }
@@ -410,7 +535,10 @@ if (import.meta.main) {
   const { meta, catalogTools } = staged
     ? readCatalogFromGitIndex()
     : readCatalogFromDisk();
-  const errors = lintAllPrompts({ meta, catalogTools });
+  const warnings: string[] = [];
+  const errors = lintAllPrompts({ meta, catalogTools, warnings });
+  for (const warning of new Set(warnings))
+    console.warn("Prompt warning: " + warning);
   if (errors.length) {
     console.error(
       "Prompt lint failed:\n" + errors.map((e) => `  - ${e}`).join("\n"),

@@ -27,6 +27,6 @@
 ## 验收、发布与文档
 
 - Node 24，npm ci --ignore-scripts。按 .agents/skills/verify-mcp-hub/SKILL.md 增量验证，终验 npm run verify-mcp-hub、git diff --check、gitleaks dir --redact . 和 gitleaks git --redact --log-opts=--all。临时文件只放 /tmp。
-- 工具、instructions 或服务变更后 npm run catalog，一并审查 catalog/tools.json 与 catalog/meta.json。提交前按 .githooks/pre-commit 要求签字 CATALOG_REVIEWED=<hash8>；严禁 --no-verify。
+- 工具、instructions 或服务变更后 npm run catalog，一并审查 catalog/tools.json 与 catalog/meta.json。暂存目录变更由 .githooks/pre-commit 先执行 prompt-lint，再通过本机 magpie 独立审稿，内容相同可复用 .git 内通过票据；严禁 --no-verify。
 - 本地验证不等同上线授权。未经明确批准不提交、推送、合并、迁移线上 D1、修改线上资源或密钥。上线前完成代码与视觉双审、核对 D1 迁移状态及绑定、回滚点、香港媒体路由和认证配置；按 CI 发布香港源站、番茄 Worker、D1、网关，再验收认证与工具清单。禁止 workers_dev 与 preview_urls。不得在应用发布时改写域名。
 - 根与服务 README 只写开源用户可用的功能和接入说明；不写本机路径、个人运维仓、VPS、绑定或内部缓存版本。新增服务同步适配器、策略、目录、中文文案、关键词和测试。各服务必备 manifest.ts、tools.ts；inline 不设独立入口，service 需 index.ts 和私有 wrangler.jsonc，remote 需 index.ts、main.ts。

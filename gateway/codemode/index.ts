@@ -50,7 +50,12 @@ export function hubTools(access: Scope) {
             !("required" in t.inputSchema && t.inputSchema.required?.length),
         );
         const example = simple ?? available[0];
-        const args = simple ? "{}" : "args";
+        const args =
+          example?.id === "tomato-novel.search_books"
+            ? '{mode:"hot"}'
+            : simple
+              ? "{}"
+              : "args";
         const suffix = example
           ? ` 示例：return await hub.${normalize(example.service)}.${normalize(example.name)}(${args})。`
           : "";

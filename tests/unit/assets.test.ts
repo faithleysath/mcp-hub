@@ -5,6 +5,7 @@ import { headers } from "../../shared/security";
 import { errors } from "#auth-error";
 import { renderErrorPages, renderConsentPage } from "../../web/views/render";
 import { consent as generated } from "#oauth-consent";
+import tools from "../../catalog/tools.json";
 import { catalog, toolCount } from "../../catalog";
 import { toolTitles } from "../../web/content/tool-titles.zh-CN";
 import { title } from "../../web/content/portal";
@@ -183,7 +184,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
     '<code>get_chapter</code><span class="zh">章节正文</span>',
   );
   expect(html["servers/tomato-novel.html"]).toContain(
-    "分页读取单章清洁正文段落与插图，优先返回已永久归档的正文。",
+    tools.find((tool) => tool.id === "tomato-novel.get_chapter")!.description,
   );
   expect(html["servers/tomato-novel.html"]).not.toContain(
     "阅读正文和插图，可按关键词定位片段或查看前后章。",
