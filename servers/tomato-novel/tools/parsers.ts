@@ -385,8 +385,13 @@ export function parseParaCounts(json: any) {
 export function parseHighlights(json: any, excerptMode: boolean) {
   const d = json?.data;
   const out: { text: string; para_index?: number }[] = [];
-  if (excerptMode) {
-    const arr = d?.excerpt_data || d?.list || (Array.isArray(d) ? d : []);
+  const excerptArr =
+    d?.excerpt_data || d?.list || (Array.isArray(d) ? d : []);
+  if (
+    excerptMode &&
+    !(Array.isArray(excerptArr) && excerptArr.length === 0)
+  ) {
+    const arr = Array.isArray(excerptArr) ? excerptArr : [];
     for (const x of Array.isArray(arr) ? arr : []) {
       const t = cleanText(
         x?.cell_abstract ??

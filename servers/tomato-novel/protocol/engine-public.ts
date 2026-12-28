@@ -1372,6 +1372,22 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
+        const exList = r.json?.data?.excerpt_data ?? r.json?.data?.list;
+        // API-115 returns an empty excerpt_data shell on CF overseas egress; API-114 serves CF normally.
+        if (
+          r.json?.code === 0 &&
+          (!Array.isArray(exList) || exList.length === 0)
+        ) {
+          const fb = await unsignedGet(
+            "API-114",
+            "/reading/reader/book/highlight/v:version/",
+            { book_id: args.book_id },
+          );
+          const hi = fb.json?.data?.highlight_items;
+          if (fb.json?.code === 0 && Array.isArray(hi) && hi.length > 0) {
+            return { json: fb.json, trace, fallbackUsed: true };
+          }
+        }
         return { json: r.json ?? {}, trace };
       }
       case "circle_topics": {

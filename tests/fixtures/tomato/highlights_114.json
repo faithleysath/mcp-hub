@@ -1,0 +1,116 @@
+{
+  "code": 0,
+  "message": "SUCCESS",
+  "data": {
+    "highlight_items": [
+      {
+        "item_id": "6570539844882137603",
+        "highlight_paras": [
+          {
+            "content": "“我是谁？我是龙尘”",
+            "position": {
+              "start_container_index": 0,
+              "start_element_index": 0,
+              "start_element_offset": 0,
+              "end_container_index": 0,
+              "end_element_index": 0,
+              "end_element_offset": 10,
+              "order_info_v2": {
+                "start_element_order": 1,
+                "end_element_order": 0
+              }
+            },
+            "comment_cnt": 10447,
+            "tag": {
+              "text": "名场面",
+              "highlight": true,
+              "has_fire_icon": true
+            }
+          }
+        ],
+        "highlight_comment_num": 10447,
+        "style": {
+          "tags": [
+            {
+              "text": "1万条评论",
+              "highlight": false,
+              "has_fire_icon": false
+            }
+          ]
+        }
+      },
+      {
+        "item_id": "6570539844856971790",
+        "highlight_paras": [
+          {
+            "content": "龙尘在记忆中寻找了半天，忽然在无数炼丹术中，找到了一门唯一的武学记忆——九星霸体决。",
+            "position": {
+              "start_container_index": 22,
+              "start_element_index": 0,
+              "start_element_offset": 0,
+              "end_container_index": 22,
+              "end_element_index": 0,
+              "end_element_offset": 41,
+              "order_info_v2": {
+                "start_element_order": 23,
+                "end_element_order": 23
+              }
+            },
+            "comment_cnt": 3631,
+            "tag": {
+              "text": "名场面",
+              "highlight": true,
+              "has_fire_icon": true
+            }
+          }
+        ],
+        "highlight_comment_num": 3631,
+        "style": {
+          "tags": [
+            {
+              "text": "3631条评论",
+              "highlight": false,
+              "has_fire_icon": false
+            }
+          ]
+        }
+      },
+      {
+        "item_id": "6570539844911497736",
+        "highlight_paras": [
+          {
+            "content": "那人脸色一红，经过龙尘提醒，看了看自己五尺多高，四尺半多宽的身材，感觉好像自己似乎是胖了那么一点点。",
+            "position": {
+              "start_container_index": 48,
+              "start_element_index": 0,
+              "start_element_offset": 0,
+              "end_container_index": 48,
+              "end_element_index": 0,
+              "end_element_offset": 50,
+              "order_info_v2": {
+                "start_element_order": 49,
+                "end_element_order": 0
+              }
+            },
+            "comment_cnt": 2729,
+            "tag": {
+              "text": "名场面",
+              "highlight": true,
+              "has_fire_icon": true
+            }
+          }
+        ],
+        "highlight_comment_num": 2729,
+        "style": {
+          "tags": [
+            {
+              "text": "2729条评论",
+              "highlight": false,
+              "has_fire_icon": false
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

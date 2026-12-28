@@ -1099,7 +1099,7 @@ export async function handleListCommunity(
       offset: effectiveOffset,
       limit,
       item_version: itemVersion,
-      pv: 2,
+      pv: kind === "excerpts" ? 3 : 2,
     },
     tier: "F3",
     windowSec: windowClean,

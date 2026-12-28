@@ -89,6 +89,13 @@ describe("tomato golden fixtures from live upstream shapes", () => {
     expect(ex[0]!.para_index).toBe(60);
     expect(ex[1]!.para_index).toBe(85);
 
+    const fb = parseHighlights(fixture("highlights_114"), true);
+    expect(fb.length).toBeGreaterThanOrEqual(3);
+    for (const h of fb) {
+      expect(h.text.length).toBeGreaterThan(0);
+      expect(Number.isInteger(h.para_index)).toBe(true);
+    }
+
     const t = parseTopics(fixture("circle_topics_116_user_only"));
     expect(t).toHaveLength(2);
     expect(t[0]!.topic_id).toMatch(/^\d+$/);

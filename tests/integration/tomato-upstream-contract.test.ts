@@ -411,6 +411,70 @@ describe("community golden contracts through real engine and handlers", () => {
     );
     expect(drift.degraded).toBe(true);
   });
+
+  it("falls back to API-114 highlights with para_index when API-115 returns CF empty shell", async () => {
+    const urls: string[] = [];
+    const { engine } = makeEngine((c) => {
+      urls.push(c.url);
+      if (c.url.includes("/excerpt/list/v"))
+        return jsonRes({
+          code: 0,
+          data: {
+            excerpt_data: [],
+            excerpt_type: 0,
+            has_more: false,
+            count: 0,
+            next_offset: 0,
+          },
+        });
+      if (c.url.includes("/reading/reader/book/highlight/v:version/"))
+        return jsonRes(fixture("highlights_114"));
+      return jsonRes({ code: 0 });
+    });
+    const ctx = makeCtx(engine);
+    const ex: any = await handleListCommunity(
+      {
+        kind: "excerpts",
+        book_id: "6569998018232192008",
+        limit: 2,
+        force_refresh: true,
+      },
+      ctx,
+    );
+    expect(urls.some((u) => u.includes("/excerpt/list/v"))).toBe(true);
+    expect(
+      urls.some((u) =>
+        u.startsWith(
+          "https://reading.snssdk.com/reading/reader/book/highlight/v:version/",
+        ),
+      ),
+    ).toBe(true);
+    expect(ex.highlights).toHaveLength(2);
+    expect(ex.returned).toBe(2);
+    expect(ex.degraded).toBe(false);
+    expect(ex.has_more).toBe(false);
+    for (const h of ex.highlights) {
+      expect(h.text.length).toBeGreaterThan(0);
+      expect(Number.isInteger(h.para_index)).toBe(true);
+    }
+
+    urls.length = 0;
+    const { engine: engine2 } = makeEngine((c) => {
+      urls.push(c.url);
+      if (c.url.includes("/excerpt/list/v"))
+        return jsonRes(fixture("excerpts_115"));
+      if (c.url.includes("/highlight/"))
+        return jsonRes(fixture("highlights_114"));
+      return jsonRes({ code: 0 });
+    });
+    const ex2: any = await handleListCommunity(
+      { kind: "excerpts", book_id: "6982529841564224526", limit: 10 },
+      makeCtx(engine2),
+    );
+    expect(ex2.highlights.length).toBeGreaterThanOrEqual(2);
+    expect(ex2.highlights[0].para_index).toBe(60);
+    expect(urls.some((u) => u.includes("/highlight/"))).toBe(false);
+  });
 });
 
 describe("search, short_story, related and item_info contracts", () => {
