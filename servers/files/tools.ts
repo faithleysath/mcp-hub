@@ -100,7 +100,9 @@ export const tools = [
         encoding: z
           .enum(["utf8", "base64"])
           .default("utf8")
-          .describe("指定 content 的编码方式，使用图片句柄时忽略。"),
+          .describe(
+            "直接写文本时按 UTF-8 保存，二进制内容请先编码成 base64 再选择该模式。使用图片句柄时忽略此项。",
+          ),
         media_handle: desc(
           handle.optional(),
           "请原样传入本次 run_code 调用结果中 images 里的图片句柄对象。",
@@ -152,7 +154,10 @@ export const tools = [
     "浏览储物柜文件",
     "从新到旧列出已入库且未过期的文件。",
     z.strictObject({
-      kind: desc(listing.shape.kind, "媒体类别。"),
+      kind: desc(
+        listing.shape.kind,
+        "按媒体类别筛选。application/json 归入 text，未归入图片、音频、视频或文本的文件归入 binary。",
+      ),
       source_service: desc(
         listing.shape.source_service,
         "保存文件的服务标识。",
@@ -173,7 +178,9 @@ export const tools = [
       mode: z
         .enum(["meta", "text", "image"])
         .default("meta")
-        .describe("按文件类别选择预览方式，图片限 4 MiB 以内。"),
+        .describe(
+          "meta 只查文件信息和有效短链摘要。预览时须选择与文件类型相符的模式，图片不能超过 4 MiB。",
+        ),
       offset: z
         .int()
         .min(0)

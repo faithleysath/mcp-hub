@@ -17,7 +17,7 @@
       "properties": {
         "mode": {
           "default": "search",
-          "description": "搜索入口，cue 指提示词。",
+          "description": "suggest 根据输入补全搜索词，cue 获取平台推荐的搜索提示词，character 查角色卡片。",
           "type": "string",
           "enum": [
             "search",
@@ -35,7 +35,7 @@
         },
         "tab": {
           "default": "book",
-          "description": "仅搜书时选择检索范围，fulltext 按正文线索匹配。",
+          "description": "仅搜书时生效。book 查书籍，fulltext 根据正文线索找书，返回的仍是书籍列表。",
           "type": "string",
           "enum": [
             "all",
@@ -345,7 +345,7 @@
             "rank",
             "short_stories"
           ],
-          "description": "浏览入口，mall 指书城。"
+          "description": "mall 列出书城频道和榜单卡片，rank 查看指定榜单里的书，short_stories 只列出短篇供选读。"
         },
         "gender": {
           "default": "male",
@@ -710,7 +710,7 @@
       "properties": {
         "view": {
           "default": "detail",
-          "description": "查看内容，urge 指催更统计。",
+          "description": "related 查相似书，share 取分享文案和链接，short_url 生成短链，resolve_link 从链接解析书号。urge 查章节催更人数，short_story 读短篇正文。",
           "type": "string",
           "enum": [
             "detail",
@@ -1158,7 +1158,7 @@
       "properties": {
         "mode": {
           "default": "toc",
-          "description": "查询内容，toc 指目录。",
+          "description": "toc 同步并列出章节目录，item_info 按章节编号批量查标题、版本等信息。",
           "type": "string",
           "enum": [
             "toc",
@@ -1813,7 +1813,7 @@
             "circle_comments",
             "circle_forum"
           ],
-          "description": "社区内容类别，para_counts 指各段评论数。"
+          "description": "para_counts 各段评论数，bullet_comments 弹幕，highlights 热门划线，excerpts 书摘。circle_forum 只查书圈编号 forum_id。"
         },
         "book_id": {
           "description": "查看书评、划线、书摘、书圈、章评或段评时需要书号。如果本地已有章节记录，系统可自动补全。",
@@ -1843,7 +1843,7 @@
         },
         "reply_space": {
           "default": "book",
-          "description": "父评论所在位置，sub_reply 指楼中楼。",
+          "description": "查回复时按父评论所在位置选择。要看某条回复下的嵌套回复（楼中楼），选 sub_reply，可用 ref_reply_id 指定那条回复。",
           "type": "string",
           "enum": [
             "book",
@@ -1858,7 +1858,7 @@
           "pattern": "^\\d{1,24}$"
         },
         "author_user_id": {
-          "description": "在 circle_forum 中筛选作者。",
+          "description": "用 circle_forum 查询书圈编号时，可一并提供作者的用户编号。",
           "type": "string",
           "maxLength": 32
         },
@@ -2164,7 +2164,7 @@
             "add_reply",
             "react"
           ],
-          "description": "互动动作，react 指赞踩或取消。"
+          "description": "add_para_comment 发布段评，react 对已有评论点赞、点踩或取消操作。"
         },
         "book_id": {
           "description": "发书评或段评时请提供书号。回复评论时，如果本地没有该章对应的书号，也需要填写。",
@@ -2215,7 +2215,7 @@
           "pattern": "^\\d{1,24}$"
         },
         "reaction": {
-          "description": "对评论表态时，选择要执行的赞踩操作。",
+          "description": "unlike 取消点赞，dislike 点踩，undislike 取消点踩。",
           "type": "string",
           "enum": [
             "like",
@@ -2707,7 +2707,7 @@
       "properties": {
         "view": {
           "default": "all",
-          "description": "选择要查看哪些书的进度，或查看单本书的已读章节。",
+          "description": "book 查询一本书读到了哪一段，read_chapters 列出这本书已读的章节编号。",
           "type": "string",
           "enum": [
             "all",
@@ -3100,7 +3100,7 @@
       "properties": {
         "view": {
           "default": "items",
-          "description": "查看汇总或明细。",
+          "description": "按书统计标注数量，或选 items 逐条查看标注明细。",
           "type": "string",
           "enum": [
             "books",
@@ -3124,7 +3124,7 @@
         },
         "kind": {
           "default": "all",
-          "description": "标注类别。",
+          "description": "highlight 只筛选个人划线，不含社区热门划线。",
           "type": "string",
           "enum": [
             "all",
@@ -3385,7 +3385,7 @@
             "upsert",
             "delete"
           ],
-          "description": "标注处理方式。"
+          "description": "用 upsert 新建或更新本地标注。"
         },
         "mark_id": {
           "description": "删除或更新时，请填写已有标注的本地编号。使用 upsert 时不填编号就会新建。",
@@ -3395,7 +3395,7 @@
         },
         "kind": {
           "default": "note",
-          "description": "标注类别，更新时省略沿用原类型。",
+          "description": "highlight 表示个人划线。更新时省略此项会沿用原类型。",
           "type": "string",
           "enum": [
             "highlight",
@@ -3615,7 +3615,7 @@
         },
         "scope": {
           "default": "all",
-          "description": "检索范围，bodies 指章节正文。",
+          "description": "books 查书籍信息，chapters 只查章节标题，bodies 查已建索引的正文，marks 查标注中的摘录、笔记和标签。",
           "type": "string",
           "enum": [
             "all",
@@ -4204,7 +4204,7 @@
             "disable_fulltext_index",
             "purge_book_bodies"
           ],
-          "description": "选择要执行的操作。step_archive 会立即执行一轮归档。"
+          "description": "step_archive 同步推进一片归档，完成这片后返回。disable_fulltext_index 只移除正文索引，purge_book_bodies 清空本地正文及其索引。"
         },
         "book_id": {
           "type": "string",
@@ -16451,7 +16451,7 @@
         },
         "encoding": {
           "default": "utf8",
-          "description": "指定 content 的编码方式，使用图片句柄时忽略。",
+          "description": "直接写文本时按 UTF-8 保存，二进制内容请先编码成 base64 再选择该模式。使用图片句柄时忽略此项。",
           "type": "string",
           "enum": [
             "utf8",
@@ -16961,7 +16961,7 @@
       "type": "object",
       "properties": {
         "kind": {
-          "description": "媒体类别。",
+          "description": "按媒体类别筛选。application/json 归入 text，未归入图片、音频、视频或文本的文件归入 binary。",
           "type": "string",
           "enum": [
             "image",
@@ -17132,7 +17132,7 @@
         },
         "mode": {
           "default": "meta",
-          "description": "按文件类别选择预览方式，图片限 4 MiB 以内。",
+          "description": "meta 只查文件信息和有效短链摘要。预览时须选择与文件类型相符的模式，图片不能超过 4 MiB。",
           "type": "string",
           "enum": [
             "meta",

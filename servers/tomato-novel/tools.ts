@@ -125,7 +125,9 @@ export const tools = [
       mode: z
         .enum(["search", "suggest", "hot", "cue", "character"])
         .default("search")
-        .describe("搜索入口，cue 指提示词。"),
+        .describe(
+          "suggest 根据输入补全搜索词，cue 获取平台推荐的搜索提示词，character 查角色卡片。",
+        ),
       query: z
         .string()
         .min(1)
@@ -137,7 +139,9 @@ export const tools = [
       tab: z
         .enum(["all", "book", "fulltext"])
         .default("book")
-        .describe("仅搜书时选择检索范围，fulltext 按正文线索匹配。"),
+        .describe(
+          "仅搜书时生效。book 查书籍，fulltext 根据正文线索找书，返回的仍是书籍列表。",
+        ),
       ...pageInput,
       force_refresh: forceInput,
     }),
@@ -172,7 +176,9 @@ export const tools = [
     input: z.strictObject({
       mode: z
         .enum(["categories", "category_books", "mall", "rank", "short_stories"])
-        .describe("浏览入口，mall 指书城。"),
+        .describe(
+          "mall 列出书城频道和榜单卡片，rank 查看指定榜单里的书，short_stories 只列出短篇供选读。",
+        ),
       gender: z
         .enum(["male", "female"])
         .default("male")
@@ -265,7 +271,9 @@ export const tools = [
           "resolve_link",
         ])
         .default("detail")
-        .describe("查看内容，urge 指催更统计。"),
+        .describe(
+          "related 查相似书，share 取分享文案和链接，short_url 生成短链，resolve_link 从链接解析书号。urge 查章节催更人数，short_story 读短篇正文。",
+        ),
       book_id: idStr
         .optional()
         .describe(
@@ -349,7 +357,9 @@ export const tools = [
       mode: z
         .enum(["toc", "item_info", "summaries"])
         .default("toc")
-        .describe("查询内容，toc 指目录。"),
+        .describe(
+          "toc 同步并列出章节目录，item_info 按章节编号批量查标题、版本等信息。",
+        ),
       book_id: idStr.optional().describe("目录和摘要需指定书号。"),
       item_ids: z
         .array(idStr)
@@ -486,7 +496,9 @@ export const tools = [
           "circle_comments",
           "circle_forum",
         ])
-        .describe("社区内容类别，para_counts 指各段评论数。"),
+        .describe(
+          "para_counts 各段评论数，bullet_comments 弹幕，highlights 热门划线，excerpts 书摘。circle_forum 只查书圈编号 forum_id。",
+        ),
       book_id: idStr
         .optional()
         .describe(
@@ -516,13 +528,15 @@ export const tools = [
       reply_space: z
         .enum(["book", "chapter", "paragraph", "sub_reply"])
         .default("book")
-        .describe("父评论所在位置，sub_reply 指楼中楼。"),
+        .describe(
+          "查回复时按父评论所在位置选择。要看某条回复下的嵌套回复（楼中楼），选 sub_reply，可用 ref_reply_id 指定那条回复。",
+        ),
       ref_reply_id: idStr.optional().describe("楼中楼的目标回复号。"),
       author_user_id: z
         .string()
         .max(32)
         .optional()
-        .describe("在 circle_forum 中筛选作者。"),
+        .describe("用 circle_forum 查询书圈编号时，可一并提供作者的用户编号。"),
       sort: z.enum(["hot", "latest"]).default("hot").describe("评论排序依据。"),
       cursor: z.string().max(512).optional().describe("续页游标。"),
       offset: z
@@ -569,7 +583,9 @@ export const tools = [
     input: z.strictObject({
       action: z
         .enum(["add_book_review", "add_para_comment", "add_reply", "react"])
-        .describe("互动动作，react 指赞踩或取消。"),
+        .describe(
+          "add_para_comment 发布段评，react 对已有评论点赞、点踩或取消操作。",
+        ),
       book_id: idStr
         .optional()
         .describe(
@@ -614,7 +630,7 @@ export const tools = [
       reaction: z
         .enum(["like", "unlike", "dislike", "undislike"])
         .optional()
-        .describe("对评论表态时，选择要执行的赞踩操作。"),
+        .describe("unlike 取消点赞，dislike 点踩，undislike 取消点踩。"),
     }),
     output: z.strictObject({
       action: z.string(),
@@ -695,7 +711,9 @@ export const tools = [
       view: z
         .enum(["all", "book", "read_chapters"])
         .default("all")
-        .describe("选择要查看哪些书的进度，或查看单本书的已读章节。"),
+        .describe(
+          "book 查询一本书读到了哪一段，read_chapters 列出这本书已读的章节编号。",
+        ),
       book_id: idStr
         .optional()
         .describe("查询单本书的进度或已读章节时，请指定书号。"),
@@ -766,7 +784,7 @@ export const tools = [
       view: z
         .enum(["books", "items"])
         .default("items")
-        .describe("查看汇总或明细。"),
+        .describe("按书统计标注数量，或选 items 逐条查看标注明细。"),
       book_id: idStr
         .optional()
         .describe(
@@ -779,7 +797,7 @@ export const tools = [
       kind: z
         .enum(["all", "highlight", "bookmark", "note"])
         .default("all")
-        .describe("标注类别。"),
+        .describe("highlight 只筛选个人划线，不含社区热门划线。"),
       offset: z.int().min(0).max(10000).default(0).describe("跳过条数。"),
       limit: z.int().min(1).max(100).default(30).describe("每页条数。"),
       force_refresh: forceInput,
@@ -811,7 +829,9 @@ export const tools = [
     description: "仅编辑本地标注，不能改动远端记录。删除会隐藏条目并移出索引。",
     annotations: writeAnno(false, true, false),
     input: z.strictObject({
-      action: z.enum(["upsert", "delete"]).describe("标注处理方式。"),
+      action: z
+        .enum(["upsert", "delete"])
+        .describe("用 upsert 新建或更新本地标注。"),
       mark_id: z
         .string()
         .min(1)
@@ -823,7 +843,7 @@ export const tools = [
       kind: z
         .enum(["highlight", "bookmark", "note"])
         .default("note")
-        .describe("标注类别，更新时省略沿用原类型。"),
+        .describe("highlight 表示个人划线。更新时省略此项会沿用原类型。"),
       book_id: idStr
         .optional()
         .describe("新建标注时需要书号，更新时可以沿用原书号。"),
@@ -866,7 +886,9 @@ export const tools = [
       scope: z
         .enum(["all", "books", "chapters", "bodies", "marks"])
         .default("all")
-        .describe("检索范围，bodies 指章节正文。"),
+        .describe(
+          "books 查书籍信息，chapters 只查章节标题，bodies 查已建索引的正文，marks 查标注中的摘录、笔记和标签。",
+        ),
       book_id: idStr.optional().describe("限定单书的书号。"),
       offset: z.int().min(0).max(2000).default(0).describe("跳过条数。"),
       limit: z.int().min(1).max(20).default(10).describe("每页命中数。"),
@@ -954,7 +976,9 @@ export const tools = [
           "disable_fulltext_index",
           "purge_book_bodies",
         ])
-        .describe("选择要执行的操作。step_archive 会立即执行一轮归档。"),
+        .describe(
+          "step_archive 同步推进一片归档，完成这片后返回。disable_fulltext_index 只移除正文索引，purge_book_bodies 清空本地正文及其索引。",
+        ),
       book_id: idStr.describe("操作书号。"),
       start_order: z
         .int()
