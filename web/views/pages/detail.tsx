@@ -68,7 +68,7 @@ export function Detail({
           <Poster slug={e.slug} url={url} priority />
           <div class="row spread">
             <h1>{title(e)}</h1>
-            {appMeta ? null : <StatusBadge />}
+            <StatusBadge />
           </div>
           <div class="topics">
             {e.tags.map((tag) => (

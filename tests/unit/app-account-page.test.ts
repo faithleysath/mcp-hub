@@ -13,7 +13,7 @@ it("renders the account modal only on tomato detail with zero demo markup or inl
   expect(tomato).toContain('role="alert"');
   expect(tomato).toContain('data-cat-url="/assets/cat.');
   expect(tomato).not.toContain('id="hint"');
-  expect(tomato).not.toContain('class="tag status" role="status"');
+  expect(tomato).toContain('class="tag status" role="status"');
   expect(html["index.html"]).not.toContain("仅向可信客户端授权");
   expect(tomato).not.toContain('id="demo"');
   expect(tomato).not.toContain("填入示例");
@@ -22,6 +22,7 @@ it("renders the account modal only on tomato detail with zero demo markup or inl
 
   for (const slug of ["bilibili", "netease-music", "ai", "files"]) {
     const page = html[`servers/${slug}.html`]!;
+    expect(page).toContain('class="tag status" role="status"');
     expect(page).not.toContain('id="manage"');
     expect(page).not.toContain('id="open-account"');
   }

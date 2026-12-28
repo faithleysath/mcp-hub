@@ -160,17 +160,6 @@ it.each([false, true])(
   },
 );
 
-it("does not fetch on a detail page without a status badge", () => {
-  const { node, doc } = fixture();
-  vi.spyOn(doc, "querySelector").mockImplementation((s) =>
-    s === "#wall" ? null! : node(s),
-  );
-  vi.spyOn(doc, "querySelectorAll").mockReturnValue([]);
-  vi.stubGlobal("fetch", vi.fn());
-  market();
-  expect(fetch).not.toHaveBeenCalled();
-});
-
 it.each([
   ["在线", true],
   ["离线", false],
@@ -182,8 +171,12 @@ it.each([
     vi.spyOn(doc, "querySelector").mockImplementation((s) =>
       s === "#wall" ? null! : node(s),
     );
+    node(".detail").dataset.slug = "tomato-novel";
+    Object.assign(node("#manage"), { querySelector: node, showModal: vi.fn() });
+    Object.assign(node("#message"), { querySelector: node });
+    vi.stubGlobal("addEventListener", vi.fn());
     const badge = Object.assign(node("badge"), {
-      closest: () => node("service"),
+      closest: () => node(".detail"),
     });
     Object.assign(doc, {
       querySelectorAll: (s: string) =>
@@ -196,7 +189,7 @@ it.each([
         .mockResolvedValue(
           online === null
             ? new Response(null, { status: 503 })
-            : Response.json({ test: online }),
+            : Response.json({ "tomato-novel": online }),
         ),
     );
     node("first").textContent = "video";

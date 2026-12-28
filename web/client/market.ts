@@ -4,7 +4,6 @@ import { base, connect } from "./connect";
 import { appAccount } from "./app-account";
 async function status() {
   const badges = all(".tag.status");
-  if (!badges.length) return;
   try {
     const r = await fetch("/api/status", {
       credentials: "omit",
