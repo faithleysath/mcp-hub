@@ -7,10 +7,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
 
-import { run as execute, search, strip } from "../../gateway/codemode";
+import {
+  hubTools,
+  run as execute,
+  search,
+  strip,
+} from "../../gateway/codemode";
 import { scope } from "../../gateway/mcp/scope";
 import { quickjs } from "../../gateway/codemode/quickjs";
-import { catalog, toolCount } from "../../catalog";
+import { catalog, meta, toolCount } from "../../catalog";
 
 vi.mock("../../gateway/codemode/wasm", () => ({
   default: Reflect.construct(WebAssembly.Module, [
@@ -150,6 +155,82 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
   for (const limit of [0, 51, 1.1, "1"])
     expect(() => search({ limit })).toThrow(/limit/);
 });
+it("describes every enabled service and keeps scoped searches tool-specific", () => {
+  for (const slug of [undefined, ...catalog.map((e) => e.slug)]) {
+    const access = scope(
+      Object.fromEntries(
+        catalog.map((e) => [e.slug, { enabled: !slug || e.slug === slug }]),
+      ),
+    );
+    const description = hubTools(access).tools[0].description;
+    expect([...description].length).toBeLessThanOrEqual(240);
+    const missing = search({ query: "zzzz_missing" }, access);
+    expect(missing.service_instructions).toEqual({});
+    for (const e of catalog) {
+      const label = e.slug + "(" + e.tools.length + ") ";
+      const enabled = !slug || e.slug === slug;
+      expect(description.includes(label)).toBe(enabled);
+      expect(missing.notice?.includes(label)).toBe(enabled);
+      if (enabled)
+        expect(description.split(label)[1]).toMatch(/^\p{Script=Han}/u);
+    }
+  }
+  for (const query of ["临时储物柜", "按需"])
+    expect(search({ service: "files", query }).total).toBe(0);
+  expect(
+    search({ service: "files", query: "file storage" }).items.map((t) => t.id),
+  ).toEqual(["files.list_files"]);
+  expect(search({ service: "files", query: "撤销短链" }).items[0].id).toBe(
+    "files.revoke_link",
+  );
+});
+
+it("attaches guides only for services on the returned page and bounds long guides", () => {
+  for (const detail of [false, true]) {
+    const page = search({ cursor: "16", limit: 2, detail });
+    expect(page.items.map((t) => t.id.split(".")[0])).toEqual([
+      "tomato-novel",
+      "bilibili",
+    ]);
+    expect(page.service_instructions["tomato-novel"]).toBe(
+      meta["tomato-novel"].instructions,
+    );
+    expect([...page.service_instructions.bilibili]).toHaveLength(500);
+    expect(page.service_instructions.bilibili).toMatch(/已截断/);
+    const files = search({ service: "files", limit: 2, detail });
+    expect(files.service_instructions).toEqual({
+      files: meta.files.instructions,
+    });
+    expect("annotations" in files.items[0]).toBe(detail);
+  }
+  expect(
+    search({ service: "netease-music" }).service_instructions["netease-music"],
+  ).toBe(meta["netease-music"].instructions);
+});
+
+it("suggests a scoped tool for misspellings without executing it or echoing guest data", async () => {
+  const invoke = vi.fn(async () => Response.json({}));
+  for (const code of [
+    "await hub.files.creat_link({})",
+    'await hub.call("files","creat_link",{})',
+    "await hub.tomato_novel.get_chpter({})",
+  ]) {
+    await expect(execute(code, invoke)).rejects.toThrow(
+      code.includes("files")
+        ? /UNKNOWN_TOOL.*create_link/
+        : /UNKNOWN_TOOL.*get_chapter/,
+    );
+  }
+  await expect(
+    execute(
+      'await hub.call("files","creat_link",{})',
+      invoke,
+      scope({ files: { enabled: false } }),
+    ),
+  ).rejects.toThrow(/UNKNOWN_TOOL.*search_tools$/);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 it("keeps direct matches narrow and combines recovery with access notices", () => {
   expect(search({ query: "motion comics" })).toEqual(
     search({ query: "motion comic" }),
@@ -305,6 +386,15 @@ it("SDK handshake, images and notification", async () => {
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
     expect(validate({ ...result, limits: {} })).toBe(false);
+    expect(validate({ ...result, service_instructions: { files: 123 } })).toBe(
+      false,
+    );
+    expect(
+      validate({
+        ...result,
+        items: [{ ...result.items[0], annotations: { readOnlyHint: "yes" } }],
+      }),
+    ).toBe(false);
   }
   const found = await client.callTool({
     name: "search_tools",
@@ -315,8 +405,10 @@ it("SDK handshake, images and notification", async () => {
     },
   });
   expect(found.structuredContent).toMatchObject({
+    service_instructions: { ai: meta.ai.instructions },
     items: [
       {
+        annotations: { readOnlyHint: true },
         signature: expect.stringMatching(/Promise<.*summary/),
         outputSchema: { type: "object" },
       },
@@ -470,7 +562,14 @@ it("discovers only scoped tools synchronously without spending business calls", 
     `return [hub.api(),hub.api("tomato_novel"),await hub.api("tomato-novel.search-books"),hub.api({limit:1}),hub.api("bilibili"),hub.api("tomato_novel.get_book"),hub.api("netease-music")]`,
   );
   expect(result.structuredContent.value).toEqual([
-    [{ service: "tomato-novel", name: expect.any(String), count: 17 }],
+    [
+      {
+        service: "tomato-novel",
+        name: expect.any(String),
+        summary: expect.stringContaining("番茄小说"),
+        count: 17,
+      },
+    ],
     search({ service: "tomato_novel", limit: 50 }, access),
     search({ tool: "tomato-novel.search_books", detail: true }, access)
       .items[0],

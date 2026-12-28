@@ -18,7 +18,7 @@ export const PROMPT_LIMITS = {
     paramDescription: 80,
   },
   service: {
-    instructions: 320,
+    instructions: 420,
     toolDescription: 160,
     paramDescription: 96,
   },

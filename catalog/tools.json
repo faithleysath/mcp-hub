@@ -28,7 +28,7 @@
           ]
         },
         "query": {
-          "description": "除热搜和提示词外均需提供关键词或角色名。",
+          "description": "当 mode 为 hot 或 cue 时无需填写，其他模式请提供关键词或角色名。",
           "type": "string",
           "minLength": 1,
           "maxLength": 120
@@ -59,7 +59,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -357,7 +357,7 @@
           ]
         },
         "selection": {
-          "description": "按分类选书时需原样传入 categories 结果中的 selection。",
+          "description": "当 mode 为 category_books 时，请先用 categories 模式查分类，再把所选分类的整个 selection 对象原样传入，不要自行拼接。",
           "type": "object",
           "properties": {
             "category_id": {
@@ -388,18 +388,18 @@
         },
         "personalized": {
           "default": false,
-          "description": "书城是否混入个人推荐，开启需连接账号。",
+          "description": "是否在书城展示个性化推荐，开启前需要连接账号。",
           "type": "boolean"
         },
         "tab_type": {
           "default": 2,
-          "description": "书城频道号，见 channels。",
+          "description": "选择书城频道时，填写 channels 中对应的 tab_type。",
           "type": "integer",
           "minimum": 0,
           "maximum": 50
         },
         "cell_id": {
-          "description": "查榜需提供书城 rank_cards 中的榜单号。",
+          "description": "查看指定榜单时，请填写书城返回的 rank_cards 中对应的 cell_id。",
           "type": "string"
         },
         "offset": {
@@ -418,7 +418,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -697,7 +697,7 @@
     "service": "tomato-novel",
     "name": "get_book",
     "title": "书籍详情与链接解析",
-    "description": "解析链接得到书号，或围绕已知作品查详情、作者与催更人数，生成分享内容。也可直接读短篇。",
+    "description": "从分享链接解析书号，或用书号查看作品详情、作者、相似书和催更人数。也可以生成分享链接或阅读短篇正文。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -724,17 +724,17 @@
           ]
         },
         "book_id": {
-          "description": "详情、相似书、分享和催更需提供书号。",
+          "description": "查询作品详情、相似书、催更人数或生成分享文案时，请提供书号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "催更章节号，无本地章节时需指定，否则可用末章。",
+          "description": "查看催更人数时指定章节号。有本地目录时可省略，系统会选最后一章。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "author_id": {
-          "description": "查作者作品需作者号，缺失时用 book_id 反查。",
+          "description": "查作者作品时请提供作者编号，也可以提供 book_id 让系统查找作者。",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
@@ -766,7 +766,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -1172,7 +1172,7 @@
           "pattern": "^\\d{1,24}$"
         },
         "item_ids": {
-          "description": "批查章节信息或摘要需提供章节号列表。",
+          "description": "批量查询章节信息或摘要时，请列出要查的章节编号。",
           "minItems": 1,
           "maxItems": 50,
           "type": "array",
@@ -1183,21 +1183,21 @@
         },
         "offset": {
           "default": 0,
-          "description": "目录跳过章数。",
+          "description": "从目录开头跳过多少章。",
           "type": "integer",
           "minimum": 0,
           "maximum": 50000
         },
         "limit": {
           "default": 50,
-          "description": "目录每页章数。",
+          "description": "每页显示的章节数。",
           "type": "integer",
           "minimum": 1,
           "maximum": 200
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -1384,7 +1384,7 @@
           "description": "待读章节号。"
         },
         "book_id": {
-          "description": "所属书号，陌生章节建议提供。",
+          "description": "如果本地还没有这章的记录，建议同时提供所属书籍的编号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -1397,21 +1397,21 @@
         },
         "limit": {
           "default": 120,
-          "description": "目标段数，触及字数预算会提前截断。",
+          "description": "希望读取的段落数。达到本页字数限制时会提前结束。",
           "type": "integer",
           "minimum": 1,
           "maximum": 300
         },
         "max_chars": {
           "default": 12000,
-          "description": "本页正文字数预算。",
+          "description": "本页希望读取多少字。",
           "type": "integer",
           "minimum": 500,
           "maximum": 15000
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -1633,7 +1633,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -1816,17 +1816,17 @@
           "description": "社区内容类别，para_counts 指各段评论数。"
         },
         "book_id": {
-          "description": "书评、划线、书摘、书圈、章评和段评需书号，可由本地章节补全。",
+          "description": "查看书评、划线、书摘、书圈、章评或段评时需要书号。如果本地已有章节记录，系统可自动补全。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "章评、段评及计数、弹幕和 circle_forum 需章节号。",
+          "description": "查看章评、段评、各段评论数、弹幕或 circle_forum 时，请提供章节号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_version": {
-          "description": "目录中的 version，缺失时段评和计数会补查。",
+          "description": "请填写目录中的章节版本 version。查看段评或统计评论数时，系统会补查缺失的版本。",
           "type": "string",
           "maxLength": 256
         },
@@ -1837,7 +1837,7 @@
           "maximum": 10000
         },
         "comment_id": {
-          "description": "查回复需父评论号。",
+          "description": "查看回复时，填写被回复的评论编号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -1878,7 +1878,7 @@
         },
         "offset": {
           "default": 0,
-          "description": "起始位置，游标优先。",
+          "description": "从这个位置开始读取。如果同时提供了游标，以游标为准。",
           "type": "integer",
           "minimum": 0,
           "maximum": 10000
@@ -1892,7 +1892,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -2145,7 +2145,7 @@
     "service": "tomato-novel",
     "name": "post_community",
     "title": "发布评论与互动",
-    "description": "公开发评论或对评论表态，绝不自动重试。超时或中断后先用 list_community 核实结果。",
+    "description": "公开发表评论、回复或赞踩时，请勿自动重试。遇到超时或中断，请先用 list_community 核实结果，以免重复发布。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -2167,12 +2167,12 @@
           "description": "互动动作，react 指赞踩或取消。"
         },
         "book_id": {
-          "description": "书评和段评需书号，回复时若无法从本地章节推得也需提供。",
+          "description": "发书评或段评时请提供书号。回复评论时，如果本地没有该章对应的书号，也需要填写。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "段评和回复需章节号。",
+          "description": "发段评或回复评论时，请提供对应的章节编号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -2200,22 +2200,22 @@
           "maximum": 10
         },
         "reply_to_comment_id": {
-          "description": "回复需目标评论的 comment_id。",
+          "description": "回复时填写原评论的 comment_id。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "reply_to_user_id": {
-          "description": "回复需原作者的 author_user_id。",
+          "description": "回复时填写原评论作者的 author_user_id。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "object_id": {
-          "description": "表态需目标评论的 comment_id。",
+          "description": "赞踩或取消时，请填写目标评论的 comment_id。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "reaction": {
-          "description": "表态时需指定操作方向。",
+          "description": "对评论表态时，选择要执行的赞踩操作。",
           "type": "string",
           "enum": [
             "like",
@@ -2327,7 +2327,7 @@
     "service": "tomato-novel",
     "name": "list_shelf",
     "title": "书架与阅读历史",
-    "description": "查看个人书架分组或阅读历史，附本地归档章数。",
+    "description": "查看个人书架分组或阅读历史，了解每本书在本地已归档多少章。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2373,7 +2373,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -2707,7 +2707,7 @@
       "properties": {
         "view": {
           "default": "all",
-          "description": "进度的汇总粒度。",
+          "description": "选择要查看哪些书的进度，或查看单本书的已读章节。",
           "type": "string",
           "enum": [
             "all",
@@ -2716,7 +2716,7 @@
           ]
         },
         "book_id": {
-          "description": "单书进度和已读章节需书号。",
+          "description": "查询单本书的进度或已读章节时，请指定书号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -2736,7 +2736,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -2938,10 +2938,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 50000,
-          "description": "读到的段落号。"
+          "description": "读到的段落位置，填 get_chapter 返回的 idx。"
         },
         "total_paragraphs": {
-          "description": "章节总段数，取自 get_chapter 的 total_paragraphs，可由本地归档补全。",
+          "description": "本章共有多少段，可填写 get_chapter 返回的 total_paragraphs，也可由本地归档补全。",
           "type": "integer",
           "minimum": 1,
           "maximum": 50000
@@ -3108,13 +3108,13 @@
           ]
         },
         "book_id": {
-          "description": "明细限单书时填写，并按来源设置同步该书标注。",
+          "description": "只看某本书的标注明细时，填写该书的编号。若来源包含远端，系统还会同步这本书的标注。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "origin": {
           "default": "all",
-          "description": "标注来源，仅本地时不联网。",
+          "description": "选择标注的来源。只看本地记录时不会联网。",
           "type": "string",
           "enum": [
             "all",
@@ -3149,7 +3149,7 @@
         },
         "force_refresh": {
           "default": false,
-          "description": "跳过缓存向番茄重查。",
+          "description": "是否跳过缓存重新查询。",
           "type": "boolean"
         }
       },
@@ -3388,7 +3388,7 @@
           "description": "标注处理方式。"
         },
         "mark_id": {
-          "description": "删除或更新需本地编号，不指定编号的 upsert 会新建。",
+          "description": "删除或更新时，请填写已有标注的本地编号。使用 upsert 时不填编号就会新建。",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
@@ -3404,12 +3404,12 @@
           ]
         },
         "book_id": {
-          "description": "新建需书号，更新可沿用。",
+          "description": "新建标注时需要书号，更新时可以沿用原书号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
         "item_id": {
-          "description": "关联章节号，更新可沿用。",
+          "description": "标注所属的章节编号，更新时可沿用原章节。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -3611,7 +3611,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100,
-          "description": "检索词，正文命中附原文片段。"
+          "description": "输入要查找的词句。匹配到正文时会返回原文片段。"
         },
         "scope": {
           "default": "all",
@@ -3817,7 +3817,7 @@
     "service": "tomato-novel",
     "name": "get_library_status",
     "title": "账号与书库状态",
-    "description": "查看账号连接状态、书库规模、索引覆盖和归档任务进度。",
+    "description": "查看账号是否已连接，了解书库规模、索引覆盖情况和归档进度。若账号需要重新连接，请将 connect_url 发给用户。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4204,7 +4204,7 @@
             "disable_fulltext_index",
             "purge_book_bodies"
           ],
-          "description": "管理动作，step_archive 立即推进一批归档。"
+          "description": "选择要执行的操作。step_archive 会立即执行一轮归档。"
         },
         "book_id": {
           "type": "string",
@@ -4213,13 +4213,13 @@
         },
         "start_order": {
           "default": 0,
-          "description": "开始归档的目录序号 order，从零计。",
+          "description": "从目录中哪一章开始归档，填写该章从零开始的序号 order。",
           "type": "integer",
           "minimum": 0,
           "maximum": 50000
         },
         "end_order": {
-          "description": "归档截止序号（不含），不指定则到书末。",
+          "description": "归档在这个章节序号之前结束，不包含该章。不填则一直归档到书末。",
           "type": "integer",
           "minimum": 0,
           "maximum": 50000
@@ -4231,7 +4231,7 @@
         },
         "confirm_purge": {
           "default": false,
-          "description": "清空正文及索引需设为 true。",
+          "description": "只有确认要清空正文和索引时，才将此项设为 true。",
           "type": "boolean"
         }
       },
@@ -16423,7 +16423,7 @@
     "service": "files",
     "name": "put_file",
     "title": "暂存文本与图片",
-    "description": "直接暂存文本、二进制或图片，content 和 media_handle 只选其一。",
+    "description": "直接保存小文件，返回的 file_id 可用于读取和分享，未指定期限时保留 72 小时。保存文本或二进制内容请填 content，保存本次生成的图片请填 media_handle，二者必须且只能填一个。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -16451,7 +16451,7 @@
         },
         "encoding": {
           "default": "utf8",
-          "description": "仅指定内容串的编码。",
+          "description": "指定 content 的编码方式，使用图片句柄时忽略。",
           "type": "string",
           "enum": [
             "utf8",
@@ -16459,7 +16459,7 @@
           ]
         },
         "media_handle": {
-          "description": "本次 run_code 的完整图片句柄。",
+          "description": "请原样传入本次 run_code 调用结果中 images 里的图片句柄对象。",
           "type": "object",
           "properties": {
             "$media": {
@@ -16498,7 +16498,7 @@
           "additionalProperties": false
         },
         "ttl_sec": {
-          "description": "文件保留秒数。",
+          "description": "文件要保留多久，以秒为单位。",
           "type": "integer",
           "minimum": 60,
           "maximum": 2592000
@@ -16510,7 +16510,7 @@
         },
         "link_ttl_sec": {
           "default": 900,
-          "description": "短链有效秒数。",
+          "description": "短链的有效期，以秒为单位。",
           "type": "integer",
           "minimum": 60,
           "maximum": 86400
@@ -16612,7 +16612,8 @@
               "maximum": 9007199254740991
             },
             "url": {
-              "type": "string"
+              "type": "string",
+              "description": "完整下载地址仅在本次签发时显示。请勿记录到日志或未经授权分享。"
             }
           },
           "required": [
@@ -16665,7 +16666,7 @@
     "service": "files",
     "name": "create_upload",
     "title": "创建分步上传",
-    "description": "超出直存限额时预留空间并获取上传地址。上传窗口约五分钟，最晚随文件到期。",
+    "description": "文件太大无法直接保存时，先申请上传地址，有效期约五分钟且不晚于文件到期时间。请向 upload_url 发送一次 PUT 请求上传整个文件，再调用 complete_upload 确认入库。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -16691,10 +16692,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 104857600,
-          "description": "须与上传正文一致的字节数。"
+          "description": "填写原文件的准确字节数，入库时会核对。"
         },
         "ttl_sec": {
-          "description": "文件保留秒数。",
+          "description": "文件要保留多久，以秒为单位。",
           "type": "integer",
           "minimum": 60,
           "maximum": 2592000
@@ -16768,7 +16769,7 @@
     "service": "files",
     "name": "complete_upload",
     "title": "确认上传入库",
-    "description": "校验上传字节数并开放读取。重复确认已入库文件不会再次签发短链。",
+    "description": "上传结束后，核对文件大小并将文件转为可读取状态。重复确认已入库文件不会再次签发短链。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -16792,7 +16793,7 @@
         },
         "link_ttl_sec": {
           "default": 900,
-          "description": "短链有效秒数。",
+          "description": "短链的有效期，以秒为单位。",
           "type": "integer",
           "minimum": 60,
           "maximum": 86400
@@ -16894,7 +16895,8 @@
               "maximum": 9007199254740991
             },
             "url": {
-              "type": "string"
+              "type": "string",
+              "description": "完整下载地址仅在本次签发时显示。请勿记录到日志或未经授权分享。"
             }
           },
           "required": [
@@ -17140,7 +17142,7 @@
         },
         "offset": {
           "default": 0,
-          "description": "文本起始字符位置，续读用 next_offset。",
+          "description": "从哪个字符开始预览文本，续读时填上次返回的 next_offset。",
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
@@ -17317,7 +17319,7 @@
     "service": "files",
     "name": "extend_file",
     "title": "延长文件保留期",
-    "description": "延长文件保留期，最晚到创建后第 30 天，已签发短链不顺延。",
+    "description": "为文件续期，最晚可保留到创建后的第 30 天。已经签发的短链不会随之延期。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -17454,7 +17456,7 @@
     "service": "files",
     "name": "delete_file",
     "title": "删除储物柜文件",
-    "description": "永久删除文件并使其全部短链失效。已过期或已删除时返回 deleted=false。",
+    "description": "请先确认用户确实要永久删除文件，删除后所有关联短链都会失效。已过期或已删除时返回 deleted=false。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -17525,7 +17527,7 @@
     "service": "files",
     "name": "create_link",
     "title": "签发下载短链",
-    "description": "为已入库文件另行签发可撤销的下载短链。",
+    "description": "为已入库的文件签发下载短链，之后可以随时撤销。完整地址只返回一次，请勿写入日志，仅在用户明确要求时分享。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -17544,7 +17546,7 @@
         },
         "ttl_sec": {
           "default": 900,
-          "description": "短链有效秒数。",
+          "description": "短链的有效期，以秒为单位。",
           "type": "integer",
           "minimum": 60,
           "maximum": 86400
@@ -17589,7 +17591,8 @@
               "maximum": 9007199254740991
             },
             "url": {
-              "type": "string"
+              "type": "string",
+              "description": "完整下载地址仅在本次签发时显示。请勿记录到日志或未经授权分享。"
             }
           },
           "required": [
@@ -17642,7 +17645,7 @@
     "service": "files",
     "name": "revoke_link",
     "title": "撤销下载短链",
-    "description": "立即停用下载短链，保留文件。两种编号只选其一。",
+    "description": "确认撤销范围后立即停用短链，文件仍然保留。只撤销一条时填 link_id，撤销某个文件的全部短链时填 file_id，两个编号必须且只能填一个。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -17657,13 +17660,13 @@
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "停用该文件全部有效短链。"
+          "description": "要停止分享的文件编号。"
         },
         "link_id": {
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-          "description": "停用单条短链，编号见签发结果或 links。"
+          "description": "短链编号，可从签发结果或 get_file 返回的 links 中获取。"
         }
       },
       "additionalProperties": false

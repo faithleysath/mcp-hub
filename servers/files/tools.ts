@@ -46,8 +46,8 @@ function def(
 }
 
 const fileNameDesc = "带扩展名的文件名，勿含路径或首尾空白。";
-const ttlDesc = "文件保留秒数。";
-const linkTtlDesc = "短链有效秒数。";
+const ttlDesc = "文件要保留多久，以秒为单位。";
+const linkTtlDesc = "短链的有效期，以秒为单位。";
 const share = {
   create_link: z.boolean().default(false).describe("入库时一并签发下载短链。"),
   link_ttl_sec: desc(linkTTL, linkTtlDesc),
@@ -71,7 +71,12 @@ const linkFields = {
   filename: name.describe("下载文件名。"),
 };
 const link = linkSchema.extend(linkFields);
-const issued = issuedSchema.extend(linkFields);
+const issued = issuedSchema.extend({
+  ...linkFields,
+  url: issuedSchema.shape.url.describe(
+    "完整下载地址仅在本次签发时显示。请勿记录到日志或未经授权分享。",
+  ),
+});
 const saved = { file, link: issued.optional() };
 
 const fileId = (text: string) => desc(id, text);
@@ -80,7 +85,7 @@ export const tools = [
   def(
     "put_file",
     "暂存文本与图片",
-    "直接暂存文本、二进制或图片，content 和 media_handle 只选其一。",
+    "直接保存小文件，返回的 file_id 可用于读取和分享，未指定期限时保留 72 小时。保存文本或二进制内容请填 content，保存本次生成的图片请填 media_handle，二者必须且只能填一个。",
     z
       .strictObject({
         name: desc(name, fileNameDesc),
@@ -95,8 +100,11 @@ export const tools = [
         encoding: z
           .enum(["utf8", "base64"])
           .default("utf8")
-          .describe("仅指定内容串的编码。"),
-        media_handle: desc(handle.optional(), "本次 run_code 的完整图片句柄。"),
+          .describe("指定 content 的编码方式，使用图片句柄时忽略。"),
+        media_handle: desc(
+          handle.optional(),
+          "请原样传入本次 run_code 调用结果中 images 里的图片句柄对象。",
+        ),
         ttl_sec: desc(ttl.optional(), ttlDesc),
         ...share,
       })
@@ -108,7 +116,7 @@ export const tools = [
   def(
     "create_upload",
     "创建分步上传",
-    "超出直存限额时预留空间并获取上传地址。上传窗口约五分钟，最晚随文件到期。",
+    "文件太大无法直接保存时，先申请上传地址，有效期约五分钟且不晚于文件到期时间。请向 upload_url 发送一次 PUT 请求上传整个文件，再调用 complete_upload 确认入库。",
     z.strictObject({
       ...upload.shape,
       name: desc(name, fileNameDesc),
@@ -116,7 +124,10 @@ export const tools = [
         mime,
         "无参数的小写 MIME 类型，须与 PUT 的 Content-Type 一致。",
       ),
-      size_bytes: desc(upload.shape.size_bytes, "须与上传正文一致的字节数。"),
+      size_bytes: desc(
+        upload.shape.size_bytes,
+        "填写原文件的准确字节数，入库时会核对。",
+      ),
       ttl_sec: desc(ttl.optional(), ttlDesc),
     }),
     {
@@ -128,7 +139,7 @@ export const tools = [
   def(
     "complete_upload",
     "确认上传入库",
-    "校验上传字节数并开放读取。重复确认已入库文件不会再次签发短链。",
+    "上传结束后，核对文件大小并将文件转为可读取状态。重复确认已入库文件不会再次签发短链。",
     z.strictObject({
       file_id: fileId("预留时取得的文件编号。"),
       ...share,
@@ -147,10 +158,7 @@ export const tools = [
         "保存文件的服务标识。",
       ),
       query: desc(listing.shape.query, "文件名片段，忽略英文大小写。"),
-      cursor: desc(
-        listing.shape.cursor,
-        "上一页的 next_cursor。",
-      ),
+      cursor: desc(listing.shape.cursor, "上一页的 next_cursor。"),
       limit: desc(listing.shape.limit, "每页文件数。"),
     }),
     { items: z.array(file), next_cursor: z.string().nullable() },
@@ -170,7 +178,7 @@ export const tools = [
         .int()
         .min(0)
         .default(0)
-        .describe("文本起始字符位置，续读用 next_offset。"),
+        .describe("从哪个字符开始预览文本，续读时填上次返回的 next_offset。"),
       max_chars: z
         .int()
         .min(1)
@@ -189,7 +197,7 @@ export const tools = [
   def(
     "extend_file",
     "延长文件保留期",
-    "延长文件保留期，最晚到创建后第 30 天，已签发短链不顺延。",
+    "为文件续期，最晚可保留到创建后的第 30 天。已经签发的短链不会随之延期。",
     z.strictObject({
       file_id: fileId("待续期文件编号。"),
       ttl_sec: desc(ttl, "从现在起算的保留秒数。"),
@@ -200,7 +208,7 @@ export const tools = [
   def(
     "delete_file",
     "删除储物柜文件",
-    "永久删除文件并使其全部短链失效。已过期或已删除时返回 deleted=false。",
+    "请先确认用户确实要永久删除文件，删除后所有关联短链都会失效。已过期或已删除时返回 deleted=false。",
     z.strictObject({
       file_id: fileId("待删除文件编号。"),
     }),
@@ -210,7 +218,7 @@ export const tools = [
   def(
     "create_link",
     "签发下载短链",
-    "为已入库文件另行签发可撤销的下载短链。",
+    "为已入库的文件签发下载短链，之后可以随时撤销。完整地址只返回一次，请勿写入日志，仅在用户明确要求时分享。",
     z.strictObject({
       ...linkInput.shape,
       file_id: fileId("待分享文件编号。"),
@@ -222,11 +230,14 @@ export const tools = [
   def(
     "revoke_link",
     "撤销下载短链",
-    "立即停用下载短链，保留文件。两种编号只选其一。",
+    "确认撤销范围后立即停用短链，文件仍然保留。只撤销一条时填 link_id，撤销某个文件的全部短链时填 file_id，两个编号必须且只能填一个。",
     z
       .strictObject({
-        file_id: desc(id, "停用该文件全部有效短链。").optional(),
-        link_id: desc(id, "停用单条短链，编号见签发结果或 links。").optional(),
+        file_id: desc(id, "要停止分享的文件编号。").optional(),
+        link_id: desc(
+          id,
+          "短链编号，可从签发结果或 get_file 返回的 links 中获取。",
+        ).optional(),
       })
       .refine((a) => !!a.file_id !== !!a.link_id),
     { revoked: z.int() },

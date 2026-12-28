@@ -1,23 +1,24 @@
 export const HUB_INSTRUCTIONS =
-  "先用 search_tools 核对签名，再用 run_code 执行。专名保留原语言，翻页保持筛选条件，写入前确认用户意图和影响。";
+  "这里可以查找不同服务的工具，并把它们组合起来完成任务。先用 search_tools 核对用法，再用 run_code 执行。搜索人名或作品名时，请沿用用户的原文，以免翻译后找不到。翻页时保持筛选条件不变，写入前先向用户确认操作及其影响。";
 
 export const SEARCH_TOOLS_DESCRIPTION =
-  "按中英文关键词查找工具，或浏览指定服务的工具目录。";
+  "用中英文关键词查找工具，或按服务浏览目录。结果会附上本页涉及的服务说明。";
 
 export const RUN_CODE_DESCRIPTION =
-  "用 hub.<service>.<tool>(args) 组合调用，hub.api(...) 可查签名，限 16 次调用、60 秒。按 err.code 处理可恢复的 ToolError，MetaError 不可捕获，会终止执行并附调用回执。";
+  "用 hub.<service>.<tool>(args) 组合调用工具，把服务名字符串传给 hub.api 查看用法，每次运行限 16 次调用、60 秒。遇到 ToolError 可按 err.code 处理，MetaError 无法捕获，会终止执行并附上调用记录。";
 
 export const SEARCH_PARAM_DESCRIPTIONS: Record<string, string> = {
-  query: "空格分词，全部匹配，忽略大小写，连字符与下划线等价。",
-  service: "限定服务范围。",
-  tool: "精确匹配服务.工具或工具短名。",
-  limit: "每页候选数。",
-  cursor: "上一页的 next_cursor。",
-  detail: "是否在签名之外附上完整描述和输入输出结构。",
+  query:
+    "用空格分隔关键词，结果须匹配所有词。搜索忽略大小写，连字符与下划线等价。",
+  service: "只在该服务内搜索，不填关键词即可浏览全部工具。",
+  tool: "已知工具名时，填写完整的“服务.工具”或工具短名。",
+  limit: "每页显示的工具数。",
+  cursor: "翻页时填写上一页返回的 next_cursor。",
+  detail: "开启后，除签名外还会返回工具说明、输入输出结构和读写等行为提示。",
 };
 
 export const RUN_CODE_CODE_DESCRIPTION =
-  "异步 JavaScript 函数体，可用 print 或 console.log。显式 return，返回值限 32 KiB，仅导出其中引用的本次图片。";
+  "直接写异步 JavaScript 函数体，用 return 返回结果（限 32 KiB）。仅导出结果引用的本次图片，可用 print 记录日志。";
 
 export const RUN_CODE_VALUE_DESCRIPTION =
-  "脚本结果，未返回值或结果为 undefined 时为 null。";
+  "脚本返回的结果。没有返回值或结果为 undefined 时为 null。";

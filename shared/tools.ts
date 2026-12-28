@@ -63,6 +63,7 @@ export const tools = [
         "returned",
         "cursor",
         "next_cursor",
+        "service_instructions",
       ],
       properties: {
         total: { type: "integer", minimum: 0 },
@@ -71,6 +72,10 @@ export const tools = [
         cursor: { type: ["string", "null"] },
         next_cursor: { type: ["string", "null"] },
         notice: { type: "string" },
+        service_instructions: {
+          type: "object",
+          additionalProperties: { type: "string" },
+        },
         items: {
           type: "array",
           items: {
@@ -84,6 +89,17 @@ export const tools = [
               service: { type: "string" },
               name: { type: "string" },
               description: { type: "string" },
+              annotations: {
+                type: "object",
+                additionalProperties: false,
+                required: Object.keys(readOnly),
+                properties: Object.fromEntries(
+                  Object.keys(readOnly).map((key) => [
+                    key,
+                    { type: "boolean" },
+                  ]),
+                ),
+              },
               inputSchema: { type: "object" },
               outputSchema: { type: "object" },
             },

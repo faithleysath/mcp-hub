@@ -2,7 +2,7 @@ import { keywords } from "../../shared/tool-keywords";
 import { appAccountAuthMessage, failureCode } from "../../shared/failure";
 import { MetaError, ToolError, type Call } from "./errors";
 import index from "../../catalog/tools.json";
-import { catalog, type Entry } from "../../catalog";
+import { catalog, meta, type Entry } from "../../catalog";
 import { tools, searchArgs } from "../../shared/tools";
 import { scope, type Scope } from "../mcp/scope";
 import {
@@ -15,15 +15,45 @@ import {
 export { HUB_INSTRUCTIONS } from "./prompts";
 const all = scope();
 export { hub } from "../../shared/tools";
+const roles: Record<Entry["slug"], string> = {
+  "tomato-novel": "搜索和阅读番茄小说，管理书库",
+  bilibili: "找视频、看字幕和弹幕",
+  "netease-music": "搜歌曲、歌单和歌词",
+  files: "暂存文件，分享下载短链",
+  ai: "总结文本、识图和转写音频",
+};
 function overview(access: Scope) {
   return catalog
     .filter((e) => access.map[e.slug])
     .map((e) => ({
       service: e.slug,
       name: e.name,
+      summary: roles[e.slug],
       count: access.map[e.slug].length,
     }));
 }
+function serviceList(access: Scope) {
+  const entries = overview(access);
+  if (!entries.length) return "无";
+  const labels = entries.map((e) => e.service + "(" + e.count + ")");
+  const fixed =
+    SEARCH_TOOLS_DESCRIPTION + " 当前可用服务：。" + labels.join("；");
+  const budget = Math.max(
+    0,
+    Math.floor((240 - [...fixed].length) / entries.length) - 1,
+  );
+  return entries
+    .map(({ summary }, i) => {
+      const chars = [...summary];
+      const role =
+        chars.length > budget
+          ? chars.slice(0, budget - 1).join("") + "…"
+          : summary;
+      return labels[i] + (budget ? " " + role : "");
+    })
+    .join("；");
+}
+
 function describeParams(schema: any, descriptions: Record<string, string>) {
   return {
     ...schema,
@@ -37,9 +67,7 @@ function describeParams(schema: any, descriptions: Record<string, string>) {
 }
 export function hubTools(access: Scope) {
   const services = Object.keys(access.map);
-  const summary = overview(access)
-    .map((e) => `${e.service} (${e.count})`)
-    .join(", ");
+  const summary = serviceList(access);
   const service = services.length ? { enum: services } : { not: {} };
   return {
     tools: tools.map((tool) => {
@@ -78,7 +106,7 @@ export function hubTools(access: Scope) {
       return {
         ...tool,
         title: "查找工具",
-        description: `${SEARCH_TOOLS_DESCRIPTION} 当前可用服务：${summary || "无"}。`,
+        description: `${SEARCH_TOOLS_DESCRIPTION} 当前可用服务：${summary}。`,
         inputSchema: {
           ...described,
           properties: {
@@ -188,6 +216,9 @@ export function search(input: unknown, access: Scope = all) {
         ? term.slice(0, -1)
         : term,
     );
+  // A redundant service prefix may accompany a tool query, but cannot match a whole service.
+  if (a.service && terms.length > 1 && terms[0] === fold(a.service))
+    terms.shift();
   // Only fall back to broad metadata when no tool matches directly.
   type Match = { t: (typeof index)[number]; rank: number };
   const direct: Match[] = [],
@@ -202,9 +233,7 @@ export function search(input: unknown, access: Scope = all) {
     const service = services.get(t.service)!;
     const haystack = fold(
       [
-        t.service,
-        t.id,
-        service.names,
+        ...(a.service ? [] : [t.service, t.id, service.names]),
         t.name,
         t.description,
         t.title,
@@ -212,7 +241,11 @@ export function search(input: unknown, access: Scope = all) {
       ].join(" "),
     );
     const extra = terms.filter((term) => !haystack.includes(term));
-    if (!extra.every((term) => service.metadata.includes(term))) continue;
+    if (
+      extra.length &&
+      (a.service || !extra.every((term) => service.metadata.includes(term)))
+    )
+      continue;
     const name = fold(t.name),
       slug = fold(t.service),
       title = fold(t.title);
@@ -239,16 +272,18 @@ export function search(input: unknown, access: Scope = all) {
   const notice = [
     access.notice,
     !found.length && access.allowed.size
-      ? "No matches. Choose a service from the service enum and omit query to browse its tools."
+      ? `No matches. Choose a service from the service enum and omit query to browse its tools. 当前可用服务：${serviceList(access)}。`
       : !access.allowed.size && (a.query || a.tool || a.service)
-        ? "No matches. Check endpoint access or try again later."
+        ? "No matches. Check endpoint access or try again later. 当前可用服务：无。"
         : "",
   ]
     .filter(Boolean)
     .join(" ");
   const page = [];
+  const service_instructions: Record<string, string> = {};
   const header = {
     total,
+    service_instructions,
     limit: a.limit ?? 20,
     cursor: a.cursor ?? null,
     ...(notice ? { notice } : {}),
@@ -264,9 +299,22 @@ export function search(input: unknown, access: Scope = all) {
         items: [],
       }),
     ).length;
-  for (const {
-    t: { annotations: _, ...t },
-  } of found.slice(offset, offset + (a.limit ?? 20))) {
+  for (const { t } of found.slice(offset, offset + (a.limit ?? 20))) {
+    const slug = t.service as Entry["slug"];
+    let guide = "";
+    if (!Object.hasOwn(service_instructions, slug)) {
+      const chars = [...(meta[slug].instructions ?? "")];
+      const suffix = "…（指令已截断）";
+      guide =
+        chars.length <= 500
+          ? chars.join("")
+          : chars.slice(0, 500 - suffix.length).join("") + suffix;
+      // The empty object braces are already included in the header.
+      remaining -=
+        encoder.encode(JSON.stringify({ [slug]: guide })).length -
+        2 +
+        (page.length ? 1 : 0);
+    }
     const item = {
       id: t.id,
       signature:
@@ -285,6 +333,7 @@ export function search(input: unknown, access: Scope = all) {
     remaining -=
       encoder.encode(JSON.stringify(item)).length + (page.length ? 1 : 0);
     if (remaining < 0 && page.length) break;
+    if (guide) service_instructions[slug] = guide;
     page.push(item);
   }
   const next = offset + page.length;

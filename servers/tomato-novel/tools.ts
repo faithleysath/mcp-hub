@@ -7,7 +7,10 @@ const pageInput = {
   offset: z.int().min(0).max(10000).default(0).describe("跳过条数。"),
   limit: z.int().min(1).max(50).default(15).describe("每页条数。"),
 };
-const forceInput = z.boolean().default(false).describe("跳过缓存向番茄重查。");
+const forceInput = z
+  .boolean()
+  .default(false)
+  .describe("是否跳过缓存重新查询。");
 
 const ro = {
   readOnlyHint: true,
@@ -128,7 +131,9 @@ export const tools = [
         .min(1)
         .max(120)
         .optional()
-        .describe("除热搜和提示词外均需提供关键词或角色名。"),
+        .describe(
+          "当 mode 为 hot 或 cue 时无需填写，其他模式请提供关键词或角色名。",
+        ),
       tab: z
         .enum(["all", "book", "fulltext"])
         .default("book")
@@ -174,21 +179,25 @@ export const tools = [
         .describe("分类树所属频道。"),
       selection: selectionSchema
         .optional()
-        .describe("按分类选书时需原样传入 categories 结果中的 selection。"),
+        .describe(
+          "当 mode 为 category_books 时，请先用 categories 模式查分类，再把所选分类的整个 selection 对象原样传入，不要自行拼接。",
+        ),
       personalized: z
         .boolean()
         .default(false)
-        .describe("书城是否混入个人推荐，开启需连接账号。"),
+        .describe("是否在书城展示个性化推荐，开启前需要连接账号。"),
       tab_type: z
         .int()
         .min(0)
         .max(50)
         .default(2)
-        .describe("书城频道号，见 channels。"),
+        .describe("选择书城频道时，填写 channels 中对应的 tab_type。"),
       cell_id: z
         .string()
         .optional()
-        .describe("查榜需提供书城 rank_cards 中的榜单号。"),
+        .describe(
+          "查看指定榜单时，请填写书城返回的 rank_cards 中对应的 cell_id。",
+        ),
       ...pageInput,
       force_refresh: forceInput,
     }),
@@ -241,7 +250,7 @@ export const tools = [
     name: "get_book",
     title: "书籍详情与链接解析",
     description:
-      "解析链接得到书号，或围绕已知作品查详情、作者与催更人数，生成分享内容。也可直接读短篇。",
+      "从分享链接解析书号，或用书号查看作品详情、作者、相似书和催更人数。也可以生成分享链接或阅读短篇正文。",
     annotations: ro,
     input: z.strictObject({
       view: z
@@ -259,16 +268,22 @@ export const tools = [
         .describe("查看内容，urge 指催更统计。"),
       book_id: idStr
         .optional()
-        .describe("详情、相似书、分享和催更需提供书号。"),
+        .describe(
+          "查询作品详情、相似书、催更人数或生成分享文案时，请提供书号。",
+        ),
       item_id: idStr
         .optional()
-        .describe("催更章节号，无本地章节时需指定，否则可用末章。"),
+        .describe(
+          "查看催更人数时指定章节号。有本地目录时可省略，系统会选最后一章。",
+        ),
       author_id: z
         .string()
         .min(1)
         .max(64)
         .optional()
-        .describe("查作者作品需作者号，缺失时用 book_id 反查。"),
+        .describe(
+          "查作者作品时请提供作者编号，也可以提供 book_id 让系统查找作者。",
+        ),
       post_id: idStr.optional().describe("读短篇需提供短篇列表里的作品号。"),
       url: z
         .string()
@@ -341,9 +356,14 @@ export const tools = [
         .min(1)
         .max(50)
         .optional()
-        .describe("批查章节信息或摘要需提供章节号列表。"),
-      offset: z.int().min(0).max(50000).default(0).describe("目录跳过章数。"),
-      limit: z.int().min(1).max(200).default(50).describe("目录每页章数。"),
+        .describe("批量查询章节信息或摘要时，请列出要查的章节编号。"),
+      offset: z
+        .int()
+        .min(0)
+        .max(50000)
+        .default(0)
+        .describe("从目录开头跳过多少章。"),
+      limit: z.int().min(1).max(200).default(50).describe("每页显示的章节数。"),
       force_refresh: forceInput,
     }),
     output: z.strictObject({
@@ -378,20 +398,22 @@ export const tools = [
     annotations: ro,
     input: z.strictObject({
       item_id: idStr.describe("待读章节号。"),
-      book_id: idStr.optional().describe("所属书号，陌生章节建议提供。"),
+      book_id: idStr
+        .optional()
+        .describe("如果本地还没有这章的记录，建议同时提供所属书籍的编号。"),
       offset: z.int().min(0).max(50000).default(0).describe("起始段落下标。"),
       limit: z
         .int()
         .min(1)
         .max(300)
         .default(120)
-        .describe("目标段数，触及字数预算会提前截断。"),
+        .describe("希望读取的段落数。达到本页字数限制时会提前结束。"),
       max_chars: z
         .int()
         .min(500)
         .max(15000)
         .default(12000)
-        .describe("本页正文字数预算。"),
+        .describe("本页希望读取多少字。"),
       force_refresh: forceInput,
     }),
     output: z.strictObject({
@@ -468,23 +490,29 @@ export const tools = [
       book_id: idStr
         .optional()
         .describe(
-          "书评、划线、书摘、书圈、章评和段评需书号，可由本地章节补全。",
+          "查看书评、划线、书摘、书圈、章评或段评时需要书号。如果本地已有章节记录，系统可自动补全。",
         ),
       item_id: idStr
         .optional()
-        .describe("章评、段评及计数、弹幕和 circle_forum 需章节号。"),
+        .describe(
+          "查看章评、段评、各段评论数、弹幕或 circle_forum 时，请提供章节号。",
+        ),
       item_version: z
         .string()
         .max(256)
         .optional()
-        .describe("目录中的 version，缺失时段评和计数会补查。"),
+        .describe(
+          "请填写目录中的章节版本 version。查看段评或统计评论数时，系统会补查缺失的版本。",
+        ),
       para_index: z
         .int()
         .min(0)
         .max(10000)
         .optional()
         .describe("查段评需指定段落号。"),
-      comment_id: idStr.optional().describe("查回复需父评论号。"),
+      comment_id: idStr
+        .optional()
+        .describe("查看回复时，填写被回复的评论编号。"),
       reply_space: z
         .enum(["book", "chapter", "paragraph", "sub_reply"])
         .default("book")
@@ -502,7 +530,7 @@ export const tools = [
         .min(0)
         .max(10000)
         .default(0)
-        .describe("起始位置，游标优先。"),
+        .describe("从这个位置开始读取。如果同时提供了游标，以游标为准。"),
       limit: z.int().min(1).max(50).default(20).describe("每页条数。"),
       force_refresh: forceInput,
     }),
@@ -536,7 +564,7 @@ export const tools = [
     name: "post_community",
     title: "发布评论与互动",
     description:
-      "公开发评论或对评论表态，绝不自动重试。超时或中断后先用 list_community 核实结果。",
+      "公开发表评论、回复或赞踩时，请勿自动重试。遇到超时或中断，请先用 list_community 核实结果，以免重复发布。",
     annotations: writeAnno(false, false, true),
     input: z.strictObject({
       action: z
@@ -544,8 +572,12 @@ export const tools = [
         .describe("互动动作，react 指赞踩或取消。"),
       book_id: idStr
         .optional()
-        .describe("书评和段评需书号，回复时若无法从本地章节推得也需提供。"),
-      item_id: idStr.optional().describe("段评和回复需章节号。"),
+        .describe(
+          "发书评或段评时请提供书号。回复评论时，如果本地没有该章对应的书号，也需要填写。",
+        ),
+      item_id: idStr
+        .optional()
+        .describe("发段评或回复评论时，请提供对应的章节编号。"),
       para_index: z
         .int()
         .min(0)
@@ -572,15 +604,17 @@ export const tools = [
         .describe("书评星级分值，只接受偶数。"),
       reply_to_comment_id: idStr
         .optional()
-        .describe("回复需目标评论的 comment_id。"),
+        .describe("回复时填写原评论的 comment_id。"),
       reply_to_user_id: idStr
         .optional()
-        .describe("回复需原作者的 author_user_id。"),
-      object_id: idStr.optional().describe("表态需目标评论的 comment_id。"),
+        .describe("回复时填写原评论作者的 author_user_id。"),
+      object_id: idStr
+        .optional()
+        .describe("赞踩或取消时，请填写目标评论的 comment_id。"),
       reaction: z
         .enum(["like", "unlike", "dislike", "undislike"])
         .optional()
-        .describe("表态时需指定操作方向。"),
+        .describe("对评论表态时，选择要执行的赞踩操作。"),
     }),
     output: z.strictObject({
       action: z.string(),
@@ -594,7 +628,7 @@ export const tools = [
   defineGatewayTool({
     name: "list_shelf",
     title: "书架与阅读历史",
-    description: "查看个人书架分组或阅读历史，附本地归档章数。",
+    description: "查看个人书架分组或阅读历史，了解每本书在本地已归档多少章。",
     annotations: ro,
     input: z.strictObject({
       view: z
@@ -661,8 +695,10 @@ export const tools = [
       view: z
         .enum(["all", "book", "read_chapters"])
         .default("all")
-        .describe("进度的汇总粒度。"),
-      book_id: idStr.optional().describe("单书进度和已读章节需书号。"),
+        .describe("选择要查看哪些书的进度，或查看单本书的已读章节。"),
+      book_id: idStr
+        .optional()
+        .describe("查询单本书的进度或已读章节时，请指定书号。"),
       offset: z.int().min(0).max(10000).default(0).describe("跳过条数。"),
       limit: z.int().min(1).max(100).default(30).describe("每页条数。"),
       force_refresh: forceInput,
@@ -685,13 +721,19 @@ export const tools = [
     input: z.strictObject({
       book_id: idStr.describe("章节所属书号。"),
       item_id: idStr.describe("读到的章节号。"),
-      paragraph_id: z.int().min(0).max(50000).describe("读到的段落号。"),
+      paragraph_id: z
+        .int()
+        .min(0)
+        .max(50000)
+        .describe("读到的段落位置，填 get_chapter 返回的 idx。"),
       total_paragraphs: z
         .int()
         .min(1)
         .max(50000)
         .optional()
-        .describe("章节总段数，取自 get_chapter 的 total_paragraphs，可由本地归档补全。"),
+        .describe(
+          "本章共有多少段，可填写 get_chapter 返回的 total_paragraphs，也可由本地归档补全。",
+        ),
       paragraph_offset: z
         .int()
         .min(0)
@@ -727,11 +769,13 @@ export const tools = [
         .describe("查看汇总或明细。"),
       book_id: idStr
         .optional()
-        .describe("明细限单书时填写，并按来源设置同步该书标注。"),
+        .describe(
+          "只看某本书的标注明细时，填写该书的编号。若来源包含远端，系统还会同步这本书的标注。",
+        ),
       origin: z
         .enum(["all", "remote", "local"])
         .default("all")
-        .describe("标注来源，仅本地时不联网。"),
+        .describe("选择标注的来源。只看本地记录时不会联网。"),
       kind: z
         .enum(["all", "highlight", "bookmark", "note"])
         .default("all")
@@ -773,13 +817,19 @@ export const tools = [
         .min(1)
         .max(64)
         .optional()
-        .describe("删除或更新需本地编号，不指定编号的 upsert 会新建。"),
+        .describe(
+          "删除或更新时，请填写已有标注的本地编号。使用 upsert 时不填编号就会新建。",
+        ),
       kind: z
         .enum(["highlight", "bookmark", "note"])
         .default("note")
         .describe("标注类别，更新时省略沿用原类型。"),
-      book_id: idStr.optional().describe("新建需书号，更新可沿用。"),
-      item_id: idStr.optional().describe("关联章节号，更新可沿用。"),
+      book_id: idStr
+        .optional()
+        .describe("新建标注时需要书号，更新时可以沿用原书号。"),
+      item_id: idStr
+        .optional()
+        .describe("标注所属的章节编号，更新时可沿用原章节。"),
       para_index: z
         .int()
         .min(0)
@@ -812,7 +862,7 @@ export const tools = [
         .string()
         .min(1)
         .max(100)
-        .describe("检索词，正文命中附原文片段。"),
+        .describe("输入要查找的词句。匹配到正文时会返回原文片段。"),
       scope: z
         .enum(["all", "books", "chapters", "bodies", "marks"])
         .default("all")
@@ -847,7 +897,8 @@ export const tools = [
   defineGatewayTool({
     name: "get_library_status",
     title: "账号与书库状态",
-    description: "查看账号连接状态、书库规模、索引覆盖和归档任务进度。",
+    description:
+      "查看账号是否已连接，了解书库规模、索引覆盖情况和归档进度。若账号需要重新连接，请将 connect_url 发给用户。",
     annotations: ro,
     input: z.strictObject({
       book_id: idStr.optional().describe("指定书号可查看该书详情。"),
@@ -903,20 +954,22 @@ export const tools = [
           "disable_fulltext_index",
           "purge_book_bodies",
         ])
-        .describe("管理动作，step_archive 立即推进一批归档。"),
+        .describe("选择要执行的操作。step_archive 会立即执行一轮归档。"),
       book_id: idStr.describe("操作书号。"),
       start_order: z
         .int()
         .min(0)
         .max(50000)
         .default(0)
-        .describe("开始归档的目录序号 order，从零计。"),
+        .describe("从目录中哪一章开始归档，填写该章从零开始的序号 order。"),
       end_order: z
         .int()
         .min(0)
         .max(50000)
         .optional()
-        .describe("归档截止序号（不含），不指定则到书末。"),
+        .describe(
+          "归档在这个章节序号之前结束，不包含该章。不填则一直归档到书末。",
+        ),
       build_fulltext_index: z
         .boolean()
         .default(true)
@@ -924,7 +977,7 @@ export const tools = [
       confirm_purge: z
         .boolean()
         .default(false)
-        .describe("清空正文及索引需设为 true。"),
+        .describe("只有确认要清空正文和索引时，才将此项设为 true。"),
     }),
     output: z.strictObject({
       action: z.string(),

@@ -61,10 +61,45 @@ const setup = (allowedMap: Record<string, string[]>) => `
  globalThis.console={log:print,info:print,warn:print,error:print}
 })(bridge,log,deny,local)
 `;
+function nearest(tool: string, names: string[]) {
+  if (!tool || tool.length > 80) return "";
+  let best = "",
+    distance = Infinity;
+  for (const name of names) {
+    const row = Array.from({ length: name.length + 1 }, (_, i) => i);
+    for (let i = 0; i < tool.length; i++) {
+      let diagonal = row[0];
+      row[0] = i + 1;
+      for (let j = 1; j <= name.length; j++) {
+        const previous = row[j];
+        row[j] = Math.min(
+          row[j - 1] + 1,
+          previous + 1,
+          diagonal + Number(tool[i] !== name[j - 1]),
+        );
+        diagonal = previous;
+      }
+    }
+    if (row[name.length] < distance) {
+      distance = row[name.length];
+      best = name;
+    }
+  }
+  return best;
+}
+
 // Only fixed diagnostics cross the trust boundary, never a guest message or stack.
-function denied(service: string, tool: string) {
+function denied(
+  service: string,
+  tool: string,
+  allowedMap: Record<string, string[]>,
+) {
   const norm = (s: string) => s.replaceAll("-", "_");
   const entry = catalog.find((e) => norm(e.slug) === norm(service || tool));
+  const suggestion =
+    entry && service
+      ? nearest(norm(tool).toLowerCase(), allowedMap[entry.slug] ?? [])
+      : "";
   return entry &&
     (!service || entry.tools.some((t) => norm(t.name) === norm(tool)))
     ? new MetaError(
@@ -73,7 +108,8 @@ function denied(service: string, tool: string) {
         "TOOL_NOT_ALLOWED",
       )
     : new MetaError(
-        "UNKNOWN_TOOL: check the service and tool name with search_tools",
+        "UNKNOWN_TOOL: check the service and tool name with search_tools" +
+          (suggestion ? ". Did you mean " + suggestion + "?" : ""),
         undefined,
         "INVALID_ARGUMENTS",
       );
@@ -140,7 +176,7 @@ export const quickjs: CodeSandbox = {
         append(c.getString(h));
       }).consume((h) => c.setProp(c.global, "log", h));
       c.newFunction("deny", (s, k) => {
-        fatal ??= denied(c.getString(s), c.getString(k));
+        fatal ??= denied(c.getString(s), c.getString(k), allowedMap);
       }).consume((h) => c.setProp(c.global, "deny", h));
       c.newFunction("local", (input) => {
         if (++queries > 20) failed = "hub.api limit: 20 queries";
@@ -183,7 +219,7 @@ export const quickjs: CodeSandbox = {
         const s = c.getString(service),
           t = c.getString(tool);
         if (!allowed.has((s + "." + t).replaceAll("-", "_"))) {
-          fatal ??= denied(s, t);
+          fatal ??= denied(s, t, allowedMap);
           return c.undefined;
         }
         const raw = c.typeof(input) === "string" ? c.getString(input) : "null";

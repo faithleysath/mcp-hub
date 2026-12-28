@@ -297,7 +297,7 @@ const metadata = {
   [prefix + "protocolVersion"]: modern,
   [prefix + "clientCapabilities"]: {},
 };
-import { catalog, toolCount } from "../../catalog";
+import { catalog, meta, toolCount } from "../../catalog";
 const routes = [
   ["/mcp", "search_tools", {}],
   [
@@ -446,6 +446,7 @@ it.each(routes)(
               "returned",
               "cursor",
               "next_cursor",
+              "service_instructions",
             ]);
           expect(tools[0].inputSchema.properties.limit.maximum).toBe(50);
           expect(tools[0].inputSchema.properties.cursor.type).toBe("string");
@@ -461,6 +462,34 @@ it.each(routes)(
         const value = JSON.parse(result.content[0].text);
         if (path === "/mcp") {
           expect(value.total).toBe(toolCount);
+          expect(value.service_instructions).toEqual({
+            "tomato-novel": meta["tomato-novel"].instructions,
+          });
+          if (current) {
+            const detail = await call("tools/call", {
+              name: "search_tools",
+              arguments: { tool: "files.delete_file", detail: true },
+            });
+            expect(detail.structuredContent).toMatchObject({
+              service_instructions: { files: meta.files.instructions },
+              items: [
+                { annotations: { destructiveHint: true, readOnlyHint: false } },
+              ],
+            });
+            const miss = await call("tools/call", {
+              name: "search_tools",
+              arguments: { service: "files", query: "临时储物柜" },
+            });
+            expect(miss.structuredContent.notice).toContain(
+              "files(9) 暂存文件",
+            );
+            const typo = await call("tools/call", {
+              name: "run_code",
+              arguments: { code: "return await hub.files.creat_link({})" },
+            });
+            expect(typo.isError).toBe(true);
+            expect(typo.content[0].text).toMatch(/UNKNOWN_TOOL.*create_link/);
+          }
           expect(value.next_cursor).toBe(String(value.items.length));
           expect(value).not.toHaveProperty("limits");
         }
