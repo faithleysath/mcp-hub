@@ -112,7 +112,6 @@ export default {
         OWNER_GITHUB_ID: "1",
         GITHUB_CLIENT_ID: "local",
         GITHUB_CLIENT_SECRET: "fixture",
-        BILIBILI_ORIGIN_KEY: "fixture",
         CREDENTIAL_ENC_KEY: randomBytes(32).toString("base64"),
       },
       outboundService: async (r) => {

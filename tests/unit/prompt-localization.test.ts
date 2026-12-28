@@ -2,11 +2,7 @@ import { it, expect } from "vitest";
 import { search, hubTools } from "../../gateway/codemode";
 import { scope } from "../../gateway/mcp/scope";
 import tools from "../../catalog/tools.json";
-import {
-  toolDescriptions,
-  toolTitles,
-  portalToolDescription,
-} from "../../web/content/tool-titles.zh-CN";
+import { toolTitles } from "../../web/content/tool-titles.zh-CN";
 import { pages } from "../../scripts/build";
 import { services } from "../../shared/services";
 
@@ -63,19 +59,10 @@ it("recalls files tools for common Chinese and English queries", () => {
   ).toBe(true);
 });
 
-it("uses tool descriptions as single source for localized services only", async () => {
-  for (const t of tools) {
-    if (t.service === "tomato-novel" || t.service === "files") {
-      expect(toolDescriptions[t.id]).toBeUndefined();
-      expect(portalToolDescription(t)).toBe(t.description);
-      expect(toolTitles[t.id]).toBeTruthy();
-    } else {
-      expect(toolDescriptions[t.id]?.trim()).toBeTruthy();
-      expect(portalToolDescription(t)).toBe(toolDescriptions[t.id]);
-    }
-  }
+it("uses tool descriptions as single source for all services", async () => {
+  for (const t of tools) expect(toolTitles[t.id]).toBeTruthy();
   const site = await pages();
-  for (const slug of ["tomato-novel", "files"]) {
+  for (const { slug } of services) {
     const html = site[`servers/${slug}.html`];
     expect(html).toContain(`lang="zh-CN"`);
     const sample = tools.find((t) => t.service === slug)!;
@@ -84,7 +71,7 @@ it("uses tool descriptions as single source for localized services only", async 
 });
 
 it("keeps hub tools localized and bound to scoped examples and service enums", () => {
-  for (const slug of ["tomato-novel", "files"] as const) {
+  for (const { slug } of services) {
     const access = scope(
       Object.fromEntries(
         services.map((s) => [s.slug, { enabled: s.slug === slug }]),
@@ -96,6 +83,25 @@ it("keeps hub tools localized and bound to scoped examples and service enums", (
     expect(tools[1].description).toMatch(/示例：return await hub\./);
     if (slug === "tomato-novel")
       expect(tools[1].description).toContain('search_books({mode:"hot"})');
+    if (slug !== "tomato-novel" && slug !== "files") {
+      expect(tools[1].description).toContain(
+        `hub.${slug.replace("-", "_")}.echo({ message: "ping" })`,
+      );
+
+      const result = search({ service: slug, detail: true }, access);
+      expect(result.items).toMatchObject([
+        {
+          id: slug + ".echo",
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+        },
+      ]);
+      expect(result.service_instructions[slug]).toMatch(/占位.*echo/);
+    }
     const schema = tools[0].inputSchema as any;
     expect(schema.properties.service.enum).toEqual([slug]);
   }

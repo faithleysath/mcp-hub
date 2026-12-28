@@ -1,4 +1,3 @@
-import type { Provider } from "../shared/models";
 import type { Env } from "./env";
 type Metric = {
   units?: number;
@@ -8,9 +7,9 @@ type Metric = {
 };
 export async function start(
   env: Env | undefined,
-  provider: Provider,
+  provider: "r2",
   op: string,
-  type: "tokens" | "seconds" | "bytes" | "ops",
+  type: "bytes" | "ops",
 ) {
   const skip = async (
     _status: "failed" | "ok" | "unknown",
@@ -34,8 +33,7 @@ export async function start(
         Date.now(),
       )
       .run();
-  } catch (error) {
-    if (provider === "elevenlabs") throw error;
+  } catch {
     console.error("Usage start failed", provider);
     return skip;
   }

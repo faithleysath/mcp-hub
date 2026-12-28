@@ -47,7 +47,7 @@ export function Home({ url }: { url: AssetUrl }) {
           </div>
           <div class="intro">
             <p>
-              视频、小说、音乐、临时文件和 AI 工具。
+              阅读小说、管理书架、暂存和分享文件。
               <br />
               复制地址，在客户端授权即可。
             </p>

@@ -5,7 +5,6 @@ import { adapters } from "../../gateway/adapters";
 import gateway, { type Env } from "../../gateway/router";
 import { cleanFiles, complete, reserve } from "../../gateway/policy/files";
 import { policy } from "../../shared/policy";
-import { validateR2 } from "../../servers/bilibili/stream";
 import { MediaVault } from "../../gateway/codemode/vault";
 afterEach(() => vi.restoreAllMocks());
 it("aligns short PUT windows and rejects extensions past the absolute lifetime", async () => {
@@ -73,62 +72,6 @@ function setup() {
     gateway.fetch(new Request(url, init), env, {} as ExecutionContext);
   return { env, db, call, objects, request };
 }
-it("decodes HK images once for saving and vision, encoding only selected handles", async ({
-  onTestFinished,
-}) => {
-  const { env, objects } = setup();
-  const run = vi.fn(async () => ({ response: "frame" }));
-  Object.assign(env, { BILIBILI_ORIGIN_KEY: "test", AI: { run } });
-  const block = { type: "image", mimeType: "image/jpeg", data: "/9j/" };
-  vi.stubGlobal("fetch", async () =>
-    Response.json({
-      structuredContent: {
-        video: "av123",
-        part: 1,
-        source: "dash",
-        frames: [{ requested: 1, actual: 1, width: 1, height: 1 }],
-      },
-      content: [block],
-    }),
-  );
-  onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
-  const decode = vi.spyOn(globalThis, "atob"),
-    encode = vi.spyOn(globalThis, "btoa");
-  const res = await adapters.bilibili({
-    internal: true,
-    env,
-    signal: AbortSignal.timeout(5000),
-    id: 1,
-    tool: "get_frames",
-    data: {
-      params: {
-        arguments: {
-          video: "av123",
-          timestamps: [1],
-          delivery: { save_to_files: true, describe_image: true },
-        },
-      },
-    },
-  } as any);
-  const { images, structuredContent } = res.inline!;
-  expect(images[0].bytes).toBe([...objects.values()][0]);
-  expect(structuredContent).toMatchObject({ descriptions: ["frame"] });
-  expect(decode.mock.calls.filter(([v]) => v === block.data)).toHaveLength(1);
-  const pixels = () => encode.mock.calls.filter(([v]) => v === "\xff\xd8\xff");
-  expect(pixels()).toHaveLength(1); // vision data URL only
-  const vault = new MediaVault();
-  const value = JSON.parse(
-    strip({ structuredContent, content: [] }, vault, false, images),
-  );
-  expect(vault.resolve(value.images[0]).bytes).toBe(images[0].bytes);
-  expect(vault.export({})).toEqual([]);
-  expect(pixels()).toHaveLength(1);
-  expect(vault.export(value)).toEqual([block]);
-  expect(pixels()).toHaveLength(2);
-});
-
 it("paginates UTF-8 and escaped previews within the raw run_code budget", async () => {
   const { call, objects } = setup();
   const { file } = await call("put_file", { name: "text.txt", content: "a" });
@@ -243,9 +186,7 @@ it("isolates downloads from assets, streams ranges, hashes links and rechecks re
       .get()?.units,
   ).toBe(6);
 });
-it("signs exact upload headers, refuses bad heads and never resurrects a deleting file", async ({
-  onTestFinished,
-}) => {
+it("signs exact upload headers, refuses bad heads and never resurrects a deleting file", async () => {
   const { env, db, call, objects } = setup();
   const upload = await call("create_upload", {
     name: "test.bin",
@@ -257,19 +198,6 @@ it("signs exact upload headers, refuses bad heads and never resurrects a deletin
     "content-length;content-type;host;if-none-match",
   );
   expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
-  vi.stubEnv("R2_BUCKET_NAME", "mcp-hub-files");
-  vi.stubEnv("R2_UPLOAD_ORIGIN", url.origin);
-  onTestFinished(() => {
-    vi.unstubAllEnvs();
-  });
-  expect(validateR2(url.href).href).toBe(url.href);
-  for (const raw of [
-    url.href.replace("https:", "http:"),
-    url.href.replace(url.host, "example.org"),
-    url.href.replace("/f/", "/f/../"),
-    url.href.replace(url.host, url.host + ":443"),
-  ])
-    expect(() => validateR2(raw)).toThrow();
   const key = db.prepare("SELECT object_key FROM files").get()
     ?.object_key as string;
   objects.set(key, new Uint8Array(4));

@@ -33,6 +33,7 @@ export function configErrors(w: any) {
     w.route !== undefined ||
     w.routes !== undefined ||
     w.services !== undefined ||
+    w.ai !== undefined ||
     w.assets?.binding !== "ASSETS" ||
     w.assets?.run_worker_first !== true ||
     r2.length !== 2 ||
@@ -166,7 +167,8 @@ export function lint(
     worker =
       layer === "gateway" ||
       (layer === "servers" &&
-        services.find((s) => s.slug === sub)?.kind !== "remote");
+        (services as readonly Service[]).find((s) => s.slug === sub)?.kind !==
+          "remote");
   const views = path.startsWith("web/views/");
   if (
     layer === "web" &&
@@ -219,16 +221,6 @@ export function lint(
     )
       errors.add("import");
     const [top, server] = target.split("/");
-    // Close the Worker-safe Bilibili subgraph over pure modules and shared/.
-    const pure = /^servers\/bilibili\/(contracts|resolve|shared)(\.ts)?$/;
-    if (
-      (layer === "gateway" || pure.test(path)) &&
-      top === "servers" &&
-      server === "bilibili" &&
-      !pure.test(target)
-    )
-      errors.add("import");
-    if (pure.test(path) && !local && id !== "zod") errors.add("import");
     if (
       (layer === "shared" && !((local && top === "shared") || id === "zod")) ||
       ["build", "dist", "scripts"].includes(top) ||
@@ -407,8 +399,7 @@ export function lint(
         /\.(innerHTML|outerHTML|cssText|style|insertAdjacentHTML)$/.test(access)
       )
         errors.add("dom");
-      if (/(^|\.)AI\.run$/.test(access) && path !== "gateway/policy/ai.ts")
-        errors.add("ai");
+      if (/(^|\.)AI\.run$/.test(access)) errors.add("ai");
       if (
         /(^|\.)caches\.default$/.test(access) &&
         !path.startsWith("gateway/adapters/")

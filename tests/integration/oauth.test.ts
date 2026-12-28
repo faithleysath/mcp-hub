@@ -444,20 +444,12 @@ it("revokes via account or RFC 7009 and cleans expired requests", async () => {
   expect(await db.prepare("SELECT * FROM oauth_requests").first()).toBeNull();
 });
 
-it("D1 grants one lease and reaps expired results", async () => {
-  const { acquire } = await import("../../gateway/policy/cache");
-  const results = await Promise.allSettled([
-    acquire(db, "asr", 60000),
-    acquire(db, "asr", 60000),
-  ]);
-  expect(results.map((r) => r.status).sort()).toEqual([
-    "fulfilled",
-    "rejected",
-  ]);
-  await db.exec("UPDATE leases SET expires_at=0");
+it("reaps expired leases", async () => {
+  await db.exec(
+    "INSERT INTO leases(key,holder,expires_at) VALUES('example','holder',0)",
+  );
   await cleanup(db);
-  for (const table of ["leases"])
-    expect(await db.prepare("SELECT * FROM " + table).first()).toBeNull();
+  expect(await db.prepare("SELECT * FROM leases").first()).toBeNull();
 });
 
 it("revokes all resources and token families of only the selected garden client", async () => {

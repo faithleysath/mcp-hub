@@ -20,7 +20,7 @@ import { scope } from "../gateway/mcp/scope";
 import { meta as catalogMeta } from "../catalog";
 import meta from "../catalog/meta.json";
 import tools from "../catalog/tools.json";
-import { services } from "../shared/services";
+import { services, type Service } from "../shared/services";
 import { z } from "zod";
 const api = new API();
 it("keeps animation definitions at stylesheet root", () => {
@@ -112,7 +112,7 @@ it("allows only the intended exits", () => {
       "import '../../servers/a'; caches.default",
     ),
   ).toEqual([]);
-  expect(lint(api, "gateway/policy/ai.ts", "env.AI.run()")).toEqual([]);
+  expect(lint(api, "gateway/policy/ai.ts", "env.AI.run()")).toContain("ai");
   expect(lint(api, "gateway/x.ts", "env.LIBRARY.get(key)")).toContain(
     "library",
   );
@@ -181,7 +181,7 @@ it.each([
   expect(lint(api, "gateway/x.ts", src)).toEqual([]);
 });
 it("guards server files, private workers and host-specific fetch", () => {
-  for (const service of services) {
+  for (const service of services as readonly Service[]) {
     expect(serverContract(service)).toEqual([]);
     for (const f of [
       ...(service.kind === "inline" ? [] : ["index.ts"]),
@@ -189,7 +189,7 @@ it("guards server files, private workers and host-specific fetch", () => {
       "tools.ts",
       ...(service.kind === "remote"
         ? ["main.ts"]
-        : String(service.kind) === "service"
+        : service.kind === "service"
           ? ["wrangler.jsonc"]
           : []),
     ])
@@ -204,7 +204,7 @@ it("guards server files, private workers and host-specific fetch", () => {
             (p) => String(p).endsWith("/" + f) || existsSync(p),
           ),
         ).toContain("server-contract");
-    if (String(service.kind) === "service")
+    if (service.kind === "service")
       for (const key of ["main", "workers_dev", "preview_urls"])
         expect(
           serverContract(
@@ -280,7 +280,9 @@ it("limits distinct mentions above 40% only for larger localized services", () =
   );
   expect(check("hub", 2, 2)).toEqual([]);
   for (const slug of ["bilibili", "netease-music", "ai"])
-    expect(check(slug, 10, 10)).toEqual([]);
+    expect(check(slug, 10, 10).join()).toContain(
+      "instructions-tool-mention-ratio",
+    );
 });
 
 it("checks nested inputs and outputs, allowing constants and conditional updates", () => {
@@ -338,8 +340,12 @@ it("checks nested inputs and outputs, allowing constants and conditional updates
   );
   expect(errors.join()).not.toContain("schema-dup-default");
   expect(
-    lintPromptGroup({ ...options, scope: "ai", instructions: "x".repeat(660) }),
-  ).toEqual([]);
+    lintPromptGroup({
+      ...options,
+      scope: "ai",
+      instructions: "x".repeat(660),
+    }).join(),
+  ).toContain("too-long");
 });
 
 it("recognizes required and default paraphrases", () => {
@@ -454,30 +460,36 @@ it("requires strict PASS and zero blocks from magpie", () => {
 
 it("prompt-lint passes the live hub and all registered services", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
-  expect(catalogMeta["tomato-novel"].instructions).toMatch(/\p{Script=Han}/u);
-  expect(catalogMeta.files.instructions).toMatch(/\p{Script=Han}/u);
-  for (const slug of ["bilibili", "netease-music", "ai"])
-    expect(
-      catalogMeta[slug as keyof typeof catalogMeta].instructions,
-    ).not.toMatch(/\p{Script=Han}/u);
-  for (const tool of tools) {
-    const params = Object.values(tool.inputSchema.properties) as {
-      description: string;
-    }[];
-    const text = [
-      tool.title,
-      tool.description,
-      ...params.map((p) => p.description),
-    ].join(" ");
-    if (tool.service === "tomato-novel" || tool.service === "files") {
-      expect(tool.description, tool.id).toMatch(/\p{Script=Han}/u);
-      for (const p of params)
-        expect(p.description, tool.id).toMatch(/\p{Script=Han}/u);
-    } else {
-      expect(text, tool.id).not.toMatch(/\p{Script=Han}/u);
-    }
+  for (const entry of Object.values(catalogMeta))
+    expect(entry.instructions).toMatch(/\p{Script=Han}/u);
+  for (const t of tools) {
+    expect(t.description, t.id).toMatch(/\p{Script=Han}/u);
+    for (const p of Object.values(t.inputSchema.properties))
+      expect(p.description, t.id).toMatch(/\p{Script=Han}/u);
   }
 });
+it.each(["bilibili", "netease-music", "ai"])(
+  "requires Chinese instructions, description and message for %s",
+  (slug) => {
+    const errors = lintAllPrompts({
+      meta: { [slug]: { instructions: "Test connectivity." } },
+      services: [slug],
+      catalogTools: [
+        {
+          service: slug,
+          name: "echo",
+          description: "Send text.",
+          inputSchema: {
+            properties: { message: { description: "Test text." } },
+          },
+        },
+      ],
+    });
+    expect(errors.filter((e) => e.endsWith("expected-chinese"))).toHaveLength(
+      3,
+    );
+  },
+);
 it("rejects shells, unmatched paging, vague parameters and stale description references", () => {
   const errors = lintPromptGroup({
     scope: "bilibili",

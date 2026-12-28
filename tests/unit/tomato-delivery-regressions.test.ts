@@ -189,7 +189,7 @@ it("Code Mode run_code surfaces safe tomato account connection guidance without 
       },
     });
   await expect(
-    runCode("await hub.bilibili.search({})", evilInvoke as any),
+    runCode("await hub.bilibili.echo({})", evilInvoke as any),
   ).rejects.toMatchObject({
     code: "TOOL_NOT_ALLOWED",
     message: "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint",

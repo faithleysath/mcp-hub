@@ -5,11 +5,7 @@ import {
   type Tool,
   type AssetUrl,
 } from "../../content/portal";
-import {
-  toolTitles,
-  portalToolDescription,
-  toolDescriptionLang,
-} from "../../content/tool-titles.zh-CN";
+import { toolTitles } from "../../content/tool-titles.zh-CN";
 import { keywords } from "../../../shared/tool-keywords";
 import { appAccounts } from "../../../shared/app-accounts";
 import { meta, type Entry } from "../../../catalog";
@@ -23,7 +19,7 @@ import {
 } from "../components";
 function ToolRow({ tool: t }: { tool: Tool }) {
   const { readOnlyHint: read, destructiveHint: risk } = t.annotations;
-  const brief = portalToolDescription(t);
+  const brief = t.description;
   return (
     <details
       class="tool"
@@ -41,7 +37,7 @@ function ToolRow({ tool: t }: { tool: Tool }) {
       </summary>
       <div class="params">
         {risk ? <span class="danger-note">可能破坏数据</span> : null}
-        <p class="brief" lang={toolDescriptionLang(brief)}>
+        <p class="brief" lang="zh-CN">
           {brief}
         </p>
       </div>
@@ -113,10 +109,7 @@ export function Detail({
                 MCP 说明 <code>instructions</code>
                 <Icon id="plus" n={18} />
               </summary>
-              <div
-                class="instructions"
-                lang={toolDescriptionLang(meta[e.slug].instructions ?? "")}
-              >
+              <div class="instructions" lang="zh-CN">
                 {meta[e.slug].instructions
                   ?.split(/(\b[a-z]+(?:_[a-z]+)+\b)/g)
                   .map((token) =>

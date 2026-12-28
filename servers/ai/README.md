@@ -1,9 +1,11 @@
 # 模型与算法
 
-本人通过 OAuth 连接 `https://mcp.isok.dev/mcp/ai`。先用 `list_models` 查看当前可用任务、模型和供应商。只提交允许由对应供应商处理的资料。
+模型与算法目前是占位服务，仅提供 echo 工具测试连通性。模型调用等功能将在服务重写后接入。
 
-- `summarize_text` 接收 48 KiB 以内文本或 12 万字以内的私人文本文件。可选 concise、structured、narrative（剧情梗概）。
-- `describe_image` 识别 4 MiB 内 JPEG、PNG 或 WebP，可传 file_id 或当前 Code Mode 运行中的 media_handle。
-- `transcribe_audio` 按 60 秒以内的窗口将音频送交 ElevenLabs，使用 next_offset_sec 续读。
-- `extract_frames` 定点抽帧，`inspect_video` 返回变化峰值与联系表。默认内联图片，delivery 可开启保存或描述。
-- `embed_texts` 每次处理 1–32 条文本；`rerank_texts` 对 1–50 篇文档排序。
+按[接入说明](../../README.md#快速接入)授权后，直连 `https://mcp.isok.dev/mcp/ai`，调用 `echo` 并传入 `{"message":"ping"}`。返回的 `echo` 为原文 `ping`，`service` 为 `ai`，`freshness` 记录本次响应的新鲜度。
+
+通过聚合入口的 `run_code` 测试时，可使用以下代码。
+
+```js
+return await hub.ai.echo({ message: "ping" });
+```

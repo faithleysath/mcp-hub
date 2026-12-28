@@ -1,5 +1,4 @@
 import { it, expect } from "vitest";
-import { models, upstreams } from "../../shared/models";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 it("upgrades history without counting completed events twice", () => {
@@ -28,12 +27,7 @@ it("upgrades history without counting completed events twice", () => {
       ?.split(",")
       .map((x) => x.trim().slice(1, -1))
       .sort(),
-  ).toEqual([...upstreams].sort());
-  for (const [task, entries] of Object.entries(models))
-    for (const model of entries) {
-      expect(model.task).toBe(task);
-      expect(upstreams).toContain(model.provider);
-    }
+  ).toEqual(["elevenlabs", "hk_media", "r2", "workers_ai"]);
   expect(
     db
       .prepare(

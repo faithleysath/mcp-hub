@@ -163,7 +163,6 @@ export async function rpc(
     if (e.kind === "hub") {
       const { arguments: args = {} } = data.params ?? {};
       let result;
-      let unknownSpeech = false;
       try {
         if (tool === "search_tools") result = success(search(args, access));
         else if (tool === "run_code") {
@@ -187,12 +186,7 @@ export async function rpc(
                     env: {
                       ...env,
                       media,
-                      trace: {
-                        ...sub,
-                        onUnknownSpeech: () => {
-                          unknownSpeech = true;
-                        },
-                      },
+                      trace: sub,
                     },
                     signal,
                   },
@@ -211,7 +205,6 @@ export async function rpc(
               r.signal,
             );
           } finally {
-            // A submitted transcription can settle after QuickJS times out.
             await Promise.allSettled(running);
           }
         } else throw new MetaError("Unknown tool");
@@ -227,14 +220,13 @@ export async function rpc(
                 code: err instanceof MetaError ? err.code : "TOOL_UNAVAILABLE",
                 message,
                 retryable:
-                  !unknownSpeech &&
                   err instanceof MetaError &&
                   err.replaySafe &&
                   ["TIMEOUT", "BUSY", "RATE_LIMITED", "MAINTENANCE"].includes(
                     err.code,
                   ),
                 retry_after_seconds:
-                  !unknownSpeech && err instanceof MetaError && err.replaySafe
+                  err instanceof MetaError && err.replaySafe
                     ? err.retry_after_seconds
                     : undefined,
                 receipt: err instanceof MetaError ? err.receipt : undefined,

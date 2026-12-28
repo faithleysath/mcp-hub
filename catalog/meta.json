@@ -9,16 +9,16 @@
   "bilibili": {
     "serverInfo": {
       "name": "bilibili",
-      "version": "2.0.0"
+      "version": "1.0.0"
     },
-    "instructions": "Read public Bilibili resources. Use resolve_link for IDs, official URLs or b23.tv shares. Pass IDs as strings. Use get_video for aid and part-specific cid. Parts start at 1; a URL selection and explicit part must agree. Times are in seconds. Page with next_offset or next_cursor until null, keeping filters unchanged. Use get_overview to locate scenes, get_frames for stills and get_subtitles for public captions. Use get_season for media, season or episode IDs. Unavailable entries and limited comment previews may be incomplete."
+    "instructions": "哔哩哔哩目前是占位服务，仅提供 echo 工具测试连通性。视频查询等功能将在服务重写后接入。"
   },
   "netease-music": {
     "serverInfo": {
       "name": "netease-music",
-      "version": "2.0.0"
+      "version": "1.0.0"
     },
-    "instructions": "Read-only NetEase Cloud Music metadata. Find string IDs with search or resolve_link. Read charts via get_playlist; fetch artwork with get_covers. Pass next_offset as offset or next_cursor as cursor. Reduce limit if truncated. Prefer named tools; list_read_apis lists fixed templates for gaps, not arbitrary URLs. After a simiArtist rate limit wait 60 seconds. st=-100 may reflect regional rights at the query location. No playback, downloads, accounts or writes."
+    "instructions": "网易云音乐目前是占位服务，仅提供 echo 工具测试连通性。音乐查询等功能将在服务重写后接入。"
   },
   "files": {
     "serverInfo": {
@@ -32,6 +32,6 @@
       "name": "ai",
       "version": "1.0.0"
     },
-    "instructions": "Process private files or supplied content. Use list_models to check enabled capabilities."
+    "instructions": "模型与算法目前是占位服务，仅提供 echo 工具测试连通性。模型调用等功能将在服务重写后接入。"
   }
 }

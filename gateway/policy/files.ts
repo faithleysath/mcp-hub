@@ -117,19 +117,15 @@ export async function reserve(
   if (!row) throw new Fault("LIMIT_EXCEEDED");
   return row;
 }
-export async function prepareUpload(
-  env: Env,
-  input: z.output<typeof upload>,
-  source = "files",
-) {
+export async function prepareUpload(env: Env, input: z.output<typeof upload>) {
   if (!env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY)
     throw new Fault("MAINTENANCE");
-  const row = await reserve(env, input, source, true);
+  const row = await reserve(env, input, "files", true);
   const url = await sign(env, row.object_key, {
     mime: row.mime_type,
     created: row.created_at,
     until: row.upload_until,
-    size: source === "files" ? row.max_bytes : undefined,
+    size: row.max_bytes,
   });
   return {
     file_id: row.id,

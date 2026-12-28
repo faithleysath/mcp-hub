@@ -17,10 +17,10 @@ const all = scope();
 export { hub } from "../../shared/tools";
 const roles: Record<Entry["slug"], string> = {
   "tomato-novel": "搜索和阅读番茄小说，管理书库",
-  bilibili: "找视频、看字幕和弹幕",
-  "netease-music": "搜歌曲、歌单和歌词",
+  bilibili: "占位服务，仅提供 echo 连通性测试",
+  "netease-music": "占位服务，仅提供 echo 连通性测试",
   files: "暂存文件，分享下载短链",
-  ai: "总结文本、识图和转写音频",
+  ai: "占位服务，仅提供 echo 连通性测试",
 };
 function overview(access: Scope) {
   return catalog
@@ -79,11 +79,13 @@ export function hubTools(access: Scope) {
         );
         const example = simple ?? available[0];
         const args =
-          example?.id === "tomato-novel.search_books"
-            ? '{mode:"hot"}'
-            : simple
-              ? "{}"
-              : "args";
+          example?.name === "echo"
+            ? '{ message: "ping" }'
+            : example?.id === "tomato-novel.search_books"
+              ? '{mode:"hot"}'
+              : simple
+                ? "{}"
+                : "args";
         const suffix = example
           ? ` 示例：return await hub.${normalize(example.service)}.${normalize(example.name)}(${args})。`
           : "";
@@ -543,11 +545,7 @@ export async function run(
               ? vault.resolve(args.media_handle)
               : undefined;
           signal.throwIfAborted();
-          if (
-            !target.annotations.readOnlyHint ||
-            target.id === "ai.transcribe_audio"
-          )
-            replaySafe = false;
+          if (!target.annotations.readOnlyHint) replaySafe = false;
           response = await invoke(e, target.name, args, signal, media);
           if (!response.ok) {
             const text = await response.text();

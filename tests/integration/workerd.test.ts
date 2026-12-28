@@ -1,6 +1,5 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { rpc as bili } from "../../servers/bilibili";
 import { compatibility } from "../integration/harness";
 import { it, expect } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -18,14 +17,7 @@ const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const origin = "https://mcp.isok.dev";
 async function fixture() {
   const bundle = await build({
-    stdin: {
-      contents: `
-import gateway, { TomatoRuntimeDO } from "./gateway/worker";
-export { TomatoRuntimeDO };
-export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_KEY:"fixture",AI:{run:async()=>({response:{summary:"小王出门散步遇雨归家。".repeat(9),key_events:["出门","归家"],characters:["小王"],terms:[],cliffhanger:null}})}},ctx)
- }}`,
-      resolveDir: process.cwd(),
-    },
+    entryPoints: ["gateway/worker.ts"],
     platform: "node",
     external: ["cloudflare:*"],
     plugins: [
@@ -61,73 +53,6 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
       ],
       ...compatibility,
       outboundService: async (r) => {
-        if (r.url.endsWith("/weapi/register/anonimous"))
-          return Response.json(
-            { code: 200 },
-            {
-              headers: [
-                ["Set-Cookie", "MUSIC_A=guest; Path=/"],
-                ["Set-Cookie", "NMTID=visitor; Path=/"],
-              ],
-            },
-          );
-        if (r.url.includes("/api/discovery/simiArtist"))
-          return Response.json({
-            code: r.headers.get("cookie")?.includes("MUSIC_A=guest")
-              ? 200
-              : 301,
-            artists: [{ id: 2, name: "乙" }],
-          });
-        if (r.url.endsWith("/api/search/defaultkeyword/get"))
-          return Response.json({ code: 200, data: { showKeyword: "热搜" } });
-        if (r.url === "https://bili-origin.isok.dev/health")
-          return Response.json({ ok: true });
-        if (r.url === "https://api.elevenlabs.io/v1/speech-to-text") {
-          const body = await r.formData();
-          if (
-            body.get("model_id") !== "scribe_v3" ||
-            body.get("tag_audio_events") !== "false" ||
-            !body.has("file")
-          )
-            return new Response(null, { status: 400 });
-          return Response.json({
-            text: "测试",
-            words: [{ type: "word", text: "测试", start: 0, end: 60 }],
-          });
-        }
-        if (r.url === "https://bili-origin.isok.dev/mcp")
-          return bili(await r.json());
-        if (
-          r.url.includes("/weapi/style-tag/home/song") ||
-          r.url.endsWith("/eapi/v2/resource/comments")
-        ) {
-          const params = new URLSearchParams(await r.text());
-          if (
-            !params.get("params") ||
-            (r.url.includes("/weapi/") &&
-              params.get("encSecKey")?.length !== 256)
-          )
-            return new Response(null, { status: 400 });
-          return Response.json({
-            code: 200,
-            data: {
-              song: [{ id: 2, name: "歌曲" }],
-              page: { total: 1, more: false },
-              comments: [
-                { commentId: 1, content: "公开", likedCount: 0, time: 1 },
-              ],
-              hasMore: false,
-            },
-          });
-        }
-        if (r.url.includes("/api/cloudsearch/pc")) {
-          const code = Number(new URL(r.url).searchParams.get("s"));
-          return [400, 403, 503].includes(code)
-            ? new Response(null, { status: code })
-            : Response.json({ code });
-        }
-        if (r.url.startsWith("https://music.163.com/api/"))
-          return Response.json({ code: 200, list: [] });
         if (r.url.includes("/service/2/device_register/"))
           return Response.json({
             device_id_str: "7123456789012345678",
@@ -163,7 +88,6 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
         TOMATO_RUNTIME: { className: "TomatoRuntimeDO", useSQLite: true },
       },
       bindings: {
-        BILIBILI_ORIGIN_KEY: "fixture",
         CREDENTIAL_ENC_KEY: Buffer.from(
           Uint8Array.from({ length: 32 }, (_, i) => (i * 3 + 11) & 255),
         ).toString("base64"),
@@ -246,43 +170,29 @@ export default {fetch(r,env,ctx){return gateway.fetch(r,{...env,ELEVENLABS_API_K
     throw err;
   }
 }
-it("workerd: NetEase encrypted routes, freshness and risk errors", async () => {
-  const { mf, rpc } = await fixture();
-  try {
-    const call = async (name: string, args: object) =>
-      ((await (await rpc("/mcp/netease-music", {}, name, args)).json()) as any)
-        .result;
-    expect(
-      await call("get_style_catalog", { tag_id: "1020", action: "songs" }),
-    ).toMatchObject({
-      structuredContent: {
-        items: [{ id: "2" }],
-        freshness: { cached: false },
-      },
-    });
-    expect(await call("get_comments", { resource_id: "1" })).toMatchObject({
-      structuredContent: { items: [{ comment_id: "1" }] },
-    });
-    for (const code of [400, 403, 503, -460, -462, 301, 406]) {
-      const result = await call("search", { query: String(code) });
-      expect(result.isError).toBe(true);
-      expect(JSON.parse(result.content[0].text).code).toBe(
-        code === 400
-          ? "INVALID_ARGUMENTS"
-          : code === 403
-            ? "TOOL_NOT_ALLOWED"
-            : code === 503
-              ? "MAINTENANCE"
-              : "REQUEST_FAILED",
-      );
+it.each(["ai", "bilibili", "netease-music"])(
+  "workerd: %s echoes exact text and rejects invalid arguments",
+  async (service) => {
+    const { mf, rpc } = await fixture();
+    try {
+      const call = async (args: object) =>
+        ((await (await rpc("/mcp/" + service, {}, "echo", args)).json()) as any)
+          .result;
+      for (const message of ["", " 你好 🌿\n"]) {
+        const result = await call({ message });
+        expect(result.structuredContent).toEqual({
+          echo: message,
+          service,
+          freshness: expect.objectContaining({ cached: false }),
+        });
+      }
+      for (const args of [{}, { message: 1 }, { message: "ping", extra: true }])
+        expect((await call(args)).isError).toBe(true);
+    } finally {
+      await mf.dispose();
     }
-    expect(await call("get_songs", { song_ids: [] })).toMatchObject({
-      isError: true,
-    });
-  } finally {
-    await mf.dispose();
-  }
-});
+  },
+);
 const versions = [
   "2026-07-28",
   "2025-11-25",
@@ -308,8 +218,9 @@ const routes = [
       url: "https://fanqienovel.com/page/7663395604340411416",
     },
   ],
-  ["/mcp/bilibili", "resolve_link", { input: "av170001" }],
-  ["/mcp/netease-music", "get_charts", {}],
+  ["/mcp/bilibili", "echo", { message: "ping" }],
+  ["/mcp/netease-music", "echo", { message: "ping" }],
+  ["/mcp/ai", "echo", { message: "ping" }],
 ] as const;
 it.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
@@ -645,13 +556,13 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
       expect.stringMatching(/search_books.*RESULT_TOO_LARGE.*128 KiB/),
     ]);
     const queued = await run(
-      "const f=hub.bilibili.resolve_link;return (await Promise.all([f({input:'av170001'}),f({input:'av170001'}),f({input:'av170001'}),f({input:'av170001'})])).length",
+      "const f=hub.bilibili.echo;return (await Promise.all([f({message:'ping'}),f({message:'ping'}),f({message:'ping'}),f({message:'ping'})])).length",
     );
     expect(queued.structuredContent.value).toBe(4);
     for (const code of [
       "while(true){}",
-      "for(let i=0;i<17;i++)await hub.bilibili.resolve_link({input:'av170001'})",
-      "const f=hub.bilibili.resolve_link;await Promise.allSettled(Array.from({length:17},()=>f({input:'av170001'})))",
+      "for(let i=0;i<17;i++)await hub.bilibili.echo({message:'ping'})",
+      "const f=hub.bilibili.echo;await Promise.allSettled(Array.from({length:17},()=>f({message:'ping'})))",
     ]) {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
@@ -692,7 +603,7 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     ).toMatchObject({ text: "文笔", next_offset: 3 });
     const result = (await (
       await rpc("/mcp", {}, "run_code", {
-        code: "await hub.bilibili.resolve_link({input:'av170001'});return 1",
+        code: "await hub.bilibili.echo({message:'ping'});return 1",
       })
     ).json()) as any;
     expect(result.result.structuredContent.value).toBe(1);
@@ -700,11 +611,12 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
       await rpc("/mcp", {}, "run_code", {
         code:
           "const {file}=await hub.files.put_file({name:'frame.jpg',mime_type:'image/jpeg',encoding:'base64',content:'/9j/'});" +
-          "const raw=await hub.raw.files.get_file({file_id:file.file_id,mode:'image'});return [JSON.parse(raw.content[0].text).file.name,raw.content[1]]",
+          "const raw=await hub.raw.files.get_file({file_id:file.file_id,mode:'image'});" +
+          "const copy=await hub.files.put_file({name:'copy.jpg',media_handle:raw.content[1]});return [copy.file.name,raw.content[1]]",
       })
     ).json()) as any;
     expect(preview.result.structuredContent.value).toMatchObject([
-      "frame.jpg",
+      "copy.jpg",
       { kind: "image", content_index: 1 },
     ]);
     expect(preview.result.content[1]).toEqual({
@@ -719,26 +631,21 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     await mf.dispose();
   }
 });
-it("workerd: private services reject external image handles", async () => {
+it("workerd: files rejects external image handles", async () => {
   const { mf, rpc } = await fixture();
   try {
-    for (const [path, name] of [
-      ["/mcp/files", "put_file"],
-      ["/mcp/ai", "describe_image"],
-    ]) {
-      const res = await rpc(path, {}, name, {
-        ...(name === "put_file" ? { name: "test.png" } : {}),
-        media_handle: {
-          $media: "mh_" + "0".repeat(32),
-          kind: "image",
-          mime_type: "image/png",
-          size_bytes: 1,
-        },
-      });
-      expect(((await res.json()) as any).result.content[0].text).toContain(
-        "INVALID_ARGUMENTS",
-      );
-    }
+    const res = await rpc("/mcp/files", {}, "put_file", {
+      name: "test.png",
+      media_handle: {
+        $media: "mh_" + "0".repeat(32),
+        kind: "image",
+        mime_type: "image/png",
+        size_bytes: 1,
+      },
+    });
+    expect(((await res.json()) as any).result.content[0].text).toContain(
+      "INVALID_ARGUMENTS",
+    );
   } finally {
     await mf.dispose();
   }

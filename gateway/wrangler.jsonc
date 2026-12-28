@@ -41,9 +41,6 @@
       "bucket_name": "mcp-hub-library"
     }
   ],
-  "ai": {
-    "binding": "AI"
-  },
   "d1_databases": [
     {
       "binding": "DB",

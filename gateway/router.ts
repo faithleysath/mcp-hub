@@ -1,5 +1,4 @@
 import { vaultConfigured } from "./adapters/tomato/vault-crypto";
-import { originOnline } from "./adapters/bilibili";
 import { hasLibrary } from "./policy/library";
 import { policy } from "../shared/policy";
 import type { ServiceSlug } from "../shared/services";
@@ -59,17 +58,14 @@ export default {
         "netease-music": enabled("netease-music"),
         files:
           enabled("files") && policy.upstreams.r2 !== false && hasBucket(env),
-        ai: enabled("ai") && policy.upstreams.workers_ai !== false && !!env.AI,
+        ai: enabled("ai"),
         "tomato-novel":
           enabled("tomato-novel") &&
           !!env.TOMATO_DB &&
           !!env.TOMATO_RUNTIME &&
           vaultConfigured(env) &&
           hasLibrary(env),
-        bilibili:
-          enabled("bilibili") &&
-          !!env.BILIBILI_ORIGIN_KEY &&
-          (await originOnline(env.BILIBILI_ORIGIN_KEY, ctx)),
+        bilibili: enabled("bilibili"),
       };
       return Response.json(status, {
         headers: { "Cache-Control": "no-store" },

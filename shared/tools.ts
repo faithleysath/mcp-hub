@@ -1,16 +1,4 @@
 import { z } from "zod";
-const short = (max: number) => z.string().trim().min(1).max(max);
-export const digestTerm = z.strictObject({
-  name: short(24),
-  note: short(24),
-});
-export const plot = z.strictObject({
-  summary: short(260).min(80),
-  key_events: z.array(short(48)).min(2).max(5),
-  characters: z.array(short(24)).max(8),
-  terms: z.array(digestTerm).max(6),
-  cliffhanger: short(64).nullable(),
-});
 export const searchArgs = z.strictObject({
   query: z
     .string()

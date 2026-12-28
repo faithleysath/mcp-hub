@@ -1,20 +1,12 @@
 import type { Config } from "../../shared/policy";
 import type { ServiceSlug } from "../../shared/services";
-import type { upstreams } from "../../shared/models";
 import { hasBucket } from "./files";
 import type { Env } from "../env";
 import { Fault } from "../../shared/failure";
 export { Fault };
-export function guard(
-  env: Env,
-  c: Config,
-  ...deps: (ServiceSlug | (typeof upstreams)[number])[]
-) {
+export function guard(env: Env, c: Config, ...deps: (ServiceSlug | "r2")[]) {
   const ready = {
-    workers_ai: !!env.AI,
     r2: hasBucket(env),
-    elevenlabs: !!env.ELEVENLABS_API_KEY,
-    hk_media: !!env.BILIBILI_ORIGIN_KEY,
   };
   for (const k of deps) {
     if (Object.hasOwn(ready, k)) {

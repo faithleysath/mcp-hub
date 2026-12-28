@@ -1,6 +1,6 @@
 export interface Env {
   media?: import("./codemode/vault").Media;
-  trace?: { trace_id: string; call_id: string; onUnknownSpeech?: () => void };
+  trace?: { trace_id: string; call_id: string };
   DB: D1Database;
   TOMATO_DB: D1Database;
   ASSETS: Fetcher;
@@ -15,8 +15,5 @@ export interface Env {
   OWNER_GITHUB_ID: string;
   GITHUB_CLIENT_ID: string;
   GITHUB_CLIENT_SECRET: string;
-  AI: Ai;
-  ELEVENLABS_API_KEY?: string;
-  BILIBILI_ORIGIN_KEY: string;
   CREDENTIAL_ENC_KEY?: string;
 }

@@ -6,7 +6,6 @@ import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
 const chars = (text: string) => [...text].length;
 import { protocol } from "../gateway/mcp/protocol";
-import { listTemplates } from "../servers/netease-music/read-apis";
 
 export const PROMPT_HYGIENE_SERVICES = services.map((s) => s.slug);
 
@@ -49,8 +48,6 @@ export const FORBIDDEN_TERMS: readonly string[] = [
   "Durable Object SQLite",
   "Durable Objects SQLite",
 ];
-
-export const englishServices = new Set(["bilibili", "netease-music", "ai"]);
 
 type SchemaNode = {
   const?: unknown;
@@ -130,7 +127,7 @@ function checkSchemaParams(
   schema: SchemaNode | undefined,
   maxParamDesc: number,
   errors: string[],
-  strict?: {
+  strict: {
     refs: (label: string, text: string) => void;
     copies: Map<string, number>;
     warnings: string[];
@@ -139,7 +136,7 @@ function checkSchemaParams(
 ) {
   if (!schema || typeof schema !== "object") return;
   const text = schema.description;
-  if (strict && typeof text === "string") {
+  if (typeof text === "string") {
     strict.refs(label, text);
     if (strict.output) {
       checkForbidden(label, text, errors);
@@ -156,14 +153,13 @@ function checkSchemaParams(
       const pLabel = `${label}.${key}`;
       const desc = prop?.description;
       if (
-        strict &&
         !strict.output &&
         !desc?.trim() &&
         key !== "$media" &&
         prop.const === undefined
       )
         errors.push(pLabel + ": missing-param-desc");
-      if (!strict?.output && typeof desc === "string") {
+      if (!strict.output && typeof desc === "string") {
         if (!desc.trim()) {
           errors.push(`${pLabel}: param-empty`);
         } else {
@@ -175,8 +171,7 @@ function checkSchemaParams(
           if ("default" in prop && prop.default !== undefined) {
             if (
               /默认|\bdefault\b/i.test(desc) ||
-              (strict &&
-                /(?<!时)(?:省略时|省略则|留空|不传时|不传则)/.test(desc))
+              /(?<!时)(?:省略时|省略则|留空|不传时|不传则)/.test(desc)
             ) {
               errors.push(`${pLabel}: schema-dup-default`);
             }
@@ -193,37 +188,31 @@ function checkSchemaParams(
           if (required.has(key)) {
             if (
               /必填|必须提供|\brequired\b/i.test(desc) ||
-              (strict && /必传|不可省略|必须传/.test(desc))
+              /必传|不可省略|必须传/.test(desc)
             ) {
               errors.push(`${pLabel}: schema-dup-required`);
             }
           }
           checkForbidden(pLabel, desc, errors);
-          if (strict) {
-            const copies = (strict.copies.get(desc) ?? 0) + 1;
-            strict.copies.set(desc, copies);
-            if (copies === 4 && chars(desc) >= 15)
-              strict.warnings.push(
-                pLabel + ": param-desc-clone-count (" + desc + ")",
-              );
-            const values = prop.enum ?? [];
-            const words = new Set(desc.match(/[A-Za-z][\w-]*/g));
-            if (
-              values.length >= 2 &&
-              values.every((v) => typeof v === "string" && words.has(v))
-            )
-              strict.warnings.push(pLabel + ": schema-dup-enum-literals");
-          }
+          const copies = (strict.copies.get(desc) ?? 0) + 1;
+          strict.copies.set(desc, copies);
+          if (copies === 4 && chars(desc) >= 15)
+            strict.warnings.push(
+              pLabel + ": param-desc-clone-count (" + desc + ")",
+            );
+          const values = prop.enum ?? [];
+          const words = new Set(desc.match(/[A-Za-z][\w-]*/g));
+          if (
+            values.length >= 2 &&
+            values.every((v) => typeof v === "string" && words.has(v))
+          )
+            strict.warnings.push(pLabel + ": schema-dup-enum-literals");
         }
       }
       checkSchemaParams(pLabel, prop, maxParamDesc, errors, strict);
     }
   }
-  for (const child of strict
-    ? branches(schema)
-    : schema.items
-      ? [schema.items]
-      : [])
+  for (const child of branches(schema))
     checkSchemaParams(label + "[]", child, maxParamDesc, errors, strict);
 }
 
@@ -248,18 +237,8 @@ const metadata = new Set([
   "notice",
 ]);
 
-function checkContract(
-  label: string,
-  tool: PromptTool,
-  errors: string[],
-  legacy: boolean,
-) {
+function checkContract(label: string, tool: PromptTool, errors: string[]) {
   const input = tool.inputSchema?.properties ?? {};
-  if (legacy)
-    for (const [key, prop] of Object.entries(input)) {
-      if (!prop.description?.trim())
-        errors.push(label + "." + key + ": missing-param-desc");
-    }
   if ("count" in input) errors.push(label + ": use limit instead of count");
   const output = tool.outputSchema?.properties ?? {};
   // Only business properties are governed here. MCP envelopes and OAuth are protocol-owned.
@@ -299,12 +278,13 @@ export function lintPromptGroup(options: {
   const { scope, instructions, tools, limits } = options;
   const errors: string[] = [];
 
-  const legacy = englishServices.has(scope);
-  const budget = legacy ? 660 : limits.instructions;
+  const budget = limits.instructions;
   const warnings = options.warnings ?? [];
-  const strict = legacy
-    ? undefined
-    : { refs: checkRefs, copies: new Map<string, number>(), warnings };
+  const strict = {
+    refs: checkRefs,
+    copies: new Map<string, number>(),
+    warnings,
+  };
   const known = referenceNames(tools);
   for (const [slug, names] of Object.entries(options.mounted ?? {})) {
     known.add(slug.replaceAll("-", "_"));
@@ -327,7 +307,7 @@ export function lintPromptGroup(options: {
     }
     checkForbidden(`${scope}.instructions`, instructions, errors);
     checkRefs(`${scope}.instructions`, instructions);
-    if (!legacy && tools.length >= 6) {
+    if (tools.length >= 6) {
       const words = new Set(instructions.match(/\w+/g));
       const mentioned = tools.filter((t) => words.has(t.name)).length;
       if (mentioned / tools.length > 0.4)
@@ -344,7 +324,7 @@ export function lintPromptGroup(options: {
 
   for (const tool of tools) {
     const tLabel = `${scope}.${tool.name}`;
-    checkContract(tLabel, tool, errors, legacy);
+    checkContract(tLabel, tool, errors);
     if (tool.title) checkForbidden(tLabel + ".title", tool.title, errors);
     const desc = tool.description ?? "";
     if (!desc.trim()) {
@@ -360,15 +340,13 @@ export function lintPromptGroup(options: {
       }
       checkForbidden(tLabel, desc, errors);
       checkRefs(tLabel, desc);
-      if (!legacy) {
-        const overlap = [...desc.matchAll(/(?=(\p{Script=Han}{8}))/gu)].find(
-          (m) => instructions.includes(m[1]),
+      const overlap = [...desc.matchAll(/(?=(\p{Script=Han}{8}))/gu)].find(
+        (m) => instructions.includes(m[1]),
+      );
+      if (overlap)
+        warnings.push(
+          tLabel + ": cross-layer-ngram-overlap (" + overlap[1] + ")",
         );
-        if (overlap)
-          warnings.push(
-            tLabel + ": cross-layer-ngram-overlap (" + overlap[1] + ")",
-          );
-      }
     }
     checkSchemaParams(
       tLabel,
@@ -377,14 +355,13 @@ export function lintPromptGroup(options: {
       errors,
       strict,
     );
-    if (strict)
-      checkSchemaParams(
-        tLabel + ".output",
-        tool.outputSchema,
-        limits.paramDescription,
-        errors,
-        { ...strict, output: true },
-      );
+    checkSchemaParams(
+      tLabel + ".output",
+      tool.outputSchema,
+      limits.paramDescription,
+      errors,
+      { ...strict, output: true },
+    );
   }
 
   return errors;
@@ -431,19 +408,6 @@ export function lintAllPrompts(options: {
     }),
   );
 
-  for (const t of listTemplates().results)
-    checkForbidden("netease-music.read-apis." + t.api_id, t.title, errors);
-
-  const musicItems = listTemplates().results;
-  const musicCall = options.catalogTools.find(
-    (t) => t.service === "netease-music" && t.name === "call_read_api",
-  );
-  if (
-    musicCall &&
-    JSON.stringify(musicCall.inputSchema?.properties?.api_id?.enum) !==
-      JSON.stringify(musicItems.map((t) => t.api_id))
-  )
-    errors.push("netease-music: template enum drift");
   for (const { slug } of services) {
     const access = scope(
       Object.fromEntries(
@@ -488,6 +452,19 @@ export function lintAllPrompts(options: {
   for (const slug of targetServices) {
     const svcTools = options.catalogTools.filter((t) => t.service === slug);
     const instructions = options.meta[slug]?.instructions ?? "";
+    const chinese = (label: string, value?: string) => {
+      if (value && !/\p{Script=Han}/u.test(value))
+        errors.push(label + ": expected-chinese");
+    };
+    chinese(slug + ".instructions", instructions);
+    for (const t of svcTools) {
+      const id = slug + "." + t.name;
+      chinese(id, t.description);
+      for (const [name, field] of Object.entries(
+        t.inputSchema?.properties ?? {},
+      ))
+        chinese(id + "." + name, field.description);
+    }
     errors.push(
       ...lintPromptGroup({
         scope: slug,

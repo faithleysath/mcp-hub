@@ -11,20 +11,18 @@
     "catalog:check": "tsx scripts/catalog.ts --check",
     "pretest": "tsx scripts/build.ts --consent",
     "test": "vitest run",
-    "build": "tsx scripts/build.ts && npm run build-bilibili",
-    "build-bilibili": "node scripts/build-bilibili.ts",
+    "build": "tsx scripts/build.ts",
     "dry": "wrangler deploy --dry-run -c gateway/wrangler.jsonc",
     "verify-mcp-hub": "npm run lint && npm run typecheck && npm run catalog:check && npm test && npm run build && npm run dry"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
-    "@jsquash/jpeg": "^1.6.0",
     "quickjs-emscripten-core": "0.32.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.3",
     "@cloudflare/workers-types": "^5.20261217.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/node": "^26.6.12",
     "ajv": "^8.20.0",
     "esbuild": "^0.28.2",

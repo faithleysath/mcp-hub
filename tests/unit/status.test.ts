@@ -5,13 +5,11 @@ afterEach(() => vi.unstubAllGlobals());
 const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
 const env = {
   DB: {},
-  AI: {},
   FILES: {},
   LIBRARY: {},
   TOMATO_DB: {},
   TOMATO_RUNTIME: {},
   CREDENTIAL_ENC_KEY: "test",
-  BILIBILI_ORIGIN_KEY: "test",
 } as unknown as Env;
 function request(
   path = "/api/status",
@@ -38,45 +36,23 @@ it("keeps liveness local, status read-only and the download host isolated", asyn
   ).toEqual({
     "netease-music": true,
     files: false,
-    ai: false,
+    ai: true,
     "tomato-novel": false,
-    bilibili: false,
+    bilibili: true,
   });
   expect(probe).not.toHaveBeenCalled();
 });
-it.each([true, false])(
-  "caches the bounded origin probe (%s) and returns only booleans",
-  async (ok) => {
-    let cached: Response | undefined;
-    const probe = vi.fn(async () => {
-      if (!ok) throw Error("private origin failure");
-      return Response.json({ ok: true });
-    });
-    vi.stubGlobal("fetch", probe);
-    vi.stubGlobal("caches", {
-      default: {
-        match: async () => cached,
-        put: async (_: string, r: Response) => {
-          cached = r;
-        },
-      },
-    });
-    for (let i = 0; i < 2; i++)
-      expect(await (await request()).json()).toEqual({
-        "netease-music": true,
-        files: true,
-        ai: true,
-        "tomato-novel": true,
-        bilibili: ok,
-      });
-    expect(probe).toHaveBeenCalledTimes(1);
-    expect(probe).toHaveBeenCalledWith(
-      "https://bili-origin.isok.dev/health",
-      expect.objectContaining({
-        signal: expect.any(AbortSignal),
-        redirect: "manual",
-      }),
-    );
-    expect(cached?.headers.get("cache-control")).toContain("max-age=45");
-  },
-);
+it("reports all five services from local bindings without outbound probes", async () => {
+  const probe = vi.fn();
+  vi.stubGlobal("fetch", probe);
+  const res = await request();
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(await res.json()).toEqual({
+    "tomato-novel": true,
+    files: true,
+    ai: true,
+    bilibili: true,
+    "netease-music": true,
+  });
+  expect(probe).not.toHaveBeenCalled();
+});

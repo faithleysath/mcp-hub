@@ -79,30 +79,20 @@ it("queues six concurrent requests behind four host slots", async () => {
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
 it.each([
+  ["B站 连通性", "echo"],
+  ["网易云 回显", "echo"],
+  ["ai ping", "echo"],
   ["书圈", "list_community"],
   ["巅峰榜", "discover_catalog"],
   ["划线", "list_community"],
-  ["弹幕", "get_danmaku"],
-  ["番剧", "get_season"],
   ["duanping", "list_community"],
-  ["bangumi", "get_season"],
   ["段评", "list_community"],
   ["book club", "list_community"],
   ["peak rankings", "discover_catalog"],
-  ["bullet comments", "get_danmaku"],
-  ["anime", "get_season"],
-  ["subtitles", "get_subtitles"],
-  ["cloudmusic playlists", "get_playlist"],
-  ["wyy 热评", "get_comments"],
-  ["网易云 hot comments", "get_comments"],
   ["highlights", "list_community"],
   ["番茄 目录", "get_directory"],
   ["番茄小说 目录", "get_directory"],
-  ["哔哩哔哩 字幕", "get_subtitles"],
-  ["B站 字幕", "get_subtitles"],
-  ["网易云 歌词", "get_lyrics"],
   ["目录 get_directory", "get_directory"],
-  ["定点截帧 resolve_link", "resolve_link"],
 ])("discovers %s", (query, name) => {
   expect(
     search({ query }).items.some((t) => t.signature.includes("." + name + "(")),
@@ -110,24 +100,13 @@ it.each([
 });
 it("ranks exact names and titles first, paging stable ties by count and UTF-8 bytes", () => {
   expect(
-    search({ query: "SUMMARIZE-TEXT", detail: true, limit: 1 }).items[0].name,
-  ).toBe("summarize_text");
+    search({ query: "SEARCH-BOOKS", detail: true, limit: 1 }).items[0].name,
+  ).toBe("search_books");
   const page = search({ query: "搜索", detail: true, limit: 3 });
   expect(page.items.map((t) => t.name)).toEqual([
     "search_books",
     "search_book_text",
     "search_library",
-  ]);
-  expect(
-    search({ query: "搜索", detail: true, cursor: page.next_cursor }).items.map(
-      (t) => t.name,
-    ),
-  ).toEqual([
-    "search",
-    "get_search_suggestions",
-    "get_hot_search",
-    "search",
-    "get_search_discovery",
   ]);
   expect(search({ query: "bilibili" })).toEqual(
     search({ service: "bilibili" }),
@@ -185,7 +164,7 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
   );
 });
 
-it("attaches guides only for services on the returned page and bounds long guides", () => {
+it("attaches guides only for services on the returned page and includes short guides verbatim", () => {
   for (const detail of [false, true]) {
     const page = search({ cursor: "16", limit: 2, detail });
     expect(page.items.map((t) => t.id.split(".")[0])).toEqual([
@@ -195,8 +174,7 @@ it("attaches guides only for services on the returned page and bounds long guide
     expect(page.service_instructions["tomato-novel"]).toBe(
       meta["tomato-novel"].instructions,
     );
-    expect([...page.service_instructions.bilibili]).toHaveLength(500);
-    expect(page.service_instructions.bilibili).toMatch(/已截断/);
+    expect(page.service_instructions.bilibili).toBe(meta.bilibili.instructions);
     const files = search({ service: "files", limit: 2, detail });
     expect(files.service_instructions).toEqual({
       files: meta.files.instructions,
@@ -232,10 +210,7 @@ it("suggests a scoped tool for misspellings without executing it or echoing gues
 });
 
 it("keeps direct matches narrow and combines recovery with access notices", () => {
-  expect(search({ query: "motion comics" })).toEqual(
-    search({ query: "motion comic" }),
-  );
-  expect(search({ query: "wyy 热评" }).total).toBe(1);
+  expect(search({ query: "wyy 回显" }).total).toBe(1);
   expect(() => search({ tool: "get_book_detail", cursor: "1" })).toThrow(
     /cursor/,
   );
@@ -248,9 +223,7 @@ it("keeps direct matches narrow and combines recovery with access notices", () =
   expect(search({ tool: "get_book" }).items[0].signature).toContain(
     "book_id?:string",
   );
-  expect(search({ tool: "call_read_api" }).items[0].signature).toContain(
-    "api_id:",
-  );
+  expect(search({ tool: "ai.echo" }).items[0].signature).toContain("message:");
 });
 it("renders nullable JSON Schema type arrays as unions", () => {
   const rank = search({ tool: "get_directory" }).items[0].signature;
@@ -274,8 +247,8 @@ it("discovers compact definitions and limits attachments", () => {
   } while (cursor);
   expect(found).toHaveLength(toolCount);
   expect(new Set(found.map((t) => t.id)).size).toBe(toolCount);
-  expect(search({ tool: "bilibili.search" }).items.map((t) => t.id)).toEqual([
-    "bilibili.search",
+  expect(search({ tool: "bilibili.echo" }).items.map((t) => t.id)).toEqual([
+    "bilibili.echo",
   ]);
   for (const t of found) {
     expect(t.description?.trim()).toBeTruthy();
@@ -285,13 +258,13 @@ it("discovers compact definitions and limits attachments", () => {
   expect(JSON.stringify(found)).not.toMatch(
     /\$schema|9007199254740991|string\|string/,
   );
-  expect(
-    search({ tool: "bilibili.resolve_link" }).items[0].signature,
-  ).toContain("input:string");
+  expect(search({ tool: "bilibili.echo" }).items[0].signature).toContain(
+    "message:string",
+  );
   expect(search({ query: "zzzz_missing" }).notice).toContain("service enum");
-  expect(
-    search({ query: "summarize_text", detail: true }).items,
-  ).toContainEqual(expect.objectContaining({ name: "summarize_text" }));
+  expect(search({ query: "search_books", detail: true }).items).toContainEqual(
+    expect.objectContaining({ name: "search_books" }),
+  );
   expect(found.map((t: any) => t.name).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
   );
@@ -317,33 +290,11 @@ it("discovers compact definitions and limits attachments", () => {
   expect(payload(131070)).toHaveLength(131072);
   expect(() => payload(131071)).toThrow(/RESULT_TOO_LARGE.*128 KiB/);
 });
-it("SDK handshake, images and notification", async () => {
+it("SDK handshake, echoes and notification", async () => {
   const env = {
     DB: fixture().DB,
-    BILIBILI_ORIGIN_KEY: "test",
     TOMATO_RUNTIME: {},
   } as unknown as Env;
-  const overview = {
-    video: "av123",
-    part: 1,
-    duration: 30,
-    source: "videoshot",
-
-    coverage: { start: 0, end: 30, complete: true },
-    sampling: { sampled_frames: 1, method: "index" },
-    segments: [{ start: 0, end: 30, layout: "A" }],
-    peaks: [],
-    frames: [{ time: 0, edge_density: 0 }],
-  };
-  const origin = vi.fn(async () =>
-    Response.json({
-      structuredContent: overview,
-      cached: false,
-      fetched_at: new Date().toISOString(),
-      content: [{ type: "image", mimeType: "image/jpeg", data: "/9j/" }],
-    }),
-  );
-  vi.stubGlobal("fetch", origin);
   const client = new Client({ name: "test", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL("https://mcp.isok.dev/mcp"), {
@@ -400,7 +351,7 @@ it("SDK handshake, images and notification", async () => {
     name: "search_tools",
     arguments: {
       service: "ai",
-      query: "AI SUMMARIZE-TEXT",
+      query: "AI echo",
       detail: true,
     },
   });
@@ -409,7 +360,7 @@ it("SDK handshake, images and notification", async () => {
     items: [
       {
         annotations: { readOnlyHint: true },
-        signature: expect.stringMatching(/Promise<.*summary/),
+        signature: expect.stringMatching(/Promise<.*echo/),
         outputSchema: { type: "object" },
       },
     ],
@@ -437,15 +388,10 @@ it("SDK handshake, images and notification", async () => {
     );
   }
   const result = await invoke(
-    "await hub.bilibili.get_overview({video:'av123'});return await hub.call('bilibili','get_overview',{video:'av123'})",
+    "await hub.bilibili.echo({message:'ping'});return await hub.call('bilibili','echo',{message:'pong'})",
   );
-  expect(JSON.parse((result.content as any)[0].text).value).toMatchObject({
-    ...overview,
-    images: [{ kind: "image", mime_type: "image/jpeg", content_index: 1 }],
-  });
-  expect((result.content as any)[1]).toMatchObject({
-    type: "image",
-    data: "/9j/",
+  expect(result.structuredContent).toMatchObject({
+    value: { echo: "pong", service: "bilibili" },
   });
   await Promise.all(waits);
   await client.close();
@@ -545,7 +491,7 @@ it.each([
         },
       });
     await expect(
-      execute('await hub.netease_music.get_covers({type:"song"})', invoke),
+      execute('await hub.netease_music.echo({message:"ping"})', invoke),
     ).rejects.toThrow(expected);
   },
 );
@@ -611,20 +557,20 @@ it("preserves structured errors across QuickJS without trusting guest messages",
         }),
       scope({ "netease-music": { enabled: false } }),
     );
-  await expect(script("await hub.bilibili.search({})")).rejects.toMatchObject({
+  await expect(script("await hub.bilibili.echo({})")).rejects.toMatchObject({
     code: "INVALID_ARGUMENTS",
   });
   await expect(
-    script("try{await hub.call('netease-music','search',{})}catch{}"),
+    script("try{await hub.call('netease-music','echo',{})}catch{}"),
   ).rejects.toMatchObject({ code: "TOOL_NOT_ALLOWED" });
   await expect(
-    script("try{await hub.bilibili.search({})}catch(e){return e.code}"),
+    script("try{await hub.bilibili.echo({})}catch(e){return e.code}"),
   ).resolves.toMatchObject({
     structuredContent: { value: "INVALID_ARGUMENTS" },
   });
   await expect(
     script(
-      "try{await hub.bilibili.search({})}catch(e){throw {name:e.name,message:e.message,code:e.code}}",
+      "try{await hub.bilibili.echo({})}catch(e){throw {name:e.name,message:e.message,code:e.code}}",
     ),
   ).rejects.toThrow("Script threw");
 });
@@ -823,7 +769,7 @@ it("only forwards host-approved diagnostics for uncaught tool errors", async () 
     run("throw {name:'ToolError',message:'SECRET'}"),
   ).rejects.toThrow("Script threw");
 });
-it("hard-stops on a busy transcription slot even when the guest catches errors", async () => {
+it("hard-stops on a busy tool even when the guest catches errors", async () => {
   const reply = Response.json({
     result: {
       isError: true,
@@ -831,10 +777,7 @@ it("hard-stops on a busy transcription slot even when the guest catches errors",
     },
   });
   await expect(
-    execute(
-      "try{await hub.ai.transcribe_audio({})}catch{}return 1",
-      async () => reply,
-    ),
+    execute("try{await hub.ai.echo({})}catch{}return 1", async () => reply),
   ).rejects.toThrow("BUSY");
 });
 it("never lets guest catches swallow policy failures, interrupts or cancellation", async () => {

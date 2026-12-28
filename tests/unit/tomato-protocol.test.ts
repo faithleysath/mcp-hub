@@ -774,7 +774,7 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
   expect(FALLBACK_CHAINS.directory).toEqual(["API-089", "API-157"]);
   expect(FALLBACK_CHAINS.search).toEqual(["API-070", "API-160"]);
 
-  expect(toolCount).toBe(93);
+  expect(toolCount).toBe(29);
   expect(tomatoManifest.tools).toHaveLength(17);
 
   const forbiddenFields = new Set([

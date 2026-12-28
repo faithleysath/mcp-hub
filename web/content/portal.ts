@@ -28,12 +28,12 @@ export const cards: Record<
   ai: {
     order: 4,
     height: 275,
-    description: "读图、转写、生成摘要，提取视频画面。",
+    description: "占位服务，目前仅提供 echo 连通性测试。",
   },
   bilibili: {
     order: 0,
     height: 350,
-    description: "搜视频、读弹幕，按时间截帧或转写语音。",
+    description: "占位服务，目前仅提供 echo 连通性测试。",
   },
   "tomato-novel": {
     order: 1,
@@ -44,7 +44,7 @@ export const cards: Record<
   "netease-music": {
     order: 2,
     height: 262,
-    description: "从一首歌找到相似曲目、歌词和热门评论。",
+    description: "占位服务，目前仅提供 echo 连通性测试。",
   },
 };
 export const entries = catalog.toSorted(
@@ -64,8 +64,8 @@ export const staticAssets = [
 ];
 export const metrics: Record<ServiceSlug, string[]> = {
   files: ["单文件 ≤ 100 MiB", "容量 10 GiB", "最多 2000 个"],
-  ai: ["图片 ≤ 4 MiB", "转写 ≤ 60s", "转写并发 1"],
-  bilibili: ["媒体 100 GiB/日", "转写并发 1", "香港出口 100 次/分 · 并发 3"],
+  ai: ["仅供测试", "原样回显", "不访问外部服务"],
+  bilibili: ["仅供测试", "原样回显", "不访问外部服务"],
   "tomato-novel": ["17 个读写分离工具", "双车道串行", "整书慢速归档"],
-  "netease-music": ["封面可保存", "上游 ≤ 6s", "输出 ≤ 48 KiB"],
+  "netease-music": ["仅供测试", "原样回显", "不访问外部服务"],
 };

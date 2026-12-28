@@ -15,7 +15,7 @@ async function mac(key: Uint8Array<ArrayBuffer>, message: string) {
 export async function sign(
   env: Env,
   key: string,
-  put?: { mime: string; size?: number; created: number; until: number },
+  put: { mime: string; size: number; created: number; until: number },
 ) {
   const {
     R2_ACCOUNT_ID: account,
@@ -25,29 +25,25 @@ export async function sign(
   if (!account || !/^([a-f0-9]{32})$/.test(account) || !id || !secret)
     throw new Fault("MAINTENANCE");
   const origin = `https://${account}.r2.cloudflarestorage.com`;
-  const time = new Date(put?.created ?? Date.now())
-      .toISOString()
-      .replace(/[:-]|\.\d+/g, ""),
+  const time = new Date(put.created).toISOString().replace(/[:-]|\.\d+/g, ""),
     date = time.slice(0, 8),
     scope = date + "/auto/s3/aws4_request";
   const path = "/mcp-hub-files/" + key;
   const headers = new Map([["host", new URL(origin).host]]);
-  if (put) {
-    headers.set("content-type", put.mime);
-    headers.set("if-none-match", "*");
-    if (put.size !== undefined) headers.set("content-length", String(put.size));
-  }
+  headers.set("content-type", put.mime);
+  headers.set("if-none-match", "*");
+  headers.set("content-length", String(put.size));
   const names = [...headers.keys()].sort(),
     signed = names.join(";");
   const query = new URLSearchParams({
     "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
     "X-Amz-Credential": id + "/" + scope,
     "X-Amz-Date": time,
-    "X-Amz-Expires": put ? String((put.until - put.created) / 1000) : "60",
+    "X-Amz-Expires": String((put.until - put.created) / 1000),
     "X-Amz-SignedHeaders": signed,
   });
   const canonical = [
-    put ? "PUT" : "GET",
+    "PUT",
     path,
     query.toString(),
     names.map((n) => n + ":" + headers.get(n) + "\n").join(""),

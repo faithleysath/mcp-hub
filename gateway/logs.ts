@@ -5,16 +5,16 @@ export function preview(args: unknown) {
   if (args && typeof args === "object")
     for (const [key, value] of Object.entries(args)) {
       if (
-        /^(limit|offset|part|start|duration|page|max_chars|start_sec|duration_sec|ttl_sec|size_bytes|link_ttl_sec)$/.test(
+        /^(limit|offset|max_chars|ttl_sec|size_bytes|link_ttl_sec)$/.test(
           key,
         ) &&
         Number.isSafeInteger(value)
       )
         safe[key] = value;
       if (
-        /^(book_id|chapter_id|item_id|song_id|aid|cid|video|bvid)$/.test(key) &&
+        /^(book_id|chapter_id|item_id)$/.test(key) &&
         typeof value === "string" &&
-        /^(?:[0-9]{1,20}|BV[0-9A-Za-z]{10})$/.test(value)
+        /^[0-9]{1,20}$/.test(value)
       )
         safe[key] = value;
     }
