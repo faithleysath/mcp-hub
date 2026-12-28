@@ -302,7 +302,6 @@ it("checks nested inputs and outputs, allowing constants and conditional updates
                 properties: {
                   missing: {},
                   kind: { const: "image" },
-                  $media: {},
                   old: { description: "参见 get_old_tool。" },
                   mode: { description: "更新时省略沿用原类型。", default: "a" },
                 },

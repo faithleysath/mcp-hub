@@ -106,7 +106,7 @@ export const tools = [
       idempotentHint: false,
     },
     description:
-      "Use hub.api() or search_tools. Never translate user queries. Max 16 calls, 60s, 32 KiB output. Catch ToolError, not MetaError. Return image handles to export; handles work in this run only.",
+      "Use hub.api() or search_tools. Never translate user queries. Max 16 calls, 60s, 32 KiB output. Catch ToolError, not MetaError. Pass file_id between tools. Return image file objects produced or previewed in this run to export previews.",
     inputSchema: inputSchema(runArgs),
     outputSchema: {
       type: "object",

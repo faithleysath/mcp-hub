@@ -10,7 +10,9 @@ import type { PublicRecipes } from "../../servers/tomato-novel/protocol/engine-p
 import type { UserRecipes } from "../../servers/tomato-novel/protocol/engine-user";
 import { libraryStore } from "../policy/library";
 import type { Env } from "../env";
-import type { ToolResponse } from "../codemode/vault";
+import { attachImageBlocks, type ToolResponse } from "../codemode/images";
+import { createFilesPort } from "../policy/files";
+import type { StagedImage } from "../../shared/files-port";
 import type { TomatoRuntimeRpc } from "./tomato/rpc-types";
 
 type AdapterCall = {
@@ -150,9 +152,11 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
     );
 
   try {
+    const images: StagedImage[] = [];
     const ctx: Parameters<typeof executeTomatoTool>[2] = {
       db: env.TOMATO_DB,
       library: libraryStore(env),
+      files: createFilesPort(env, "tomato-novel", images, c.signal),
       api: remoteApi(stub),
       signal: AbortSignal.any([c.signal, AbortSignal.timeout(120_000)]),
       now: Date.now,
@@ -203,7 +207,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
     };
     if (c.internal)
       return Object.assign(new Response(null, { headers }), {
-        inline: { structuredContent, images: [] },
+        inline: { structuredContent, images },
       }) as ToolResponse;
     return Response.json(
       {
@@ -211,7 +215,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
         id,
         result: {
           structuredContent,
-          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+          content: await attachImageBlocks(structuredContent, images),
           _meta: meta,
         },
       },

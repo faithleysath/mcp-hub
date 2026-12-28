@@ -2,7 +2,10 @@ import { z } from "zod";
 import { defineGatewayTool } from "../../shared/mcp";
 import { freshnessSchema } from "../../shared/contracts";
 import {
-  file as fileSchema,
+  fileObject as fileSchema,
+  serviceSlugs,
+  fileKind,
+  size,
   issued as issuedSchema,
   link as linkSchema,
   id,
@@ -10,14 +13,8 @@ import {
   ttl,
   mime,
   name,
-  handle as handleSchema,
-  upload,
-  linkInput,
   listing,
 } from "../../shared/files";
-
-const desc = <T extends z.ZodType>(schema: T, text: string): T =>
-  schema.describe(text) as T;
 
 function def(
   name: string,
@@ -45,24 +42,14 @@ function def(
   });
 }
 
-const fileNameDesc = "带扩展名的文件名，勿含路径或首尾空白。";
-const ttlDesc = "文件要保留多久，以秒为单位。";
-const linkTtlDesc = "短链的有效期，以秒为单位。";
-const share = {
-  create_link: z.boolean().default(false).describe("入库时一并签发下载短链。"),
-  link_ttl_sec: desc(linkTTL, linkTtlDesc),
-};
-const media = {
-  mime_type: mime.describe("媒体类型。"),
-  size_bytes: fileSchema.shape.size_bytes.describe("文件字节数。"),
-};
-const handle = handleSchema.extend({
-  ...media,
-  content_index:
-    handleSchema.shape.content_index.describe("图片在内容中的位置。"),
-});
 const file = fileSchema.extend({
-  ...media,
+  mime_type: mime.describe("媒体类型。"),
+  size_bytes: size.describe("文件字节数。"),
+  content_index: fileSchema.shape.content_index.describe(
+    "附带图片在响应内容中的位置，从一开始计数。",
+  ),
+  source_service:
+    fileSchema.shape.source_service.describe("产出文件的服务标识。"),
   file_id: id.describe("文件编号。"),
   name: name.describe("文件名。"),
 });
@@ -79,72 +66,75 @@ const issued = issuedSchema.extend({
 });
 const saved = { file, link: issued.optional() };
 
-const fileId = (text: string) => desc(id, text);
-
 export const tools = [
   def(
     "put_file",
-    "暂存文本与图片",
-    "直接保存小文件，返回的 file_id 可用于读取和分享，未指定期限时保留 72 小时。保存文本或二进制内容请填 content，保存本次生成的图片请填 media_handle，二者必须且只能填一个。",
-    z
-      .strictObject({
-        name: desc(name, fileNameDesc),
-        mime_type: desc(
-          mime.optional(),
-          "无参数的小写 MIME 类型，文本按 text/plain、二进制按 application/octet-stream 推断，图片须与句柄一致。",
-        ),
-        content: z
-          .string()
-          .optional()
-          .describe("UTF-8 文本限 48 KiB，base64 解码后限 32 KiB。"),
-        encoding: z
-          .enum(["utf8", "base64"])
-          .default("utf8")
-          .describe(
-            "直接写文本时按 UTF-8 保存，二进制内容请先编码成 base64 再选择该模式。使用图片句柄时忽略此项。",
-          ),
-        media_handle: desc(
-          handle.optional(),
-          "请原样传入本次 run_code 调用结果中 images 里的图片句柄对象。",
-        ),
-        ttl_sec: desc(ttl.optional(), ttlDesc),
-        ...share,
-      })
-      .refine(
-        (a) => (a.content === undefined) !== (a.media_handle === undefined),
-      ),
+    "直存小文件",
+    "直接保存文本或编码后的小型二进制文件，返回可用于跨工具传递的 file_id。未填媒体类型时按文件名或内容自动判断。",
+    z.strictObject({
+      name: name.describe("带扩展名的文件名，不含路径或首尾空白。"),
+      mime_type: mime
+        .optional()
+        .describe("无参数的小写媒体类型，省略时自动推断。"),
+      content: z
+        .string()
+        .min(1)
+        .describe("文件内容，UTF-8 文本限 64 KiB，base64 解码后限 48 KiB。"),
+      encoding: z
+        .enum(["utf8", "base64"])
+        .default("utf8")
+        .describe("正文编码方式，二进制内容请先转为 base64。"),
+      ttl_sec: ttl.optional().describe("保留时长，单位为秒。"),
+      create_link: z
+        .boolean()
+        .default(false)
+        .describe("入库时一并签发下载短链。"),
+      link_ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
+    }),
     saved,
+    "0000",
   ),
   def(
     "create_upload",
-    "创建分步上传",
-    "文件太大无法直接保存时，先申请上传地址，有效期约五分钟且不晚于文件到期时间。请向 upload_url 发送一次 PUT 请求上传整个文件，再调用 complete_upload 确认入库。",
+    "申请大文件上传",
+    "文件超过直存体积时先预留空间并获取临时直传请求信息。请严格按 upload 中的方法、地址与全部请求头上传原文件，再调用 complete_upload 确认入库。",
     z.strictObject({
-      ...upload.shape,
-      name: desc(name, fileNameDesc),
-      mime_type: desc(
-        mime,
-        "无参数的小写 MIME 类型，须与 PUT 的 Content-Type 一致。",
-      ),
-      size_bytes: desc(
-        upload.shape.size_bytes,
-        "填写原文件的准确字节数，入库时会核对。",
-      ),
-      ttl_sec: desc(ttl.optional(), ttlDesc),
+      name: name.describe("带扩展名的文件名，不含路径或首尾空白。"),
+      mime_type: mime.describe("无参数的小写媒体类型，须与上传请求头一致。"),
+      size_bytes: size.describe("原文件的精确字节数，入库时会严格核对。"),
+      ttl_sec: ttl.optional().describe("文件保留时长，单位为秒。"),
     }),
     {
-      file_id: id.describe("预留文件编号。"),
-      upload_url: z.string(),
-      expires_at: z.int(),
+      file_id: id.describe("预留的文件编号。"),
+      upload: z
+        .strictObject({
+          method: z.literal("PUT").describe("上传使用的 HTTP 方法。"),
+          url: z.string().describe("一次性临时上传地址，切勿写入日志。"),
+          headers: z
+            .array(
+              z.strictObject({
+                name: z.string().describe("请求头名称。"),
+                value: z.string().describe("请求头取值。"),
+              }),
+            )
+            .describe("上传时必须原样携带的全部请求头。"),
+          expires_at: z.int().describe("上传地址失效的毫秒时间戳。"),
+        })
+        .describe("客户端发起直传所需的完整请求参数。"),
     },
+    "0000",
   ),
   def(
     "complete_upload",
     "确认上传入库",
-    "上传结束后，核对文件大小并将文件转为可读取状态。重复确认已入库文件不会再次签发短链。",
+    "直传完成后核验文件字节数并将其转为可读状态。对已入库文件重复调用会直接返回文件信息，不会重复签发短链。",
     z.strictObject({
-      file_id: fileId("预留时取得的文件编号。"),
-      ...share,
+      file_id: id.describe("预留上传取得的文件编号。"),
+      create_link: z
+        .boolean()
+        .default(false)
+        .describe("确认入库时顺带签发下载短链。"),
+      link_ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
     }),
     saved,
     "0010",
@@ -152,102 +142,179 @@ export const tools = [
   def(
     "list_files",
     "浏览储物柜文件",
-    "从新到旧列出已入库且未过期的文件。",
+    "按创建时间从新到旧分页列出已入库且未过期的文件，支持按类别、来源服务和文件名关键字筛选。",
     z.strictObject({
-      kind: desc(
-        listing.shape.kind,
-        "按媒体类别筛选。application/json 归入 text，未归入图片、音频、视频或文本的文件归入 binary。",
+      kind: fileKind
+        .optional()
+        .describe("按媒体类别筛选，常见结构化文本归入文本类。"),
+      source_service: z
+        .enum(serviceSlugs)
+        .optional()
+        .describe("按产出该文件的来源服务筛选。"),
+      query: z
+        .string()
+        .max(180)
+        .optional()
+        .describe("文件名包含的子串，忽略英文大小写。"),
+      cursor: listing.shape.cursor.describe(
+        "翻页游标，填写上一页返回的 next_cursor。",
       ),
-      source_service: desc(
-        listing.shape.source_service,
-        "保存文件的服务标识。",
-      ),
-      query: desc(listing.shape.query, "文件名片段，忽略英文大小写。"),
-      cursor: desc(listing.shape.cursor, "上一页的 next_cursor。"),
-      limit: desc(listing.shape.limit, "每页文件数。"),
+      limit: z
+        .int()
+        .min(1)
+        .max(50)
+        .default(20)
+        .describe("本页返回的文件条数。"),
     }),
     { items: z.array(file), next_cursor: z.string().nullable() },
     "1010",
   ),
   def(
     "get_file",
-    "读取与预览文件",
-    "查看文件信息和有效短链摘要，或预览文本与图片。",
+    "查看与预览文件",
+    "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。",
     z.strictObject({
-      file_id: fileId("待读文件编号。"),
+      file_id: id.describe("要查看的文件编号。"),
       mode: z
         .enum(["meta", "text", "image"])
         .default("meta")
-        .describe(
-          "meta 只查文件信息和有效短链摘要。预览时须选择与文件类型相符的模式，图片不能超过 4 MiB。",
-        ),
+        .describe("查看方式：仅看信息、分页读文本或内联看图。"),
       offset: z
         .int()
         .min(0)
         .default(0)
-        .describe("从哪个字符开始预览文本，续读时填上次返回的 next_offset。"),
+        .describe("文本预览起始字符偏移，续读时填上次的 next_offset。"),
       max_chars: z
         .int()
         .min(1)
         .max(48000)
         .default(48000)
-        .describe("目标字符数，可能受响应大小限制。"),
+        .describe("目标字符数，实际长度受响应体积影响。"),
     }),
     {
       file,
-      links: z.array(link),
-      text: z.string().optional(),
-      next_offset: z.int().nullable().optional(),
+      links: z.array(link).describe("当前有效的下载短链摘要列表。"),
+      text: z.string().optional().describe("文本模式返回的当前分段正文。"),
+      next_offset: z
+        .int()
+        .nullable()
+        .optional()
+        .describe("后续分段起始偏移，读完时为空。"),
     },
     "1010",
   ),
   def(
-    "extend_file",
-    "延长文件保留期",
-    "为文件续期，最晚可保留到创建后的第 30 天。已经签发的短链不会随之延期。",
-    z.strictObject({
-      file_id: fileId("待续期文件编号。"),
-      ttl_sec: desc(ttl, "从现在起算的保留秒数。"),
-    }),
+    "get_status",
+    "查看储物柜容量",
+    "查看储物柜当前已用空间、文件槽位、按来源服务的占用分布、大文件直传是否就绪以及各项体积与期限限制。",
+    z.strictObject({}),
+    {
+      storage: z.strictObject({
+        used_bytes: z.int().describe("当前已占用的总字节数。"),
+        max_bytes: z.int().describe("储物柜总容量上限字节数。"),
+        available_bytes: z.int().describe("当前剩余可用字节数。"),
+        ready_files: z.int().describe("已入库且未过期的文件数量。"),
+        pending_files: z.int().describe("等待确认的预留上传数量。"),
+        deleting_files: z.int().describe("等待清理的删除占位数量。"),
+        total_slots_used: z.int().describe("已占用的文件槽位总数。"),
+        max_files: z.int().describe("储物柜文件槽位总数上限。"),
+        active_links: z.int().describe("当前有效的下载短链数量。"),
+      }),
+      limits: z.strictObject({
+        max_file_bytes: z.int().describe("单文件最大字节数。"),
+        put_utf8_max_bytes: z.int().describe("直存 UTF-8 文本的字节上限。"),
+        put_base64_max_bytes: z.int().describe("直存二进制解码后的字节上限。"),
+        append_max_bytes: z.int().describe("支持追加文本的文件总字节上限。"),
+        image_preview_max_bytes: z
+          .int()
+          .describe("单张图片内联预览的字节上限。"),
+        default_ttl_sec: z.int().describe("未指定保留期时的默认秒数。"),
+        max_ttl_sec: z.int().describe("文件距创建时刻的最长保留秒数。"),
+        max_link_ttl_sec: z.int().describe("单条下载短链的最长有效秒数。"),
+      }),
+      presign_available: z
+        .boolean()
+        .describe("大文件分步直传能力当前是否可用。"),
+      by_service: z
+        .array(
+          z.strictObject({
+            source_service: z.enum(serviceSlugs).describe("来源服务标识。"),
+            file_count: z.int().describe("该服务当前有效文件数。"),
+            total_bytes: z.int().describe("该服务当前占用字节数。"),
+          }),
+        )
+        .describe("按来源服务汇总的有效文件统计。"),
+    },
+    "1010",
+  ),
+  def(
+    "update_file",
+    "更新文件与续期",
+    "修改文件名或媒体类型、延长保留期（最晚至创建后 30 天，不延长已有短链），或向 1 MiB 内的文本文件末尾追加内容。",
+    z
+      .strictObject({
+        file_id: id.describe("要更新的文件编号。"),
+        name: name.optional().describe("新的文件名，不含路径或首尾空白。"),
+        mime_type: mime
+          .optional()
+          .describe("新的小写无参数媒体类型，会同步刷新文件类别。"),
+        ttl_sec: ttl.optional().describe("从当前时刻起算的新保留秒数。"),
+        append_text: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("追加到文本文件末尾的 UTF-8 内容，单次限 64 KiB。"),
+      })
+      .refine(
+        (a) =>
+          a.name !== undefined ||
+          a.mime_type !== undefined ||
+          a.ttl_sec !== undefined ||
+          a.append_text !== undefined,
+      ),
     { file },
     "0000",
   ),
   def(
-    "delete_file",
+    "delete_files",
     "删除储物柜文件",
-    "请先确认用户确实要永久删除文件，删除后所有关联短链都会失效。已过期或已删除时返回 deleted=false。",
+    "永久删除一个或多个文件并使关联短链全部失效，调用前须确认用户意图。已过期或不存在的编号会自动跳过。",
     z.strictObject({
-      file_id: fileId("待删除文件编号。"),
+      file_ids: z.array(id).min(1).max(20).describe("待删除的文件编号列表。"),
     }),
-    { deleted: z.boolean() },
+    {
+      deleted_ids: z
+        .array(id.describe("已删除的文件编号。"))
+        .describe("本次实际完成删除的文件编号列表。"),
+      deleted_count: z.int().describe("本次实际删除的文件总数。"),
+    },
     "0110",
   ),
   def(
     "create_link",
     "签发下载短链",
-    "为已入库的文件签发下载短链，之后可以随时撤销。完整地址只返回一次，请勿写入日志，仅在用户明确要求时分享。",
+    "为已入库文件生成可随时撤销的下载短链，有效期不超过文件到期时间。完整地址只在此处返回一次，切勿记录日志。",
     z.strictObject({
-      ...linkInput.shape,
-      file_id: fileId("待分享文件编号。"),
-      ttl_sec: desc(linkTTL, linkTtlDesc),
-      filename: desc(name.optional(), "下载时显示的名称，不指定则沿用原名。"),
+      file_id: id.describe("要分享的文件编号。"),
+      ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
+      filename: name
+        .optional()
+        .describe("下载时显示的文件名，省略则沿用原名。"),
     }),
     { link: issued },
+    "0000",
   ),
   def(
     "revoke_link",
     "撤销下载短链",
-    "确认撤销范围后立即停用短链，文件仍然保留。只撤销一条时填 link_id，撤销某个文件的全部短链时填 file_id，两个编号必须且只能填一个。",
+    "立即停用指定短链或某文件的全部短链，文件本身保留。link_id 与 file_id 须且仅填其一，执行前先确认撤销范围。",
     z
       .strictObject({
-        file_id: desc(id, "要停止分享的文件编号。").optional(),
-        link_id: desc(
-          id,
-          "短链编号，可从签发结果或 get_file 返回的 links 中获取。",
-        ).optional(),
+        file_id: id.optional().describe("要撤销全部短链的文件编号。"),
+        link_id: id.optional().describe("要单独停用的短链编号。"),
       })
       .refine((a) => !!a.file_id !== !!a.link_id),
-    { revoked: z.int() },
+    { revoked: z.int().describe("本次实际停用的短链条数。") },
     "0110",
   ),
 ];

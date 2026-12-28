@@ -1,12 +1,14 @@
 import type { Config } from "../../shared/policy";
 import type { ServiceSlug } from "../../shared/services";
-import { hasBucket } from "./files";
-import type { Env } from "../env";
 import { Fault } from "../../shared/failure";
 export { Fault };
-export function guard(env: Env, c: Config, ...deps: (ServiceSlug | "r2")[]) {
+export function guard(
+  bucket: boolean,
+  c: Config,
+  ...deps: (ServiceSlug | "r2")[]
+) {
   const ready = {
-    r2: hasBucket(env),
+    r2: bucket,
   };
   for (const k of deps) {
     if (Object.hasOwn(ready, k)) {

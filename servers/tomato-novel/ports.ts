@@ -36,6 +36,7 @@ export type AccountMirror = {
 export interface TomatoToolContext {
   db: D1Database;
   library: LibraryBlobStore;
+  files?: import("../../shared/files-port").FilesPort;
   api: TomatoApi;
   signal: AbortSignal;
   now: () => number;

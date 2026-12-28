@@ -1,5 +1,4 @@
 import { authError } from "../oauth/error";
-import { fileRoute } from "../features/files";
 import { z } from "zod";
 import type { Env } from "../env";
 import { origin, deny, session, login, logout, github } from "./identity";
@@ -26,7 +25,6 @@ async function route(r: Request, env: Env) {
   const resource = /^\/api\/me\/(clients|grants)(?:\/([\w-]+))?$/.exec(p);
   if (
     !resource &&
-    !/^\/api\/me\/(files|file-links)(\/|$)/.test(p) &&
     !isAppAccountsPath(p) &&
     !["/api/me", "/api/me/pairing", "/auth/logout"].includes(p)
   )
@@ -55,8 +53,6 @@ async function route(r: Request, env: Env) {
     }
   }
 
-  if (/^\/api\/me\/(files|file-links)(\/|$)/.test(p))
-    return fileRoute(r, env, url, body);
   if (isAppAccountsPath(p)) {
     if (
       method === "POST" &&

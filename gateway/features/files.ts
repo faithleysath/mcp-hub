@@ -1,29 +1,21 @@
 import type { Env } from "../env";
-import { Fault, guard } from "../policy/dependencies";
+import { Fault } from "../policy/dependencies";
 import { policy } from "../../shared/policy";
 import {
   complete,
   ready,
   meta,
-  put,
+  guardFiles,
+  updateFile,
+  fileStatus,
   issue,
   prepareUpload,
-  readBytes,
   getObject,
-  remove,
-  internal,
+  removeFiles,
   type Row,
 } from "../policy/files";
-import { listing, upload, linkInput } from "../../shared/files";
-import type { Media } from "../codemode/vault";
-export function imageMime(b: Uint8Array) {
-  const at = (i: number, s: string) =>
-    Array.from(s).every((c, j) => b[i + j] === c.charCodeAt(0));
-  if (at(0, "\xff\xd8\xff")) return "image/jpeg";
-  if (at(0, "\x89PNG\r\n\x1a\n")) return "image/png";
-  if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
-  throw new Fault();
-}
+import { limits, inferMime } from "../../shared/files";
+import type { FilesPort } from "../../shared/files-port";
 async function links(env: Env, id: string) {
   return (
     await env.DB.prepare(
@@ -37,12 +29,13 @@ export async function files(
   env: Env,
   tool: string,
   a: any,
-  images: Media[],
+  port: FilesPort,
   signal: AbortSignal,
+  raw: boolean,
 ) {
   signal.throwIfAborted();
   const c = policy;
-  guard(env, c, "files", "r2");
+  guardFiles(env);
   const db = env.DB,
     id = a.file_id,
     ttl = a.ttl_sec ?? c.file_ttl_sec;
@@ -62,28 +55,29 @@ export async function files(
   });
   switch (tool) {
     case "put_file": {
-      let bytes: Uint8Array<ArrayBuffer>,
-        mime = a.mime_type;
-      if (a.media_handle) {
-        if (!env.media || (mime && mime !== env.media.mime)) throw new Fault();
-        bytes = env.media.bytes;
-        mime = env.media.mime;
-      } else {
-        const binary = a.encoding === "base64";
-        try {
-          bytes = binary
-            ? Uint8Array.from(atob(a.content), (c) => c.charCodeAt(0))
-            : new TextEncoder().encode(a.content);
-        } catch {
-          throw new Fault();
-        }
-        if (bytes.length > (binary ? 32768 : 49152))
-          throw new Fault("LIMIT_EXCEEDED");
-        if (!bytes.length) throw new Fault();
-        mime ??= binary ? "application/octet-stream" : "text/plain";
+      const binary = a.encoding === "base64";
+      let bytes: Uint8Array<ArrayBuffer>;
+      try {
+        bytes = binary
+          ? Uint8Array.from(atob(a.content), (c) => c.charCodeAt(0))
+          : new TextEncoder().encode(a.content);
+      } catch {
+        throw new Fault();
       }
+      if (
+        bytes.length >
+        (binary ? limits.put_base64_max_bytes : limits.put_utf8_max_bytes)
+      )
+        throw new Fault("LIMIT_EXCEEDED");
       return saved(
-        await put(env, a.name, mime, bytes, bytes.length, ttl, "files", signal),
+        await port.save({
+          name: a.name,
+          mime_type:
+            a.mime_type ??
+            inferMime(binary ? "" : a.name, binary ? bytes : a.content),
+          body: bytes,
+          ttl_sec: ttl,
+        }),
       );
     }
     case "create_upload":
@@ -120,15 +114,16 @@ export async function files(
       };
     }
     case "get_file": {
+      if (a.mode === "image")
+        return {
+          file: await port.attachPreview(id),
+          links: await links(env, id),
+        };
       const row = await ready(env, id),
         result = { file: meta(row), links: await links(env, id) };
       if (a.mode === "meta") return result;
-      if (row.kind !== a.mode) throw new Fault();
-      if (a.mode === "image") {
-        const bytes = await readBytes(env, row, 4194304);
-        images.push({ bytes, mime: imageMime(bytes) });
-        return result;
-      }
+      if (row.kind !== "text" && row.mime_type !== "image/svg+xml")
+        throw new Fault();
       const object = await getObject(env, row);
       if (!object || !("body" in object)) throw new Fault("NOT_FOUND");
       const reader = object.body.getReader(),
@@ -137,7 +132,9 @@ export async function files(
       const metadata = JSON.stringify(result);
       let budget =
         126 * 1024 -
-        new TextEncoder().encode(metadata + JSON.stringify(metadata)).length;
+        new TextEncoder().encode(
+          raw ? metadata + JSON.stringify(metadata) : metadata,
+        ).length;
       let skipped = 0,
         more = false;
       const chars: string[] = [];
@@ -149,7 +146,15 @@ export async function files(
             const cp = ch.codePointAt(0)!;
             const bytes = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
             const cost =
-              cp < 32 ? 13 : ch === '"' || ch === "\\" ? 6 : bytes * 2;
+              cp < 32
+                ? raw
+                  ? 13
+                  : 6
+                : ch === '"' || ch === "\\"
+                  ? raw
+                    ? 6
+                    : 2
+                  : bytes * (raw ? 2 : 1);
             if (chars.length === a.max_chars || cost > budget) {
               more = true;
               break reading;
@@ -169,23 +174,12 @@ export async function files(
         next_offset: more ? a.offset + chars.length : null,
       };
     }
-    case "extend_file": {
-      const now = Date.now(),
-        expires = now + ttl * 1000;
-      if (expires > (await ready(env, id)).created_at + 2592000000)
-        throw new Fault("LIMIT_EXCEEDED");
-      signal.throwIfAborted();
-      const r = await db
-        .prepare(
-          "UPDATE files SET expires_at=? WHERE id=? AND state='ready' AND expires_at>? RETURNING *",
-        )
-        .bind(expires, id, now)
-        .first<Row>();
-      if (!r) throw new Fault("NOT_FOUND");
-      return { file: meta(r) };
-    }
-    case "delete_file":
-      return { deleted: await remove(env, id) };
+    case "get_status":
+      return fileStatus(env);
+    case "update_file":
+      return updateFile(env, a, signal);
+    case "delete_files":
+      return removeFiles(env, a.file_ids);
     case "create_link":
       return { link: await issue(env, id, ttl, a.filename, signal) };
     case "revoke_link":
@@ -204,83 +198,4 @@ export async function files(
     default:
       throw new Fault();
   }
-}
-export async function fileRoute(
-  r: Request,
-  e: Env,
-  url: URL,
-  body: () => Promise<unknown>,
-) {
-  const env = internal(e),
-    [, path, id, action] =
-      /^\/api\/me\/(files|file-links)(?:\/([\w-]+)(\/links)?)?$/.exec(
-        url.pathname,
-      ) ?? [];
-  const call = async (tool: string, args: unknown) =>
-    Response.json(await files(env, tool, args, [], r.signal));
-  try {
-    if (path === "files" && !id) {
-      if (r.method === "GET") {
-        const page = await files(
-          env,
-          "list_files",
-          listing.parse({
-            cursor: url.searchParams.get("cursor") ?? undefined,
-          }),
-          [],
-          r.signal,
-        );
-        if ("items" in page && page.items)
-          return Response.json({
-            ...page,
-            items: await Promise.all(
-              page.items.map(async (f) => ({
-                ...f,
-                links: await links(env, f.file_id),
-              })),
-            ),
-          });
-      }
-      if (r.method === "POST" && r.body) {
-        const c = policy;
-        guard(env, c, "files", "r2");
-        const a = upload.parse({
-          name: url.searchParams.get("name"),
-          mime_type:
-            r.headers.get("Content-Type")?.split(";")[0] ||
-            "application/octet-stream",
-          size_bytes: Number(r.headers.get("Content-Length")),
-        });
-        if (a.size_bytes > 4194304) return new Response(null, { status: 413 });
-        return Response.json({
-          file: await put(
-            env,
-            a.name,
-            a.mime_type,
-            r.body,
-            a.size_bytes,
-            c.file_ttl_sec,
-            "files",
-            r.signal,
-          ),
-        });
-      }
-    }
-    if (path === "files" && id && action && r.method === "POST")
-      return await call(
-        "create_link",
-        linkInput.parse({ ...((await body()) as object), file_id: id }),
-      );
-    if (id && !action && r.method === "DELETE")
-      return await (path === "files"
-        ? call("delete_file", { file_id: id })
-        : call("revoke_link", { link_id: id }));
-  } catch (e) {
-    if (e instanceof Fault)
-      return new Response(null, {
-        status: e.code === "MAINTENANCE" ? 503 : 400,
-      });
-    if (!(e instanceof Error && e.name === "ZodError")) throw e;
-  }
-  return new Response(null, { status: 400 });
 }

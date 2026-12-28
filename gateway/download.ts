@@ -8,15 +8,18 @@ export const missing = () =>
     headers: { "Cache-Control": "private, no-store" },
   });
 export async function download(r: Request, env: Env, token: string) {
+  if (!/^[\w-]{43}$/.test(token)) return missing();
   if (
-    !/^[\w-]{43}$/.test(token) ||
     !(
       await env.AUTH_PERIMETER.limit({
         key: "download:" + (r.headers.get("CF-Connecting-IP") ?? "unknown"),
       })
     ).success
   )
-    return missing();
+    return new Response(null, {
+      status: 429,
+      headers: { "Retry-After": "60", "Cache-Control": "private, no-store" },
+    });
   const c = policy;
   if (c.services.files?.enabled === false || c.upstreams.r2 === false)
     return missing();
@@ -40,7 +43,7 @@ export async function download(r: Request, env: Env, token: string) {
     "Content-Security-Policy":
       "default-src 'none'; sandbox; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     "Content-Type":
-      /^(?:image\/(?:jpeg|png|webp|gif)|audio\/(?:mpeg|ogg|wav|mp4)|video\/(?:mp4|webm)|text\/plain|application\/pdf)$/.test(
+      /^(?:image\/(?:jpeg|png|webp|gif)|audio\/(?:mpeg|ogg|wav|mp4|flac|aac|webm)|video\/(?:mp4|webm)|text\/(?:plain|markdown|csv)|application\/(?:pdf|json))$/.test(
         row.mime_type,
       )
         ? row.mime_type
@@ -53,11 +56,15 @@ export async function download(r: Request, env: Env, token: string) {
     "Accept-Ranges": "bytes",
   });
   const size = row.size_bytes,
-    range = r.headers.get("Range");
+    etag = '"' + row.etag + '"',
+    condition = r.headers.get("If-Range"),
+    range =
+      condition === null || condition === etag ? r.headers.get("Range") : null;
+  h.set("ETag", etag);
   let offset = 0,
     length = size;
   if (range !== null) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+    const m = /^bytes\s*=\s*(\d*)\s*-\s*(\d*)$/i.exec(range);
     offset = m?.[1] ? Number(m[1]) : Math.max(0, size - Number(m?.[2]));
     const end = m?.[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
     if (!m || !Number.isSafeInteger(offset) || offset > end) {

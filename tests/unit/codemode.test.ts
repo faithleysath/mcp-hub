@@ -232,7 +232,6 @@ it("renders nullable JSON Schema type arrays as unions", () => {
     "next_cursor:string|null",
   );
 });
-import { MediaVault } from "../../gateway/codemode/vault";
 it("discovers compact definitions and limits attachments", () => {
   const found = [];
   let cursor: string | undefined;
@@ -268,25 +267,10 @@ it("discovers compact definitions and limits attachments", () => {
   expect(found.map((t: any) => t.name).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
   );
-  const images = new MediaVault();
-  const json = strip(
-    {
-      content: [
-        ...Array(9).fill({
-          type: "image",
-          mimeType: "image/jpeg",
-          data: "SECRET",
-        }),
-        { type: "text", text: "text" },
-      ],
-    },
-    images,
-  );
-  expect(() => images.export(JSON.parse(json))).toThrow();
-  expect(json).toContain("images");
+  const json = strip({ content: [{ type: "image", data: "SECRET" }] }, true);
   expect(json).not.toContain("SECRET");
   const payload = (n: number) =>
-    strip({ content: [], structuredContent: "x".repeat(n) }, images);
+    strip({ content: [], structuredContent: "x".repeat(n) });
   expect(payload(131070)).toHaveLength(131072);
   expect(() => payload(131071)).toThrow(/RESULT_TOO_LARGE.*128 KiB/);
 });
@@ -574,30 +558,40 @@ it("preserves structured errors across QuickJS without trusting guest messages",
     ),
   ).rejects.toThrow("Script threw");
 });
-it("exports only returned handles in first-use order and rejects forged handles", async () => {
-  const content = Array.from({ length: 9 }, (_, i) => ({
-    type: "image",
-    mimeType: "image/png",
-    data: btoa(String(i)),
+it("exports eligible files in first-use order and omits excess images", async () => {
+  const files = Array.from({ length: 9 }, (_, i) => ({
+    file_id: crypto.randomUUID(),
+    kind: "image",
+    name: i + ".png",
+    mime_type: "image/png",
+    size_bytes: 1,
+    source_service: "ai",
+    created_at: 1,
+    expires_at: 2,
+  }));
+  const images = files.map((f, i) => ({
+    file_id: f.file_id,
+    mime: "image/png",
+    bytes: new Uint8Array([i]),
   }));
   const script = (code: string) =>
-    execute(
-      "const {images:i}=await hub.tomato_novel.search_books();" + code,
-      async () => Response.json({ result: { content } }),
+    execute("const {files:i}=await hub.ai.echo({});" + code, async () =>
+      Object.assign(new Response(null), {
+        inline: { structuredContent: { files }, images },
+      }),
     );
-  expect(
-    (await script("console.log(i[0]);return i[0].$media")).content,
-  ).toHaveLength(1);
-  expect((await script("return [i[2],i[0],i[2]]")).content.slice(1)).toEqual([
-    content[2],
-    content[0],
+  expect((await script("return i[0].file_id")).content).toHaveLength(1);
+  const out = await script("return [i[2],i[0],i[2]]");
+  expect(out.content.slice(1)).toMatchObject([
+    { data: "Ag==" },
+    { data: "AA==" },
   ]);
-  await expect(script("return i")).rejects.toMatchObject({
-    code: "RESULT_TOO_LARGE",
-  });
-  await expect(script("return {...i[0],size_bytes:900}")).rejects.toMatchObject(
-    { code: "INVALID_ARGUMENTS" },
-  );
+  expect(out.structuredContent.value).toMatchObject([
+    { content_index: 1 },
+    { content_index: 2 },
+    { content_index: 1 },
+  ]);
+  expect((await script("return i")).content).toHaveLength(9);
 });
 it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
   "reports sanitized policy failures despite %s",
@@ -723,21 +717,12 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
     console.info("one");console.error("two");print("three");
     const data=await f();
     const raw=await hub.raw.tomato_novel.search_books();
-    return [pair[0].status,pair[1].value,data,raw.content[0].text,raw.content[1]]
+    return [pair[0].status,pair[1].value,data,raw.content[0].text,raw.content.length]
   `,
     invoke,
   );
   expect(r.structuredContent).toEqual({
-    value: [
-      "rejected",
-      "plain",
-      {
-        id: 7,
-        images: [expect.objectContaining({ kind: "image", content_index: 1 })],
-      },
-      '{"id":3}',
-      expect.objectContaining({ content_index: 2 }),
-    ],
+    value: ["rejected", "plain", { id: 7 }, '{"id":3}', 1],
     logs: [
       "tomato-novel.search_books: NOT_FOUND: item not found; check the identifier.",
       "one",
@@ -745,7 +730,7 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
       "three",
     ],
   });
-  expect(r.content).toHaveLength(3);
+  expect(r.content).toHaveLength(1);
   expect(JSON.stringify(r.structuredContent)).not.toContain("pixels");
 });
 it("only forwards host-approved diagnostics for uncaught tool errors", async () => {
@@ -843,12 +828,12 @@ it("dispatches every registered business tool through the same callback", async 
         tool.name,
         {},
         expect.any(AbortSignal),
-        undefined,
+        false,
       );
     }
 });
 
-it.each(["BUSY", "TIMEOUT", "LIMIT_EXCEEDED"])(
+it.each(["BUSY", "TIMEOUT", "RESULT_TOO_LARGE"])(
   "never replays a write after %s",
   async (code) => {
     const abort = new AbortController();
@@ -856,14 +841,9 @@ it.each(["BUSY", "TIMEOUT", "LIMIT_EXCEEDED"])(
       if (tool === "put_file")
         return Response.json({
           result: {
-            content:
-              code === "LIMIT_EXCEEDED"
-                ? Array(17).fill({
-                    type: "image",
-                    mimeType: "image/jpeg",
-                    data: "YQ==",
-                  })
-                : [],
+            content: [],
+            structuredContent:
+              code === "RESULT_TOO_LARGE" ? "x".repeat(131073) : {},
           },
         });
       if (code === "TIMEOUT") abort.abort();

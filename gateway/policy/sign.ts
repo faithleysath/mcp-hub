@@ -1,6 +1,14 @@
 import type { Env } from "../env";
 import { sha256Hex } from "../../shared/crypto";
 import { Fault } from "../../shared/failure";
+const FILES_BUCKET_NAME = "mcp-hub-files";
+export const presignAvailable = (env: Env) =>
+  !!(
+    env.R2_ACCOUNT_ID &&
+    /^[a-f0-9]{32}$/.test(env.R2_ACCOUNT_ID) &&
+    env.R2_ACCESS_KEY_ID &&
+    env.R2_SECRET_ACCESS_KEY
+  );
 const encode = (s: string) => new TextEncoder().encode(s);
 async function mac(key: Uint8Array<ArrayBuffer>, message: string) {
   const k = await crypto.subtle.importKey(
@@ -28,7 +36,7 @@ export async function sign(
   const time = new Date(put.created).toISOString().replace(/[:-]|\.\d+/g, ""),
     date = time.slice(0, 8),
     scope = date + "/auto/s3/aws4_request";
-  const path = "/mcp-hub-files/" + key;
+  const path = `/${FILES_BUCKET_NAME}/` + key;
   const headers = new Map([["host", new URL(origin).host]]);
   headers.set("content-type", put.mime);
   headers.set("if-none-match", "*");

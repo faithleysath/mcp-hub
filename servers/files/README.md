@@ -1,8 +1,37 @@
 # 临时储物柜
 
-本人通过 OAuth 连接 `https://mcp.isok.dev/mcp/files`。文件默认保留 72 小时，可设置 60 秒至 30 天。单文件最多 100 MiB，总计最多 10 GiB、2000 个文件。
+通过 OAuth 接入 `https://mcp.isok.dev/mcp/files`。文件默认保留 72 小时，可设置 60 秒至 30 天。单文件最多 100 MiB，总计 10 GiB、2000 个槽位。使用 `file_id` 在工具和对话之间传递文件。
 
-- `put_file` 保存 48 KiB 内 UTF-8 文本、32 KiB 内二进制（base64），或在 Code Mode 中传入当前运行的图片句柄。
-- 大文件用 `create_upload` 预留容量，5 分钟内向返回地址 PUT 原始字节，按申请值发送 Content-Type、Content-Length 和 If-None-Match: *，再用 `complete_upload` 确认。
-- `list_files` 分页查找，`get_file` 查看元数据、文本或图片。`extend_file` 从现在重新计时，超过创建后 30 天会报错，`delete_file` 删除文件并让链接失效。
-- `create_link` 只在创建时显示下载地址，默认 15 分钟、最长 24 小时且不超过文件寿命。持有链接即可下载。`revoke_link` 用 link_id 撤销单条，或用 file_id 撤销全部。
+## 保存与上传
+
+- `put_file` 直接保存 UTF-8 文本（最多 64 KiB）或 base64 内容（解码后最多 48 KiB）。可一并签发下载短链。
+- 大文件先用 `create_upload` 提交文件名、媒体类型和精确字节数。按 `upload.method` 和全部 `upload.headers` 直传原始文件，地址最长有效 15 分钟。成功后用同一个 `file_id` 调用 `complete_upload`。重复确认不会再签发短链。
+
+例如，在 Bash 中将工具返回的结构化结果通过标准输入交给以下函数。请勿记录上传地址或开启命令跟踪。
+
+```bash
+upload_file() {
+  local file="$1" request header
+  local -a headers=()
+  request=$(jq -ce '.upload') || return 1
+  while IFS= read -r header; do
+    headers+=(-H "$header")
+  done < <(jq -r '.headers[] | .name + ": " + .value' <<<"$request")
+  curl -fsS -X "$(jq -r .method <<<"$request")" "${headers[@]}" \
+    --upload-file "$file" "$(jq -r .url <<<"$request")"
+}
+```
+
+## 查阅和更新
+
+- `get_status` 显示容量、槽位、按来源统计的占用及直传可用性。`list_files` 按文件名、来源或类别筛选，使用 `next_cursor` 翻页。
+- `get_file` 默认查看详情与短链摘要。用 `mode="text"` 分页读取文本、代码、配置或 SVG 源码，按 `next_offset` 续读。用 `mode="image"` 预览 JPEG、PNG、WebP 或 GIF，单图最多 2 MiB。
+- 在 `run_code` 中返回本次生成或显式预览的图片文件对象。直连与聚合入口均按文件编号去重，单次最多附带 8 张、共 2 MiB。`content_index` 指向响应中对应的图片块，首图为 1。
+- `update_file` 支持改名、改媒体类型、续期及追加文本。续期最晚到创建后 30 天，已有短链不会延期。单次追加最多 64 KiB，追加后最多 1 MiB。并发冲突时先重新读取文件，再决定是否追加。
+- 确认范围后用 `delete_files` 一次删除 1 至 20 个文件，关联短链立即失效。
+
+## 下载与撤销
+
+`create_link` 只在签发时显示完整地址，默认有效 15 分钟、最长 24 小时且不超过文件寿命。持有链接即可下载，请勿写入日志。用 `revoke_link` 按 `link_id` 撤销单条，或按 `file_id` 撤销全部。
+
+下载支持 Range 和 ETag。续传时可用 `If-Range` 携带原 ETag，文件变化后会返回完整内容。遇到 HTTP 429 请按 `Retry-After` 等待 60 秒。

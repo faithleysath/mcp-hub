@@ -35,6 +35,7 @@ type Trusted = {
   signal: AbortSignal;
   headers: Headers;
   id: string | number;
+  raw?: boolean;
   direct?: (result: Record<string, unknown>) => object;
 };
 export async function invoke(
@@ -52,9 +53,10 @@ export async function invoke(
       params: { name: tool, arguments: args },
     };
     const body = new TextEncoder().encode(JSON.stringify(data));
-    if (body.length > 65536) return error(413, "64 KiB maximum", id);
+    if (body.length > 131072) return error(413, "128 KiB maximum", id);
     const response = await adapters[e.slug]({
       internal: !direct,
+      raw: trusted.raw,
       env,
       ctx,
       headers,

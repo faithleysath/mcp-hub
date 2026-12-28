@@ -34,7 +34,7 @@ function checkBusinessSchema(node: unknown, label: string, output: boolean) {
   }
   for (const key of Object.keys(schema.properties ?? {})) {
     assert.ok(
-      (key === "$media" || /^[a-z][a-z0-9_]*$/.test(key)) &&
+      /^[a-z][a-z0-9_]*$/.test(key) &&
         !["alias_of", "promoted", "include_aliases"].includes(key),
       "catalog-schema: " + label + "." + key,
     );

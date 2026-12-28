@@ -1,4 +1,4 @@
-import type { ToolResponse } from "./codemode/vault";
+import type { ToolResponse } from "./codemode/images";
 import { failureCode } from "../shared/failure";
 export function preview(args: unknown) {
   const safe: Record<string, unknown> = {};

@@ -41,8 +41,11 @@ export const keywords: Record<string, string> = {
   "files.list_files": "文件列表 储物柜列表 查找文件 list files storage",
   "files.get_file":
     "查看文件 预览文件 读取文本 文件信息 get read file preview text image",
-  "files.extend_file": "文件续期 延寿 延长保留 extend retention expire",
-  "files.delete_file": "删除文件 清空文件 delete remove file",
+  "files.get_status":
+    "储物柜容量 剩余空间 文件配额 直传状态 storage quota capacity status",
+  "files.update_file":
+    "文件续期 延长保留 改名 追加文本 修改类型 rename append text update extend retention expire",
+  "files.delete_files": "批量删除 删除文件 清空文件 delete remove file",
   "files.create_link":
     "创建短链 分享链接 下载链接 签发短链 share download link url",
   "files.revoke_link": "撤销分享 撤销短链 吊销链接 撤销链接 revoke link",

@@ -152,12 +152,7 @@ function checkSchemaParams(
     for (const [key, prop] of Object.entries(schema.properties)) {
       const pLabel = `${label}.${key}`;
       const desc = prop?.description;
-      if (
-        !strict.output &&
-        !desc?.trim() &&
-        key !== "$media" &&
-        prop.const === undefined
-      )
+      if (!strict.output && !desc?.trim() && prop.const === undefined)
         errors.push(pLabel + ": missing-param-desc");
       if (!strict.output && typeof desc === "string") {
         if (!desc.trim()) {
@@ -247,7 +242,7 @@ function checkContract(label: string, tool: PromptTool, errors: string[]) {
       if (!node || typeof node !== "object") return;
       for (const k of Object.keys(node.properties ?? {}))
         if (
-          (k !== "$media" && !/^[a-z][a-z0-9_]*$/.test(k)) ||
+          !/^[a-z][a-z0-9_]*$/.test(k) ||
           ["alias_of", "promoted", "include_aliases"].includes(k)
         )
           errors.push(label + ": invalid business field " + k);

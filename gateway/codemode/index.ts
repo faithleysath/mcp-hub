@@ -360,24 +360,11 @@ function discover(input: unknown, access: Scope) {
   if (tool) return page.items[0] ?? null;
   return page;
 }
-import { MediaVault, type Image, type Media, type ToolResponse } from "./vault";
+import { ImageExportCollector, type Image, type ToolResponse } from "./images";
+import type { StagedImage } from "../../shared/files-port";
 const encoder = new TextEncoder();
-export function strip(
-  result: any,
-  vault: MediaVault,
-  raw = false,
-  images: Media[] = [],
-) {
-  const content = result.content.map((b: any) => {
-    if (b.type !== "image") return b;
-    return vault.add({
-      mime: b.mimeType,
-      bytes: Uint8Array.from(atob(b.data), (c) => c.charCodeAt(0)),
-    });
-  });
-  for (const image of images) content.push(vault.add(image));
-  const attachments = content.filter((b: any) => b.kind === "image");
-  const blocks = content.filter((b: any) => b.kind !== "image");
+export function strip(result: any, raw = false) {
+  const blocks = result.content.filter((b: any) => b.type !== "image");
   let value = result.structuredContent;
   if (!raw && value === undefined) {
     if (blocks.length === 1 && blocks[0].type === "text") {
@@ -389,18 +376,7 @@ export function strip(
       }
     } else value = blocks.length ? { content: blocks } : {};
   }
-  const json = JSON.stringify(
-    raw
-      ? { ...result, content }
-      : attachments.length
-        ? {
-            ...(value && typeof value === "object" && !Array.isArray(value)
-              ? value
-              : { value }),
-            images: attachments,
-          }
-        : value,
-  );
+  const json = JSON.stringify(raw ? { ...result, content: blocks } : value);
   if (encoder.encode(json).length <= 131072) return json;
 
   throw new ToolError(
@@ -493,10 +469,14 @@ export async function run(
     tool: string,
     args: object,
     signal: AbortSignal,
-    media?: Media,
+    raw?: boolean,
   ) => Promise<Response>,
   access: Scope = all,
   parent?: AbortSignal,
+  reload?: (
+    id: string,
+    signal: AbortSignal,
+  ) => Promise<StagedImage | undefined>,
 ) {
   const calls: Call[] = [];
   let replaySafe = true;
@@ -514,7 +494,7 @@ export async function run(
     if (typeof code !== "string")
       throw new MetaError("Invalid code or configuration");
     if (signal.aborted) throw new MetaError("Timeout");
-    const vault = new MediaVault();
+    const collector = new ImageExportCollector();
     const { quickjs } = await import("./quickjs");
     const output = await quickjs.run(
       code,
@@ -540,13 +520,9 @@ export async function run(
         calls.push(call);
         let response: ToolResponse | undefined;
         try {
-          const media =
-            "media_handle" in args
-              ? vault.resolve(args.media_handle)
-              : undefined;
           signal.throwIfAborted();
           if (!target.annotations.readOnlyHint) replaySafe = false;
-          response = await invoke(e, target.name, args, signal, media);
+          response = await invoke(e, target.name, args, signal, raw);
           if (!response.ok) {
             const text = await response.text();
             if (
@@ -563,7 +539,10 @@ export async function run(
             const content = raw
               ? [{ type: "text", text: JSON.stringify(structuredContent) }]
               : [];
-            return strip({ structuredContent, content }, vault, raw, images);
+            for (const image of images) collector.add(image);
+            // HTTP waits on child responses until the run finishes. Release evicted bytes.
+            delete response.inline;
+            return strip({ structuredContent, content }, raw);
           }
           const msg = await response.json<any>();
           if (msg.result?.isError || msg.error) {
@@ -584,7 +563,7 @@ export async function run(
           call.status = "succeeded";
           if (!Array.isArray(msg.result?.content))
             throw new MetaError("Invalid tool response");
-          return strip(msg.result, vault, raw);
+          return strip(msg.result, raw);
         } catch (err) {
           if (!signal.aborted && call.status !== "succeeded") {
             call.status = "failed";
@@ -612,7 +591,13 @@ export async function run(
       access.map,
       (input) => discover(input, access),
     );
-    return success(output, vault.export(output.value));
+    return success(
+      output,
+      await collector.export(
+        output.value,
+        reload ? (id) => reload(id, signal) : undefined,
+      ),
+    );
   } catch (err) {
     const known =
       err instanceof MetaError || err instanceof ToolError ? err : undefined;

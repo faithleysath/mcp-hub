@@ -1,3 +1,5 @@
+import { createFilesPort } from "../policy/files";
+import type { StagedImage } from "../../shared/files-port";
 import { recorder } from "../logs";
 import { type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
@@ -89,7 +91,7 @@ export async function rpc(
     if (state?.enabled === false)
       return finish(error(503, "Service under maintenance; retry later", id));
     const access = scope(config.services);
-    const body = await boundedBody(r, 131072);
+    const body = await boundedBody(r, 262144);
     let data;
     try {
       data = JSON.parse(new TextDecoder().decode(body));
@@ -177,15 +179,15 @@ export async function rpc(
           try {
             result = await run(
               parsed.data.code,
-              (entry, name, input, signal, media) => {
+              (entry, name, input, signal, raw) => {
                 const sub = log.begin(entry.slug, name, input, auth, parent);
                 const child = invoke(
                   {
                     ...trusted,
+                    raw,
                     id: sub.call_id,
                     env: {
                       ...env,
-                      media,
                       trace: sub,
                     },
                     signal,
@@ -203,6 +205,16 @@ export async function rpc(
               },
               access,
               r.signal,
+              async (id, signal) => {
+                const staged: StagedImage[] = [];
+                await createFilesPort(
+                  env,
+                  "files",
+                  staged,
+                  signal,
+                ).attachPreview(id);
+                return staged[0];
+              },
             );
           } finally {
             await Promise.allSettled(running);

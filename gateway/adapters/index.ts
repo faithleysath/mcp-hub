@@ -11,9 +11,12 @@ import { makeFreshness } from "../../shared/contracts";
 import { toolFailure } from "../../shared/failure";
 import { type ServiceManifest } from "../../shared/mcp";
 import { z } from "zod";
-import { encodeImage, type Media, type ToolResponse } from "../codemode/vault";
+import { attachImageBlocks, type ToolResponse } from "../codemode/images";
+import type { StagedImage, FilesPort } from "../../shared/files-port";
+import { createFilesPort } from "../policy/files";
 type Call = {
   internal?: boolean;
+  raw?: boolean;
   env: Env;
   ctx: ExecutionContext;
   signal: AbortSignal;
@@ -25,21 +28,23 @@ type Call = {
   body: Uint8Array;
 };
 
-async function inline(
+export async function inline(
   call: Call,
+  source: ServiceSlug,
   tools: ServiceManifest["tools"],
-  run: (a: any, images: Media[]) => Promise<any>,
+  run: (a: any, ctx: { files: FilesPort }) => Promise<any>,
 ) {
   const { id, tool, data } = call;
-  const images: Media[] = [];
+  const images: StagedImage[] = [];
   try {
     const def = tools.find((t) => t.name === tool);
     if (!def) throw new Fault();
     const parsed = def.inputSchemaObj.safeParse(data.params.arguments ?? {});
     if (!parsed.success) throw new Fault();
     const args = parsed.data;
-    if (args.media_handle && !call.env.media) throw new Fault();
-    const value = await run(args, images);
+    const value = await run(args, {
+      files: createFilesPort(call.env, source, images, call.signal),
+    });
     if (value instanceof Response) return value;
     const structuredContent = def.output.parse({
       freshness: makeFreshness(0),
@@ -59,10 +64,7 @@ async function inline(
         id,
         result: {
           structuredContent,
-          content: [
-            { type: "text", text: JSON.stringify(structuredContent) },
-            ...images.map(encodeImage),
-          ],
+          content: await attachImageBlocks(structuredContent, images),
         },
       },
       { headers },
@@ -95,11 +97,16 @@ async function inline(
 type Adapter = (c: Call) => Promise<ToolResponse>;
 function echo(service: ServiceSlug, tools: ServiceManifest["tools"]): Adapter {
   return (c) =>
-    inline(c, tools, async ({ message }) => ({ echo: message, service }));
+    inline(c, service, tools, async ({ message }) => ({
+      echo: message,
+      service,
+    }));
 }
 export const adapters: Record<ServiceSlug, Adapter> = {
   files: (c) =>
-    inline(c, fileTools, (a, i) => files(c.env, c.tool, a, i, c.signal)),
+    inline(c, "files", fileTools, (a, ctx) =>
+      files(c.env, c.tool, a, ctx.files, c.signal, !c.internal || !!c.raw),
+    ),
   ai: echo("ai", aiTools),
   "tomato-novel": (c) => tomato(c),
   bilibili: echo("bilibili", biliTools),

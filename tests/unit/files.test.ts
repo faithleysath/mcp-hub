@@ -1,11 +1,16 @@
 import { afterEach, it, expect, vi } from "vitest";
 import { strip } from "../../gateway/codemode";
 import { fixture } from "./db";
-import { adapters } from "../../gateway/adapters";
+import { inline, adapters } from "../../gateway/adapters";
 import gateway, { type Env } from "../../gateway/router";
 import { cleanFiles, complete, reserve } from "../../gateway/policy/files";
 import { policy } from "../../shared/policy";
-import { MediaVault } from "../../gateway/codemode/vault";
+import { createFilesPort } from "../../gateway/policy/files";
+import {
+  attachImageBlocks,
+  ImageExportCollector,
+} from "../../gateway/codemode/images";
+import type { StagedImage } from "../../shared/files-port";
 afterEach(() => vi.restoreAllMocks());
 it("aligns short PUT windows and rejects extensions past the absolute lifetime", async () => {
   const { call, db } = setup();
@@ -15,11 +20,14 @@ it("aligns short PUT windows and rejects extensions past the absolute lifetime",
     mime_type: "text/plain",
     ttl_sec: 60,
   });
-  expect(new URL(upload.upload_url).searchParams.get("X-Amz-Expires")).toBe(
+  expect(new URL(upload.upload.url).searchParams.get("X-Amz-Expires")).toBe(
     "60",
   );
   expect(db.prepare("SELECT expires_at,upload_until FROM files").get()).toEqual(
-    { expires_at: upload.expires_at, upload_until: upload.expires_at },
+    {
+      expires_at: upload.upload.expires_at,
+      upload_until: upload.upload.expires_at,
+    },
   );
   db.exec("UPDATE files SET upload_until=1");
   expect(
@@ -28,7 +36,7 @@ it("aligns short PUT windows and rejects extensions past the absolute lifetime",
   const { file } = await call("put_file", { name: "text.txt", content: "abc" });
   db.exec("UPDATE files SET created_at=created_at-86400000");
   const extend = (ttl_sec: number) =>
-    call("extend_file", { file_id: file.file_id, ttl_sec });
+    call("update_file", { file_id: file.file_id, ttl_sec });
   expect((await extend(2592000)).code).toBe("LIMIT_EXCEEDED");
   expect((await extend(60)).file.file_id).toBe(file.file_id);
 });
@@ -38,8 +46,13 @@ function setup() {
   const env = {
     DB,
     FILES: {
-      put: async (k: string, b: Uint8Array<ArrayBuffer>) => objects.set(k, b),
-      delete: async (k: string) => objects.delete(k),
+      put: async (k: string, b: Uint8Array<ArrayBuffer>) => {
+        objects.set(k, b);
+        return { etag: "fixture", size: b.length };
+      },
+      delete: async (keys: string | string[]) => {
+        for (const key of [keys].flat()) objects.delete(key);
+      },
       head: async (k: string) =>
         objects.has(k)
           ? { size: objects.get(k)!.length, etag: "fixture" }
@@ -91,7 +104,6 @@ it("paginates UTF-8 and escaped previews within the raw run_code budget", async 
         structuredContent: page,
         content: [{ type: "text", text: JSON.stringify(page) }],
       },
-      new MediaVault(),
       true,
     );
     expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(131072);
@@ -121,11 +133,12 @@ it("continues past a failed R2 delete across batches and retries the tombstone n
     .mockRejectedValueOnce(Error("offline"));
   await cleanFiles(env);
   expect(log).toHaveBeenCalledOnce();
-  expect(remove).toHaveBeenCalledTimes(105);
-  expect([...objects.keys()]).toEqual(["000"]);
-  expect(db.prepare("SELECT id,state FROM files").all()).toEqual([
-    { id: "000", state: "deleting" },
-  ]);
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(remove.mock.calls[0][0]).toHaveLength(100);
+  expect(objects.size).toBe(100);
+  expect(
+    db.prepare("SELECT id FROM files WHERE state='deleting'").all(),
+  ).toHaveLength(100);
   await cleanFiles(env);
   expect(objects.size).toBe(0);
   expect(db.prepare("SELECT id FROM files").all()).toEqual([]);
@@ -177,7 +190,7 @@ it("isolates downloads from assets, streams ranges, hashes links and rechecks re
   expect((await request(link.url, { method: "HEAD" })).status).toBe(200);
   await call("revoke_link", { link_id: link.link_id });
   expect((await request(link.url, { method: "HEAD" })).status).toBe(404);
-  await call("delete_file", a);
+  await call("delete_files", { file_ids: [a.file_id] });
   expect(objects.size).toBe(0);
   expect(db.prepare("SELECT * FROM file_links").all()).toHaveLength(0);
   expect(
@@ -193,19 +206,30 @@ it("signs exact upload headers, refuses bad heads and never resurrects a deletin
     size_bytes: 3,
     mime_type: "application/octet-stream",
   });
-  const url = new URL(upload.upload_url);
+  const url = new URL(upload.upload.url);
+  expect(upload.upload).toMatchObject({
+    method: "PUT",
+    headers: [
+      { name: "Content-Type", value: "application/octet-stream" },
+      { name: "Content-Length", value: "3" },
+      { name: "If-None-Match", value: "*" },
+    ],
+  });
   expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(
     "content-length;content-type;host;if-none-match",
   );
-  expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
+  expect(url.searchParams.get("X-Amz-Expires")).toBe("900");
   const key = db.prepare("SELECT object_key FROM files").get()
     ?.object_key as string;
+  objects.set(key, new Uint8Array(2));
+  await expect(complete(env, upload.file_id)).rejects.toThrow();
   objects.set(key, new Uint8Array(4));
   await expect(complete(env, upload.file_id)).rejects.toThrow();
   objects.set(key, new Uint8Array(3));
   expect((await complete(env, upload.file_id)).changed).toBe(true);
   expect((await complete(env, upload.file_id)).changed).toBe(false);
-  await call("delete_file", { file_id: upload.file_id });
+  await call("delete_files", { file_ids: [upload.file_id] });
+  expect(db.prepare("SELECT state FROM files").get()?.state).toBe("deleting");
   await expect(complete(env, upload.file_id)).rejects.toThrow();
   db.exec("UPDATE files SET upload_until=0");
   vi.spyOn(policy, "services", "get").mockReturnValue({
@@ -235,26 +259,234 @@ it("counts pending and deleting reservations and checks dependencies before writ
     code: "LIMIT_EXCEEDED",
   });
 });
-it("enforces vault collection, depth, ownership and export byte limits", () => {
-  const v = new MediaVault(),
-    img = { mime: "image/png", bytes: new Uint8Array([97]) };
-  const h = v.add(img);
-  expect(() => new MediaVault().export(h)).toThrow();
-  expect(() =>
-    v.export(Array.from({ length: 33 }).reduce((a) => [a], h as unknown)),
-  ).toThrow();
-  for (let i = 1; i < 16; i++) v.add(img);
-  expect(() => v.add(img)).toThrow();
-  const other = new MediaVault(),
-    large = other.add({ ...img, bytes: new Uint8Array(2097153) });
-  expect(() => other.export(large)).toThrow();
-  expect(() => other.add({ ...img, bytes: new Uint8Array(2097152) })).toThrow();
-  const count = new MediaVault();
-  expect(() =>
-    count.export(Array.from({ length: 9 }, () => count.add(img))),
-  ).toThrow();
+it("binds the source, checks kinds, and deduplicates GIF previews across both paths", async () => {
+  const { env, call } = setup(),
+    staged: StagedImage[] = [];
+  const port = createFilesPort(
+    env,
+    "bilibili",
+    staged,
+    new AbortController().signal,
+  );
+  const input = {
+    name: "sample.gif",
+    bytes: new TextEncoder().encode("GIF89a"),
+    source_service: "ai",
+  };
+  const file = await port.saveImage(input);
+  expect(file.source_service).toBe("bilibili");
+  expect(await port.stat(file.file_id)).toEqual(file);
+  await expect(
+    port.readBytes(file.file_id, { expectedKinds: ["text"] }),
+  ).rejects.toThrow();
+  await expect(port.readBytes(file.file_id, { maxBytes: 5 })).rejects.toThrow();
+  const { stream } = await port.openStream(file.file_id, {
+    range: { offset: 1, length: 2 },
+  });
+  expect(await new Response(stream).text()).toBe("IF");
+  const pair = [{ ...file }, { ...file }];
+  const blocks = await attachImageBlocks(pair, staged);
+  expect(blocks).toHaveLength(2);
+  expect(pair.map((f) => f.content_index)).toEqual([1, 1]);
+  const collector = new ImageExportCollector();
+  collector.add(staged[0]);
+  expect(await collector.export(pair)).toEqual(blocks.slice(1));
+  expect((await call("get_file", { file_id: file.file_id })).file).toEqual(
+    file,
+  );
+  expect((await call("list_files", {})).items).toEqual([file]);
+  expect(
+    (await call("get_file", { file_id: file.file_id, mode: "image" })).file
+      .content_index,
+  ).toBe(1);
+  const big = new Uint8Array(2097153);
+  big.set(input.bytes);
+  const saved = await port.saveImage({ ...input, bytes: big });
+  expect(staged).toHaveLength(1);
+  expect(
+    (await call("get_file", { file_id: saved.file_id, mode: "image" })).code,
+  ).toBe("LIMIT_EXCEEDED");
+  expect(await call("get_status", {})).toMatchObject({
+    storage: { ready_files: 2, total_slots_used: 2, used_bytes: 2097159 },
+    presign_available: true,
+    by_service: [{ source_service: "bilibili", file_count: 2 }],
+    limits: { image_preview_max_bytes: 2097152 },
+  });
 });
-
+it("rolls back failed direct puts and serializes competing appends with a new key", async () => {
+  const { env, call, objects, db } = setup();
+  vi.spyOn(env.FILES, "put").mockRejectedValueOnce(Error("offline"));
+  expect((await call("put_file", { name: "x", content: "abc" })).code).toBe(
+    "REQUEST_FAILED",
+  );
+  expect(db.prepare("SELECT * FROM files").all()).toHaveLength(0);
+  const { file } = await call("put_file", { name: "notes.md", content: "a" });
+  const first = [...objects.keys()][0];
+  const results = await Promise.all(
+    ["b", "c"].map((append_text) =>
+      call("update_file", { file_id: file.file_id, append_text }),
+    ),
+  );
+  expect(results.filter((r) => r.code === "BUSY")).toHaveLength(1);
+  expect(objects.size).toBe(1);
+  expect(objects.has(first)).toBe(false);
+  expect(
+    (await call("get_file", { file_id: file.file_id, mode: "text" })).text,
+  ).toMatch(/^a[bc]$/);
+  const other = await call("put_file", { name: "a.svg", content: "<svg/>" });
+  expect(
+    (await call("get_file", { file_id: other.file.file_id, mode: "text" }))
+      .text,
+  ).toBe("<svg/>");
+  const ids = [file.file_id, other.file.file_id];
+  expect(
+    await call("delete_files", {
+      file_ids: [...ids, ...ids, crypto.randomUUID()],
+    }),
+  ).toMatchObject({ deleted_count: 2, deleted_ids: ids });
+  expect(objects.size).toBe(0);
+});
+it("honors validators, download MIME isolation and independent throttling", async () => {
+  const { env, call, request } = setup();
+  const { file, link } = await call("put_file", {
+    name: "a.json",
+    content: "abcdef",
+    create_link: true,
+  });
+  const full = await request(link.url);
+  expect(full.headers.get("ETag")).toBe('"fixture"');
+  const range = (tag: string) =>
+    request(link.url, { headers: { Range: "Bytes= 1-2", "If-Range": tag } });
+  const part = await range('"fixture"');
+  expect(part.status).toBe(206);
+  expect(await part.text()).toBe("bc");
+  expect((await range('"stale"')).status).toBe(200);
+  const safe = [
+    "application/json",
+    "text/markdown",
+    "text/csv",
+    "audio/flac",
+    "audio/aac",
+    "audio/webm",
+  ];
+  for (const mime_type of [
+    ...safe,
+    "image/svg+xml",
+    "text/html",
+    "application/javascript",
+    "text/javascript",
+    "application/xml",
+    "text/xml",
+  ]) {
+    expect(
+      (
+        await call("update_file", {
+          file_id: file.file_id,
+          mime_type,
+          name: "renamed",
+        })
+      ).file.name,
+    ).toBe("renamed");
+    expect(
+      (await request(link.url, { method: "HEAD" })).headers.get("Content-Type"),
+    ).toBe(safe.includes(mime_type) ? mime_type : "application/octet-stream");
+  }
+  const limit = vi
+    .spyOn(env.AUTH_PERIMETER, "limit")
+    .mockResolvedValue({ success: false });
+  const res = await request(link.url);
+  expect(res.status).toBe(429);
+  expect(res.headers.get("Retry-After")).toBe("60");
+  expect(limit).toHaveBeenCalledWith({ key: "download:unknown" });
+});
+it("binds the producer inside the adapter and never echoes a put preview", async () => {
+  const { env } = setup();
+  const args = { name: "test.gif", content: "R0lGODlh", encoding: "base64" };
+  const c = {
+    env,
+    signal: new AbortController().signal,
+    id: 1,
+    tool: "put_file",
+    data: { params: { arguments: args } },
+  } as Parameters<typeof inline>[0];
+  const plain = await (await adapters.files(c)).json<any>();
+  expect(plain.result.content).toHaveLength(1);
+  const { tools } = await import("../../servers/files/tools");
+  const result = await (
+    await inline(c, "ai", tools, async (a, ctx) => ({
+      file: await ctx.files.saveImage({
+        ...a,
+        source_service: "files",
+        bytes: new TextEncoder().encode("GIF89a"),
+      }),
+    }))
+  ).json<any>();
+  expect(result.result.structuredContent.file).toMatchObject({
+    source_service: "ai",
+    content_index: 1,
+  });
+  expect(result.result.content[1]).toMatchObject({
+    type: "image",
+    mimeType: "image/gif",
+  });
+  expect(JSON.parse(result.result.content[0].text)).toEqual(
+    result.result.structuredContent,
+  );
+});
+it("reloads evicted images and caps the aggregate preview byte budget", async () => {
+  const { env } = setup(),
+    staged: StagedImage[] = [];
+  const port = createFilesPort(env, "ai", staged, new AbortController().signal);
+  const collector = new ImageExportCollector();
+  const files = [];
+  for (let i = 0; i < 3; i++) {
+    const bytes = new Uint8Array(1500000);
+    bytes.set([255, 216, 255]);
+    files.push(await port.saveImage({ name: "x.jpg", bytes }));
+    collector.add(staged[i]);
+  }
+  const reload = vi.fn(async (id: string) =>
+    staged.find((i) => i.file_id === id),
+  );
+  expect(await collector.export(files, reload)).toHaveLength(1);
+  expect(reload).toHaveBeenCalledExactlyOnceWith(files[0].file_id);
+  expect(files[1].content_index).toBeUndefined();
+});
+it("limits decoded bytes and returns larger text pages for non-raw calls", async () => {
+  const { env, call } = setup();
+  expect(
+    (await call("put_file", { name: "a.txt", content: "界".repeat(21846) }))
+      .code,
+  ).toBe("LIMIT_EXCEEDED");
+  for (const n of [49152, 49153]) {
+    const result = await call("put_file", {
+      name: "b",
+      encoding: "base64",
+      content: btoa("x".repeat(n)),
+    });
+    if (n === 49152) expect(result.file.size_bytes).toBe(n);
+    else expect(result.code).toBe("LIMIT_EXCEEDED");
+  }
+  const { file } = await call("put_file", {
+    name: "config.yaml",
+    content: "界".repeat(21000),
+  });
+  const args = { file_id: file.file_id, mode: "text" };
+  await call("update_file", {
+    file_id: file.file_id,
+    append_text: "界".repeat(21000),
+  });
+  const page = await adapters.files({
+    internal: true,
+    env,
+    signal: new AbortController().signal,
+    id: 1,
+    tool: "get_file",
+    data: { params: { arguments: args } },
+  } as Parameters<typeof inline>[0]);
+  expect((page.inline!.structuredContent as any).text.length).toBe(42000);
+  expect((await call("get_file", args)).text.length).toBeLessThan(22000);
+});
 it("does not publish a pending upload when cancelled during R2 head", async () => {
   const { env, db } = setup();
   const abort = new AbortController();

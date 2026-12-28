@@ -223,7 +223,7 @@ export const quickjs: CodeSandbox = {
           return c.undefined;
         }
         const raw = c.typeof(input) === "string" ? c.getString(input) : "null";
-        if (bytes(raw) > 60000 || bytes(s) + bytes(t) > 4096) {
+        if (bytes(raw) > 131072 || bytes(s) + bytes(t) > 4096) {
           fatal = new MetaError(
             "Invalid tool arguments",
             undefined,

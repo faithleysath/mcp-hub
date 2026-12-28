@@ -4,8 +4,18 @@ import { start } from "../usage";
 import { Fault } from "../../shared/failure";
 
 import { sha256Hex } from "../../shared/crypto";
-import { sign } from "./sign";
-import { file, upload } from "../../shared/files";
+import { sign, presignAvailable } from "./sign";
+import type { ServiceSlug } from "../../shared/services";
+import type { FilesPort, StagedImage } from "../../shared/files-port";
+import { guard } from "./dependencies";
+import {
+  fileObject,
+  upload,
+  classifyMime,
+  imageMime,
+  inferMime,
+  limits,
+} from "../../shared/files";
 import type { z } from "zod";
 export function internal(env: Env): Env {
   return env.trace
@@ -46,7 +56,7 @@ export async function measured<T>(
   });
   return result;
 }
-export type Row = z.output<typeof file> & {
+export type Row = z.output<typeof fileObject> & {
   id: string;
   object_key: string;
   state: string;
@@ -55,7 +65,7 @@ export type Row = z.output<typeof file> & {
   upload_until: number;
 };
 export const meta = (r: Row) =>
-  file.parse({
+  fileObject.parse({
     file_id: r.id,
     name: r.name,
     mime_type: r.mime_type,
@@ -74,10 +84,12 @@ export async function ready(env: Env, id: string) {
   if (!row) throw new Fault("NOT_FOUND");
   return row;
 }
+const maxBytes = 10 * 1024 ** 3,
+  maxFiles = 2000;
 export async function reserve(
   env: Env,
   input: unknown,
-  source: string,
+  source: ServiceSlug,
   signed: boolean,
 ) {
   const a = upload.parse(input),
@@ -89,12 +101,7 @@ export async function reserve(
       new Date(now).toISOString().slice(0, 7) +
       "/" +
       crypto.randomUUID();
-  const prefix = a.mime_type.split("/")[0],
-    kind = ["audio", "video", "text", "image"].includes(prefix)
-      ? prefix
-      : a.mime_type === "application/json"
-        ? "text"
-        : "binary";
+  const kind = classifyMime(a.mime_type);
   const row = await env.DB.prepare(
     "INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ?,?,?,?,?,?,'pending',?,?,?,? WHERE (SELECT COALESCE(SUM(max_bytes),0) FROM files)+?<=? AND (SELECT COUNT(*) FROM files)<? RETURNING *",
   )
@@ -108,18 +115,17 @@ export async function reserve(
       a.size_bytes,
       now,
       expires,
-      signed ? Math.min(now + 300000, expires) : 0,
+      signed ? Math.min(now + 900000, expires) : 0,
       a.size_bytes,
-      10 * 1024 ** 3,
-      2000,
+      maxBytes,
+      maxFiles,
     )
     .first<Row>();
   if (!row) throw new Fault("LIMIT_EXCEEDED");
   return row;
 }
 export async function prepareUpload(env: Env, input: z.output<typeof upload>) {
-  if (!env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY)
-    throw new Fault("MAINTENANCE");
+  if (!presignAvailable(env)) throw new Fault("MAINTENANCE");
   const row = await reserve(env, input, "files", true);
   const url = await sign(env, row.object_key, {
     mime: row.mime_type,
@@ -129,8 +135,16 @@ export async function prepareUpload(env: Env, input: z.output<typeof upload>) {
   });
   return {
     file_id: row.id,
-    upload_url: url,
-    expires_at: row.upload_until,
+    upload: {
+      method: "PUT",
+      url,
+      headers: [
+        { name: "Content-Type", value: row.mime_type },
+        { name: "Content-Length", value: String(row.max_bytes) },
+        { name: "If-None-Match", value: "*" },
+      ],
+      expires_at: row.upload_until,
+    },
   };
 }
 export async function complete(
@@ -155,7 +169,7 @@ export async function complete(
     !obj ||
     !obj.etag ||
     obj.size < 1 ||
-    obj.size > row.max_bytes ||
+    obj.size !== row.max_bytes ||
     (expected !== undefined && expected !== obj.size)
   )
     throw new Fault("INVALID_RESPONSE");
@@ -179,7 +193,7 @@ export async function put(
   body: Uint8Array<ArrayBuffer> | ReadableStream,
   size: number,
   ttl: number,
-  source: string,
+  source: ServiceSlug,
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
@@ -189,15 +203,24 @@ export async function put(
     source,
     false,
   );
-  signal.throwIfAborted();
-  await measured(env, "class_a", () => {
-    signal.throwIfAborted();
-    return env.FILES.put(row.object_key, body, {
-      httpMetadata: { contentType: mime },
-      onlyIf: { etagDoesNotMatch: "*" },
+  try {
+    await measured(env, "class_a", () => {
+      signal.throwIfAborted();
+      return env.FILES.put(row.object_key, body, {
+        httpMetadata: { contentType: mime },
+        onlyIf: { etagDoesNotMatch: "*" },
+      });
     });
-  });
-  return (await complete(env, row.id, size, signal)).file;
+    return (await complete(env, row.id, size, signal)).file;
+  } catch (error) {
+    const pending = await env.DB.prepare(
+      "DELETE FROM files WHERE id=? AND state='pending' AND upload_until=0 RETURNING id",
+    )
+      .bind(row.id)
+      .first();
+    if (pending) await discard(env, row.object_key);
+    throw error;
+  }
 }
 export function getObject(env: Env, row: Row, range?: R2Range) {
   return measured(env, "class_b", () =>
@@ -244,21 +267,258 @@ export async function issue(
   if (!row) throw new Fault("NOT_FOUND");
   return { ...row, url: downloadOrigin(env) + "/d/" + token };
 }
-export async function remove(env: Env, id: string, expired = false) {
+async function discard(env: Env, key: string) {
+  await measured(env, "delete", () => env.FILES.delete(key)).catch(() =>
+    console.error("File cleanup failed"),
+  );
+}
+export function guardFiles(env: Env) {
+  guard(hasBucket(env), policy, "files", "r2");
+}
+export function createFilesPort(
+  env: Env,
+  source: ServiceSlug,
+  staged: StagedImage[],
+  signal: AbortSignal,
+): FilesPort {
+  function check() {
+    guardFiles(env);
+    signal.throwIfAborted();
+  }
+  async function checked(
+    id: string,
+    opts?: Parameters<FilesPort["readBytes"]>[1],
+  ) {
+    check();
+    const row = await ready(env, id);
+    if (opts?.expectedKinds && !opts.expectedKinds.includes(row.kind))
+      throw new Fault();
+    if (row.size_bytes > (opts?.maxBytes ?? limits.max_file_bytes))
+      throw new Fault("LIMIT_EXCEEDED");
+    return row;
+  }
+  const save: FilesPort["save"] = async (a) => {
+    check();
+    const body =
+      typeof a.body === "string" ? new TextEncoder().encode(a.body) : a.body;
+    const size = body instanceof Uint8Array ? body.length : a.size_bytes;
+    if (!size) throw new Fault();
+    return put(
+      env,
+      a.name,
+      a.mime_type ?? inferMime(a.name, a.body),
+      body,
+      size,
+      a.ttl_sec ?? policy.file_ttl_sec,
+      source,
+      signal,
+    );
+  };
+  return {
+    save,
+    async saveImage(a) {
+      check();
+      const mime = imageMime(a.bytes);
+      if (!mime || (a.mime_type !== undefined && a.mime_type !== mime))
+        throw new Fault();
+      const file = await save({
+        name: a.name,
+        mime_type: mime,
+        body: a.bytes,
+        ttl_sec: a.ttl_sec,
+      });
+      if (
+        a.preview !== false &&
+        a.bytes.length <= limits.image_preview_max_bytes
+      )
+        staged.push({ file_id: file.file_id, mime, bytes: a.bytes });
+      return file;
+    },
+    async stat(id) {
+      return meta(await checked(id));
+    },
+    async readBytes(id, opts) {
+      const row = await checked(id, opts);
+      return {
+        file: meta(row),
+        bytes: await readBytes(env, row, row.size_bytes),
+      };
+    },
+    async openStream(id, opts) {
+      const row = await checked(id, opts);
+      const obj = await getObject(env, row, opts?.range);
+      if (!obj || !("body" in obj)) throw new Fault("NOT_FOUND");
+      return { file: meta(row), stream: obj.body };
+    },
+    async attachPreview(id) {
+      const row = await checked(id, {
+        expectedKinds: ["image"],
+        maxBytes: limits.image_preview_max_bytes,
+      });
+      const bytes = await readBytes(env, row, limits.image_preview_max_bytes);
+      const mime = imageMime(bytes);
+      if (!mime || mime !== row.mime_type) throw new Fault();
+      staged.push({ file_id: id, mime, bytes });
+      return meta(row);
+    },
+  };
+}
+export async function fileStatus(env: Env) {
   const now = Date.now();
-  const row = await env.DB.prepare(
-    "UPDATE files SET state='deleting' WHERE id=? AND (state='deleting' OR (state='ready' AND (?=0 OR expires_at<=?)) OR (state='pending' AND upload_until<? AND created_at<?)) RETURNING *",
+  const storage = await env.DB.prepare(
+    `SELECT coalesce(sum(max_bytes),0) used_bytes,count(*) total_slots_used,
+ count(*) FILTER (WHERE state='ready' AND expires_at>?) ready_files,
+ count(*) FILTER (WHERE state='pending') pending_files,
+ count(*) FILTER (WHERE state='deleting') deleting_files,
+ (SELECT count(*) FROM file_links l JOIN files f ON f.id=l.file_id WHERE l.revoked_at IS NULL AND l.expires_at>? AND f.expires_at>? AND f.state='ready') active_links FROM files`,
   )
-    .bind(id, Number(expired), now, now, now - 600000)
-    .first<Row>();
-  if (!row) return false;
-  await measured(env, "delete", () => env.FILES.delete(row.object_key));
-  // Keep a tombstone until a previously issued PUT can no longer recreate the object.
-  if (row.upload_until <= now)
-    await env.DB.prepare("DELETE FROM files WHERE id=? AND state='deleting'")
-      .bind(id)
+    .bind(now, now, now)
+    .first<{ used_bytes: number }>();
+  const { results } = await env.DB.prepare(
+    "SELECT source_service,count(*) file_count,sum(size_bytes) total_bytes FROM files WHERE state='ready' AND expires_at>? GROUP BY source_service",
+  )
+    .bind(now)
+    .all();
+  return {
+    storage: {
+      ...storage,
+      max_bytes: maxBytes,
+      available_bytes: maxBytes - storage!.used_bytes,
+      max_files: maxFiles,
+    },
+    limits: { ...limits, default_ttl_sec: policy.file_ttl_sec },
+    presign_available: presignAvailable(env),
+    by_service: results,
+  };
+}
+export async function updateFile(
+  env: Env,
+  a: {
+    file_id: string;
+    name?: string;
+    mime_type?: string;
+    ttl_sec?: number;
+    append_text?: string;
+  },
+  signal: AbortSignal,
+) {
+  const row = await ready(env, a.file_id);
+  const expires = a.ttl_sec
+    ? Math.max(row.expires_at, Date.now() + a.ttl_sec * 1000)
+    : row.expires_at;
+  if (expires > row.created_at + limits.max_ttl_sec * 1000)
+    throw new Fault("LIMIT_EXCEEDED");
+  const mime = a.mime_type ?? row.mime_type,
+    kind = classifyMime(mime);
+  let key = row.object_key,
+    size = row.size_bytes,
+    etag = row.etag;
+  let updated: Row | null = null;
+  try {
+    if (a.append_text !== undefined) {
+      if (row.kind !== "text" || kind !== "text") throw new Fault();
+      const extra = new TextEncoder().encode(a.append_text);
+      size += extra.length;
+      if (
+        extra.length > limits.put_utf8_max_bytes ||
+        size > limits.append_max_bytes
+      )
+        throw new Fault("LIMIT_EXCEEDED");
+      const bytes = new Uint8Array(size);
+      bytes.set(await readBytes(env, row, limits.append_max_bytes));
+      bytes.set(extra, row.size_bytes);
+      signal.throwIfAborted();
+      // Keep the original signed key identifiable until its PUT window closes.
+      key = row.object_key.split(".")[0] + "." + crypto.randomUUID();
+      const obj = await measured(env, "class_a", () =>
+        env.FILES.put(key, bytes, {
+          httpMetadata: { contentType: mime },
+          onlyIf: { etagDoesNotMatch: "*" },
+        }),
+      );
+      if (!obj?.etag || obj.size !== size) throw new Fault("INVALID_RESPONSE");
+      etag = obj.etag;
+      await measured(env, "write_bytes", async () => true, size);
+    }
+    signal.throwIfAborted();
+    updated = await env.DB.prepare(
+      `UPDATE files SET object_key=?,name=?,mime_type=?,kind=?,expires_at=?,size_bytes=?,max_bytes=?,etag=?
+ WHERE id=? AND state='ready' AND expires_at>? AND object_key=? AND etag=? AND name=? AND mime_type=? AND expires_at=?
+ AND (SELECT sum(max_bytes) FROM files)+?<=? RETURNING *`,
+    )
+      .bind(
+        key,
+        a.name ?? row.name,
+        mime,
+        kind,
+        expires,
+        size,
+        size,
+        etag,
+        row.id,
+        Date.now(),
+        row.object_key,
+        row.etag,
+        row.name,
+        row.mime_type,
+        row.expires_at,
+        size - row.size_bytes,
+        maxBytes,
+      )
+      .first<Row>();
+    if (!updated) {
+      const current = await ready(env, row.id);
+      if (
+        current.object_key !== row.object_key ||
+        current.name !== row.name ||
+        current.mime_type !== row.mime_type ||
+        current.expires_at !== row.expires_at
+      )
+        throw new Fault("BUSY");
+      throw new Fault("LIMIT_EXCEEDED");
+    }
+    return { file: meta(updated) };
+  } finally {
+    if (key !== row.object_key) {
+      if (!updated) await discard(env, key);
+      else await discard(env, row.object_key);
+    }
+  }
+}
+async function purge(env: Env, rows: Row[], now: number) {
+  if (!rows.length) return;
+  const keys = rows.flatMap((r) =>
+    r.upload_until && r.object_key.includes(".")
+      ? [r.object_key, r.object_key.split(".")[0]]
+      : [r.object_key],
+  );
+  for (let i = 0; i < keys.length; i += 100) {
+    const batch = keys.slice(i, i + 100);
+    await measured(env, "delete", () => env.FILES.delete(batch), batch.length);
+  }
+  // A signed PUT can still recreate the object until its window closes.
+  const ids = rows.filter((r) => r.upload_until <= now).map((r) => r.id);
+  if (ids.length)
+    await env.DB.prepare(
+      "DELETE FROM files WHERE state='deleting' AND id IN (SELECT value FROM json_each(?))",
+    )
+      .bind(JSON.stringify(ids))
       .run();
-  return true;
+}
+export async function removeFiles(env: Env, ids: string[]) {
+  const now = Date.now();
+  const { results } = await env.DB.prepare(
+    "UPDATE files SET state='deleting' WHERE id IN (SELECT value FROM json_each(?)) AND expires_at>? AND (state='ready' OR (state='pending' AND upload_until>?)) RETURNING *",
+  )
+    .bind(JSON.stringify(ids), now, now)
+    .all<Row>();
+  await purge(env, results, now);
+  return {
+    deleted_ids: [...new Set(ids)].filter((id) =>
+      results.some((r) => r.id === id),
+    ),
+    deleted_count: results.length,
+  };
 }
 export async function cleanFiles(env: Env) {
   const now = Date.now();
@@ -269,22 +529,21 @@ export async function cleanFiles(env: Env) {
     .run();
   const job = internal(env);
   let cursor = "";
-  // Each file needs up to four D1 operations and one R2 delete.
-  for (let batch = 0; batch < 4; batch++) {
-    const rows = await env.DB.prepare(
-      "SELECT id FROM files WHERE id>? AND upload_until<? AND (state='deleting' OR (state='ready' AND expires_at<=?) OR (state='pending' AND created_at<?)) ORDER BY id LIMIT 45",
+  for (let batch = 0; batch < 10 && Date.now() - now < 60000; batch++) {
+    const { results } = await env.DB.prepare(
+      "UPDATE files SET state='deleting' WHERE id IN (SELECT id FROM files WHERE id>? AND upload_until<=? AND (state='deleting' OR (state='ready' AND expires_at<=?) OR (state='pending' AND created_at<?)) ORDER BY id LIMIT 100) RETURNING *",
     )
       .bind(cursor, now, now, now - 600000)
-      .all<{ id: string }>();
-    for (const { id } of rows.results) {
-      if (Date.now() - now >= 60000) return;
-      cursor = id;
-      try {
-        await remove(job, id, true);
-      } catch {
-        console.error("Expired file cleanup failed");
-      }
+      .all<Row>();
+    try {
+      await purge(job, results, now);
+    } catch {
+      console.error("Expired file cleanup failed");
     }
-    if (rows.results.length < 45) break;
+    if (results.length < 100) break;
+    cursor = results
+      .map((r) => r.id)
+      .sort()
+      .at(-1)!;
   }
 }

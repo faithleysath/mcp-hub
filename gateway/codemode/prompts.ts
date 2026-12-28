@@ -18,7 +18,7 @@ export const SEARCH_PARAM_DESCRIPTIONS: Record<string, string> = {
 };
 
 export const RUN_CODE_CODE_DESCRIPTION =
-  "直接写异步 JavaScript 函数体，用 return 返回结果（限 32 KiB）。仅导出结果引用的本次图片，可用 print 记录日志。";
+  "写异步 JS 函数体，用 return 返回结果（限 32 KiB）。返回本次生成或预览的图片文件对象，按文件编号去重附图（8 张、共 2 MiB）。";
 
 export const RUN_CODE_VALUE_DESCRIPTION =
   "脚本返回的结果。没有返回值或结果为 undefined 时为 null。";

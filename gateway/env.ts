@@ -1,5 +1,4 @@
 export interface Env {
-  media?: import("./codemode/vault").Media;
   trace?: { trace_id: string; call_id: string };
   DB: D1Database;
   TOMATO_DB: D1Database;

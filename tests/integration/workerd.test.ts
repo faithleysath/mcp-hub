@@ -379,7 +379,7 @@ it.each(routes)(
           if (current) {
             const detail = await call("tools/call", {
               name: "search_tools",
-              arguments: { tool: "files.delete_file", detail: true },
+              arguments: { tool: "files.delete_files", detail: true },
             });
             expect(detail.structuredContent).toMatchObject({
               service_instructions: { files: meta.files.instructions },
@@ -392,7 +392,7 @@ it.each(routes)(
               arguments: { service: "files", query: "临时储物柜" },
             });
             expect(miss.structuredContent.notice).toContain(
-              "files(9) 暂存文件",
+              "files(10) 暂存文件",
             );
             const typo = await call("tools/call", {
               name: "run_code",
@@ -612,11 +612,11 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
         code:
           "const {file}=await hub.files.put_file({name:'frame.jpg',mime_type:'image/jpeg',encoding:'base64',content:'/9j/'});" +
           "const raw=await hub.raw.files.get_file({file_id:file.file_id,mode:'image'});" +
-          "const copy=await hub.files.put_file({name:'copy.jpg',media_handle:raw.content[1]});return [copy.file.name,raw.content[1]]",
+          "return [raw.structuredContent.file,raw.structuredContent.file]",
       })
     ).json()) as any;
     expect(preview.result.structuredContent.value).toMatchObject([
-      "copy.jpg",
+      { kind: "image", content_index: 1 },
       { kind: "image", content_index: 1 },
     ]);
     expect(preview.result.content[1]).toEqual({
@@ -624,24 +624,27 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
       mimeType: "image/jpeg",
       data: "/9j/",
     });
-    expect(await call("delete_file", { file_id: file.file_id })).toMatchObject({
-      deleted: true,
-    });
+    expect(preview.result.content).toHaveLength(2);
+    const large = (await (
+      await rpc("/mcp", {}, "run_code", {
+        code: "const {file}=await hub.files.put_file({name:'notes.md',content:'a'.repeat(65536)});return await hub.files.update_file({file_id:file.file_id,append_text:'b'.repeat(65536)})",
+      })
+    ).json()) as any;
+    expect(large.result.structuredContent.value.file.size_bytes).toBe(131072);
+    expect(
+      await call("delete_files", { file_ids: [file.file_id] }),
+    ).toMatchObject({ deleted_count: 1 });
   } finally {
     await mf.dispose();
   }
 });
-it("workerd: files rejects external image handles", async () => {
+it("workerd: files rejects caller-supplied source services", async () => {
   const { mf, rpc } = await fixture();
   try {
     const res = await rpc("/mcp/files", {}, "put_file", {
       name: "test.png",
-      media_handle: {
-        $media: "mh_" + "0".repeat(32),
-        kind: "image",
-        mime_type: "image/png",
-        size_bytes: 1,
-      },
+      content: "abc",
+      source_service: "ai",
     });
     expect(((await res.json()) as any).result.content[0].text).toContain(
       "INVALID_ARGUMENTS",
