@@ -8,32 +8,35 @@ import {
 import { toolTitles, toolDescriptions } from "../../content/tool-titles.zh-CN";
 import { keywords } from "../../../shared/tool-keywords";
 import { appAccounts } from "../../../shared/app-accounts";
-import type { Entry } from "../../../catalog";
+import { meta, type Entry } from "../../../catalog";
 import { Icon, ToolIconDefs, ToolIconUse } from "../icons";
 import {
   SearchBar,
   Poster,
-  AuthBadge,
-  Parameters,
-  Address,
+  StatusBadge,
   CloseButton,
   ConnectBox,
 } from "../components";
 function ToolRow({ tool: t }: { tool: Tool }) {
+  const { readOnlyHint: read, destructiveHint: risk } = t.annotations;
   return (
     <details
       class="tool"
+      id={t.name}
       data-search={[t.title, keywords[t.id], t.description].join(" ")}
     >
-      <summary>
-        <b>{t.name}</b>
-        <span>{toolTitles[t.id]}</span>
+      <summary class="tool-title">
+        <code>{t.name}</code>
+        <span class="zh">{toolTitles[t.id]}</span>
+        <span class={risk ? "mode risk" : "mode"}>
+          <ToolIconUse id={risk ? "risk" : read ? "eye" : "pen"} />
+          {read ? "只读" : "写入"}
+        </span>
         <ToolIconUse id="plus" />
       </summary>
       <div class="params">
-        <p>{toolDescriptions[t.id]}</p>
-        <Parameters schema={t.inputSchema} />
-        <Address value={t.id} tool />
+        {risk ? <span class="danger-note">可能破坏数据</span> : null}
+        <p class="brief">{toolDescriptions[t.id]}</p>
       </div>
     </details>
   );
@@ -58,7 +61,7 @@ export function Detail({
           <Poster slug={e.slug} url={url} priority />
           <div class="row spread">
             <h1>{title(e)}</h1>
-            <AuthBadge />
+            <StatusBadge />
           </div>
           <div class="topics">
             {e.tags.map((tag) => (
@@ -97,10 +100,32 @@ export function Detail({
             </div>
           )}
           <p class="warn" hidden></p>
-          <details class="fold">
-            <summary>使用限制</summary>
-            <small>{metrics[e.slug].join(" · ")}</small>
-          </details>
+          <div class="notes">
+            <details class="fold" id="instructions">
+              <summary>
+                MCP 说明 <code>instructions</code>
+                <Icon id="plus" n={18} />
+              </summary>
+              <div class="instructions" lang="en">
+                {meta[e.slug].instructions
+                  ?.split(/(\b[a-z]+(?:_[a-z]+)+\b)/g)
+                  .map((token) =>
+                    token.includes("_") ? <code>{token}</code> : token,
+                  )}
+              </div>
+            </details>
+            <details class="fold" id="limits">
+              <summary>
+                使用限制
+                <Icon id="plus" n={18} />
+              </summary>
+              <ul>
+                {metrics[e.slug].map((item) => (
+                  <li>{item}</li>
+                ))}
+              </ul>
+            </details>
+          </div>
         </aside>
         <div class="library">
           <div class="bar">
@@ -112,8 +137,11 @@ export function Detail({
             </h2>
             <SearchBar hint="按名称或用途查找" />
           </div>
-          <div id="toolrows">
+          <div id="toolrows" data-contracts={url("/" + e.slug + ".json")}>
             <ToolIconDefs />
+            <noscript>
+              <a href={url("/" + e.slug + ".json")}>查看原始契约</a>
+            </noscript>
             {tools.map((t) => (
               <ToolRow tool={t} />
             ))}

@@ -17,6 +17,35 @@ import {
   videoId,
 } from "../../servers/bilibili/resolve";
 const origin = "https://bili-origin.isok.dev";
+export async function originOnline(key: string, ctx: ExecutionContext) {
+  const cacheKey = "https://mcp.isok.dev/__bili/health";
+  const cache = typeof caches !== "undefined" ? caches.default : undefined;
+  const hit = await cache?.match(cacheKey).catch(() => undefined);
+  if (hit) return (await hit.text()) === "true";
+  let online = false;
+  try {
+    const r = await fetch(origin + "/health", {
+      signal: AbortSignal.timeout(1800),
+      redirect: "manual",
+      headers: { Authorization: "Basic " + btoa("gateway:" + key) },
+    });
+    online = r.ok && (await r.json<{ ok?: boolean }>()).ok === true;
+  } catch {
+    // Cache failed probes too so an outage cannot amplify origin traffic.
+  }
+  if (cache)
+    ctx.waitUntil(
+      cache
+        .put(
+          cacheKey,
+          Response.json(online, {
+            headers: { "Cache-Control": "public, max-age=45" },
+          }),
+        )
+        .catch(() => {}),
+    );
+  return online;
+}
 type Call = {
   data: any;
   body: Uint8Array;

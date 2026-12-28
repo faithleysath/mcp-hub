@@ -2,7 +2,7 @@ import { cards, title, type Tool, type AssetUrl } from "../../content/portal";
 import { toolTitles, toolDescriptions } from "../../content/tool-titles.zh-CN";
 import { keywords } from "../../../shared/tool-keywords";
 import type { Entry } from "../../../catalog";
-import { SearchBar, Poster, AuthBadge } from "../components";
+import { SearchBar, Poster, StatusBadge } from "../components";
 import { Icon } from "../icons";
 type Group = { entry: Entry; tools: Tool[] };
 export function Servers({ groups, url }: { groups: Group[]; url: AssetUrl }) {
@@ -42,15 +42,14 @@ export function Servers({ groups, url }: { groups: Group[]; url: AssetUrl }) {
               <a
                 class="tile"
                 href={"/servers/" + e.slug}
-                data-tags={e.tags.join(" ")}
                 data-slug={e.slug}
-                data-search={tools.map(searchTerms).join(" ")}
+                data-search={[...e.tags, ...tools.map(searchTerms)].join(" ")}
               >
                 <Poster slug={e.slug} url={url} />
                 <div class="caption">
                   <div class="row">
                     <h2>{title(e)}</h2>
-                    <AuthBadge />
+                    <StatusBadge />
                     <Icon id="up" n={24} />
                   </div>
                   <p>{cards[e.slug].description}</p>

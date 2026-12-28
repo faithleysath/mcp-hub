@@ -4,7 +4,7 @@ import { basename, relative, join, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { readdir, mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
 import { build as bundle } from "esbuild";
-import { staticAssets, type Tool } from "../web/content/portal";
+import { entries, staticAssets, type Tool } from "../web/content/portal";
 import {
   renderSitePages,
   renderConsentPage,
@@ -19,6 +19,21 @@ export async function assets() {
     const url: `/${string}` = `/assets/${basename(name).replace(/\.[^.]+$/, "." + hash + "$&")}`;
     files.set(url, bytes);
     urls.set("/" + name, url);
+  }
+  const discovery: Tool[] = JSON.parse(
+    await readFile("catalog/tools.json", "utf8"),
+  );
+  for (const { slug } of entries) {
+    const contracts = discovery
+      .filter((t) => t.service === slug)
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        annotations: t.annotations,
+        inputSchema: t.inputSchema,
+        outputSchema: t.outputSchema,
+      }));
+    add(slug + ".json", Buffer.from(JSON.stringify(contracts)));
   }
   for (const name of staticAssets)
     add(name, await readFile("web/assets/" + name));
@@ -60,13 +75,10 @@ export async function assets() {
     if (!value) throw Error("未知资源 " + path);
     return value;
   }
-  return { files, url };
+  return { files, url, discovery };
 }
 export async function pages(build?: Awaited<ReturnType<typeof assets>>) {
-  const { url } = build ?? (await assets());
-  const discovery: Tool[] = JSON.parse(
-    await readFile("catalog/tools.json", "utf8"),
-  );
+  const { url, discovery } = build ?? (await assets());
   const names = new Set(discovery.map((t) => t.id));
   if (
     names.size !== discovery.length ||
@@ -102,6 +114,8 @@ export function checkAssets(path: string, body: string, files: Set<string>) {
     ))
       refs.push(url);
   } else {
+    for (const [, url] of body.matchAll(/\sdata-contracts="([^"]+)"/g))
+      refs.push(url);
     for (const [tag] of body.matchAll(
       /<(?:script|img|link|source|video|audio|image)\b[^>]*>/gi,
     )) {

@@ -1,3 +1,4 @@
+import type { Env } from "../../env";
 import { TomatoError } from "../../../servers/tomato-novel/errors";
 
 const encoder = new TextEncoder();
@@ -21,6 +22,10 @@ function vaultFail(): TomatoError {
   return new TomatoError("MAINTENANCE", "Credential vault unavailable", {
     retryable: false,
   });
+}
+
+export function vaultConfigured(env: Env) {
+  return !!env.CREDENTIAL_ENC_KEY;
 }
 
 export class CredentialVault {

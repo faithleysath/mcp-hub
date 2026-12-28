@@ -4,6 +4,7 @@ import * as drawing from "./drawing";
 import { account } from "./account";
 import { market } from "./market";
 import { copy } from "./ui";
+vi.mock("./inspector", () => ({ inspector: vi.fn() }));
 vi.mock("./connect", () => ({ connect: vi.fn(), base: "/mcp" }));
 
 afterEach(() => {
@@ -159,26 +160,59 @@ it.each([false, true])(
   },
 );
 
-it("updates tool hits and resets the empty search", () => {
-  const { node, doc } = fixture();
-  vi.spyOn(doc, "querySelector").mockImplementation((s) =>
-    s === "#wall" ? null! : node(s),
-  );
-  node("first").textContent = "video";
-  market();
-  const input = node("input[type=search]");
-  const count = node(".library h2 small");
-  for (const [q, hits] of [
-    ["video", "1 / 2"],
-    ["unknown", "0 / 2"],
-    ["", "2"],
-  ]) {
-    input.value = q;
-    input.dispatchEvent(new Event("input"));
-    expect(count.textContent).toBe(hits);
-    expect(node("div").hidden).toBe(q !== "unknown");
-  }
-});
+it.each([
+  ["在线", true],
+  ["离线", false],
+  ["未知", null],
+])(
+  "updates tool hits and shows %s without account requests",
+  async (label, online) => {
+    const { node, doc } = fixture();
+    vi.spyOn(doc, "querySelector").mockImplementation((s) =>
+      s === "#wall" ? null! : node(s),
+    );
+    const badge = Object.assign(node("badge"), {
+      closest: () => node("service"),
+    });
+    Object.assign(doc, {
+      querySelectorAll: (s: string) =>
+        s === ".tag.status" ? [badge] : [node("first"), node("second")],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          online === null
+            ? new Response(null, { status: 503 })
+            : Response.json({ test: online }),
+        ),
+    );
+    node("first").textContent = "video";
+    market();
+    await vi.waitFor(() => expect(badge.textContent).toBe(label));
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/status",
+      expect.objectContaining({
+        credentials: "omit",
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    const input = node("input[type=search]");
+    const count = node(".library h2 small");
+    for (const [q, hits] of [
+      ["video", "1 / 2"],
+      ["unknown", "0 / 2"],
+      ["", "2"],
+    ]) {
+      input.value = q;
+      input.dispatchEvent(new Event("input"));
+      expect(count.textContent).toBe(hits);
+      expect(node("div").hidden).toBe(q !== "unknown");
+    }
+  },
+);
 
 it("selects the failed copy and removes prior feedback", async () => {
   const { node } = fixture();

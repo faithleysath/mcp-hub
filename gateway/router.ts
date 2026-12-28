@@ -1,6 +1,11 @@
+import { vaultConfigured } from "./adapters/tomato/vault-crypto";
+import { originOnline } from "./adapters/bilibili";
+import { hasLibrary } from "./policy/library";
+import { policy } from "../shared/policy";
+import type { ServiceSlug } from "../shared/services";
 import { pageHeaders, publicCsp } from "../shared/security";
 import { download, missing } from "./download";
-import { downloadOrigin, cleanFiles } from "./policy/files";
+import { downloadOrigin, cleanFiles, hasBucket } from "./policy/files";
 import { prune } from "./logs";
 import { catalog } from "../catalog";
 import { hub } from "./codemode";
@@ -44,6 +49,31 @@ export default {
         });
       if (!path.startsWith("/d/")) return missing();
       return download(r, env, path.slice(3)).catch(missing);
+    }
+    if (path === "/api/status") {
+      if (r.method !== "GET")
+        return new Response(null, { status: 405, headers: { Allow: "GET" } });
+      const enabled = (slug: ServiceSlug) =>
+        !!env.DB && policy.services[slug]?.enabled !== false;
+      const status: Record<ServiceSlug, boolean> = {
+        "netease-music": enabled("netease-music"),
+        files:
+          enabled("files") && policy.upstreams.r2 !== false && hasBucket(env),
+        ai: enabled("ai") && policy.upstreams.workers_ai !== false && !!env.AI,
+        "tomato-novel":
+          enabled("tomato-novel") &&
+          !!env.TOMATO_DB &&
+          !!env.TOMATO_RUNTIME &&
+          vaultConfigured(env) &&
+          hasLibrary(env),
+        bilibili:
+          enabled("bilibili") &&
+          !!env.BILIBILI_ORIGIN_KEY &&
+          (await originOnline(env.BILIBILI_ORIGIN_KEY, ctx)),
+      };
+      return Response.json(status, {
+        headers: { "Cache-Control": "no-store" },
+      });
     }
     if (path.startsWith("/d/")) return missing();
     if (

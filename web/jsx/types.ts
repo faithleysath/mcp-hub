@@ -47,6 +47,8 @@ export const htmlTags = [
   "strong",
   "time",
   "code",
+  "ul",
+  "li",
   "dl",
   "dt",
   "dd",

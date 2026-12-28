@@ -59,6 +59,31 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
     ]);
 });
 
+it("serves only the current service contracts and preserves account actions", async () => {
+  const build = await assets();
+  const site = await pages(build);
+  for (const entry of catalog) {
+    const html = site["servers/" + entry.slug + ".html"];
+    expect(html).not.toMatch(/需认证|tool-copy|id="hint"|class="addr"/);
+    expect(html).toContain('id="instructions"');
+    expect(html.includes('id="manage"')).toBe(entry.slug === "tomato-novel");
+    const url = build.url("/" + entry.slug + ".json");
+    expect(html).toContain('data-contracts="' + url + '"');
+    expect(JSON.parse(new TextDecoder().decode(build.files.get(url)))).toEqual(
+      build.discovery
+        .filter((t) => t.service === entry.slug)
+        .map(
+          ({ name, description, annotations, inputSchema, outputSchema }) => ({
+            name,
+            description,
+            annotations,
+            inputSchema,
+            outputSchema,
+          }),
+        ),
+    );
+  }
+});
 it("keeps browser bundles client-only and pages within pre-TSX byte budgets", async () => {
   const build = await assets();
   expect(() => build.url("/missing")).toThrow();
@@ -121,7 +146,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(html["index.html"]).not.toMatch(/<a class="flower [^>]+ title=/);
   expect(market.match(/class="column"/g)).toHaveLength(3);
   expect(html["account.html"]).toContain('id="pair"');
-  expect(market.match(/class="tag status">需认证/g)).toHaveLength(
+  expect(market.match(/class="tag status" role="status"/g)).toHaveLength(
     catalog.length,
   );
   const detail = html["servers/bilibili.html"];
@@ -131,14 +156,12 @@ it("keeps pricing off the market and preserves service titles", async () => {
     expect(
       html[`servers/${entry.slug}.html`].match(/fetchpriority="high"/g),
     ).toHaveLength(1);
-  expect(detail).toContain('class="tag status">需认证');
+  expect(detail).toContain('class="tag status" role="status"');
   expect(detail).toContain('id="connect">');
-  for (const id of ["plus", "copy"]) {
-    expect(detail.split(`id="tool-${id}"`)).toHaveLength(2);
-    expect(detail.split(`href="#tool-${id}"`)).toHaveLength(
-      catalog.find((entry) => entry.slug === "bilibili")!.tools.length + 1,
-    );
-  }
+  expect(detail.split('id="tool-plus"')).toHaveLength(2);
+  expect(detail.split('href="#tool-plus"')).toHaveLength(
+    catalog.find((entry) => entry.slug === "bilibili")!.tools.length + 1,
+  );
   for (const entry of catalog)
     expect(
       html["servers/" + entry.slug + ".html"].match(/class="tool"/g),
@@ -157,7 +180,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
     "tomato-novel.get_chapter Read chapter text 章节正文",
   );
   expect(html["servers/tomato-novel.html"]).toContain(
-    "<b>get_chapter</b><span>章节正文</span>",
+    '<code>get_chapter</code><span class="zh">章节正文</span>',
   );
   expect(html["servers/tomato-novel.html"]).toContain(
     "分页读取章节正文、精确段落号与插图，优先使用永久书库。",

@@ -1,25 +1,20 @@
 import { catalog, type Entry } from "../../catalog";
 import type { ServiceSlug } from "../../shared/services";
 export type AssetUrl = (path: string) => `/${string}`;
-export type ParameterSchema = {
-  properties?: Record<string, ParameterSchema>;
-  required?: string[];
-  description?: string;
-  enum?: unknown[];
-  default?: unknown;
-  minimum?: number;
-  maximum?: number;
-  maxLength?: number;
-  anyOf?: ParameterSchema[];
-  type?: string;
-};
 export type Tool = {
   id: string;
   service: string;
   name: string;
   title: string;
-  description?: string;
-  inputSchema: ParameterSchema;
+  description: string;
+  annotations: {
+    readOnlyHint: boolean;
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+  };
+  inputSchema: object;
+  outputSchema: object;
 };
 export const cards: Record<
   ServiceSlug,

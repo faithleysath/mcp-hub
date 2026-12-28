@@ -1,6 +1,9 @@
 import type { Env } from "../env";
 import { measured } from "./files";
 
+export function hasLibrary(env: Env) {
+  return !!env.LIBRARY;
+}
 export const LIBRARY_PREFIX = "tomato/" as const;
 export const MAX_LIBRARY_OBJECT_BYTES = 64 * 1024 * 1024;
 

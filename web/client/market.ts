@@ -1,11 +1,36 @@
+import { inspector } from "./inspector";
 import { $, all, el, showDialog, button, on } from "./ui.js";
 import { base, connect } from "./connect";
 import { appAccount } from "./app-account";
+async function status() {
+  const badges = all(".tag.status");
+  try {
+    const r = await fetch("/api/status", {
+      credentials: "omit",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!r.ok) throw Error();
+    const result: Record<string, boolean> = await r.json();
+    for (const badge of badges) {
+      const online =
+        result[badge.closest<HTMLElement>("[data-slug]")!.dataset.slug!];
+      if (typeof online !== "boolean") continue;
+      badge.dataset.online = String(online);
+      badge.textContent = online ? "在线" : "离线";
+    }
+  } catch {
+    for (const badge of badges) badge.textContent = "未知";
+  }
+}
 export function market() {
+  void status();
   const grid = $("#wall"),
     search = $<HTMLInputElement>("input[type=search]"),
     detail = $(".detail");
   const nodes = all(grid ? ".tile" : ".tool");
+  const terms = nodes.map((n) =>
+    [n.dataset.slug, n.dataset.search, n.textContent].join(" ").toLowerCase(),
+  );
   const count = $(".library h2 small");
   const empty = el(
     "div",
@@ -18,12 +43,8 @@ export function market() {
   function layout() {
     clear.hidden = !search.value;
     const q = search.value.trim().toLowerCase();
-    const visible = nodes.filter((n) => {
-      const { tags = "", slug = "", search = "" } = n.dataset;
-      n.hidden = ![slug, tags, search, n.textContent]
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
+    const visible = nodes.filter((n, i) => {
+      n.hidden = !terms[i].includes(q);
       return !n.hidden;
     });
     empty.hidden = !!visible.length;
@@ -61,6 +82,7 @@ export function market() {
   });
   search.addEventListener("input", layout);
   if (detail) {
+    inspector($("#toolrows"));
     connect($(".connect"), base + "/" + detail.dataset.slug);
     on($("#connect"), (trigger) => showDialog($("#setup"), trigger));
     if (detail.dataset.slug && $("#manage")) appAccount(detail.dataset.slug);
