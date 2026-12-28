@@ -956,7 +956,12 @@ details[open] > summary > svg:last-child {
   font-weight: 550;
 }
 #manage {
-  max-height: min(90dvh, calc(100dvh - 64px - 2 * env(safe-area-inset-bottom)));
+  --dialog-limit: min(
+    90dvh,
+    calc(100dvh - 64px - 2 * env(safe-area-inset-bottom))
+  );
+  max-height: var(--dialog-limit);
+  min-height: min(600px, var(--dialog-limit));
 }
 #manage[open] {
   transform: none;
@@ -1027,7 +1032,7 @@ details[open] > summary > svg:last-child {
   width: 72px;
 }
 #manage .wait {
-  min-height: 168px;
+  min-height: min(456px, 50dvh);
 }
 #manage .wait .loader {
   flex-direction: column;
