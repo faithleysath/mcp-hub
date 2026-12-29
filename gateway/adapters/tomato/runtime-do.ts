@@ -79,7 +79,7 @@ type LaneState = {
   lastStartAt: number;
 };
 
-type DevicePayload = Omit<RuntimeDevice, "keyBytes"> & {
+type DevicePayload = Omit<RuntimeDevice, "keyBytes" | "slot" | "refreshKey"> & {
   keyBytesB64: string;
   keyver: string;
 };
@@ -183,7 +183,8 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
         return self.transport;
       },
       getDevice: (kind, signal) => this.getDevice(kind, signal),
-      rotateDevice: (kind) => this.rotateDevice(kind),
+      rotateDevice: (kind, slot, reason) =>
+        this.rotateDevice(kind, slot, reason),
       getUserSession: () => this.getUserSessionInternal(),
       saveUserJar: (jar, epoch) => this.saveUserJarInternal(jar, epoch),
       markUserExpired: (epoch) => this.markUserExpiredInternal(epoch),
@@ -308,82 +309,155 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     };
   }
 
+  private devicePayloadOf(dev: RuntimeDevice): DevicePayload {
+    return {
+      device_id: dev.device_id,
+      install_id: dev.install_id,
+      cdid: dev.cdid,
+      openudid: dev.openudid,
+      clientudid: dev.clientudid,
+      channel: dev.channel,
+      version_code: dev.version_code,
+      version_name: dev.version_name,
+      device_type: dev.device_type,
+      device_brand: dev.device_brand,
+      os_api: dev.os_api,
+      os_version: dev.os_version,
+      resolution: dev.resolution,
+      dpi: dev.dpi,
+      host_abi: dev.host_abi,
+      rom_version: dev.rom_version,
+      keyBytesB64: b64encode(dev.keyBytes),
+      keyver: String(dev.keyver),
+    };
+  }
+
+  private attachDeviceSlot(
+    kind: "maicy" | "j3",
+    slot: number,
+    dev: RuntimeDevice,
+  ): RuntimeDevice {
+    dev.slot = slot;
+    dev.refreshKey = () => this.refreshDeviceKey(kind, slot);
+    return dev;
+  }
+
+  private async loadUsableDevice(
+    kind: "maicy" | "j3",
+    slot: number,
+  ): Promise<RuntimeDevice | null> {
+    const rows = this.sql(
+      "SELECT payload_cipher, status, cooldown_until, updated_at FROM devices WHERE profile_kind = ? AND slot = ?",
+      kind,
+      slot,
+    );
+    const row = rows[0];
+    if (
+      !row ||
+      (row.status !== "active" && row.status !== "cooldown") ||
+      Number(row.cooldown_until) > Date.now() ||
+      !row.payload_cipher
+    )
+      return null;
+    const updatedAt = Number(row.updated_at);
+    const cached = this.deviceMem.get(`${kind}:${slot}`);
+    if (cached && cached.updatedAt === updatedAt)
+      return this.attachDeviceSlot(kind, slot, cached.dev);
+    try {
+      const payload = await this.getVault().decryptJson<DevicePayload>(
+        String(row.payload_cipher),
+        `tomato:v1:device-key:${kind}:${slot}`,
+      );
+      const dev = this.attachDeviceSlot(
+        kind,
+        slot,
+        this.hydrateDevice(payload),
+      );
+      if (row.status !== "active")
+        this.sql(
+          "UPDATE devices SET status = 'active', cooldown_until = 0 WHERE profile_kind = ? AND slot = ?",
+          kind,
+          slot,
+        );
+      this.deviceMem.set(`${kind}:${slot}`, { updatedAt, dev });
+      return dev;
+    } catch {
+      return null;
+    }
+  }
+
+  private devicePoolCooldownError(rows: Record<string, any>[]): TomatoError {
+    const now = Date.now();
+    const untils = rows
+      .map((r) => Number(r.cooldown_until))
+      .filter((t) => t > now);
+    const minUntil = untils.length ? Math.min(...untils) : 0;
+    return new TomatoError("RATE_LIMITED", "Device pool cooling down", {
+      retryable: true,
+      retryAfterSec: minUntil
+        ? Math.max(1, Math.ceil((minUntil - now) / 1000))
+        : 30,
+    });
+  }
+
+  private markSlotCooldown(
+    kind: "maicy" | "j3",
+    slot: number,
+    cooldownMs: number,
+  ): void {
+    const now = Date.now();
+    const until = now + cooldownMs;
+    this.sql(
+      `INSERT INTO devices (profile_kind, slot, payload_cipher, status, cooldown_until, created_at, updated_at)
+       VALUES (?,?,'','cooldown',?,?,?)
+       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='cooldown', cooldown_until=excluded.cooldown_until, updated_at=excluded.updated_at`,
+      kind,
+      slot,
+      until,
+      now,
+      now,
+    );
+    this.deviceMem.delete(`${kind}:${slot}`);
+  }
+
   private async getDevice(
     kind: "maicy" | "j3",
     signal: AbortSignal,
   ): Promise<RuntimeDevice> {
-    for (let round = 0; round < 2; round++) {
+    for (const slot of [0, 1]) {
+      const dev = await this.loadUsableDevice(kind, slot);
+      if (dev) return dev;
+    }
+    return this.withDeviceLock(async () => {
       for (const slot of [0, 1]) {
-        const rows = this.sql(
-          "SELECT payload_cipher, status, cooldown_until, updated_at FROM devices WHERE profile_kind = ? AND slot = ?",
+        const dev = await this.loadUsableDevice(kind, slot);
+        if (dev) return dev;
+      }
+      const listRows = () =>
+        this.sql(
+          "SELECT slot, status, cooldown_until FROM devices WHERE profile_kind = ?",
           kind,
-          slot,
         );
-        const row = rows[0];
-        if (
-          !row ||
-          row.status !== "active" ||
-          Number(row.cooldown_until) > Date.now()
-        )
-          continue;
-        const updatedAt = Number(row.updated_at);
-        const cached = this.deviceMem.get(`${kind}:${slot}`);
-        if (cached && cached.updatedAt === updatedAt) return cached.dev;
+      const rows = listRows();
+      const coolingSlots = new Set(
+        rows
+          .filter(
+            (r) =>
+              r.status === "cooldown" && Number(r.cooldown_until) > Date.now(),
+          )
+          .map((r) => Number(r.slot)),
+      );
+      const openSlots = [0, 1].filter((s) => !coolingSlots.has(s));
+      if (coolingSlots.size === 2 || openSlots.length === 0)
+        throw this.devicePoolCooldownError(rows);
+      for (const openSlot of openSlots) {
         try {
-          const payload = await this.getVault().decryptJson<DevicePayload>(
-            String(row.payload_cipher),
-            `tomato:v1:device-key:${kind}:${slot}`,
-          );
-          const dev = this.hydrateDevice(payload);
-          this.deviceMem.set(`${kind}:${slot}`, { updatedAt, dev });
-          return dev;
+          return await this.registerSlot(kind, openSlot, signal);
         } catch {
-          // Re-initialize corrupted slot below.
+          this.markSlotCooldown(kind, openSlot, 600_000);
         }
       }
-      await this.withDeviceLock(async () => {
-        // Re-check after acquiring init lock.
-        for (const slot of [0, 1]) {
-          const rows = this.sql(
-            "SELECT status, cooldown_until FROM devices WHERE profile_kind = ? AND slot = ?",
-            kind,
-            slot,
-          );
-          if (
-            rows[0] &&
-            rows[0].status === "active" &&
-            Number(rows[0].cooldown_until) <= Date.now()
-          )
-            return;
-        }
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            await this.registerSlot(kind, 0, signal);
-            return;
-          } catch {
-            if (attempt === 1) {
-              // Register into spare slot before giving up.
-              try {
-                await this.registerSlot(kind, 1, signal);
-                return;
-              } catch {
-                throw new TomatoError(
-                  "RATE_LIMITED",
-                  "Device pool initialization unavailable",
-                  {
-                    retryable: true,
-                    retryAfterSec: 30,
-                  },
-                );
-              }
-            }
-          }
-        }
-      });
-    }
-    throw new TomatoError("RATE_LIMITED", "Device pool unavailable", {
-      retryable: true,
-      retryAfterSec: 30,
+      throw this.devicePoolCooldownError(listRows());
     });
   }
 
@@ -391,7 +465,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     kind: "maicy" | "j3",
     slot: number,
     signal: AbortSignal,
-  ) {
+  ): Promise<RuntimeDevice> {
     const base = await registerDevice(this.transport, signal);
     const profileOverrides =
       kind === "j3"
@@ -432,28 +506,8 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
         : await maicyRegisterKey(this.transport, dev, signal);
     dev.keyBytes = keyRes.keyBytes;
     dev.keyver = keyRes.keyver;
-    const payload: DevicePayload = {
-      device_id: dev.device_id,
-      install_id: dev.install_id,
-      cdid: dev.cdid,
-      openudid: dev.openudid,
-      clientudid: dev.clientudid,
-      channel: dev.channel,
-      version_code: dev.version_code,
-      version_name: dev.version_name,
-      device_type: dev.device_type,
-      device_brand: dev.device_brand,
-      os_api: dev.os_api,
-      os_version: dev.os_version,
-      resolution: dev.resolution,
-      dpi: dev.dpi,
-      host_abi: dev.host_abi,
-      rom_version: dev.rom_version,
-      keyBytesB64: b64encode(dev.keyBytes),
-      keyver: String(dev.keyver),
-    };
     const cipher = await this.getVault().encryptJson(
-      payload,
+      this.devicePayloadOf(dev),
       `tomato:v1:device-key:${kind}:${slot}`,
     );
     const now = Date.now();
@@ -467,18 +521,75 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
       now,
       now,
     );
-    this.deviceMem.set(`${kind}:${slot}`, { updatedAt: now, dev });
+    const out = this.attachDeviceSlot(kind, slot, dev);
+    this.deviceMem.set(`${kind}:${slot}`, { updatedAt: now, dev: out });
+    return out;
   }
 
-  private async rotateDevice(kind: "maicy" | "j3") {
+  private async refreshDeviceKey(kind: "maicy" | "j3", slot: number) {
+    return this.withDeviceLock(async () => {
+      const rows = this.sql(
+        "SELECT payload_cipher, status, cooldown_until FROM devices WHERE profile_kind = ? AND slot = ?",
+        kind,
+        slot,
+      );
+      const row = rows[0];
+      if (
+        !row ||
+        row.status !== "active" ||
+        Number(row.cooldown_until) > Date.now()
+      )
+        throw new TomatoError("RATE_LIMITED", "Device slot is cooling down", {
+          retryable: true,
+          retryAfterSec: Math.max(
+            1,
+            Math.ceil((Number(row?.cooldown_until ?? 0) - Date.now()) / 1000),
+          ),
+        });
+      const payload = await this.getVault().decryptJson<DevicePayload>(
+        String(row.payload_cipher),
+        `tomato:v1:device-key:${kind}:${slot}`,
+      );
+      const dev = this.hydrateDevice(payload);
+      const signal = AbortSignal.timeout(30_000);
+      const keyRes =
+        kind === "j3"
+          ? await j3RegisterKey(this.transport, dev, signal)
+          : await maicyRegisterKey(this.transport, dev, signal);
+      dev.keyBytes = keyRes.keyBytes;
+      dev.keyver = keyRes.keyver;
+      const cipher = await this.getVault().encryptJson(
+        this.devicePayloadOf(dev),
+        `tomato:v1:device-key:${kind}:${slot}`,
+      );
+      const now = Date.now();
+      this.sql(
+        "UPDATE devices SET payload_cipher = ?, updated_at = ? WHERE profile_kind = ? AND slot = ?",
+        cipher,
+        now,
+        kind,
+        slot,
+      );
+      const out = this.attachDeviceSlot(kind, slot, dev);
+      this.deviceMem.set(`${kind}:${slot}`, { updatedAt: now, dev: out });
+      return { keyBytes: out.keyBytes, keyver: out.keyver };
+    });
+  }
+
+  private async rotateDevice(
+    kind: "maicy" | "j3",
+    slot: number,
+    _reason?: string,
+  ) {
+    const now = Date.now();
     this.sql(
-      "UPDATE devices SET status = 'cooldown', cooldown_until = ?, updated_at = ? WHERE profile_kind = ? AND status = 'active'",
-      Date.now() + 300_000,
-      Date.now(),
+      "UPDATE devices SET status = 'cooldown', cooldown_until = ?, updated_at = ? WHERE profile_kind = ? AND slot = ? AND status = 'active'",
+      now + 300_000,
+      now,
       kind,
+      slot,
     );
-    for (const key of [...this.deviceMem.keys()])
-      if (key.startsWith(kind + ":")) this.deviceMem.delete(key);
+    this.deviceMem.delete(`${kind}:${slot}`);
   }
 
   private async getUserSessionInternal() {

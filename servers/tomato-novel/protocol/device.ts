@@ -50,6 +50,11 @@ export type RuntimeDevice = {
   rom_version?: string;
   keyBytes: Uint8Array;
   keyver: number | string;
+  slot?: number;
+  refreshKey?: () => Promise<{
+    keyBytes: Uint8Array;
+    keyver: number | string;
+  }>;
 };
 
 export function goEscape(s: unknown): string {

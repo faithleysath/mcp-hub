@@ -317,6 +317,7 @@ it("checks account epoch on dispatch and separates parameter errors from expiry"
     opts: { httpStatus: 200, upstreamCode: -1 },
   });
   expect(expired).not.toHaveBeenCalled();
+  const callsBeforeEpoch = h.calls.length;
   h.ports.laneGate = async (_lane, _pace, send) => {
     h.ports.getUserSession = async () => ({
       epoch: 2,
@@ -328,7 +329,7 @@ it("checks account epoch on dispatch and separates parameter errors from expiry"
   await expect(usr.shelfList("history", {})).rejects.toMatchObject({
     code: "TOOL_NOT_ALLOWED",
   });
-  expect(h.calls).toHaveLength(1);
+  expect(h.calls).toHaveLength(callsBeforeEpoch);
 });
 
 it("stops chapter fallback on throttling", async () => {
@@ -922,4 +923,239 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
       );
     }
   }
+});
+
+it("rotates the leased public device slot on 412, 429 and 110001", async () => {
+  const h = mockPorts(() => makeTrRes(200, '{"code":110001}'));
+  const responses = [
+    makeTrRes(412, "{}"),
+    makeTrRes(429, "{}"),
+    makeTrRes(200, '{"code":110001}'),
+    makeTrRes(200, '{"code":"110001"}'),
+  ];
+  let i = 0;
+  h.ports.transport = {
+    async send() {
+      return responses[i++]!;
+    },
+  };
+  h.ports.getDevice = async () => ({ ...DEV, slot: 1 });
+  const rotateDevice = vi.fn(async () => {});
+  h.ports.rotateDevice = rotateDevice;
+  const lane = makePublicLane("maicy", "none");
+  for (let n = 0; n < 4; n++)
+    await executeLaneCall(
+      {
+        apiId: "API-070",
+        lane: "public",
+        host: "https://api5-normal-sinfonlineb.fqnovel.com",
+        path: "/p",
+        sign: "maicy",
+        bag: "reading724",
+      },
+      h.ports,
+      AbortSignal.timeout(5000),
+      lane,
+    );
+  expect(rotateDevice).toHaveBeenCalledTimes(4);
+  for (let n = 1; n <= 4; n++)
+    expect(rotateDevice).toHaveBeenNthCalledWith(n, "maicy", 1, "http_rate");
+});
+
+it("reads API-133 history from signed App list/v1 and falls back to Web with error codes", async () => {
+  const row = { book_id: "7422707296066604094", book_name: "书", book_type: 0 };
+  const appOk = mockPorts(
+    (url) => {
+      const u = new URL(url);
+      expect(u.hostname).toBe("api5-normal-sinfonlineb.fqnovel.com");
+      return makeTrRes(
+        200,
+        JSON.stringify({ code: 0, data: { data_list: [row], has_more: 0 } }),
+      );
+    },
+    { userJar: { sessionid: "s" } },
+  );
+  const appRes = await new TomatoProtocolEngine(
+    appOk.ports,
+    AbortSignal.timeout(5000),
+  ).usr.shelfList("history", { offset: 0 });
+  expect(appRes.json.data.data_list).toHaveLength(1);
+  expect(appOk.calls).toHaveLength(1);
+  expect(appOk.calls[0]!.url).toContain(
+    "/reading/bookapi/read_history/list/v1/",
+  );
+  expect(new URL(appOk.calls[0]!.url).searchParams.get("limit")).toBe("100");
+  expect(appOk.calls[0]!.headers["x-argus"]).toBeTruthy();
+  expect(appOk.calls[0]!.headers.Cookie).toContain("sessionid=");
+
+  const fb = mockPorts(
+    (url) => {
+      const u = new URL(url);
+      if (u.hostname === "api5-normal-sinfonlineb.fqnovel.com")
+        return makeTrRes(503, '{"code":50301}');
+      return makeTrRes(
+        200,
+        JSON.stringify({ code: 0, data: { data_list: [row], has_more: 0 } }),
+      );
+    },
+    { userJar: { sessionid: "s" } },
+  );
+  const fbRes = await new TomatoProtocolEngine(
+    fb.ports,
+    AbortSignal.timeout(5000),
+  ).usr.shelfList("history", { offset: 0 });
+  expect(fbRes.json.data.data_list[0].book_id).toBe(row.book_id);
+  expect(fb.calls).toHaveLength(2);
+  expect(new URL(fb.calls[1]!.url).hostname).toBe("fanqienovel.com");
+  expect(fb.calls[1]!.headers.Origin).toBe("https://fanqienovel.com");
+
+  const bothFail = mockPorts(
+    (url) => {
+      if (url.includes("api5-normal-sinfonlineb"))
+        return makeTrRes(502, '{"code":7001}');
+      return makeTrRes(200, '{"code":-77}');
+    },
+    { userJar: { sessionid: "s" } },
+  );
+  await expect(
+    new TomatoProtocolEngine(
+      bothFail.ports,
+      AbortSignal.timeout(5000),
+    ).usr.shelfList("history", { offset: 0 }),
+  ).rejects.toMatchObject({
+    code: "REQUEST_FAILED",
+    opts: { httpStatus: 200, upstreamCode: -77 },
+  });
+  expect(bothFail.calls).toHaveLength(2);
+});
+
+it("rekeys via API-153 once when API-154 key_version differs and retries decrypt", async () => {
+  const html =
+    '<p idx="0">这是用于验证密钥版本自愈解密流程的足够长正文内容，包含完整的中文句子与标点符号，确保解密后结构校验通过。</p>';
+  const newKey = new Uint8Array(16).fill(9);
+  const iv = new Uint8Array(16).fill(4);
+  const raw = new TextEncoder().encode(html);
+  const pad = 16 - (raw.length % 16);
+  const padded = new Uint8Array([...raw, ...new Array(pad).fill(pad)]);
+  const content = b64encode(
+    concatU8(iv, aesEncrypt(padded, newKey, iv, false)),
+  );
+  const j3Dev: RuntimeDevice = {
+    ...DEV,
+    version_code: "61732",
+    version_name: "6.1.7.32",
+    device_type: "23127PN0CC",
+    keyBytes: new Uint8Array(16).fill(7),
+    keyver: 1,
+  };
+  const refreshKey = vi.fn(async () => {
+    j3Dev.keyBytes = newKey;
+    j3Dev.keyver = 2;
+    return { keyBytes: newKey, keyver: 2 };
+  });
+  j3Dev.refreshKey = refreshKey;
+  const h = mockPorts((url) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith("/reader/content/v1"))
+      return makeTrRes(200, '{"code":0,"data":{"content":"short"}}');
+    if (p.endsWith("/reader/full/v"))
+      return makeTrRes(
+        200,
+        JSON.stringify({
+          code: 0,
+          data: {
+            item_id: "7777777777777777777",
+            key_version: 2,
+            crypt_status: 0,
+            content,
+            title: "T",
+          },
+        }),
+      );
+    return makeTrRes(200, '{"code":0}');
+  });
+  h.ports.getDevice = async (kind) => (kind === "j3" ? j3Dev : { ...DEV });
+  const ch = await new TomatoProtocolEngine(
+    h.ports,
+    AbortSignal.timeout(5000),
+  ).pub.readChapter("7422707296066604094", "7777777777777777777");
+  expect(ch.route).toBe("154");
+  expect(ch.parsed.plainText).toContain("密钥版本自愈");
+  expect(refreshKey).toHaveBeenCalledTimes(1);
+  const fullUrls = h.calls
+    .map((c) => c.url)
+    .filter((u) => u.includes("/reader/full/v"));
+  expect(fullUrls).toHaveLength(2);
+  expect(new URL(fullUrls[0]!).searchParams.get("keyver")).toBe("1");
+  expect(new URL(fullUrls[1]!).searchParams.get("keyver")).toBe("2");
+});
+
+it("uses sort=3 for latest reviews and signed maicy primary for API-112/117", async () => {
+  const h = mockPorts((url) => {
+    const u = new URL(url);
+    if (u.pathname.includes("/novel/commentapi/comment/list/"))
+      return makeTrRes(
+        200,
+        '{"code":0,"data":{"data_list":[],"has_more":false}}',
+      );
+    if (u.hostname === "api5-normal-sinfonlineb.fqnovel.com")
+      return makeTrRes(
+        200,
+        u.pathname.includes("bullet")
+          ? '{"code":0,"data":{"comments":[],"count":0}}'
+          : '{"code":0,"data":{"comment":[],"count":0}}',
+      );
+    return makeTrRes(200, '{"code":101015}');
+  });
+  const pub = new TomatoProtocolEngine(h.ports, AbortSignal.timeout(5000)).pub;
+  await pub.communityRead("book_reviews", {
+    book_id: "7422707296066604094",
+    sort: "latest",
+    limit: 5,
+    offset: 0,
+  });
+  expect(JSON.parse(new TextDecoder().decode(h.calls[0]!.body)).sort).toBe(3);
+
+  const b = await pub.communityRead("bullet_comments", {
+    item_id: "6570539845003805197",
+    limit: 10,
+    offset: 0,
+  });
+  const c = await pub.communityRead("circle_comments", {
+    book_id: "6982529841564224526",
+    limit: 10,
+    offset: 0,
+  });
+  expect(b.fallbackUsed).toBeUndefined();
+  expect(c.fallbackUsed).toBeUndefined();
+  expect(new URL(h.calls[1]!.url).hostname).toBe(
+    "api5-normal-sinfonlineb.fqnovel.com",
+  );
+  expect(new URL(h.calls[2]!.url).hostname).toBe(
+    "api5-normal-sinfonlineb.fqnovel.com",
+  );
+  expect(h.calls[1]!.headers["x-argus"]).toBeTruthy();
+  expect(h.calls[2]!.headers["x-argus"]).toBeTruthy();
+
+  const unsignedFallback = mockPorts((url) =>
+    url.includes("api5-normal-sinfonlineb")
+      ? makeTrRes(200, '{"code":101015}')
+      : makeTrRes(
+          200,
+          '{"code":0,"data":{"comment":[{"comment_id":"9","text":"ok"}]}}',
+        ),
+  );
+  const cc = await new TomatoProtocolEngine(
+    unsignedFallback.ports,
+    AbortSignal.timeout(5000),
+  ).pub.communityRead("circle_comments", {
+    book_id: "6982529841564224526",
+    limit: 10,
+    offset: 0,
+  });
+  expect(cc.fallbackUsed).toBe(true);
+  expect(cc.json.data.comment).toHaveLength(1);
+  expect(new URL(unsignedFallback.calls[1]!.url).hostname).toBe(
+    "reading.snssdk.com",
+  );
 });

@@ -785,3 +785,216 @@ it("reconcileFromCron re-arms due cooldown jobs and future MIN(next_run_at) when
     expect(h.getAlarm()).toBe(futureAt);
   }
 });
+
+async function seedDeviceSlot(
+  h: ReturnType<typeof makeHarness>,
+  kind: "maicy" | "j3",
+  slot: number,
+  opts: {
+    deviceId?: string;
+    status?: string;
+    cooldownUntil?: number;
+    keyver?: number;
+  } = {},
+) {
+  const now = Date.now();
+  const dev = {
+    device_id: opts.deviceId ?? `700000000000000000${slot + 1}`,
+    install_id: `800000000000000000${slot + 1}`,
+    cdid: "11111111-2222-3333-4444-555555555555",
+    openudid: "0123456789abcdef",
+    clientudid: "0123456789abcdef0123456789abcdef",
+    channel: "xiaomi_1967_64",
+    version_code: "72432",
+    version_name: "7.2.4.32",
+    device_type: "25053RT47C",
+    device_brand: "Redmi",
+    os_api: "36",
+    os_version: "16",
+    resolution: "1280*2620",
+    dpi: "520",
+    keyBytes: new Uint8Array(16).fill(slot + 1),
+    keyver: opts.keyver ?? 1,
+  };
+  const rt = h.runtime as any;
+  const cipher = await rt
+    .getVault()
+    .encryptJson(
+      rt.devicePayloadOf(dev),
+      `tomato:v1:device-key:${kind}:${slot}`,
+    );
+  h.doDb
+    .prepare(
+      `INSERT INTO devices (profile_kind, slot, payload_cipher, status, cooldown_until, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?)`,
+    )
+    .run(
+      kind,
+      slot,
+      cipher,
+      opts.status ?? "active",
+      opts.cooldownUntil ?? 0,
+      now,
+      now,
+    );
+  return { dev, cipher };
+}
+
+it("cools only slot 0 for 5min and lazily registers slot 1 without overwriting slot 0", async () => {
+  const h = makeHarness();
+  const seeded = await seedDeviceSlot(h, "maicy", 0);
+  const rt = h.runtime as any;
+  const baseT = rt.transport as HttpTransport;
+  let regCalls = 0;
+  rt.transport = {
+    async send(req: TransportRequest) {
+      if (req.url.includes("device_register")) {
+        regCalls++;
+        return trRes(
+          200,
+          JSON.stringify({
+            device_id_str: "7999999999999999999",
+            install_id_str: "8999999999999999999",
+          }),
+        );
+      }
+      return baseT.send(req);
+    },
+  } as HttpTransport;
+
+  const first = await rt.getDevice("maicy", AbortSignal.timeout(5000));
+  expect(first.slot).toBe(0);
+  const plain = await rt
+    .getVault()
+    .decryptJson(seeded.cipher, "tomato:v1:device-key:maicy:0");
+  expect("slot" in plain).toBe(false);
+
+  const beforeRotate = Date.now();
+  await rt.rotateDevice("maicy", 0);
+  const row0 = h.doDb
+    .prepare("SELECT * FROM devices WHERE profile_kind='maicy' AND slot=0")
+    .get() as any;
+  expect(row0.status).toBe("cooldown");
+  expect(row0.cooldown_until).toBeGreaterThanOrEqual(beforeRotate + 300_000);
+  expect(row0.cooldown_until).toBeLessThan(Date.now() + 301_000);
+  expect(row0.payload_cipher).toBe(seeded.cipher);
+
+  const second = await rt.getDevice("maicy", AbortSignal.timeout(10000));
+  expect(second.slot).toBe(1);
+  expect(second.device_id).toBe("7999999999999999999");
+  expect(regCalls).toBe(1);
+  const row0After = h.doDb
+    .prepare("SELECT * FROM devices WHERE profile_kind='maicy' AND slot=0")
+    .get() as any;
+  expect(row0After.status).toBe("cooldown");
+  expect(row0After.cooldown_until).toBe(row0.cooldown_until);
+  expect(row0After.payload_cipher).toBe(seeded.cipher);
+}, 15_000);
+
+it("switches to an already active slot 1 with zero device_register calls", async () => {
+  const h = makeHarness();
+  await seedDeviceSlot(h, "maicy", 0, { deviceId: "7000000000000000011" });
+  await seedDeviceSlot(h, "maicy", 1, { deviceId: "7000000000000000012" });
+  const rt = h.runtime as any;
+  const baseT = rt.transport as HttpTransport;
+  let regCalls = 0;
+  rt.transport = {
+    async send(req: TransportRequest) {
+      if (req.url.includes("device_register")) regCalls++;
+      return baseT.send(req);
+    },
+  } as HttpTransport;
+  await rt.rotateDevice("maicy", 0);
+  const dev = await rt.getDevice("maicy", AbortSignal.timeout(5000));
+  expect(dev.slot).toBe(1);
+  expect(dev.device_id).toBe("7000000000000000012");
+  expect(regCalls).toBe(0);
+});
+
+it("throws RATE_LIMITED with retryAfterSec when both slots cool without registering", async () => {
+  const h = makeHarness();
+  const now = Date.now();
+  await seedDeviceSlot(h, "j3", 0, {
+    status: "cooldown",
+    cooldownUntil: now + 120_000,
+  });
+  await seedDeviceSlot(h, "j3", 1, {
+    status: "cooldown",
+    cooldownUntil: now + 240_000,
+  });
+  const rt = h.runtime as any;
+  const baseT = rt.transport as HttpTransport;
+  let regCalls = 0;
+  rt.transport = {
+    async send(req: TransportRequest) {
+      if (req.url.includes("device_register")) regCalls++;
+      return baseT.send(req);
+    },
+  } as HttpTransport;
+  try {
+    await rt.getDevice("j3", AbortSignal.timeout(5000));
+    expect.unreachable("expected RATE_LIMITED");
+  } catch (e: any) {
+    expect(e.code).toBe("RATE_LIMITED");
+    expect(e.opts.retryAfterSec).toBeGreaterThan(110);
+    expect(e.opts.retryAfterSec).toBeLessThanOrEqual(120);
+  }
+  expect(regCalls).toBe(0);
+});
+
+it("recovers an expired cooldown slot and refreshes API-153 key in place", async () => {
+  const h = makeHarness();
+  await seedDeviceSlot(h, "maicy", 0, {
+    status: "cooldown",
+    cooldownUntil: Date.now() - 1000,
+    keyver: 7,
+  });
+  const rt = h.runtime as any;
+  const dev = await rt.getDevice("maicy", AbortSignal.timeout(5000));
+  expect(dev.slot).toBe(0);
+  expect(
+    (
+      h.doDb
+        .prepare(
+          "SELECT status FROM devices WHERE profile_kind='maicy' AND slot=0",
+        )
+        .get() as any
+    ).status,
+  ).toBe("active");
+  const key = await dev.refreshKey();
+  expect(key.keyver).toBe(1);
+  expect(Buffer.from(key.keyBytes).toString()).toBe("0123456789abcdef");
+  const again = await rt.getDevice("maicy", AbortSignal.timeout(5000));
+  expect(again.slot).toBe(0);
+  expect(String(again.keyver)).toBe("1");
+});
+
+it("marks a failed open slot cooldown for 10min and stops when all slots cool", async () => {
+  const h = makeHarness();
+  const now = Date.now();
+  await seedDeviceSlot(h, "maicy", 0, {
+    status: "cooldown",
+    cooldownUntil: now + 60_000,
+  });
+  const rt = h.runtime as any;
+  let regCalls = 0;
+  rt.transport = {
+    async send(req: TransportRequest) {
+      if (req.url.includes("device_register")) {
+        regCalls++;
+        return trRes(500, '{"error":"fail"}');
+      }
+      return trRes(200, '{"code":0}');
+    },
+  } as HttpTransport;
+  await expect(
+    rt.getDevice("maicy", AbortSignal.timeout(5000)),
+  ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+  expect(regCalls).toBe(1);
+  const row1 = h.doDb
+    .prepare("SELECT * FROM devices WHERE profile_kind='maicy' AND slot=1")
+    .get() as any;
+  expect(row1.status).toBe("cooldown");
+  expect(row1.cooldown_until - Date.now()).toBeGreaterThan(590_000);
+  expect(row1.cooldown_until - Date.now()).toBeLessThanOrEqual(600_000);
+});

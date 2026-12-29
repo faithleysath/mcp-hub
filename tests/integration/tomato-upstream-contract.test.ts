@@ -475,6 +475,62 @@ describe("community golden contracts through real engine and handlers", () => {
     expect(ex2.highlights[0].para_index).toBe(60);
     expect(urls.some((u) => u.includes("/highlight/"))).toBe(false);
   });
+
+  it("parses API-117 data.comment and API-112 comments from signed maicy responses", async () => {
+    const chFx = fixture("chapter_comments_109");
+    const chItem = (chFx.data?.data_list ??
+      chFx.data?.comments ??
+      chFx.data?.comment)[0];
+    const bFx = fixture("bullet_comments_112");
+    const bItem = (bFx.data?.comments ??
+      bFx.data?.data_list ??
+      bFx.data?.comment)[0];
+    const { engine, calls } = makeEngine((c) => {
+      if (c.url.includes("/circle/comment/"))
+        return jsonRes({
+          code: 0,
+          data: { comment: [chItem], count: 1, has_more: false },
+        });
+      if (c.url.includes("/item/bullet/comment/"))
+        return jsonRes({
+          code: 0,
+          data: { comments: [bItem], count: 1, has_more: false },
+        });
+      return jsonRes({ code: 0 });
+    });
+    const ctx = makeCtx(engine);
+    const circle: any = await handleListCommunity(
+      {
+        kind: "circle_comments",
+        book_id: "7422707296066604094",
+        limit: 10,
+        force_refresh: true,
+      },
+      ctx,
+    );
+    const bullet: any = await handleListCommunity(
+      {
+        kind: "bullet_comments",
+        item_id: "6570539845003805197",
+        limit: 10,
+        force_refresh: true,
+      },
+      ctx,
+    );
+    expect(circle.returned).toBe(1);
+    expect(circle.degraded).toBe(false);
+    expect(circle.comments[0].text.length).toBeGreaterThan(0);
+    expect(bullet.returned).toBe(1);
+    expect(bullet.degraded).toBe(false);
+    expect(bullet.comments[0].text.length).toBeGreaterThan(0);
+    expect(calls).toHaveLength(2);
+    for (const c of calls) {
+      expect(new URL(c.url).hostname).toBe(
+        "api5-normal-sinfonlineb.fqnovel.com",
+      );
+      expect(c.headers["x-argus"]).toBeTruthy();
+    }
+  });
 });
 
 describe("search, short_story, related and item_info contracts", () => {

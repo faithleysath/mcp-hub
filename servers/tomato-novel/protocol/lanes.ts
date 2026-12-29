@@ -110,7 +110,11 @@ export type LaneRuntimePorts = {
     kind: "maicy" | "j3",
     signal: AbortSignal,
   ) => Promise<RuntimeDevice>;
-  rotateDevice?: (kind: "maicy" | "j3", reason: string) => Promise<void>;
+  rotateDevice?: (
+    kind: "maicy" | "j3",
+    slot: number,
+    reason: string,
+  ) => Promise<void>;
   getUserSession?: () => Promise<{
     status: string;
     jar: CookieJar;
@@ -404,10 +408,15 @@ async function runOnLane(
     );
   } else if (
     spec.lane === "public" &&
-    (res.status === 412 || res.status === 429)
+    (res.status === 412 ||
+      res.status === 429 ||
+      code === 110001 ||
+      code === "110001")
   ) {
     if (ports.rotateDevice)
-      await ports.rotateDevice(kind, "http_rate").catch(() => {});
+      await ports
+        .rotateDevice(kind, dev.slot ?? 0, "http_rate")
+        .catch(() => {});
   }
 
   return {

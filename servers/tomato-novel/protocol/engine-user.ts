@@ -234,7 +234,54 @@ export class UserRecipes {
       return { json: r.json ?? {}, trace };
     }
     if (upstream === "history") {
-      const r = await this.b.run(
+      const valid = (r: {
+        status: number;
+        code: number | string | null;
+        json: any;
+      }) =>
+        r.status === 200 &&
+        Number(r.code) === 0 &&
+        Array.isArray(r.json?.data?.data_list);
+      const fail = (r: { status: number; code: number | string | null }) =>
+        new TomatoError("REQUEST_FAILED", "History upstream failed", {
+          retryable: true,
+          httpStatus: r.status,
+          upstreamCode: r.code ?? undefined,
+          trace,
+        });
+      try {
+        const app = await this.b.run(
+          {
+            apiId: "API-133",
+            lane: "user",
+            host: H_SINF_B,
+            path: "/reading/bookapi/read_history/list/v1/",
+            method: "GET",
+            bag: "appRpc",
+            sign: "maicy",
+            timeoutMs: 15_000,
+            query: {
+              book_type: "0",
+              limit: String(
+                Math.min(
+                  200,
+                  Math.max(1, Math.floor(Number(payload.limit)) || 100),
+                ),
+              ),
+              offset: String(payload.offset ?? 0),
+              is_first_load: String(!Number(payload.offset)),
+              last_min_read_timestamp_ms: "0",
+              full_field: "true",
+              query_soft_deleted: "false",
+            },
+          },
+          trace,
+        );
+        if (valid(app)) return { json: app.json ?? {}, trace };
+      } catch (e) {
+        if (e instanceof TomatoError && e.code === "TOOL_NOT_ALLOWED") throw e;
+      }
+      const web = await this.b.run(
         {
           apiId: "API-133",
           lane: "user",
@@ -261,18 +308,8 @@ export class UserRecipes {
         },
         trace,
       );
-      if (
-        r.status !== 200 ||
-        !Array.isArray(r.json?.data?.data_list) ||
-        Number(r.code ?? 0) !== 0
-      )
-        throw new TomatoError("REQUEST_FAILED", "History upstream failed", {
-          retryable: true,
-          httpStatus: r.status,
-          upstreamCode: r.code ?? undefined,
-          trace,
-        });
-      return { json: r.json ?? {}, trace };
+      if (!valid(web)) throw fail(web);
+      return { json: web.json ?? {}, trace };
     }
     const r = await this.b.run(
       {

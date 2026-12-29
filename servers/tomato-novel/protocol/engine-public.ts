@@ -5,11 +5,14 @@ import {
   decryptCmResponse,
   decryptDhResponse,
   decodeChapterItem,
+  j3RegisterKey,
   parseChapterHtml,
   UA_ANDROID_BROWSER,
   UA_NOVEL_DETAIL,
   type ParsedChapter,
+  type RuntimeDevice,
 } from "./device";
+import type { HttpTransport, TransportResponse } from "./transport";
 import { b64encode } from "./crypto";
 import {
   BaseEngine,
@@ -854,6 +857,60 @@ export class PublicRecipes extends BaseEngine {
     return { json: r.json ?? {}, trace };
   }
 
+  private async refreshJ3Key(
+    dev: RuntimeDevice,
+    trace: string[],
+  ): Promise<RuntimeDevice | null> {
+    try {
+      if (dev.refreshKey) {
+        const key = await dev.refreshKey();
+        dev.keyBytes = key.keyBytes;
+        dev.keyver = key.keyver;
+        return dev;
+      }
+      const transport: HttpTransport = {
+        send: async (req): Promise<TransportResponse> => {
+          const u = new URL(req.url);
+          const r = await this.run(
+            {
+              apiId: "API-153",
+              lane: "public",
+              host: u.origin,
+              path: u.pathname,
+              method: "POST",
+              sign: "none",
+              bag: "raw",
+              deviceKind: "j3",
+              rawQuery: u.search.slice(1),
+              headers: req.headers,
+              bodyB64: req.body ? b64encode(req.body) : undefined,
+              cookieMode: "none",
+            },
+            trace,
+          );
+          return {
+            status: r.status,
+            headers: r.headers,
+            setCookies: [],
+            body: r.body,
+            json: () => r.json,
+            text: () => r.text,
+          };
+        },
+      };
+      const key = await j3RegisterKey(
+        transport,
+        dev,
+        AbortSignal.timeout(30_000),
+      );
+      dev.keyBytes = key.keyBytes;
+      dev.keyver = key.keyver;
+      return dev;
+    } catch {
+      return null;
+    }
+  }
+
   async fetchBatch155(
     bookId: string,
     itemIds: string[],
@@ -878,40 +935,64 @@ export class PublicRecipes extends BaseEngine {
         "LIMIT_EXCEEDED",
         "batch_full requires between 1 and 30 chapters",
       );
-    const r = await this.run(
-      {
-        apiId: "API-155",
-        lane: "public",
-        host: H_SINF_A,
-        path: "/reading/reader/batch_full/v",
-        method: "GET",
-        sign: "j3",
-        bag: "j3",
-        deviceKind: "j3",
-        query: {
-          item_ids: itemIds.join(","),
-          book_id: bookId,
-          req_type: "1",
-          key_register_ts: "0",
+    const callBatch = () =>
+      this.run(
+        {
+          apiId: "API-155",
+          lane: "public",
+          host: H_SINF_A,
+          path: "/reading/reader/batch_full/v",
+          method: "GET",
+          sign: "j3",
+          bag: "j3",
+          deviceKind: "j3",
+          query: {
+            item_ids: itemIds.join(","),
+            book_id: bookId,
+            req_type: "1",
+            key_register_ts: "0",
+          },
+          cookieMode: "none",
         },
-        cookieMode: "none",
-      },
-      trace,
-    );
-    const dev = await this.device("j3");
+        trace,
+      );
+    let r = await callBatch();
+    let dev = await this.device("j3");
+    const entriesOf = (json: any): [string, any][] => {
+      const data = json?.data;
+      return data && typeof data === "object"
+        ? Array.isArray(data)
+          ? data.map((v, i) => [String(v?.item_id || itemIds[i] || i), v])
+          : Object.entries(data)
+        : [];
+    };
+    const hasKeyMismatch = (json: any, keyver: number | string) => {
+      const rootKv = json?.key_version ?? json?.data?.key_version;
+      if (
+        rootKv !== undefined &&
+        rootKv !== null &&
+        String(rootKv) !== String(keyver)
+      )
+        return true;
+      return entriesOf(json).some(([, it]) => {
+        const kv = it?.key_version ?? it?.keyver;
+        return kv !== undefined && kv !== null && String(kv) !== String(keyver);
+      });
+    };
+    if (hasKeyMismatch(r.json, dev.keyver)) {
+      const refreshed = await this.refreshJ3Key(dev, trace);
+      if (refreshed) {
+        dev = refreshed;
+        r = await callBatch();
+      }
+    }
     const topCode =
       typeof r.json?.code === "number"
         ? r.json.code
         : r.code !== null
           ? Number(r.code)
           : -1;
-    const data = r.json?.data;
-    const rawEntries: [string, any][] =
-      data && typeof data === "object"
-        ? Array.isArray(data)
-          ? data.map((v, i) => [String(v?.item_id || itemIds[i] || i), v])
-          : Object.entries(data)
-        : [];
+    const rawEntries = entriesOf(r.json);
     const items: Record<
       string,
       {
@@ -998,27 +1079,48 @@ export class PublicRecipes extends BaseEngine {
 
     // 2. API-154 J3 full/v
     try {
-      const dev = await this.device("j3");
-      const r = await this.run(
-        {
-          apiId: "API-154",
-          lane: "public",
-          host: H_SINF_A,
-          path: "/reading/reader/full/v",
-          sign: "j3",
-          bag: "j3",
-          deviceKind: "j3",
-          query: {
-            book_id: bookId,
-            item_id: itemId,
-            keyver: String(dev.keyver || 0),
+      let dev = await this.device("j3");
+      const call154 = (keyver: number | string) =>
+        this.run(
+          {
+            apiId: "API-154",
+            lane: "public",
+            host: H_SINF_A,
+            path: "/reading/reader/full/v",
+            sign: "j3",
+            bag: "j3",
+            deviceKind: "j3",
+            query: {
+              book_id: bookId,
+              item_id: itemId,
+              keyver: String(keyver || 0),
+            },
+            cookieMode: "none",
           },
-          cookieMode: "none",
-        },
-        trace,
-      );
+          trace,
+        );
+      let r = await call154(dev.keyver);
       checkRate(r.status, r.code);
-      const dec = decodeChapterItem(r.json?.data, dev.keyBytes);
+      let dec = decodeChapterItem(r.json?.data, dev.keyBytes);
+      const item = r.json?.data;
+      const itemKeyver =
+        r.json?.key_version ??
+        r.json?.keyver ??
+        item?.key_version ??
+        item?.keyver;
+      if (
+        itemKeyver !== undefined &&
+        itemKeyver !== null &&
+        String(itemKeyver) !== String(dev.keyver)
+      ) {
+        const refreshed = await this.refreshJ3Key(dev, trace);
+        if (refreshed) {
+          dev = refreshed;
+          r = await call154(dev.keyver);
+          checkRate(r.status, r.code);
+          dec = decodeChapterItem(r.json?.data, dev.keyBytes);
+        }
+      }
       if (dec.ok && dec.text) {
         const parsed = parseChapterHtml(dec.text);
         if (parsed.valid)
@@ -1112,7 +1214,7 @@ export class PublicRecipes extends BaseEngine {
     const lim = String(args.limit ?? 20);
     const off = String(args.offset ?? 0);
     const rawCursor = args.cursor ? String(args.cursor) : "";
-    const sortNum = args.sort === "latest" ? 2 : 1;
+    const sortNum = args.sort === "latest" ? 3 : 1;
     const dev = await this.device("maicy");
     const unsignedQuery = (q: Record<string, unknown>) => ({
       ...(q as Record<string, unknown>),
@@ -1312,12 +1414,27 @@ export class PublicRecipes extends BaseEngine {
         return { json: r.json ?? {}, trace };
       }
       case "bullet_comments": {
-        const r = await unsignedGet(
-          "API-112",
-          "/reading/ugc/item/bullet/comment/v:version/",
-          { item_id: args.item_id, offset: off, count: lim },
+        const path = "/reading/ugc/item/bullet/comment/v:version/";
+        const r = await this.run(
+          {
+            apiId: "API-112",
+            lane: "public",
+            host: H_SINF_B,
+            path,
+            sign: "maicy",
+            bag: "reading724",
+            query: { item_id: args.item_id, offset: off, count: lim },
+          },
+          trace,
         );
-        return { json: r.json ?? {}, trace };
+        if (r.status === 200 && Number(r.code) === 0)
+          return { json: r.json ?? {}, trace };
+        const fb = await unsignedGet("API-112", path, {
+          item_id: args.item_id,
+          offset: off,
+          count: lim,
+        });
+        return { json: fb.json ?? {}, trace, fallbackUsed: true };
       }
       case "replies": {
         const space = args.reply_space ?? "book";
@@ -1441,12 +1558,27 @@ export class PublicRecipes extends BaseEngine {
         return { json: r.json ?? {}, trace };
       }
       case "circle_comments": {
-        const r = await unsignedGet(
-          "API-117",
-          "/reading/ugc/book/circle/comment/v:version/",
-          { book_id: args.book_id, offset: off, count: lim },
+        const path = "/reading/ugc/book/circle/comment/v:version/";
+        const r = await this.run(
+          {
+            apiId: "API-117",
+            lane: "public",
+            host: H_SINF_B,
+            path,
+            sign: "maicy",
+            bag: "reading724",
+            query: { book_id: args.book_id, offset: off, count: lim },
+          },
+          trace,
         );
-        return { json: r.json ?? {}, trace };
+        if (r.status === 200 && Number(r.code) === 0)
+          return { json: r.json ?? {}, trace };
+        const fb = await unsignedGet("API-117", path, {
+          book_id: args.book_id,
+          offset: off,
+          count: lim,
+        });
+        return { json: fb.json ?? {}, trace, fallbackUsed: true };
       }
       case "circle_forum":
       default: {
