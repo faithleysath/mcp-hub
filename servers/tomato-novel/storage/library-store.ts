@@ -179,7 +179,7 @@ export async function upsertBooks(
           `INSERT INTO tomato_books (book_id, title, author, author_id, cover_url, abstract, category, tags_json, score, word_count, chapter_count, creation_status, detail_fetched_at, created_at, updated_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(book_id) DO UPDATE SET
-             title=CASE WHEN ? = 1 THEN tomato_books.title WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
+             title=CASE WHEN ? = 1 AND tomato_books.title != '' THEN tomato_books.title WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
              author=CASE WHEN excluded.author != '' THEN excluded.author ELSE tomato_books.author END,
              author_id=CASE WHEN excluded.author_id != '' THEN excluded.author_id ELSE tomato_books.author_id END,
              cover_url=CASE WHEN excluded.cover_url != '' THEN excluded.cover_url ELSE tomato_books.cover_url END,

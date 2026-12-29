@@ -83,6 +83,8 @@ export async function handleSearchBooks(
     windowSec,
     forceRefresh: args.force_refresh,
     now: ctx.now(),
+    nowFn: ctx.now,
+    signal: ctx.signal,
     fetcher: async () => {
       const r = await ctx.api.pub.search(mode, {
         query: args.query,
@@ -190,6 +192,8 @@ export async function handleDiscoverCatalog(
     windowSec,
     forceRefresh: args.force_refresh,
     now: ctx.now(),
+    nowFn: ctx.now,
+    signal: ctx.signal,
     fetcher: async () => {
       const r = await ctx.api.pub.discover(mode, {
         gender: args.gender,
@@ -453,6 +457,8 @@ export async function handleGetBook(
     windowSec: windowMap[view]!,
     forceRefresh: args.force_refresh,
     now: ctx.now(),
+    nowFn: ctx.now,
+    signal: ctx.signal,
     fetcher: async () => {
       const r = await ctx.api.pub.bookView(view as any, {
         book_id: args.book_id,
@@ -891,6 +897,8 @@ export async function handleSearchBookText(
     windowSec,
     forceRefresh: args.force_refresh,
     now: ctx.now(),
+    nowFn: ctx.now,
+    signal: ctx.signal,
     fetcher: async () => {
       const offset = args.offset ?? 0;
       const limit = args.limit ?? 10;
@@ -1105,6 +1113,8 @@ export async function handleListCommunity(
     windowSec: windowClean,
     forceRefresh: args.force_refresh,
     now: ctx.now(),
+    nowFn: ctx.now,
+    signal: ctx.signal,
     fetcher: async () => {
       const r = await ctx.api.pub.communityRead(kind, {
         ...args,

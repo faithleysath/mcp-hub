@@ -10,6 +10,77 @@ export type SnapshotMeta = BaseMeta & {
   trace: string[];
 };
 
+type FlightEntry<T> = {
+  promise: Promise<T>;
+  waiters: number;
+  controller: AbortController;
+};
+
+const inFlight = new Map<string, FlightEntry<unknown>>();
+
+// Coalesce concurrent identical read-only refreshes inside one isolate with per-waiter cancellation isolation.
+export function runSingleflight<T>(
+  key: string,
+  fn: (signal: AbortSignal) => Promise<T>,
+  waiterSignal?: AbortSignal,
+): Promise<T> {
+  if (waiterSignal?.aborted)
+    return Promise.reject(new TomatoError("INTERRUPTED", "Cancelled"));
+  let flight = inFlight.get(key) as FlightEntry<T> | undefined;
+  if (!flight) {
+    const controller = new AbortController();
+    const created: FlightEntry<T> = {
+      promise: Promise.resolve(undefined as T),
+      waiters: 0,
+      controller,
+    };
+    const promise = (async () => {
+      try {
+        return await fn(controller.signal);
+      } finally {
+        if (inFlight.get(key) === created) inFlight.delete(key);
+      }
+    })();
+    // Prevent unhandledRejection if every waiter cancels before settlement.
+    promise.catch(() => {});
+    created.promise = promise;
+    flight = created;
+    inFlight.set(key, created as FlightEntry<unknown>);
+  }
+  const active = flight;
+  active.waiters++;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      active.waiters--;
+      if (active.waiters <= 0) {
+        if (inFlight.get(key) === active) inFlight.delete(key);
+        active.controller.abort();
+      }
+      reject(new TomatoError("INTERRUPTED", "Cancelled"));
+    };
+    waiterSignal?.addEventListener("abort", onAbort, { once: true });
+    active.promise.then(
+      (value) => {
+        waiterSignal?.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        active.waiters--;
+        resolve(value);
+      },
+      (err) => {
+        waiterSignal?.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        active.waiters--;
+        reject(err);
+      },
+    );
+  });
+}
+
 export function snapshotKey(parts: unknown): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
@@ -38,6 +109,8 @@ export async function readWithSnapshot<T>(opts: {
   windowSec: number;
   forceRefresh?: boolean;
   now: number;
+  nowFn?: () => number;
+  signal?: AbortSignal;
   fetcher: () => Promise<{
     value: T;
     meaningful: boolean;
@@ -112,34 +185,45 @@ export async function readWithSnapshot<T>(opts: {
   }
 
   try {
-    const freshResult = await opts.fetcher();
-    const meaningful =
-      freshResult.meaningful &&
-      (opts.isMeaningful ? opts.isMeaningful(freshResult.value) : true);
+    const outcome = await runSingleflight(
+      cacheKey,
+      async () => {
+        const freshResult = await opts.fetcher();
+        const fetchedAtMs = opts.nowFn ? opts.nowFn() : opts.now;
+        const meaningful =
+          freshResult.meaningful &&
+          (opts.isMeaningful ? opts.isMeaningful(freshResult.value) : true);
+        if (meaningful) {
+          await opts.db
+            .prepare(
+              "INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, stale_hint, fetched_at) VALUES (?,?,?,?,?,?,?,0,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json, stale_hint=0, fetched_at=excluded.fetched_at",
+            )
+            .bind(
+              cacheKey,
+              opts.lane,
+              accountScope,
+              opts.apiId,
+              opts.tier,
+              opts.entityId ?? "",
+              JSON.stringify(freshResult.value),
+              fetchedAtMs,
+            )
+            .run();
+        }
+        return { freshResult, meaningful, fetchedAtMs };
+      },
+      opts.signal,
+    );
+    const { freshResult, meaningful, fetchedAtMs } = outcome;
     if (meaningful) {
-      await opts.db
-        .prepare(
-          "INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, stale_hint, fetched_at) VALUES (?,?,?,?,?,?,?,0,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json, stale_hint=0, fetched_at=excluded.fetched_at",
-        )
-        .bind(
-          cacheKey,
-          opts.lane,
-          accountScope,
-          opts.apiId,
-          opts.tier,
-          opts.entityId ?? "",
-          JSON.stringify(freshResult.value),
-          opts.now,
-        )
-        .run();
       return {
         value: freshResult.value,
         meta: {
           freshness: makeFreshness(
             opts.windowSec,
             false,
-            new Date(opts.now).toISOString(),
-            opts.now,
+            new Date(fetchedAtMs).toISOString(),
+            fetchedAtMs,
           ),
           source: "upstream",
           lane: freshResult.lane ?? opts.lane,
@@ -173,8 +257,8 @@ export async function readWithSnapshot<T>(opts: {
         freshness: makeFreshness(
           opts.windowSec,
           false,
-          new Date(opts.now).toISOString(),
-          opts.now,
+          new Date(fetchedAtMs).toISOString(),
+          fetchedAtMs,
         ),
         source: "upstream",
         lane: opts.lane,
@@ -187,6 +271,12 @@ export async function readWithSnapshot<T>(opts: {
       },
     };
   } catch (e) {
+    if (
+      e instanceof TomatoError &&
+      e.code === "INTERRUPTED" &&
+      opts.signal?.aborted
+    )
+      throw e;
     const err =
       e instanceof TomatoError
         ? e

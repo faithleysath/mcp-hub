@@ -1358,3 +1358,243 @@ it("readWithSnapshot records sanitized LOCAL_ERROR trace for non-TomatoError fai
   expect(degraded.meta.trace).toEqual(["API-133:LOCAL_ERROR"]);
   expect(JSON.stringify(degraded)).not.toContain("secret sql detail");
 });
+
+it("coalesces concurrent readWithSnapshot refreshes with cancel isolation and samples fetched_at on completion", async () => {
+  const { libDb, env } = makeHarness();
+  let clock = 1_700_000_000_000;
+  const nowFn = () => clock;
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const common = {
+    db: env.TOMATO_DB,
+    lane: "user" as const,
+    accountScope: "sf-acct",
+    apiId: "API-133",
+    tier: "F5" as const,
+    windowSec: 120,
+    params: { view: "history" },
+    forceRefresh: true,
+    nowFn,
+    fetcher: async () => {
+      calls++;
+      await gate;
+      clock += 3500;
+      return {
+        value: { ok: true, n: calls },
+        meaningful: true,
+        trace: ["API-133:0"],
+      };
+    },
+  };
+
+  const p1 = readWithSnapshot({ ...common, now: clock, signal: ac1.signal });
+  const p2 = readWithSnapshot({ ...common, now: clock, signal: ac2.signal });
+  await waitFor(() => calls === 1);
+  ac1.abort();
+  await expect(p1).rejects.toMatchObject({ code: "INTERRUPTED" });
+
+  release();
+  const r2 = await p2;
+  expect(calls).toBe(1);
+  expect(r2.value).toEqual({ ok: true, n: 1 });
+  expect(r2.meta.freshness.fetched_at).toBe(
+    new Date(1_700_000_003_500).toISOString(),
+  );
+  expect(r2.meta.freshness.age_sec).toBe(0);
+  const snapRow = libDb
+    .prepare(
+      "SELECT fetched_at FROM tomato_snapshots WHERE account_scope = 'sf-acct'",
+    )
+    .get() as { fetched_at: number };
+  expect(snapRow.fetched_at).toBe(1_700_000_003_500);
+
+  // Entry was cleaned up on settlement so a subsequent force refresh runs again.
+  const r3 = await readWithSnapshot({
+    ...common,
+    now: clock,
+    fetcher: async () => {
+      calls++;
+      clock += 1000;
+      return { value: { ok: true, n: calls }, meaningful: true, trace: [] };
+    },
+  });
+  expect(calls).toBe(2);
+  expect(r3.value).toEqual({ ok: true, n: 2 });
+
+  // All waiters cancelling aborts the flight and cleans up so a later call restarts.
+  let gate2Release!: () => void;
+  const gate2 = new Promise<void>((r) => (gate2Release = r));
+  const ac3 = new AbortController();
+  const p3 = readWithSnapshot({
+    ...common,
+    now: clock,
+    signal: ac3.signal,
+    fetcher: async () => {
+      calls++;
+      await gate2;
+      return { value: { ok: true, n: calls }, meaningful: true, trace: [] };
+    },
+  });
+  await waitFor(() => calls === 3);
+  ac3.abort();
+  await expect(p3).rejects.toMatchObject({ code: "INTERRUPTED" });
+  gate2Release();
+  const r4 = await readWithSnapshot({
+    ...common,
+    now: clock,
+    fetcher: async () => {
+      calls++;
+      return { value: { ok: true, n: calls }, meaningful: true, trace: [] };
+    },
+  });
+  expect(calls).toBe(4);
+  expect(r4.value).toEqual({ ok: true, n: 4 });
+});
+
+it("coalesces concurrent shelf refreshes, drops fake last_read_at, syncs status and guards enrich negative cache", async () => {
+  const { libDb, env } = makeHarness();
+  const readMs = 1_700_000_123_456;
+  const modifyMs = 1_700_009_999_999;
+  const readBid = "7100000000000000001";
+  const unreadBid = "7100000000000000002";
+  libDb.exec(
+    `INSERT INTO tomato_books(book_id, title, created_at, updated_at) VALUES ('${readBid}', '原名保留', 1, 1)`,
+  );
+  libDb.exec(
+    `INSERT INTO tomato_progress(book_id, item_id, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
+     VALUES ('${readBid}', '111', '第一章', '0', 0, 10, ${readMs}, 'upstream', 1)`,
+  );
+
+  let shelfCalls = 0;
+  let enrichCalls = 0;
+  let releaseShelf!: () => void;
+  const shelfGate = new Promise<void>((r) => (releaseShelf = r));
+  let enrichShouldFail = true;
+
+  const makeCtx = (signal?: AbortSignal) =>
+    ({
+      db: env.TOMATO_DB,
+      now: () => 1_700_000_500_000,
+      signal,
+      api: {
+        usr: {
+          shelfList: vi.fn(async (kind: string) => {
+            if (kind === "shelf") {
+              shelfCalls++;
+              await shelfGate;
+              return {
+                json: {
+                  code: 0,
+                  data: {
+                    book_shelf_info_all: [
+                      {
+                        book_id: readBid,
+                        group_id: "",
+                        group_name: "",
+                        modify_time: modifyMs,
+                        serial_count: 120,
+                        creation_status: 0,
+                      },
+                      {
+                        book_id: unreadBid,
+                        group_id: "",
+                        group_name: "",
+                        modify_time: modifyMs,
+                        serial_count: 45,
+                        creation_status: "1",
+                      },
+                    ],
+                  },
+                },
+                trace: ["API-123:0"],
+              };
+            }
+            enrichCalls++;
+            if (enrichShouldFail)
+              return { json: { code: 101003, data: null }, trace: [] };
+            return {
+              json: {
+                code: 0,
+                data: {
+                  detail_list: [
+                    {
+                      book_id: readBid,
+                      book_name: "不应覆盖原名",
+                      author_name: "作者甲",
+                    },
+                    {
+                      book_id: unreadBid,
+                      book_name: "新书名",
+                      author: "作者乙",
+                    },
+                  ],
+                },
+              },
+              trace: ["API-130:0"],
+            };
+          }),
+        },
+      },
+    }) as any;
+
+  const ac = new AbortController();
+  const s1 = handleListShelf(
+    { view: "shelf", force_refresh: true },
+    makeCtx(ac.signal),
+  );
+  const s2 = handleListShelf({ view: "shelf", force_refresh: true }, makeCtx());
+  await waitFor(() => shelfCalls === 1);
+  ac.abort();
+  await expect(s1).rejects.toMatchObject({ code: "INTERRUPTED" });
+  releaseShelf();
+  const res = await s2;
+  expect(shelfCalls).toBe(1);
+  expect(enrichCalls).toBe(1);
+
+  const byId = new Map<string, any>(
+    res.items.map((x: any) => [x.book_id, x]),
+  );
+  expect(byId.get(readBid)).toMatchObject({
+    title: "原名保留",
+    serial_count: 120,
+    creation_status: "completed",
+    last_read_at: new Date(readMs).toISOString(),
+  });
+  expect(byId.get(unreadBid)).toMatchObject({
+    serial_count: 45,
+    creation_status: "ongoing",
+  });
+  expect("last_read_at" in byId.get(unreadBid)).toBe(false);
+
+  // Failed API-130 payload must not have written 24h negative-cache rows.
+  const negRows = libDb
+    .prepare("SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'")
+    .get() as { n: number };
+  expect(negRows.n).toBe(0);
+
+  // Second refresh recovers authors and preserves canonical title.
+  enrichShouldFail = false;
+  const res2 = await handleListShelf(
+    { view: "shelf", force_refresh: true },
+    makeCtx(),
+  );
+  const byId2 = new Map<string, any>(
+    res2.items.map((x: any) => [x.book_id, x]),
+  );
+  expect(byId2.get(readBid)).toMatchObject({
+    title: "原名保留",
+    author: "作者甲",
+  });
+  expect(byId2.get(unreadBid)).toMatchObject({
+    title: "新书名",
+    author: "作者乙",
+  });
+  const negRowsAfter = libDb
+    .prepare("SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'")
+    .get() as { n: number };
+  expect(negRowsAfter.n).toBe(2);
+});
