@@ -19,6 +19,22 @@ export class Fault extends Error {
     super(code);
   }
 }
+export class LocalRejection extends Fault {}
+export function writeWarning(tool: string, confirmed = false) {
+  const check = tool.endsWith(".post_community")
+    ? "Check list_community first."
+    : tool.startsWith("files.")
+      ? "Check list_files or get_file first."
+      : "Verify state with a read tool first.";
+  return (
+    (confirmed ? "Write succeeded. " : "Write outcome unconfirmed. ") +
+    "Do not replay automatically. " +
+    check
+  );
+}
+export function rootMessage(message: string, retryable: boolean) {
+  return retryable ? message + " Retry later." : message;
+}
 export type ToolFailure = {
   trace_id?: string;
   code: FailureCode;

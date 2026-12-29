@@ -1,3 +1,4 @@
+import { failureCodes } from "./failure";
 import { z } from "zod";
 export const searchArgs = z.strictObject({
   query: z
@@ -109,7 +110,7 @@ export const tools = [
       idempotentHint: false,
     },
     description:
-      "用 hub.api() 或 search_tools 查找工具，搜索时保留用户原文。每次运行限 16 次调用、60 秒，输出限 32 KiB。可捕获 ToolError，MetaError 会终止执行。跨工具传递文件编号，返回本次生成或预览的图片文件对象即可附图。",
+      "用 hub.api() 或 search_tools 查找工具，搜索时保留用户原文。每次运行限 16 次调用、60 秒，输出限 32 KiB。已确认失败的调用列在 failed_calls 中。可捕获 ToolError，MetaError 会终止执行。跨工具传递文件编号，返回本次生成或预览的图片文件对象即可附图。",
     inputSchema: inputSchema(runArgs),
     outputSchema: {
       type: "object",
@@ -118,6 +119,21 @@ export const tools = [
       properties: {
         value: { description: "脚本返回的 JSON 值，未返回时为 null。" },
         logs: { type: "array", items: { type: "string" } },
+        failed_calls: {
+          type: "array",
+          minItems: 1,
+          maxItems: 16,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["seq", "tool", "code"],
+            properties: {
+              seq: { type: "integer", minimum: 1, maximum: 16 },
+              tool: { type: "string" },
+              code: { type: "string", enum: [...failureCodes] },
+            },
+          },
+        },
       },
     },
   },

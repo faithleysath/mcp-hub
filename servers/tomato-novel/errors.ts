@@ -24,6 +24,11 @@ export class TomatoError extends Error {
   }
 }
 
+export class TomatoInputError extends TomatoError {
+  constructor(hint: string) {
+    super("INVALID_ARGUMENTS", hint);
+  }
+}
 export function toTomatoError(e: unknown): TomatoError {
   if (e instanceof TomatoError) return e;
   return new TomatoError("REQUEST_FAILED", "Upstream request failed", {

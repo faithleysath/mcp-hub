@@ -61,11 +61,38 @@ export function buildCatalog(registry = manifests) {
     registry[slug].tools.map((tool) => {
       const t = toToolSchema(tool);
       const a = t.annotations;
-      if (slug === "files")
+      const fetchFile = slug === "files" && t.name === "fetch_file";
+      if (slug === "files") {
+        const schema = structuredClone(t.inputSchema);
+        if (fetchFile) {
+          const url = schema.properties?.url;
+          assert.ok(
+            url &&
+              typeof url === "object" &&
+              url.type === "string" &&
+              url.minLength === 1 &&
+              url.maxLength === 2048 &&
+              schema.required?.includes("url"),
+            "catalog-schema: fetch URL",
+          );
+          assert.ok(
+            !a.readOnlyHint &&
+              !a.destructiveHint &&
+              !a.idempotentHint &&
+              a.openWorldHint,
+            "catalog-schema: fetch annotations",
+          );
+          assert.ok(
+            !/"url":/.test(JSON.stringify(url)),
+            "catalog-schema: nested URL input",
+          );
+          delete schema.properties!.url;
+        }
         assert.ok(
-          !/"url":/.test(JSON.stringify(t.inputSchema)),
+          !/"url":/.test(JSON.stringify(schema)),
           "catalog-schema: URL input",
         );
+      }
       if (
         /^(put|create|complete|extend|delete|revoke|post|update|manage)_/.test(
           t.name,
@@ -73,9 +100,10 @@ export function buildCatalog(registry = manifests) {
       )
         assert.ok(!a.readOnlyHint, "catalog-schema: writable tool");
       assert.ok(
-        /^(echo|get|list|search|discover|put|create|complete|extend|delete|revoke|post|update|manage)(_[a-z0-9]+)*$/.test(
-          t.name,
-        ) &&
+        (fetchFile ||
+          /^(echo|get|list|search|discover|put|create|complete|extend|delete|revoke|post|update|manage)(_[a-z0-9]+)*$/.test(
+            t.name,
+          )) &&
           !names.has(slug + "." + t.name) &&
           t.title?.trim() &&
           t.description?.trim() &&

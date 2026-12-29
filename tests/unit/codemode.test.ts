@@ -1,8 +1,8 @@
 import { adapters } from "../../gateway/adapters";
-import { fixture, auth } from "./db";
+import { fixture, auth, oauth } from "./db";
 import { Ajv } from "ajv";
 import { readFileSync } from "node:fs";
-import { it, expect, vi, afterEach } from "vitest";
+import { it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import gateway, { type Env } from "../../gateway/router";
@@ -60,6 +60,44 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
     value: "undefined",
     logs: [],
   });
+});
+it.each([
+  ["\n".repeat(4) + "return )", "SyntaxError (line 5)"],
+  [
+    "\n".repeat(17) + "return ({}).items.map()",
+    "TypeError (line 18): cannot read property 'map' of undefined",
+  ],
+  [
+    "\nawait 1;\nreturn missing",
+    "ReferenceError (line 3): 'missing' is not defined",
+  ],
+  ["return 1n", "BigInt"],
+  ["let a={};a.a=a;return a", "circular reference"],
+  ["return new Promise(()=>{})", "Unresolved promise"],
+  [
+    "throw new TypeError(\"cannot read property 'SECRET' of null\")",
+    "TypeError",
+  ],
+  ["JSON.parse('SECRET')", "SyntaxError"],
+])("calibrates and bounds diagnostics %s", async (code, message) => {
+  const e = await run(code).catch((e) => e);
+  expect(e.code).toBe("INVALID_ARGUMENTS");
+  expect(e.message).toContain(message);
+  expect(e.message).not.toContain("SECRET");
+});
+it("keeps printing after an unsupported value", async () => {
+  expect(await run("print(1n);return 1")).toEqual({
+    value: 1,
+    logs: ["[Unserializable]"],
+  });
+});
+it("counts failed calls in the final byte budget", async () => {
+  await expect(
+    execute(
+      "try{await hub.files.get_file(null)}catch{}return 'x'.repeat(32746)",
+      vi.fn(),
+    ),
+  ).rejects.toMatchObject({ code: "RESULT_TOO_LARGE", receipt: { failed: 1 } });
 });
 it("queues six concurrent requests behind four host slots", async () => {
   let active = 0,
@@ -592,6 +630,15 @@ it("exports eligible files in first-use order and omits excess images", async ()
     { content_index: 1 },
   ]);
   expect((await script("return i")).content).toHaveLength(9);
+  const budget =
+    32768 -
+    Buffer.byteLength(JSON.stringify({ value: [files[0], ""], logs: [] }));
+  await expect(
+    script("return [i[0],'x'.repeat(" + budget + ")]"),
+  ).rejects.toMatchObject({
+    code: "RESULT_TOO_LARGE",
+    receipt: { succeeded: 1 },
+  });
 });
 it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
   "reports sanitized policy failures despite %s",
@@ -623,7 +670,7 @@ it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
             tool,
             status: "failed",
             code: "RATE_LIMITED",
-            retry_after_seconds: 17,
+            seq: 2,
           },
         ],
       },
@@ -722,6 +769,10 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
     invoke,
   );
   expect(r.structuredContent).toEqual({
+    failed_calls: [
+      { seq: 1, tool: "tomato-novel.search_books", code: "NOT_FOUND" },
+      { seq: 2, tool: "tomato-novel.search_books", code: "INVALID_ARGUMENTS" },
+    ],
     value: ["rejected", "plain", { id: 7 }, '{"id":3}', 1],
     logs: [
       "tomato-novel.search_books: NOT_FOUND: item not found; check the identifier.",
@@ -863,9 +914,9 @@ it.each(["BUSY", "TIMEOUT", "RESULT_TOO_LARGE"])(
       code,
       replaySafe: false,
       receipt: {
-        succeeded: 1,
+        succeeded: code === "RESULT_TOO_LARGE" ? 0 : 1,
         failed: code === "BUSY" ? 1 : 0,
-        unconfirmed: code === "TIMEOUT" ? 1 : 0,
+        unconfirmed: code === "BUSY" ? 0 : 1,
       },
     });
     expect(
@@ -931,5 +982,121 @@ it("freezes the failure receipt before a concurrent write settles", async ({
     },
   });
   expect(failure).not.toHaveProperty("retry_after_seconds");
+  expect(JSON.stringify(failure)).not.toMatch(
+    /retry later|retry_after_seconds/i,
+  );
   expect(spy).toHaveBeenCalledTimes(2);
+});
+it.each([
+  "TIMEOUT",
+  "REQUEST_FAILED",
+  "INVALID_RESPONSE",
+  "BUSY",
+  502,
+  503,
+  504,
+])("stops an unconfirmed write on %s", async (code) => {
+  const invoke = vi.fn(async () =>
+    typeof code === "number"
+      ? new Response(null, { status: code })
+      : Response.json({
+          result: {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  code,
+                  retryable: true,
+                  retry_after_seconds: 2,
+                  inlineError: { noWrite: true },
+                }),
+              },
+            ],
+          },
+        }),
+  );
+  const failure = await execute(
+    "try{await hub.tomato_novel.post_community()}catch{}return 1",
+    invoke,
+  ).catch((e) => e);
+  expect(failure).toMatchObject({
+    message: expect.stringContaining("list_community"),
+    replaySafe: false,
+    receipt: { unconfirmed: 1 },
+  });
+  expect(JSON.stringify(failure.receipt)).not.toContain("retry_after");
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+it.each(["business", "disconnect", "malformed", "http"])(
+  "prevents direct write replay on %s",
+  async (mode) => {
+    const { DB } = fixture();
+    const path = "/mcp/tomato-novel";
+    const spy = vi
+      .spyOn(adapters, "tomato-novel")
+      .mockImplementation(async () => {
+        if (mode === "disconnect") throw Error("PRIVATE");
+        if (mode === "malformed") return new Response("PRIVATE");
+        const detail = {
+          code: "TIMEOUT",
+          retryable: true,
+          retry_after_seconds: 5,
+          message: "PRIVATE retry later",
+        };
+        return Response.json(
+          {
+            result: {
+              isError: true,
+              content: [{ type: "text", text: JSON.stringify(detail) }],
+            },
+          },
+          {
+            status: mode === "http" ? 504 : 200,
+            headers: { "Retry-After": "5" },
+          },
+        );
+      });
+    onTestFinished(() => {
+      spy.mockRestore();
+    });
+    const response = await gateway.fetch(
+      new Request("https://mcp.isok.dev" + path, {
+        method: "POST",
+        headers: oauth(path),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "post_community", arguments: {} },
+        }),
+      }),
+      { DB } as Env,
+      ctx,
+    );
+    const result = await response.json<any>();
+    const detail =
+      result.error?.data ?? JSON.parse(result.result.content[0].text);
+    expect(detail).toMatchObject({
+      retryable: false,
+      message: expect.stringContaining("list_community"),
+    });
+    expect(JSON.stringify(result)).not.toMatch(
+      /PRIVATE|retry later|retry_after_seconds/i,
+    );
+    expect(response.headers.has("Retry-After")).toBe(false);
+    expect(spy).toHaveBeenCalledOnce();
+  },
+);
+it("drains six unawaited calls on success", async () => {
+  const invoke = vi.fn(async () => Response.json({ result: { content: [] } }));
+  expect(
+    (
+      await execute(
+        "for(let i=0;i<6;i++)hub.files.list_files();return 1",
+        invoke,
+      )
+    ).structuredContent,
+  ).toEqual({ value: 1, logs: [] });
+  expect(invoke).toHaveBeenCalledTimes(6);
 });

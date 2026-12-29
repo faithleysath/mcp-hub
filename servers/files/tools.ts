@@ -69,6 +69,25 @@ const saved = { file, link: issued.optional() };
 
 export const tools = [
   def(
+    "fetch_file",
+    "抓取公开文件",
+    "仅从用户授权的公开 HTTPS 地址拉取文件到储物柜，单文件限 50 MiB，最多两路并发。返回文件编号，预览或分享需另行调用工具。不要在地址中拼入私有数据。",
+    z.strictObject({
+      url: z
+        .string()
+        .min(1)
+        .max(2048)
+        .describe("可公开访问的 HTTPS 文件地址。"),
+      name: name.optional().describe("保存的文件名，省略时使用中性名称。"),
+      mime_type: mime
+        .optional()
+        .describe("小写媒体类型，不含 charset 等参数，须与已识别的文件特征一致。"),
+      ttl_sec: ttl.optional().describe("保留时长，单位为秒。"),
+    }),
+    { file },
+    "0001",
+  ),
+  def(
     "put_file",
     "直存小文件",
     "直接保存文本或编码后的小型二进制文件，返回可用于跨工具传递的 file_id。未填媒体类型时按文件名或内容自动判断。",
@@ -232,6 +251,7 @@ export const tools = [
         active_links: z.int().describe("当前有效的下载短链数量。"),
       }),
       limits: z.strictObject({
+        fetch_max_bytes: z.int().describe("从公开地址拉取的单文件最大字节数。"),
         max_file_bytes: z.int().describe("单文件最大字节数。"),
         put_utf8_max_bytes: z.int().describe("直存 UTF-8 文本的字节上限。"),
         put_base64_max_bytes: z.int().describe("直存二进制解码后的字节上限。"),

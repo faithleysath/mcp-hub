@@ -1,7 +1,13 @@
 import type { Env } from "../env";
 import { policy } from "../../shared/policy";
 import { start } from "../usage";
-import { Fault } from "../../shared/failure";
+import {
+  publicUrl,
+  publicBody,
+  fileDetails,
+  type FetchInput,
+} from "./fetch-file";
+import { Fault, LocalRejection } from "../../shared/failure";
 
 import { sha256Hex } from "../../shared/crypto";
 import { sign, presignAvailable } from "./sign";
@@ -98,6 +104,7 @@ function shortId(prefix: "f_" | "l_") {
     }
   }
 }
+
 export async function reserve(
   env: Env,
   input: unknown,
@@ -133,11 +140,182 @@ export async function reserve(
       maxFiles,
     )
     .first<Row>();
-  if (!row) throw new Fault("LIMIT_EXCEEDED");
+  if (!row) throw new LocalRejection("LIMIT_EXCEEDED");
   return row;
 }
+let activeFetches = 0;
+const partSize = 5 * 1024 * 1024;
+export async function fetchFile(
+  env: Env,
+  input: FetchInput,
+  parent: AbortSignal,
+) {
+  guardFiles(env);
+  const download = downloadOrigin(env);
+  const url = publicUrl(input.url, download);
+  if (activeFetches >= 2) throw new LocalRejection("BUSY");
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(30000)]);
+  signal.throwIfAborted();
+  activeFetches++;
+  try {
+    const now = Date.now(),
+      key =
+        "f/" +
+        new Date(now).toISOString().slice(0, 7) +
+        "/" +
+        crypto.randomUUID();
+    const row = await env.DB.prepare(
+      "INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ?,?,'download.bin','application/octet-stream','binary','files','pending',min(?,?-used),?,?,0 FROM (SELECT coalesce(sum(max_bytes),0) AS used,count(*) AS slots FROM files) WHERE used<? AND slots<? RETURNING *",
+    )
+      .bind(
+        shortId("f_"),
+        key,
+        limits.fetch_max_bytes,
+        maxBytes,
+        now,
+        now + (input.ttl_sec ?? policy.file_ttl_sec) * 1000,
+        maxBytes,
+        maxFiles,
+      )
+      .first<Row>();
+    if (!row) throw new LocalRejection("LIMIT_EXCEEDED");
+    return await ingest(env, row, input, url, download, signal);
+  } catch (e) {
+    if (signal.aborted)
+      throw new Fault(parent.aborted ? "INTERRUPTED" : "TIMEOUT");
+    throw e instanceof Fault ? e : new Fault("REQUEST_FAILED");
+  } finally {
+    activeFetches--;
+  }
+}
+async function ingest(
+  env: Env,
+  row: Row,
+  input: FetchInput,
+  url: URL,
+  download: string,
+  signal: AbortSignal,
+) {
+  const key = row.object_key;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let multipart: R2MultipartUpload | undefined;
+  let committing = false;
+  const cancel = () => {
+    void reader?.cancel().catch(() => {});
+  };
+  try {
+    const remote = await publicBody(url, download, signal);
+    reader = remote.reader;
+    signal.addEventListener("abort", cancel, { once: true });
+    const header = remote.headers.get("content-length");
+    if (header !== null && !/^\d+$/.test(header))
+      throw new Fault("INVALID_RESPONSE");
+    if (Number(header) > row.max_bytes) throw new Fault("LIMIT_EXCEEDED");
+    const buffer = new Uint8Array(partSize);
+    let used = 0,
+      total = 0;
+    const parts: R2UploadedPart[] = [];
+    let details: ReturnType<typeof fileDetails> | undefined;
+    function metadata() {
+      details ??= fileDetails(input, remote.headers, buffer.subarray(0, used));
+      return { httpMetadata: { contentType: details.type } };
+    }
+    const write = <T>(fn: () => Promise<T>) =>
+      measured(env, "class_a", () => {
+        signal.throwIfAborted();
+        return fn();
+      });
+    async function flush() {
+      if (!multipart) {
+        const options = metadata();
+        multipart = await write(() =>
+          env.FILES.createMultipartUpload(key, options),
+        );
+      }
+      parts.push(
+        await write(() =>
+          multipart!.uploadPart(parts.length + 1, buffer.subarray(0, used)),
+        ),
+      );
+      used = 0;
+    }
+    for (;;) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      total += value.length;
+      if (total > row.max_bytes) throw new Fault("LIMIT_EXCEEDED");
+      for (let offset = 0; offset < value.length;) {
+        if (used === partSize) await flush();
+        const count = Math.min(partSize - used, value.length - offset);
+        buffer.set(value.subarray(offset, offset + count), used);
+        used += count;
+        offset += count;
+      }
+    }
+    if (!total || (header !== null && Number(header) !== total))
+      throw new Fault("INVALID_RESPONSE");
+    const options = metadata();
+    if (multipart) await flush();
+    signal.throwIfAborted();
+    // A lost final acknowledgement can leave a late object. Keep its key for Cron.
+    const obj = await write(() => {
+      committing = true;
+      return multipart
+        ? multipart.complete(parts)
+        : env.FILES.put(key, buffer.subarray(0, used), {
+            ...options,
+            onlyIf: { etagDoesNotMatch: "*" },
+          });
+    });
+    committing = false;
+    multipart = undefined;
+    if (!obj?.etag || obj.size !== total) throw new Fault("INVALID_RESPONSE");
+    await measured(env, "write_bytes", async () => true, total);
+    signal.throwIfAborted();
+    const { name, type } = details!;
+    const ready = await env.DB.prepare(
+      "UPDATE files SET name=?,mime_type=?,kind=?,etag=?,size_bytes=?,max_bytes=?,state='ready' WHERE id=? AND object_key=? AND state='pending' AND upload_until=0 AND expires_at>? AND max_bytes>=? RETURNING *",
+    )
+      .bind(
+        name,
+        type,
+        classifyMime(type),
+        obj.etag,
+        total,
+        total,
+        row.id,
+        key,
+        Date.now(),
+        total,
+      )
+      .first<Row>();
+    if (!ready) throw new Fault("INVALID_RESPONSE");
+    signal.throwIfAborted();
+    return { file: meta(ready) };
+  } catch (e) {
+    cancel();
+    await multipart?.abort().catch(() => {});
+    if (!committing) {
+      try {
+        const claimed = await env.DB.prepare(
+          "UPDATE files SET state='deleting' WHERE id=? AND object_key=? AND state='pending' AND upload_until=0 RETURNING *",
+        )
+          .bind(row.id, key)
+          .first<Row>();
+        if (claimed) await purge(env, [claimed], Date.now());
+      } catch {
+        console.error("File cleanup deferred");
+      }
+    }
+    throw e;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
 export async function prepareUpload(env: Env, input: z.output<typeof upload>) {
-  if (!presignAvailable(env)) throw new Fault("MAINTENANCE");
+  if (!presignAvailable(env)) throw new LocalRejection("MAINTENANCE");
   const row = await reserve(env, input, "files", true);
   const url = await sign(env, row.object_key, {
     mime: row.mime_type,
@@ -172,7 +350,10 @@ export async function complete(
     .first<Row>();
   if (!row) throw new Fault("NOT_FOUND");
   if (row.state === "ready") return { file: meta(row), changed: false };
-  if (row.upload_until && row.upload_until <= Date.now())
+  if (
+    (!row.upload_until && expected === undefined) ||
+    (row.upload_until && row.upload_until <= Date.now())
+  )
     throw new Fault("NOT_FOUND");
   const obj = await measured(env, "class_b", () =>
     env.FILES.head(row.object_key),
@@ -306,7 +487,7 @@ export function createFilesPort(
     const body =
       typeof a.body === "string" ? new TextEncoder().encode(a.body) : a.body;
     const size = body instanceof Uint8Array ? body.length : a.size_bytes;
-    if (!size) throw new Fault();
+    if (!size) throw new LocalRejection();
     return put(
       env,
       a.name,
@@ -411,7 +592,7 @@ export async function updateFile(
     ? Math.max(row.expires_at, Date.now() + a.ttl_sec * 1000)
     : row.expires_at;
   if (expires > row.created_at + limits.max_ttl_sec * 1000)
-    throw new Fault("LIMIT_EXCEEDED");
+    throw new LocalRejection("LIMIT_EXCEEDED");
   const mime = a.mime_type ?? row.mime_type,
     kind = classifyMime(mime);
   let key = row.object_key,
@@ -420,14 +601,14 @@ export async function updateFile(
   let updated: Row | null = null;
   try {
     if (a.append_text !== undefined) {
-      if (row.kind !== "text" || kind !== "text") throw new Fault();
+      if (row.kind !== "text" || kind !== "text") throw new LocalRejection();
       const extra = new TextEncoder().encode(a.append_text);
       size += extra.length;
       if (
         extra.length > limits.put_utf8_max_bytes ||
         size > limits.append_max_bytes
       )
-        throw new Fault("LIMIT_EXCEEDED");
+        throw new LocalRejection("LIMIT_EXCEEDED");
       const bytes = new Uint8Array(size);
       bytes.set(await readBytes(env, row, limits.append_max_bytes));
       bytes.set(extra, row.size_bytes);

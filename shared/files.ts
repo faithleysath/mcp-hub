@@ -3,6 +3,7 @@ import { services } from "./services";
 export const serviceSlugs = services.map((s) => s.slug);
 export const limits = {
   max_file_bytes: 104857600,
+  fetch_max_bytes: 52_428_800,
   put_utf8_max_bytes: 65536,
   put_base64_max_bytes: 49152,
   append_max_bytes: 1048576,

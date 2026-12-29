@@ -1,10 +1,18 @@
 import { z } from "zod";
-import { toolFailure } from "../../shared/failure";
+import {
+  toolFailure,
+  failureCode,
+  appAccountAuthMessage,
+} from "../../shared/failure";
 import { Fault } from "../../shared/failure";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { executeTomatoTool } from "../../servers/tomato-novel/tools/handlers";
 import { TOOL_API_IDS } from "../../servers/tomato-novel/protocol/catalog-ids";
-import { TomatoError } from "../../servers/tomato-novel/errors";
+import { formatZodIssues } from "../../shared/issues";
+import {
+  TomatoError,
+  TomatoInputError,
+} from "../../servers/tomato-novel/errors";
 import type { TomatoApi } from "../../servers/tomato-novel/ports";
 import type { PublicRecipes } from "../../servers/tomato-novel/protocol/engine-public";
 import type { UserRecipes } from "../../servers/tomato-novel/protocol/engine-user";
@@ -108,6 +116,8 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       new TomatoError("MAINTENANCE", "Tomato runtime unavailable", {
         retryable: true,
       }),
+      undefined,
+      true,
     );
   const stub = ns.get(
     ns.idFromName("tomato-runtime"),
@@ -148,7 +158,13 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
   if (!def || !parsed?.success)
     return failure(
       c,
-      new TomatoError("INVALID_ARGUMENTS", "Invalid tool or arguments"),
+      new TomatoInputError(
+        def && parsed && !parsed.success
+          ? formatZodIssues(def.inputSchemaObj, parsed.error)
+          : "Invalid tool or arguments",
+      ),
+      undefined,
+      true,
     );
 
   try {
@@ -230,9 +246,10 @@ function failure(
   c: AdapterCall,
   e: unknown,
   meta?: Record<string, any>,
+  noWrite?: true,
 ): ToolResponse {
   let code = "REQUEST_FAILED";
-  let message = "Tool execution failed; retry later";
+  let message = "Tool execution failed";
   let retryable = false;
   let retryAfter: number | undefined;
   let trace: string[] = [];
@@ -249,6 +266,42 @@ function failure(
   } else if (e instanceof z.ZodError) {
     code = "INVALID_RESPONSE";
     message = "Tool output failed schema validation";
+  }
+  const hint =
+    e instanceof TomatoInputError
+      ? e.safeMessage
+      : code === "INVALID_ARGUMENTS"
+        ? [
+            "book_id",
+            "item_id",
+            "post_id",
+            "comment_id",
+            "url",
+            "mode",
+            "para_index",
+            "item_ids",
+            "selection.category_id",
+          ]
+            .map((field) => field + " is required")
+            .concat([
+              'cell_id is required for rank mode; call discover_catalog(mode="mall") and pass a rank card cell_id from rank_cards',
+              "query is required for this mode",
+              "author_id or book_id is required for author view",
+              "item_id is required for urge view when no local chapters exist",
+            ])
+            .find((x) => x === message)
+        : undefined;
+  if (e instanceof TomatoInputError) noWrite = true;
+  if (code === "INVALID_ARGUMENTS")
+    message = hint ?? "Check required fields and types";
+  if (
+    tomatoTools.find((t) => t.name === c.tool)?.annotations?.readOnlyHint ===
+    false
+  ) {
+    retryable = false;
+    retryAfter = undefined;
+    message =
+      hint ?? appAccountAuthMessage("tomato-novel." + c.tool, message) ?? code;
   }
   const headers = { "X-MCP-Outcome": "tool_error", "X-MCP-Cache": "bypass" };
   if (meta && trace.length && (meta as any)["dev.isok/tomato"])
@@ -283,8 +336,10 @@ function failure(
   };
   if (meta && (meta as any)["dev.isok/tomato"])
     (meta as any)["dev.isok/tomato"].refresh_error_code = code;
-  return Response.json(
+  const response: ToolResponse = Response.json(
     { jsonrpc: "2.0", id: c.id, result },
     { headers },
-  ) as ToolResponse;
+  );
+  response.inlineError = { code: failureCode(code), hint, noWrite };
+  return response;
 }

@@ -1,8 +1,9 @@
 import type { Env } from "../env";
-import { Fault } from "../policy/dependencies";
+import { Fault, LocalRejection } from "../../shared/failure";
 import { policy } from "../../shared/policy";
 import {
   complete,
+  fetchFile,
   ready,
   meta,
   guardFiles,
@@ -54,6 +55,8 @@ export async function files(
       : {}),
   });
   switch (tool) {
+    case "fetch_file":
+      return fetchFile(env, a, signal);
     case "put_file": {
       const binary = a.encoding === "base64";
       let bytes: Uint8Array<ArrayBuffer>;
@@ -62,13 +65,13 @@ export async function files(
           ? Uint8Array.from(atob(a.content), (c) => c.charCodeAt(0))
           : new TextEncoder().encode(a.content);
       } catch {
-        throw new Fault();
+        throw new LocalRejection();
       }
       if (
         bytes.length >
         (binary ? limits.put_base64_max_bytes : limits.put_utf8_max_bytes)
       )
-        throw new Fault("LIMIT_EXCEEDED");
+        throw new LocalRejection("LIMIT_EXCEEDED");
       return saved(
         await port.save({
           name: a.name,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { TomatoError } from "../errors";
+import { TomatoError, TomatoInputError } from "../errors";
 import { FRESHNESS_SECONDS } from "../freshness/matrix";
 import { readWithSnapshot } from "../freshness/coordinator";
 import { upsertBooks, type BookCardRow } from "../storage/library-store";
@@ -30,15 +30,9 @@ export async function handlePostCommunity(
   const action = args.action;
   if (action === "add_book_review") {
     if (!args.book_id || !args.text)
-      throw new TomatoError(
-        "INVALID_ARGUMENTS",
-        "book_id and text are required",
-      );
+      throw new TomatoInputError("book_id and text are required");
     if (args.score !== undefined && args.score % 2 !== 0)
-      throw new TomatoError(
-        "INVALID_ARGUMENTS",
-        "score must be an even number",
-      );
+      throw new TomatoInputError("score must be an even number");
   } else if (action === "add_para_comment") {
     if (
       !args.book_id ||
@@ -46,8 +40,7 @@ export async function handlePostCommunity(
       args.para_index === undefined ||
       !args.text
     )
-      throw new TomatoError(
-        "INVALID_ARGUMENTS",
+      throw new TomatoInputError(
         "book_id, item_id, para_index and text are required",
       );
   } else if (action === "add_reply") {
@@ -57,17 +50,11 @@ export async function handlePostCommunity(
       !args.reply_to_user_id ||
       !args.text
     )
-      throw new TomatoError(
-        "INVALID_ARGUMENTS",
-        "reply target fields and text are required",
-      );
+      throw new TomatoInputError("reply target fields and text are required");
   } else if (action === "react") {
     if (!args.object_id || !args.reaction)
-      throw new TomatoError(
-        "INVALID_ARGUMENTS",
-        "object_id and reaction are required",
-      );
-  } else throw new TomatoError("INVALID_ARGUMENTS", "Unsupported action");
+      throw new TomatoInputError("object_id and reaction are required");
+  } else throw new TomatoInputError("Unsupported action");
 
   let enriched: Record<string, any> = { ...args };
   if (
@@ -96,8 +83,7 @@ export async function handlePostCommunity(
         (ch?.upstream_version ? String(ch.upstream_version) : undefined),
     };
     if (action === "add_reply" && !bookId)
-      throw new TomatoError(
-        "INVALID_ARGUMENTS",
+      throw new TomatoInputError(
         "book_id is required and could not be resolved from item_id",
       );
   }
@@ -491,10 +477,7 @@ export async function handleUpdateShelf(
 ) {
   const action = args.action;
   if (action === "move_group" && !args.group_name)
-    throw new TomatoError(
-      "INVALID_ARGUMENTS",
-      "group_name is required for move_group",
-    );
+    throw new TomatoInputError("group_name is required for move_group");
   const bookIds: string[] = args.book_ids;
   const now = ctx.now();
   const r = await ctx.api.usr.shelfWrite(action, bookIds, {

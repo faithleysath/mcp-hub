@@ -4,6 +4,7 @@
 
 ## 保存与上传
 
+- `fetch_file` 仅从用户授权的公开 HTTPS 地址拉取文件，最多 50 MiB、两路并发，最多跟随三次跳转。仅需 `url`，可指定 `name`、`mime_type` 和 `ttl_sec`。省略文件名时使用中性名称。返回文件对象和新鲜度信息，预览用 `get_file`，分享用 `create_link`。写入结果未确认时先查 `list_files`，避免重复入库。
 - `put_file` 直接保存 UTF-8 文本（最多 64 KiB）或 base64 内容（解码后最多 48 KiB）。可一并签发下载短链。
 - 大文件先用 `create_upload` 提交文件名、媒体类型和精确字节数。按 `upload.method` 和全部 `upload.headers` 直传原始文件，地址最长有效 15 分钟。成功后用同一个 `file_id` 调用 `complete_upload`。重复确认不会再签发短链。
 

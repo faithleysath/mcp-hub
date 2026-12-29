@@ -1,5 +1,10 @@
+import { fileId, linkId } from "../../shared/files";
 import { keywords } from "../../shared/tool-keywords";
-import { appAccountAuthMessage, failureCode } from "../../shared/failure";
+import {
+  appAccountAuthMessage,
+  failureCode,
+  writeWarning,
+} from "../../shared/failure";
 import { MetaError, ToolError, type Call } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, meta, type Entry } from "../../catalog";
@@ -407,6 +412,7 @@ function failure(
     message?: unknown;
   },
   toolId?: string,
+  hint?: string,
 ): never {
   if (!detail)
     try {
@@ -417,36 +423,36 @@ function failure(
   const code = failureCode(
     status === 429 && raw !== "BUSY" ? status : (raw ?? status),
   );
-  const retry = Number.isSafeInteger(detail?.retry_after_seconds)
-    ? detail?.retry_after_seconds
-    : undefined;
+  const retry =
+    Number.isSafeInteger(detail?.retry_after_seconds) &&
+    Number(detail?.retry_after_seconds) >= 0
+      ? detail?.retry_after_seconds
+      : undefined;
   const accountMessage =
     code === "TOOL_NOT_ALLOWED"
       ? appAccountAuthMessage(toolId, detail?.message)
       : null;
   const messages = {
-    BUSY: "retry later",
-    RATE_LIMITED: "retry later",
+    BUSY: "service busy",
+    RATE_LIMITED: "rate limited",
     MAINTENANCE: "service unavailable",
     TOOL_NOT_ALLOWED: "Tool not allowed in this endpoint",
     TOOL_UNAVAILABLE: "Tool unavailable",
     INTERRUPTED: "Execution interrupted",
-    TIMEOUT: "tool timed out; retry later.",
+    TIMEOUT: "tool timed out.",
     INVALID_RESPONSE: "tool returned an invalid response.",
     NOT_FOUND: "item not found; check the identifier.",
     LIMIT_EXCEEDED: "request fewer items or paginate.",
     INVALID_ARGUMENTS:
       "check required fields and types with search_tools detail=true.",
-    REQUEST_FAILED: detail?.retryable
-      ? "retry later."
-      : "check the input or try another item.",
+    REQUEST_FAILED: "request failed.",
     RESULT_TOO_LARGE: "narrow the query or paginate.",
   };
   const message =
     code +
     (code === "RATE_LIMITED" ? " (429)" : "") +
     ": " +
-    (accountMessage ?? messages[code]);
+    (hint ?? accountMessage ?? messages[code]);
   if (
     [
       "BUSY",
@@ -479,7 +485,8 @@ export async function run(
   ) => Promise<StagedImage | undefined>,
 ) {
   const calls: Call[] = [];
-  let replaySafe = true;
+  const writes = new Set<Call>();
+  let readOnly = true;
   const stop = new AbortController();
   const signal = AbortSignal.any([
     AbortSignal.timeout(60000),
@@ -488,7 +495,7 @@ export async function run(
   ]);
   try {
     if (typeof code === "string" && encoder.encode(code).length > 32768)
-      throw new MetaError("Code exceeds 32 KiB");
+      throw new MetaError("Code exceeds 32 KiB", undefined, "LIMIT_EXCEEDED");
     if (!access.allowed.size)
       throw new MetaError("No tools available in this endpoint");
     if (typeof code !== "string")
@@ -511,9 +518,9 @@ export async function run(
             undefined,
             "TOOL_NOT_ALLOWED",
           );
-        if (!args || typeof args !== "object" || Array.isArray(args))
-          failure(400, "");
+
         const call: Call = {
+          seq: calls.length + 1,
           tool: target.id,
           status: "unconfirmed",
         };
@@ -521,12 +528,26 @@ export async function run(
         let response: ToolResponse | undefined;
         try {
           signal.throwIfAborted();
-          if (!target.annotations.readOnlyHint) replaySafe = false;
+          if (!args || typeof args !== "object" || Array.isArray(args))
+            failure(400, "");
+          if (!target.annotations.readOnlyHint) {
+            readOnly = false;
+            writes.add(call);
+          }
           response = await invoke(e, target.name, args, signal, raw);
+          if (response.inlineError?.noWrite) writes.delete(call);
+          if (response.inlineError?.hint || response.inlineError?.noWrite)
+            failure(
+              200,
+              "",
+              response.inlineError,
+              target.id,
+              response.inlineError.hint,
+            );
           if (!response.ok) {
             const text = await response.text();
             if (
-              ![400, 401, 403, 404, 413, 422, 429, 503].includes(
+              ![400, 401, 403, 404, 413, 422, 429, 503, 504].includes(
                 response.status,
               )
             )
@@ -535,6 +556,24 @@ export async function run(
           }
           if (response.inline) {
             const { structuredContent, images } = response.inline;
+            const data = structuredContent as {
+              file?: { file_id?: unknown };
+              link?: { link_id?: unknown };
+            };
+            if (["files.put_file", "files.fetch_file"].includes(call.tool)) {
+              const id = fileId.safeParse(data.file?.file_id);
+              if (id.success) call.created_file_id = id.data;
+            }
+            if (
+              [
+                "files.create_link",
+                "files.put_file",
+                "files.complete_upload",
+              ].includes(call.tool)
+            ) {
+              const id = linkId.safeParse(data.link?.link_id);
+              if (id.success) call.created_link_id = id.data;
+            }
             call.status = "succeeded";
             const content = raw
               ? [{ type: "text", text: JSON.stringify(structuredContent) }]
@@ -544,7 +583,13 @@ export async function run(
             delete response.inline;
             return strip({ structuredContent, content }, raw);
           }
-          const msg = await response.json<any>();
+          const msg = await response.json<any>().catch(() => {
+            throw new MetaError(
+              "Invalid tool response",
+              undefined,
+              "INVALID_RESPONSE",
+            );
+          });
           if (msg.result?.isError || msg.error) {
             const blocks = msg.result?.content;
             const text = Array.isArray(blocks)
@@ -560,29 +605,32 @@ export async function run(
               target.id,
             );
           }
-          call.status = "succeeded";
           if (!Array.isArray(msg.result?.content))
-            throw new MetaError("Invalid tool response");
+            throw new MetaError(
+              "Invalid tool response",
+              undefined,
+              "INVALID_RESPONSE",
+            );
+          call.status = "succeeded";
           return strip(msg.result, raw);
         } catch (err) {
+          const known =
+            err instanceof MetaError || err instanceof ToolError
+              ? err
+              : undefined;
+          if (writes.has(call)) {
+            call.code =
+              known?.code ?? (signal.aborted ? "TIMEOUT" : "TOOL_UNAVAILABLE");
+            call.status = "unconfirmed";
+            throw new MetaError(
+              known?.message ?? "Write failed",
+              undefined,
+              call.code,
+            );
+          }
           if (!signal.aborted && call.status !== "succeeded") {
             call.status = "failed";
-            call.code =
-              err instanceof MetaError || err instanceof ToolError
-                ? err.code
-                : "TOOL_UNAVAILABLE";
-            if (
-              (err instanceof MetaError || err instanceof ToolError) &&
-              err.retry_after_seconds !== undefined
-            )
-              call.retry_after_seconds = err.retry_after_seconds;
-            const retry = response?.headers.get("Retry-After");
-            if (
-              retry &&
-              /^\d+$/.test(retry) &&
-              Number.isSafeInteger(Number(retry))
-            )
-              call.retry_after_seconds = Number(retry);
+            call.code = known?.code ?? "TOOL_UNAVAILABLE";
           }
           throw err;
         }
@@ -591,13 +639,21 @@ export async function run(
       access.map,
       (input) => discover(input, access),
     );
-    return success(
-      output,
-      await collector.export(
-        output.value,
-        reload ? (id) => reload(id, signal) : undefined,
-      ),
+    const failed_calls = calls
+      .filter((c) => c.status === "failed")
+      .map(({ seq, tool, code }) => ({ seq, tool, code }));
+    const result = failed_calls.length ? { ...output, failed_calls } : output;
+    const images = await collector.export(
+      output.value,
+      reload ? (id) => reload(id, signal) : undefined,
     );
+    if (encoder.encode(JSON.stringify(result)).length > 32768)
+      throw new MetaError(
+        "Output exceeds 32 KiB",
+        undefined,
+        "RESULT_TOO_LARGE",
+      );
+    return success(result, images);
   } catch (err) {
     const known =
       err instanceof MetaError || err instanceof ToolError ? err : undefined;
@@ -615,10 +671,14 @@ export async function run(
     for (const call of receipt.calls) {
       receipt[call.status]++;
       if (call.status === "unconfirmed")
-        call.code = signal.aborted ? "TIMEOUT" : "INTERRUPTED";
+        call.code ??= signal.aborted ? "TIMEOUT" : "INTERRUPTED";
     }
+    const replaySafe = readOnly;
+    const checks = new Set(
+      Array.from(writes, (c) => writeWarning(c.tool, c.status === "succeeded")),
+    );
     throw new MetaError(
-      error,
+      [error, ...checks].join(" "),
       receipt,
       signal.aborted ? "TIMEOUT" : (known?.code ?? "TOOL_UNAVAILABLE"),
       signal.aborted || !replaySafe ? undefined : known?.retry_after_seconds,

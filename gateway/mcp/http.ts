@@ -15,7 +15,8 @@ import { policy } from "../../shared/policy";
 import { scope } from "./scope";
 
 import type { Env } from "../env";
-import { invoke, error } from "./invoke";
+import { rootMessage } from "../../shared/failure";
+import { invoke, error, writeTool, unavailable } from "./invoke";
 export async function rpc(
   r: Request,
   env: Env,
@@ -25,6 +26,7 @@ export async function rpc(
   const origin = r.headers.get("Origin");
   const trace = crypto.randomUUID(),
     log = recorder(env.DB, ctx, new URL(r.url).pathname, trace);
+  let write: string | undefined;
   let root: ReturnType<typeof log.begin> | undefined,
     bytes = 0;
   const cors = new Headers({ "X-Trace-Id": trace, Vary: "Origin" });
@@ -89,7 +91,16 @@ export async function rpc(
     const config = policy;
     const state = e.kind === "hub" ? undefined : config.services[e.slug];
     if (state?.enabled === false)
-      return finish(error(503, "Service under maintenance; retry later", id));
+      return finish(
+        error(
+          503,
+          "Service under maintenance",
+          id,
+          undefined,
+          undefined,
+          "MAINTENANCE",
+        ),
+      );
     const access = scope(config.services);
     const body = await boundedBody(r, 262144);
     let data;
@@ -180,6 +191,7 @@ export async function rpc(
             result = await run(
               parsed.data.code,
               (entry, name, input, signal, raw) => {
+                write ??= writeTool(entry, name);
                 const sub = log.begin(entry.slug, name, input, auth, parent);
                 const child = invoke(
                   {
@@ -223,6 +235,10 @@ export async function rpc(
       } catch (err) {
         const message =
           err instanceof MetaError ? err.message : "Execution failed";
+        const retryable =
+          err instanceof MetaError &&
+          err.replaySafe &&
+          ["TIMEOUT", "BUSY", "RATE_LIMITED", "MAINTENANCE"].includes(err.code);
         result = {
           isError: true,
           content: [
@@ -230,15 +246,10 @@ export async function rpc(
               type: "text",
               text: JSON.stringify({
                 code: err instanceof MetaError ? err.code : "TOOL_UNAVAILABLE",
-                message,
-                retryable:
-                  err instanceof MetaError &&
-                  err.replaySafe &&
-                  ["TIMEOUT", "BUSY", "RATE_LIMITED", "MAINTENANCE"].includes(
-                    err.code,
-                  ),
+                message: rootMessage(message, retryable),
+                retryable,
                 retry_after_seconds:
-                  err instanceof MetaError && err.replaySafe
+                  err instanceof MetaError && retryable
                     ? err.retry_after_seconds
                     : undefined,
                 receipt: err instanceof MetaError ? err.receipt : undefined,
@@ -247,7 +258,7 @@ export async function rpc(
           ],
         };
       }
-      return finish(
+      return await finish(
         Response.json(
           { jsonrpc: "2.0", id, result: wire.call(result) },
           {
@@ -258,7 +269,8 @@ export async function rpc(
         ),
       );
     }
-    return finish(
+    write = writeTool(e, tool);
+    return await finish(
       await invoke(
         {
           ...trusted,
@@ -272,7 +284,7 @@ export async function rpc(
     return finish(
       err instanceof TooLarge
         ? error(413, "128 KiB maximum", id)
-        : error(502, "Service unavailable", id),
+        : unavailable(id, write),
     );
   }
 }

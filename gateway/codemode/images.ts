@@ -8,6 +8,11 @@ export function base64(b: Uint8Array) {
 }
 export type Image = { type: "image"; mimeType: string; data: string };
 export type ToolResponse = Response & {
+  inlineError?: {
+    code: import("../../shared/failure").FailureCode;
+    hint?: string;
+    noWrite?: true;
+  };
   inline?: { structuredContent: object; images: StagedImage[] };
 };
 export function encodeImage({ mime, bytes }: StagedImage): Image {

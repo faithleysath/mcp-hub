@@ -53,6 +53,10 @@ async function fixture() {
       ],
       ...compatibility,
       outboundService: async (r) => {
+        if (r.url === "https://source.example.com/document")
+          return new Response("%PDF-fixture");
+        if (r.url === "https://source.example.com/large")
+          return new Response(new Uint8Array(5242881));
         if (r.url.includes("/service/2/device_register/"))
           return Response.json({
             device_id_str: "7123456789012345678",
@@ -392,7 +396,7 @@ it.each(routes)(
               arguments: { service: "files", query: "临时储物柜" },
             });
             expect(miss.structuredContent.notice).toContain(
-              "files(10) 暂存文件",
+              "files(11) 暂存文件",
             );
             const typo = await call("tools/call", {
               name: "run_code",
@@ -546,6 +550,50 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     const run = async (code: string) =>
       ((await (await rpc("/mcp", {}, "run_code", { code })).json()) as any)
         .result;
+    const input = { encoding: "SECRET", SECRET: "PRIVATE" };
+    const direct = await rpc("/mcp/files", {}, "put_file", input);
+    const failure = JSON.parse(
+      ((await direct.json()) as any).result.content[0].text,
+    );
+    const badInput = await run(
+      "print('PRIVATE');await hub.files.put_file(" +
+        JSON.stringify(input) +
+        ")",
+    );
+    const detail = JSON.parse(badInput.content[0].text);
+    expect(detail.message).toContain(failure.message);
+    expect(detail.message).toMatch(
+      /name: expected string.*encoding: expected utf8\|base64.*unknown fields: 1/,
+    );
+    expect(detail.receipt.calls).toEqual([
+      {
+        seq: 1,
+        tool: "files.put_file",
+        code: "INVALID_ARGUMENTS",
+        status: "failed",
+      },
+    ]);
+    expect(JSON.stringify(detail)).not.toMatch(/SECRET|PRIVATE|logs/);
+    const db = await mf.getD1Database("DB");
+    expect(
+      await db
+        .prepare(
+          "SELECT status,error_code FROM call_logs WHERE trace_id=? AND parent_id IS NOT NULL",
+        )
+        .bind(detail.trace_id)
+        .first(),
+    ).toEqual({ status: "tool_error", error_code: "INVALID_ARGUMENTS" });
+    const caught = await run(
+      "try{await hub.tomato_novel.post_community({action:'add_book_review'})}catch(e){return e.message}",
+    );
+    expect(caught.structuredContent.value).toContain("book_id and text");
+    expect(caught.structuredContent.failed_calls).toEqual([
+      {
+        seq: 1,
+        tool: "tomato-novel.post_community",
+        code: "INVALID_ARGUMENTS",
+      },
+    ]);
     const escaped = await run("return 1;//".padEnd(32768, '"'));
     expect(escaped.structuredContent.value).toBe(1);
     const big = await run(
@@ -589,6 +637,35 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     const call = async (name: string, args: object) =>
       ((await (await rpc("/mcp/files", {}, name, args)).json()) as any).result
         .structuredContent;
+    expect((await call("get_status", {})).limits.fetch_max_bytes).toBe(
+      52428800,
+    );
+    const fetched = await call("fetch_file", {
+      url: "https://source.example.com/large",
+    });
+    expect(fetched.file).toMatchObject({
+      name: "download.bin",
+      size_bytes: 5242881,
+    });
+    const partial = await rpc("/mcp", {}, "run_code", {
+      code: "const {file}=await hub.files.fetch_file({url:'https://source.example.com/document'});await hub.files.create_link({file_id:file.file_id});throw Error('PRIVATE')",
+    });
+    const failure = JSON.parse(
+      ((await partial.json()) as any).result.content[0].text,
+    );
+    expect(failure.receipt.calls).toMatchObject([
+      {
+        seq: 1,
+        created_file_id: expect.stringMatching(/^f_/),
+        status: "succeeded",
+      },
+      {
+        seq: 2,
+        created_link_id: expect.stringMatching(/^l_/),
+        status: "succeeded",
+      },
+    ]);
+    expect(JSON.stringify(failure)).not.toMatch(/https|PRIVATE|retry later/i);
     const { file } = await call("put_file", {
       name: "notes.txt",
       content: "中文笔记",

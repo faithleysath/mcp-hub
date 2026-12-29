@@ -1,10 +1,12 @@
 import type { FailureCode } from "../../shared/failure";
 // Only fixed diagnostics may reach MCP clients. Never wrap a guest or upstream message.
 export type Call = {
+  seq: number;
+  created_file_id?: string;
+  created_link_id?: string;
   tool: string;
   status: "succeeded" | "failed" | "unconfirmed";
   code?: FailureCode;
-  retry_after_seconds?: number;
 };
 export class MetaError extends Error {
   constructor(

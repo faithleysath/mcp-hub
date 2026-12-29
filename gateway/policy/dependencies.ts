@@ -1,6 +1,6 @@
 import type { Config } from "../../shared/policy";
 import type { ServiceSlug } from "../../shared/services";
-import { Fault } from "../../shared/failure";
+import { Fault, LocalRejection } from "../../shared/failure";
 export { Fault };
 export function guard(
   bucket: boolean,
@@ -14,8 +14,8 @@ export function guard(
     if (Object.hasOwn(ready, k)) {
       const key = k as keyof typeof ready;
       if (!ready[key] || c.upstreams[key] === false)
-        throw new Fault("MAINTENANCE");
+        throw new LocalRejection("MAINTENANCE");
     } else if (c.services[k as ServiceSlug]?.enabled === false)
-      throw new Fault("MAINTENANCE");
+      throw new LocalRejection("MAINTENANCE");
   }
 }

@@ -16,6 +16,7 @@ export const toolTitles: Record<string, string> = {
   "tomato-novel.search_library": "书库检索",
   "tomato-novel.get_library_status": "书库状态",
   "tomato-novel.manage_library": "归档与索引",
+  "files.fetch_file": "抓取公开文件",
   "files.put_file": "直存小文件",
   "files.create_upload": "申请大文件上传",
   "files.complete_upload": "确认上传入库",

@@ -16,9 +16,12 @@ import type { TomatoRuntimeRpc } from "./adapters/tomato/rpc-types";
 export type { Env } from "./env";
 export default {
   async scheduled(_event: ScheduledController, env: Env) {
-    await cleanup(env.DB);
-    await prune(env.DB);
-    await cleanFiles(env);
+    try {
+      await cleanup(env.DB);
+      await prune(env.DB);
+    } finally {
+      await cleanFiles(env);
+    }
     try {
       const ns = env.TOMATO_RUNTIME;
       if (ns) {

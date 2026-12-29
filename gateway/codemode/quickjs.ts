@@ -57,7 +57,7 @@ const setup = (allowedMap: Record<string, string[]>) => `
    return guard(hub)
  }
  Object.defineProperty(globalThis,"hub",{value:bindings(false)})
- globalThis.print=(...a)=>log(a.map(x=>typeof x==="string"?x:encode(x)).join(" "))
+ globalThis.print=(...a)=>log(a.map(x=>{try{return typeof x==="string"?x:encode(x)??"undefined"}catch{return "[Unserializable]"}}).join(" "))
  globalThis.console={log:print,info:print,warn:print,error:print}
 })(bridge,log,deny,local)
 `;
@@ -121,9 +121,70 @@ const reasons: Record<string, string> = {
   RangeError: "RangeError: check lengths and numeric ranges",
   Error: "Script threw an error: check explicit throw statements",
 };
+const prefix =
+  '(async()=>{ "use strict"; const encode=JSON.stringify;\nconst value=await (async()=>{\n';
+const offset = prefix.split("\n").length - 1;
+function diagnostic(code: string, raw: string, compile: boolean) {
+  const [kind, message = "", stack = "", lineNumber] = raw.split("\u001f");
+  const name = compile
+    ? "SyntaxError"
+    : Object.hasOwn(reasons, kind)
+      ? kind
+      : "Error";
+  const line =
+    Number(compile ? lineNumber : stack.match(/script\.js:(\d+)/)?.[1]) -
+    offset;
+  const lines = code.split(/\r\n|[\r\n\u2028\u2029]/);
+  const source =
+    Number.isSafeInteger(line) && line > 0 ? lines[line - 1] : undefined;
+  const at = source !== undefined ? " (line " + line + ")" : "";
+  let detail = "";
+  if (compile) {
+    detail =
+      message.match(
+        /^(unexpected token(?: in expression)?|expecting|unterminated|invalid|missing|duplicate|illegal|redefinition)\b/,
+      )?.[1] ?? "";
+  } else if (source && !/\bthrow\b/.test(code)) {
+    const prop = message.match(
+      /^cannot (?:read|set) property '([A-Za-z0-9_$]{1,40})' of (?:undefined|null)$/,
+    );
+    const ref = message.match(
+      /^(?:'([A-Za-z_$][A-Za-z0-9_$]{0,40})' is not defined|cannot access '([A-Za-z_$][A-Za-z0-9_$]{0,40})' before initialization)$/,
+    );
+    if (
+      name === "TypeError" &&
+      ((prop && source.includes("." + prop[1])) ||
+        [
+          "not a function",
+          "cannot convert to object",
+          "invalid assignment to const",
+          "value is not iterable",
+        ].includes(message))
+    )
+      detail = message;
+    if (name === "ReferenceError" && ref && source.includes(ref[1] ?? ref[2]))
+      detail = message;
+    if (
+      name === "RangeError" &&
+      [
+        "invalid array length",
+        "Maximum call stack size exceeded",
+        "invalid count value",
+        "invalid time value",
+      ].includes(message)
+    )
+      detail = message;
+  }
+  return new MetaError(
+    detail ? name + at + ": " + detail : reasons[name] + at,
+    undefined,
+    "INVALID_ARGUMENTS",
+  );
+}
 export const quickjs: CodeSandbox = {
   async run(code, call, signal, allowedMap, local) {
-    if (bytes(code) > 32768) throw new MetaError("Code exceeds 32 KiB");
+    if (bytes(code) > 32768)
+      throw new MetaError("Code exceeds 32 KiB", undefined, "LIMIT_EXCEEDED");
     const q = await (engine ??= newQuickJSWASMModuleFromVariant(
       newVariant(variant, { wasmModule }),
     ));
@@ -132,9 +193,9 @@ export const quickjs: CodeSandbox = {
     let ticks = 0,
       calls = 0,
       queries = 0,
-      size = 0,
-      failed = "";
+      size = 0;
     let fatal: MetaError | undefined;
+    let diagnosing = false;
     const logs: string[] = [];
     const allowed = new Set(
       Object.entries(allowedMap).flatMap(([slug, names]) =>
@@ -150,11 +211,15 @@ export const quickjs: CodeSandbox = {
     function check() {
       if (signal.aborted) throw new MetaError("Timeout");
       if (fatal) throw fatal;
-      if (failed) throw new MetaError(failed);
     }
     function append(s: string) {
       size += bytes(JSON.stringify(s)) + 1;
-      if (size > 32768) failed = "Output exceeds 32 KiB";
+      if (size > 32768)
+        fatal ??= new MetaError(
+          "Output exceeds 32 KiB",
+          undefined,
+          "RESULT_TOO_LARGE",
+        );
       else logs.push(s);
     }
     const timeout = new Promise<never>((_, reject) =>
@@ -168,29 +233,43 @@ export const quickjs: CodeSandbox = {
       rt.setMemoryLimit(16 * 1024 * 1024);
       rt.setMaxStackSize(256 * 1024);
       rt.setInterruptHandler(() => {
-        if (++ticks >= 10000 || signal.aborted) failed = "interrupted";
-        return !!failed || !!fatal;
+        if (++ticks >= 10000 || signal.aborted)
+          fatal ??= new MetaError("interrupted", undefined, "INTERRUPTED");
+        return !!fatal;
       });
       c.newFunction("log", (h) => {
-        if (failed || !h || c.typeof(h) !== "string") return;
+        if (fatal || !h || c.typeof(h) !== "string") return;
         append(c.getString(h));
       }).consume((h) => c.setProp(c.global, "log", h));
       c.newFunction("deny", (s, k) => {
         fatal ??= denied(c.getString(s), c.getString(k), allowedMap);
       }).consume((h) => c.setProp(c.global, "deny", h));
       c.newFunction("local", (input) => {
-        if (++queries > 20) failed = "hub.api limit: 20 queries";
-        if (fatal || failed || !local) return c.undefined;
+        if (++queries > 20)
+          fatal ??= new MetaError(
+            "hub.api limit: 20 queries",
+            undefined,
+            "LIMIT_EXCEEDED",
+          );
+        if (fatal || !local) return c.undefined;
         try {
           const raw =
             c.typeof(input) === "string" ? c.getString(input) : undefined;
           if (raw && bytes(raw) > 8192)
-            throw new MetaError("Local arguments exceed 8 KiB");
+            throw new MetaError(
+              "Local arguments exceed 8 KiB",
+              undefined,
+              "LIMIT_EXCEEDED",
+            );
           const result = JSON.stringify(
             local(raw ? JSON.parse(raw) : undefined),
           );
           if (bytes(result) > 32768)
-            throw new MetaError("hub.api result exceeds 32 KiB");
+            throw new MetaError(
+              "hub.api result exceeds 32 KiB",
+              undefined,
+              "RESULT_TOO_LARGE",
+            );
           return c.newString(result);
         } catch (err) {
           fatal =
@@ -205,9 +284,14 @@ export const quickjs: CodeSandbox = {
         }
       }).consume((h) => c.setProp(c.global, "local", h));
       c.newFunction("bridge", (service, tool, input, mode) => {
+        if (diagnosing) return c.undefined;
         if (++calls > codeMode.calls)
-          failed = `Tool call limit: ${codeMode.calls}`;
-        if (fatal || failed) return c.undefined;
+          fatal ??= new MetaError(
+            `Tool call limit: ${codeMode.calls}`,
+            undefined,
+            "LIMIT_EXCEEDED",
+          );
+        if (fatal) return c.undefined;
         if (c.typeof(service) !== "string" || c.typeof(tool) !== "string") {
           fatal = new MetaError(
             "Invalid tool arguments",
@@ -227,7 +311,7 @@ export const quickjs: CodeSandbox = {
           fatal = new MetaError(
             "Invalid tool arguments",
             undefined,
-            "INVALID_ARGUMENTS",
+            "LIMIT_EXCEEDED",
           );
           return c.undefined;
         }
@@ -261,90 +345,136 @@ export const quickjs: CodeSandbox = {
       }).consume((h) => c.setProp(c.global, "bridge", h));
       c.unwrapResult(c.evalCode(setup(allowedMap))).dispose();
       check();
-      const result = c.evalCode(
-        `(async()=>{ "use strict"; const encode=JSON.stringify;
-        try {return encode(await (async()=>{
-` +
-          code +
-          `
-})())??"null"} catch(e){throw e?.name==="ToolError"?e:e?.name}
-})()`,
+      // Capture intrinsics before user code and bound all guest-controlled fields in the VM.
+      const inspect = c.unwrapResult(
+        c.evalCode(`(()=>{
+const proto=Object.getPrototypeOf,own=Object.getOwnPropertyDescriptor;
+const types=[TypeError,RangeError,ReferenceError,SyntaxError];
+const cut=String.prototype.slice.call.bind(String.prototype.slice);
+return e=>{
+try{
+let name="Error";const p=proto(e);
+for(let i=0;i<4;i++)if(p===types[i].prototype)name=["TypeError","RangeError","ReferenceError","SyntaxError"][i];
+const read=(key,n)=>{const v=own(e,key)?.value;return typeof v==="string"?cut(v,0,n):""};
+const line=own(e,"lineNumber")?.value;
+return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeof line==="number"?line:"");
+}catch{return ""}
+}
+})()`),
       );
-      if (result.error) {
-        result.error.dispose();
-        throw (
-          fatal ??
-          new MetaError(
-            failed || reasons.SyntaxError,
-            undefined,
-            "INVALID_ARGUMENTS",
-          )
+      function describe(h: QuickJSHandle, compile = false) {
+        diagnosing = true;
+        const info = c.callFunction(inspect, c.undefined, h);
+        if (info.error) {
+          info.error.dispose();
+          check();
+          return diagnostic(code, "", compile);
+        }
+        const raw = info.value.consume((v) => c.getString(v));
+        check();
+        return diagnostic(
+          code,
+          raw.split("\u001f").length === 4 ? raw : "",
+          compile,
         );
       }
-      const p = result.value;
       try {
-        for (let jobs = 0; jobs < 10000; jobs++) {
-          check();
-          if (rt.hasPendingJob()) {
-            const job = rt.executePendingJobs(1);
-            if (job.error) {
-              job.error.dispose();
-              throw fatal ?? new MetaError(failed || "Job failed");
-            }
-            continue;
-          }
-          const state = c.getPromiseState(p);
-          if (state.type === "rejected") {
-            const reason = state.error.consume((h) => {
-              // Trust the original host-created object, not guest-controlled error fields.
-              for (const [handle, error] of diagnostics)
-                if (c.eq(h, handle)) return error;
-              return c.typeof(h) === "string" ? c.getString(h) : "";
-            });
-            if (reason instanceof ToolError) throw reason;
-            throw new MetaError(
-              Object.hasOwn(reasons, reason) ? reasons[reason] : reasons.Error,
-            );
-          }
-          // Let guest continuations reject the script before refilling a slot.
-          while (queue.length && pending.size < codeMode.parallel)
-            queue.shift()!.start();
-          if (pending.size) {
-            if (state.type === "fulfilled") state.value.dispose();
-            const { d, value, reject } = await Promise.race([
-              timeout,
-              ...pending.values(),
-            ]);
+        const wrapped =
+          prefix +
+          code +
+          '\n})();\ntry{return encode(value)??"null"}catch{return null}\n})()';
+        const result = c.evalCode(wrapped, "script.js");
+        if (result.error) {
+          try {
             check();
-            if (reject) {
-              const error = c.newError({ name: "ToolError", message: value });
-              diagnostics.set(
-                error,
-                new ToolError(value, reject.code, reject.retry_after_seconds),
-              );
-              c.newString(reject.code).consume((h) =>
-                c.setProp(error, "code", h),
-              );
-              d.reject(error);
-            } else c.newString(value).consume((h) => d.resolve(h));
-            pending.delete(d);
-            d.dispose();
-            continue;
+            throw describe(result.error, true);
+          } finally {
+            result.error.dispose();
           }
-          if (state.type === "pending")
-            throw new MetaError("Unresolved promise");
-          const json = state.value.consume((h) => {
-            if (c.typeof(h) !== "string") throw new MetaError("Invalid result");
-            return c.getString(h);
-          });
-          check();
-          if (size + bytes(json) + 20 > 32768)
-            throw new MetaError("Output exceeds 32 KiB");
-          return { value: JSON.parse(json), logs };
         }
-        throw new MetaError("interrupted");
+        const p = result.value;
+        try {
+          for (let jobs = 0; jobs < 10000; jobs++) {
+            check();
+            if (rt.hasPendingJob()) {
+              const job = rt.executePendingJobs(1);
+              if (job.error) {
+                job.error.dispose();
+                check();
+                throw new MetaError(
+                  "Job failed",
+                  undefined,
+                  "INVALID_ARGUMENTS",
+                );
+              }
+              continue;
+            }
+            const state = c.getPromiseState(p);
+            if (state.type === "rejected") {
+              const h = state.error;
+              try {
+                for (const [handle, error] of diagnostics)
+                  if (c.eq(h, handle)) throw error;
+                throw describe(h);
+              } finally {
+                h.dispose();
+              }
+            }
+            // Let guest continuations reject the script before refilling a slot.
+            while (queue.length && pending.size < codeMode.parallel)
+              queue.shift()!.start();
+            if (pending.size) {
+              if (state.type === "fulfilled") state.value.dispose();
+              const { d, value, reject } = await Promise.race([
+                timeout,
+                ...pending.values(),
+              ]);
+              check();
+              if (reject) {
+                const error = c.newError({ name: "ToolError", message: value });
+                diagnostics.set(
+                  error,
+                  new ToolError(value, reject.code, reject.retry_after_seconds),
+                );
+                c.newString(reject.code).consume((h) =>
+                  c.setProp(error, "code", h),
+                );
+                d.reject(error);
+              } else c.newString(value).consume((h) => d.resolve(h));
+              pending.delete(d);
+              d.dispose();
+              continue;
+            }
+            if (state.type === "pending")
+              throw new MetaError(
+                "Unresolved promise",
+                undefined,
+                "INVALID_ARGUMENTS",
+              );
+            const json = state.value.consume((h) =>
+              c.typeof(h) === "string" ? c.getString(h) : undefined,
+            );
+            if (json === undefined)
+              throw new MetaError(
+                "TypeError: return value is not JSON-serializable (circular reference or BigInt)",
+                undefined,
+                "INVALID_ARGUMENTS",
+              );
+            check();
+            if (size + bytes(json) + 20 > 32768)
+              throw new MetaError(
+                "Output exceeds 32 KiB",
+                undefined,
+                "RESULT_TOO_LARGE",
+              );
+            return { value: JSON.parse(json), logs };
+          }
+          throw new MetaError("interrupted", undefined, "INTERRUPTED");
+        } finally {
+          p.dispose();
+        }
       } finally {
-        p.dispose();
+        inspect.dispose();
       }
     } finally {
       for (const h of diagnostics.keys()) h.dispose();

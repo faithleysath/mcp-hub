@@ -1,3 +1,4 @@
+import { formatZodIssues } from "../../shared/issues";
 import type { ServiceSlug } from "../../shared/services";
 import type { Env } from "../env";
 import { tomato } from "./tomato";
@@ -8,7 +9,7 @@ import { tools as biliTools } from "../../servers/bilibili/tools";
 import { files } from "../features/files";
 import { Fault } from "../policy/dependencies";
 import { makeFreshness } from "../../shared/contracts";
-import { toolFailure } from "../../shared/failure";
+import { toolFailure, LocalRejection } from "../../shared/failure";
 import { type ServiceManifest } from "../../shared/mcp";
 import { z } from "zod";
 import { attachImageBlocks, type ToolResponse } from "../codemode/images";
@@ -36,11 +37,15 @@ export async function inline(
 ) {
   const { id, tool, data } = call;
   const images: StagedImage[] = [];
+  let hint: string | undefined;
   try {
     const def = tools.find((t) => t.name === tool);
     if (!def) throw new Fault();
     const parsed = def.inputSchemaObj.safeParse(data.params.arguments ?? {});
-    if (!parsed.success) throw new Fault();
+    if (!parsed.success) {
+      hint = formatZodIssues(def.inputSchemaObj, parsed.error);
+      throw new LocalRejection();
+    }
     const args = parsed.data;
     const value = await run(args, {
       files: createFilesPort(call.env, source, images, call.signal),
@@ -76,7 +81,7 @@ export async function inline(
         : e instanceof z.ZodError
           ? "INVALID_RESPONSE"
           : "REQUEST_FAILED";
-    return Response.json(
+    const response: ToolResponse = Response.json(
       {
         jsonrpc: "2.0",
         id,
@@ -85,13 +90,19 @@ export async function inline(
           content: [
             {
               type: "text",
-              text: JSON.stringify(toolFailure(code, code, false)),
+              text: JSON.stringify(toolFailure(code, hint ?? code, false)),
             },
           ],
         },
       },
       { headers: { "X-MCP-Outcome": "tool_error" } },
     );
+    response.inlineError = {
+      code,
+      hint,
+      noWrite: e instanceof LocalRejection ? true : undefined,
+    };
+    return response;
   }
 }
 type Adapter = (c: Call) => Promise<ToolResponse>;

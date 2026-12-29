@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/faithleysath/mcp-hub/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/faithleysath/mcp-hub/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/License-AGPL--3.0-294de4?style=flat" /></a>
-  <a href="https://mcp.isok.dev/servers"><img alt="MCP Tools: 30" src="https://img.shields.io/badge/MCP-30%20%E4%B8%AA%E5%B7%A5%E5%85%B7-399158?style=flat" /></a>
+  <a href="https://mcp.isok.dev/servers"><img alt="MCP Tools: 31" src="https://img.shields.io/badge/MCP-31%20%E4%B8%AA%E5%B7%A5%E5%85%B7-399158?style=flat" /></a>
   <a href="package.json"><img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-191a18?style=flat" /></a>
 </p>
 
@@ -40,7 +40,7 @@
 
 ### 核心特点
 
-- **单点聚合**：一个地址接入全部 5 个服务、30 个工具，按需检索和组合调用，不撑爆客户端工具列表。
+- **单点聚合**：一个地址接入全部 5 个服务、31 个工具，按需检索和组合调用，不撑爆客户端工具列表。
 - **单人使用**：仅部署时指定的 GitHub 数字 ID 可登录。公开页面用于查阅目录，不提供匿名调用。
 - **权限**：聚合入口包含文件写入、删除和分享权限。只连接可信应用；只需某项服务时使用单服务地址。
 - **标准兼容**：支持 Streamable HTTP（新版 `2026-07-28` 及 `2025-11-25` 至 `2024-10-07`）与 OAuth 2.0 授权接入。
@@ -51,11 +51,11 @@
 
 | 服务 | 能力定位 | 工具数 | 接入地址 | 文档 |
 | :--- | :--- | :---: | :--- | :---: |
-| **聚合入口（Code Mode）** | 按需搜索并串联调用全部服务（提供 `search_tools`、`run_code`） | 30 | `https://mcp.isok.dev/mcp` | [快速接入](#快速接入) |
+| **聚合入口（Code Mode）** | 按需搜索并串联调用全部服务（提供 `search_tools`、`run_code`） | 31 | `https://mcp.isok.dev/mcp` | [快速接入](#快速接入) |
 | **番茄阅读** | 搜书找榜、正文阅读、书架进度同步、个人互动与本地永久书库 | 17 | `https://mcp.isok.dev/mcp/tomato-novel` | [详情文档](servers/tomato-novel/README.md) |
 | **哔哩哔哩** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | 1 | `https://mcp.isok.dev/mcp/bilibili` | [详情文档](servers/bilibili/README.md) |
 | **网易云音乐** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | 1 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
-| **临时储物柜** | 暂存、预览、追加文本、续期与分享 | 10 | `https://mcp.isok.dev/mcp/files` | [详情文档](servers/files/README.md) |
+| **临时储物柜** | 抓取公开 HTTPS 文件、暂存、预览、追加文本、续期与分享 | 11 | `https://mcp.isok.dev/mcp/files` | [详情文档](servers/files/README.md) |
 | **模型与算法** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | 1 | `https://mcp.isok.dev/mcp/ai` | [详情文档](servers/ai/README.md) |
 
 ---

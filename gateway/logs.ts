@@ -145,7 +145,12 @@ export function recorder(
       code,
       msg.result?.isError,
     );
-    return new Response(body, { status: res.status, headers: res.headers });
+    const annotated: ToolResponse = new Response(body, {
+      status: res.status,
+      headers: res.headers,
+    });
+    if (res.inlineError) annotated.inlineError = res.inlineError;
+    return annotated;
   }
   return { begin, annotate };
 }

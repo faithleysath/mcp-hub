@@ -224,6 +224,35 @@ it("guards server files, private workers and host-specific fetch", () => {
     ).toEqual(service.kind === "remote" ? [] : ["signal"]);
   }
 });
+it("limits URL inputs to the required bounded files.fetch_file field", () => {
+  const files = manifests.files;
+  const fetch = files.tools.find((t) => t.name === "fetch_file")!;
+  const url = z.string().min(1).max(2048);
+  for (const patch of [
+    { name: "put_file" },
+    { name: "fetch_other" },
+    { inputSchemaObj: z.strictObject({ url: url.optional() }) },
+    { inputSchemaObj: z.strictObject({ url: z.string() }) },
+    {
+      inputSchemaObj: z.strictObject({
+        url,
+        extra: z.array(z.strictObject({ url })),
+      }),
+    },
+    ...Object.keys(fetch.annotations!).map((key) => ({
+      annotations: {
+        ...fetch.annotations!,
+        [key]: !Reflect.get(fetch.annotations!, key),
+      },
+    })),
+  ])
+    expect(() =>
+      buildCatalog({
+        ...manifests,
+        files: { ...files, tools: [{ ...fetch, ...patch }] },
+      }),
+    ).toThrow("catalog-schema");
+});
 it("catalog-schema rejects incomplete metadata, duplicate names and invalid contracts", () => {
   const m = manifests.bilibili,
     t = m.tools[0];

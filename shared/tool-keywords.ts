@@ -33,6 +33,8 @@ export const keywords: Record<string, string> = {
     "书库状态 账号连接状态 归档进度 连接状态 登录状态 账号状态 归档任务 账号连接 status account connect login",
   "tomato-novel.manage_library":
     "整书归档 全文索引 永久书库 清理正文 归档 下载整书 缓存整书 建立索引 archive novel index fulltext",
+  "files.fetch_file":
+    "下载 抓取 拉取 远程链接 导入 入库 公开地址 download fetch url https",
   "files.put_file":
     "暂存文件 上传文件 保存文本 暂存文本 图片保存 直存 file upload put save text base64",
   "files.create_upload":
