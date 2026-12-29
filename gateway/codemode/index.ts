@@ -435,7 +435,7 @@ export function search(input: unknown, access: Scope = all) {
       next_cursor: next < total ? String(next) : null,
     };
   }
-  const budget = a.detail ? 24576 : 12288;
+  const budget = 24 * 1024;
   let page = renderPage(candidates.length);
   if (jsonBytes(page) <= budget) return page;
   // Rebuild the guide for the selected prefix so later tools leave no unused types.

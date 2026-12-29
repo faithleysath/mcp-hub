@@ -149,14 +149,25 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
   expect(search({ query: "bilibili" })).toEqual(
     search({ service: "bilibili" }),
   );
+  const access = { ...scope(), notice: "页" };
+  const browse = () => search({ limit: 50 }, access);
+  const bytes = () => Buffer.byteLength(JSON.stringify(browse()));
+  expect(browse().returned).toBe(toolCount);
+  expect(bytes()).toBeGreaterThan(12 * 1024);
+  access.notice += "x".repeat(24 * 1024 - bytes());
+  expect(bytes()).toBe(24 * 1024);
+  expect(browse().next_cursor).toBeNull();
+  access.notice += "x";
   const paged: ReturnType<typeof search>["items"] = [];
   let cursor: string | undefined;
   let pages = 0;
   do {
-    const page = search({ limit: 50, cursor });
+    const page = search({ limit: 50, cursor }, access);
     expect(page.items.length).toBeGreaterThan(0);
     expect(page.items.length).toBeLessThan(50);
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(12288);
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      24 * 1024,
+    );
     paged.push(...page.items);
     cursor = page.next_cursor ?? undefined;
     pages++;
@@ -270,7 +281,7 @@ it("expands each page's live, consecutive shared types to the full tool fields",
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
   const tomato = search({ service: "tomato-novel", limit: 50 });
   const files = search({ service: "files", limit: 50 });
-  expect(Buffer.byteLength(JSON.stringify(tomato))).toBeLessThan(12288);
+  expect(Buffer.byteLength(JSON.stringify(tomato))).toBeLessThanOrEqual(11413);
   expect(Buffer.byteLength(JSON.stringify(files))).toBeLessThanOrEqual(4979);
   expect(tomato.returned).toBe(17);
   expect(tomato.next_cursor).toBeNull();
@@ -383,7 +394,9 @@ it("discovers compact definitions and limits attachments", () => {
   do {
     const page = search({ detail: true, limit: 50, cursor });
     expect(page.total).toBe(toolCount);
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      24 * 1024,
+    );
     expect(page.items.length).toBeGreaterThan(0);
     found.push(...page.items);
     cursor = page.next_cursor ?? undefined;
