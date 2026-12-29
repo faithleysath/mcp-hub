@@ -32,7 +32,52 @@ export function passed(review: z.infer<typeof reviewSchema>) {
   return review.verdict === "PASS" && review.blocks.length === 0;
 }
 
-function git(...args: string[]) {
+export function reviewConfig() {
+  const model = process.env.PROMPT_REVIEW_MODEL || "kimi/k3.2-flash";
+  const base = new URL(process.env.MAGPIE_BASE_URL || "http://127.0.0.1:3425");
+  if (
+    !["http:", "https:"].includes(base.protocol) ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(base.hostname) ||
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash
+  )
+    throw new Error("MAGPIE_BASE_URL 须为本机无凭证地址。");
+  return { model, base };
+}
+
+export async function requestReview(
+  { model, base }: ReturnType<typeof reviewConfig>,
+  system: string,
+  data: unknown,
+) {
+  const response = await fetch(new URL("/v1/chat/completions", base), {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(180000),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: JSON.stringify(data) },
+      ],
+    }),
+  });
+  if (!response.ok) throw new Error(`magpie HTTP ${response.status}`);
+  const body = (await response.json()) as {
+    choices?: { message?: { content?: string } }[];
+  };
+  const result = reviewSchema.safeParse(
+    JSON.parse(body.choices?.[0]?.message?.content ?? "null"),
+  );
+  if (!result.success) throw new Error("审稿结果不符合 JSON 契约。");
+  return result.data;
+}
+
+export function git(...args: string[]) {
   return execFileSync("git", args, {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
@@ -67,16 +112,7 @@ async function review() {
   if (hubSource !== readFileSync(hubPath, "utf8"))
     throw new Error("请先对齐根提示词工作区与暂存区。");
   const hub = getHubPromptSnapshot();
-  const model = process.env.PROMPT_REVIEW_MODEL || "kimi/k3.2-flash";
-  const base = new URL(process.env.MAGPIE_BASE_URL || "http://127.0.0.1:3425");
-  if (
-    !["127.0.0.1", "localhost", "[::1]"].includes(base.hostname) ||
-    base.username ||
-    base.password ||
-    base.search ||
-    base.hash
-  )
-    throw new Error("MAGPIE_BASE_URL 须为本机无凭证地址。");
+  const { model, base } = reviewConfig();
   const ticket = git(
     "rev-parse",
     "--git-path",
@@ -112,37 +148,20 @@ async function review() {
     hubPath,
   );
   console.log(`[prompt-review] magpie ${model} 审稿中 ${sha256}`);
-  const response = await fetch(new URL("/v1/chat/completions", base), {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(180000),
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: JSON.stringify({ hub, groups, diff }) },
-      ],
-    }),
+  const result = await requestReview({ model, base }, system, {
+    hub,
+    groups,
+    diff,
   });
-  if (!response.ok) throw new Error(`magpie HTTP ${response.status}`);
-  const body = (await response.json()) as {
-    choices?: { message?: { content?: string } }[];
-  };
-  const result = reviewSchema.safeParse(
-    JSON.parse(body.choices?.[0]?.message?.content ?? "null"),
-  );
-  if (!result.success) throw new Error("审稿结果不符合 JSON 契约。");
-  console.log(JSON.stringify(result.data, null, 2));
-  if (!passed(result.data)) {
+  console.log(JSON.stringify(result, null, 2));
+  if (!passed(result)) {
     console.error("审稿未通过。请修正后运行 npm run catalog，重新暂存并提交。");
     process.exitCode = 1;
     return;
   }
   writeFileSync(
     ticket,
-    JSON.stringify({ sha256, context, model, review: result.data }) + "\n",
+    JSON.stringify({ sha256, context, model, review: result }) + "\n",
   );
 }
 

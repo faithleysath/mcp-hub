@@ -11,6 +11,7 @@ import { renderConsentPage, renderErrorPages } from "../web/views/render";
 import { validTag, validAttribute } from "../web/jsx/types";
 import { localScript } from "#jsx/jsx-runtime";
 import { assets, pages } from "./build";
+import { agentsContext, lintAgentsDoc } from "./agents-lint";
 import { lintAllPrompts } from "./prompt-lint";
 import meta from "../catalog/meta.json";
 export function artifact(path: string, src: string) {
@@ -543,6 +544,10 @@ if (import.meta.main) {
       meta,
       catalogTools: tools as any,
     }),
+  );
+  check(
+    "AGENTS.md",
+    lintAgentsDoc(readFileSync("AGENTS.md", "utf8"), agentsContext()),
   );
   const build = await assets();
   for (const [p, src] of Object.entries(await pages(build)))

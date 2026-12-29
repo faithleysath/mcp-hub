@@ -2,11 +2,16 @@
 set -eu
 
 STAGED=$(git diff --cached --name-only -- catalog/tools.json catalog/meta.json)
-if [ -z "$STAGED" ]; then
+DELETED=$(git diff --cached --no-renames --diff-filter=D --name-only -- AGENTS.md)
+if [ -n "$DELETED" ]; then
+  echo "[pre-commit] 禁止删除 AGENTS.md。" >&2
+  exit 1
+fi
+AGENTS=$(git diff --cached --diff-filter=ACMR --name-only -- AGENTS.md)
+if [ -z "$STAGED$AGENTS" ]; then
   exit 0
 fi
 
-# Step 1 (non-skippable): run deterministic prompt lint on staged catalog snapshots.
 if [ -x "./node_modules/.bin/tsx" ]; then
   TSX="./node_modules/.bin/tsx"
 elif command -v tsx >/dev/null 2>&1; then
@@ -15,7 +20,12 @@ else
   echo "[pre-commit] ERROR: 未找到 tsx（请先运行 npm ci --ignore-scripts）。" >&2
   exit 1
 fi
-"$TSX" scripts/prompt-lint.ts --staged
+if [ -n "$STAGED" ]; then
+  "$TSX" scripts/prompt-lint.ts --staged
+  "$TSX" scripts/prompt-review.ts
+fi
 
-# Step 2: independent semantic review of the staged prompts.
-"$TSX" scripts/prompt-review.ts
+if [ -n "$AGENTS" ]; then
+  "$TSX" scripts/agents-lint.ts --staged
+  "$TSX" scripts/agents-review.ts
+fi
