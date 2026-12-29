@@ -1159,3 +1159,201 @@ it("uses sort=3 for latest reviews and signed maicy primary for API-112/117", as
     "reading.snssdk.com",
   );
 });
+
+it("P1-3a: API-112/117 consecutive 429s rotate the slots of the devices that sent each request", async () => {
+  for (const kind of ["bullet_comments", "circle_comments"]) {
+    const devs = [0, 1].map((slot) => ({
+      ...DEV,
+      slot,
+      device_id: `700000000000000001${slot}`,
+      install_id: `800000000000000001${slot}`,
+    }));
+    const cooled = new Set<number>();
+    const requestSlots: number[] = [];
+    const rotatedPairs: [number, number][] = [];
+    const ports = mockPorts((url) => {
+      const did = new URL(url).searchParams.get("device_id");
+      const reqSlot = devs.findIndex((d) => d.device_id === did);
+      requestSlots.push(reqSlot);
+      return makeTrRes(429, '{"code":0}');
+    }).ports;
+    ports.getDevice = async () => {
+      const slot = [0, 1].find((s) => !cooled.has(s));
+      if (slot === undefined)
+        throw new TomatoError("RATE_LIMITED", "pool cooling", {
+          retryable: true,
+        });
+      return devs[slot]!;
+    };
+    ports.rotateDevice = async (_kind, slot) => {
+      rotatedPairs.push([slot, requestSlots[requestSlots.length - 1]!]);
+      cooled.add(slot);
+    };
+    await new TomatoProtocolEngine(
+      ports,
+      AbortSignal.timeout(5000),
+    ).pub.communityRead(kind, {
+      book_id: "7422707296066604094",
+      item_id: "6570539845003805197",
+      limit: 10,
+      offset: 0,
+    });
+    expect(requestSlots).toEqual([0, 1]);
+    expect(rotatedPairs).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+  }
+});
+
+it("P1-3b: API-155 decodes and refreshes with the request device, never a concurrently switched slot 1", async () => {
+  const html =
+    '<p idx="0">批量正文槽位一致性校验内容，槽零发出的请求必须使用槽零的密钥解密与刷新，不能被并发切换后的槽一密钥替代。</p>';
+  const encryptBody = (key: Uint8Array) => {
+    const iv = new Uint8Array(16).fill(6);
+    const raw = new TextEncoder().encode(html);
+    const pad = 16 - (raw.length % 16);
+    const padded = new Uint8Array([...raw, ...new Array(pad).fill(pad)]);
+    return b64encode(concatU8(iv, aesEncrypt(padded, key, iv, false)));
+  };
+  const dev0: RuntimeDevice = {
+    ...DEV,
+    slot: 0,
+    device_id: "7000000000000000020",
+    keyBytes: new Uint8Array(16).fill(7),
+    keyver: 1,
+  };
+  const dev1: RuntimeDevice = {
+    ...DEV,
+    slot: 1,
+    device_id: "7000000000000000021",
+    keyBytes: new Uint8Array(16).fill(11),
+    keyver: 5,
+  };
+  dev0.refreshKey = vi.fn(async () => {
+    throw new TomatoError("RATE_LIMITED", "slot 0 cooling", {
+      retryable: true,
+    });
+  });
+  dev1.refreshKey = vi.fn(async () => ({
+    keyBytes: dev1.keyBytes,
+    keyver: dev1.keyver,
+  }));
+  const itemId = "7777777777777777777";
+  let j3Gets = 0;
+  const h = mockPorts(() =>
+    makeTrRes(
+      200,
+      JSON.stringify({
+        code: 0,
+        data: {
+          [itemId]: {
+            item_id: itemId,
+            code: 0,
+            key_version: 5,
+            crypt_status: 0,
+            content: encryptBody(dev1.keyBytes),
+            title: "t",
+          },
+        },
+      }),
+    ),
+  );
+  h.ports.getDevice = async (kind) => {
+    if (kind !== "j3") return DEV;
+    j3Gets++;
+    return j3Gets === 1 ? dev0 : dev1;
+  };
+  const batch = await new TomatoProtocolEngine(
+    h.ports,
+    AbortSignal.timeout(5000),
+  ).pub.fetchBatch155("7422707296066604094", [itemId]);
+  expect(batch.items[itemId]?.text ?? "").not.toContain("批量正文槽位一致性");
+  expect(j3Gets).toBe(1);
+  expect(dev0.refreshKey).toHaveBeenCalledTimes(1);
+  expect(dev1.refreshKey).not.toHaveBeenCalled();
+  expect(h.calls).toHaveLength(1);
+  expect(new URL(h.calls[0]!.url).searchParams.get("device_id")).toBe(
+    dev0.device_id,
+  );
+});
+
+it("P1-3c: API-154 retries the refreshed request device rather than switching decode keys", async () => {
+  const html =
+    '<p idx="0">单章正文密钥版本自愈后仍使用同一槽位重试并解密，确保并发设备切换不会污染当前请求密钥。</p>';
+  const oldKey = new Uint8Array(16).fill(7);
+  const newKey = new Uint8Array(16).fill(12);
+  const encryptKey = (key: Uint8Array) => {
+    const iv = new Uint8Array(16).fill(8);
+    const raw = new TextEncoder().encode(html);
+    const pad = 16 - (raw.length % 16);
+    const padded = new Uint8Array([...raw, ...new Array(pad).fill(pad)]);
+    return b64encode(concatU8(iv, aesEncrypt(padded, key, iv, false)));
+  };
+  const dev0: RuntimeDevice = {
+    ...DEV,
+    slot: 0,
+    device_id: "7000000000000000030",
+    version_code: "61732",
+    version_name: "6.1.7.32",
+    keyBytes: oldKey,
+    keyver: 1,
+  };
+  const dev1: RuntimeDevice = {
+    ...dev0,
+    slot: 1,
+    device_id: "7000000000000000031",
+    keyBytes: new Uint8Array(16).fill(13),
+    keyver: 99,
+  };
+  dev0.refreshKey = vi.fn(async () => {
+    dev0.keyBytes = newKey;
+    dev0.keyver = 2;
+    return { keyBytes: newKey, keyver: 2 };
+  });
+  dev1.refreshKey = vi.fn(async () => {
+    throw new Error("must not refresh slot 1");
+  });
+  let j3Gets = 0;
+  const h = mockPorts((url) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith("/reader/content/v1"))
+      return makeTrRes(200, '{"code":0,"data":{"content":"short"}}');
+    if (p.endsWith("/reader/full/v"))
+      return makeTrRes(
+        200,
+        JSON.stringify({
+          code: 0,
+          data: {
+            item_id: "7777777777777777777",
+            key_version: 2,
+            crypt_status: 0,
+            content: encryptKey(newKey),
+            title: "T",
+          },
+        }),
+      );
+    return makeTrRes(200, '{"code":0}');
+  });
+  h.ports.getDevice = async (kind) => {
+    if (kind !== "j3") return DEV;
+    j3Gets++;
+    return j3Gets === 1 ? dev0 : dev1;
+  };
+  const ch = await new TomatoProtocolEngine(
+    h.ports,
+    AbortSignal.timeout(5000),
+  ).pub.readChapter("7422707296066604094", "7777777777777777777");
+  expect(ch.route).toBe("154");
+  expect(ch.parsed.plainText).toContain("同一槽位重试");
+  expect(j3Gets).toBe(1);
+  expect(dev0.refreshKey).toHaveBeenCalledTimes(1);
+  expect(dev1.refreshKey).not.toHaveBeenCalled();
+  const fullCalls = h.calls.filter((c) => c.url.includes("/reader/full/v"));
+  expect(fullCalls).toHaveLength(2);
+  for (const c of fullCalls)
+    expect(new URL(c.url).searchParams.get("device_id")).toBe(dev0.device_id);
+  expect(
+    fullCalls.map((c) => new URL(c.url).searchParams.get("keyver")),
+  ).toEqual(["1", "2"]);
+});

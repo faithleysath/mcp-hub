@@ -149,6 +149,7 @@ export class PublicRecipes extends BaseEngine {
           host: "https://api.fanqiesdk.com",
           path: "/api/novel/channel/homepage/search/search/v1/",
           sign: "maicy",
+          device: dev,
           rawQuery: `q=${encodeURIComponent(args.query ?? "")}&offset=${args.offset}&${suffix}`,
           headers: { "User-Agent": "com.ss.android.article.news/13400" },
           cookieMode: "none",
@@ -221,6 +222,7 @@ export class PublicRecipes extends BaseEngine {
         host: H_SSDK,
         path: "/novel/articleapi/character/list/v1/",
         sign: "none",
+        device: dev,
         rawQuery: `aid=1967&query=${encodeURIComponent(args.query ?? "")}&limit=${args.limit}&device_id=${dev.device_id}`,
         cookieMode: "none",
       },
@@ -406,6 +408,7 @@ export class PublicRecipes extends BaseEngine {
           host: H_SSDK,
           path: "/reading/reader/recommend/book/",
           sign: "none",
+          device: dev,
           bag: "raw",
           queryOrder: "urlsearch",
           query: {
@@ -523,6 +526,7 @@ export class PublicRecipes extends BaseEngine {
           host: H_SSDK,
           path: "/reading/ugc/urge_update/get/v:version/",
           sign: "none",
+          device: dev,
           bag: "raw",
           queryOrder: "urlsearch",
           query: {
@@ -745,6 +749,7 @@ export class PublicRecipes extends BaseEngine {
         host: "https://novel.snssdk.com",
         path: "/api/novel/book/directory/list/v1/",
         sign: "maicy",
+        device: dev,
         rawQuery,
         headers: { "User-Agent": "com.ss.android.article.news" },
         cookieMode: "none",
@@ -836,6 +841,7 @@ export class PublicRecipes extends BaseEngine {
         host: H_SSDK,
         path: "/reading/bookapi/search/reader_content/v:version/",
         sign: "none",
+        device: dev,
         bag: "raw",
         queryOrder: "urlsearch",
         query: {
@@ -881,6 +887,7 @@ export class PublicRecipes extends BaseEngine {
               sign: "none",
               bag: "raw",
               deviceKind: "j3",
+              device: dev,
               rawQuery: u.search.slice(1),
               headers: req.headers,
               bodyB64: req.body ? b64encode(req.body) : undefined,
@@ -935,7 +942,7 @@ export class PublicRecipes extends BaseEngine {
         "LIMIT_EXCEEDED",
         "batch_full requires between 1 and 30 chapters",
       );
-    const callBatch = () =>
+    const callBatch = (dev: RuntimeDevice) =>
       this.run(
         {
           apiId: "API-155",
@@ -946,6 +953,7 @@ export class PublicRecipes extends BaseEngine {
           sign: "j3",
           bag: "j3",
           deviceKind: "j3",
+          device: dev,
           query: {
             item_ids: itemIds.join(","),
             book_id: bookId,
@@ -956,8 +964,8 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-    let r = await callBatch();
     let dev = await this.device("j3");
+    let r = await callBatch(dev);
     const entriesOf = (json: any): [string, any][] => {
       const data = json?.data;
       return data && typeof data === "object"
@@ -983,7 +991,7 @@ export class PublicRecipes extends BaseEngine {
       const refreshed = await this.refreshJ3Key(dev, trace);
       if (refreshed) {
         dev = refreshed;
-        r = await callBatch();
+        r = await callBatch(dev);
       }
     }
     const topCode =
@@ -1051,6 +1059,7 @@ export class PublicRecipes extends BaseEngine {
           host: u.origin,
           path: u.pathname,
           sign: "none",
+          device: dev,
           rawQuery: u.search.slice(1),
           headers: dh.headers,
           cookieMode: "none",
@@ -1080,7 +1089,7 @@ export class PublicRecipes extends BaseEngine {
     // 2. API-154 J3 full/v
     try {
       let dev = await this.device("j3");
-      const call154 = (keyver: number | string) =>
+      const call154 = (d: RuntimeDevice) =>
         this.run(
           {
             apiId: "API-154",
@@ -1090,16 +1099,17 @@ export class PublicRecipes extends BaseEngine {
             sign: "j3",
             bag: "j3",
             deviceKind: "j3",
+            device: d,
             query: {
               book_id: bookId,
               item_id: itemId,
-              keyver: String(keyver || 0),
+              keyver: String(d.keyver || 0),
             },
             cookieMode: "none",
           },
           trace,
         );
-      let r = await call154(dev.keyver);
+      let r = await call154(dev);
       checkRate(r.status, r.code);
       let dec = decodeChapterItem(r.json?.data, dev.keyBytes);
       const item = r.json?.data;
@@ -1116,7 +1126,7 @@ export class PublicRecipes extends BaseEngine {
         const refreshed = await this.refreshJ3Key(dev, trace);
         if (refreshed) {
           dev = refreshed;
-          r = await call154(dev.keyver);
+          r = await call154(dev);
           checkRate(r.status, r.code);
           dec = decodeChapterItem(r.json?.data, dev.keyBytes);
         }
@@ -1170,6 +1180,7 @@ export class PublicRecipes extends BaseEngine {
           host: u.origin,
           path: u.pathname,
           sign: "none",
+          device: dev,
           rawQuery: u.search.slice(1),
           method: "POST",
           bodyB64: b64encode(cm.bodyBytes),
@@ -1215,18 +1226,13 @@ export class PublicRecipes extends BaseEngine {
     const off = String(args.offset ?? 0);
     const rawCursor = args.cursor ? String(args.cursor) : "";
     const sortNum = args.sort === "latest" ? 3 : 1;
-    const dev = await this.device("maicy");
-    const unsignedQuery = (q: Record<string, unknown>) => ({
-      ...(q as Record<string, unknown>),
-      aid: "1967",
-      device_id: dev.device_id,
-    });
     const unsignedGet = async (
       apiId: string,
       path: string,
       query: Record<string, unknown>,
-    ) =>
-      this.run(
+    ) => {
+      const uDev = await this.device("maicy");
+      return this.run(
         {
           apiId,
           lane: "public",
@@ -1234,12 +1240,18 @@ export class PublicRecipes extends BaseEngine {
           path,
           sign: "none",
           bag: "raw",
+          device: uDev,
           queryOrder: "urlsearch",
-          query: unsignedQuery(query),
+          query: {
+            ...query,
+            aid: "1967",
+            device_id: uDev.device_id,
+          },
           cookieMode: "none",
         },
         trace,
       );
+    };
 
     switch (kind) {
       case "book_reviews": {
@@ -1283,6 +1295,7 @@ export class PublicRecipes extends BaseEngine {
           trace,
         );
         if (r.code === 110001 || r.code === "110001") {
+          const fbDev = await this.device("maicy");
           const fb = await this.run(
             {
               apiId: "API-106",
@@ -1291,6 +1304,7 @@ export class PublicRecipes extends BaseEngine {
               path: "/reading/ugc/novel_comment/book/v/",
               sign: "maicy",
               bag: "raw",
+              device: fbDev,
               query: {
                 app_name: "novelapp",
                 channel: "0",
@@ -1302,7 +1316,7 @@ export class PublicRecipes extends BaseEngine {
                 os_version: "9.3.5",
                 device_platform: "android",
                 version_code: "515",
-                device_id: dev.device_id,
+                device_id: fbDev.device_id,
                 offset: off,
               },
             },

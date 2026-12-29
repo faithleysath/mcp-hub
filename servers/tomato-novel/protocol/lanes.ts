@@ -90,6 +90,7 @@ export type LaneCallSpec = {
   timeoutMs?: number;
   exclusive?: boolean;
   pacingMs?: number;
+  device?: RuntimeDevice;
 };
 
 export type LaneReply = {
@@ -121,6 +122,7 @@ export type LaneRuntimePorts = {
     epoch: number;
   } | null>;
   saveUserJar?: (jar: CookieJar, epoch: number) => Promise<void>;
+  applyUserSetCookies?: (setCookies: string[], epoch: number) => Promise<void>;
   markUserExpired?: (epoch: number) => Promise<void>;
   laneGate?: (
     lane: "public" | "user",
@@ -209,7 +211,7 @@ async function runOnLane(
   const kind =
     spec.deviceKind ??
     (spec.sign === "j3" || spec.bag === "j3" ? "j3" : "maicy");
-  const dev = await ports.getDevice(kind, signal);
+  const dev = spec.device ?? (await ports.getDevice(kind, signal));
   const stringBag = (q: Record<string, unknown>) => {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(q))
@@ -308,6 +310,18 @@ async function runOnLane(
     assertPublicCookieSafe(headers["Cookie"] ?? "");
   }
 
+  const responseCode = (r: TransportResponse): number | string | null => {
+    try {
+      const j = r.json();
+      if (typeof j?.code === "number" || typeof j?.code === "string")
+        return j.code;
+      if (typeof j?.code_i32 === "number") return j.code_i32;
+    } catch {
+      // Non-JSON response.
+    }
+    return null;
+  };
+
   const defaultPacing = spec.pacingMs ?? (lane.kind === "user" ? 450 : 350);
   const doHttp = async (): Promise<TransportResponse> => {
     let activeSession: {
@@ -346,11 +360,33 @@ async function runOnLane(
       timeoutMs: spec.timeoutMs ?? 15_000,
       signal,
     });
+    const rCode = lane.kind === "user" ? responseCode(r) : null;
+    if (
+      lane.kind === "user" &&
+      (r.status === 401 || Number(rCode) === 103006)
+    ) {
+      if (ports.markUserExpired)
+        await ports.markUserExpired(
+          activeSession?.epoch ?? lane.credentialEpoch,
+        );
+      throw new TomatoError(
+        "TOOL_NOT_ALLOWED",
+        "Tomato account session expired; reconnect the account",
+        {
+          retryable: false,
+          httpStatus: r.status,
+          upstreamCode: rCode ?? undefined,
+        },
+      );
+    }
     if (activeSession && r.setCookies.length) {
-      const before = JSON.stringify(activeSession.jar);
-      mergeSetCookieLines(activeSession.jar, r.setCookies);
-      if (JSON.stringify(activeSession.jar) !== before && ports.saveUserJar)
-        await ports.saveUserJar({ ...activeSession.jar }, activeSession.epoch);
+      if (ports.applyUserSetCookies)
+        await ports.applyUserSetCookies(r.setCookies, activeSession.epoch);
+      else if (ports.saveUserJar)
+        await ports.saveUserJar(
+          mergeSetCookieLines({ ...activeSession.jar }, r.setCookies),
+          activeSession.epoch,
+        );
     }
     return r;
   };
@@ -393,20 +429,7 @@ async function runOnLane(
         ? json.code_i32
         : null;
 
-  if (lane.kind === "user" && (Number(code) === 103006 || res.status === 401)) {
-    if (ports.markUserExpired)
-      await ports.markUserExpired(lane.credentialEpoch);
-    throw new TomatoError(
-      "TOOL_NOT_ALLOWED",
-      "Tomato account session expired; reconnect the account",
-      {
-        retryable: false,
-        httpStatus: res.status,
-        upstreamCode: code ?? undefined,
-        trace: [`${spec.apiId}:${String(code)}`],
-      },
-    );
-  } else if (
+  if (
     spec.lane === "public" &&
     (res.status === 412 ||
       res.status === 429 ||

@@ -116,6 +116,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     { updatedAt: number; dev: RuntimeDevice }
   >();
   private deviceMutex: Promise<void> = Promise.resolve();
+  private userJarMutex: Promise<void> = Promise.resolve();
   private archiveChain: Promise<unknown> = Promise.resolve();
   private alarmRunning = false;
   private snapshotRunning = false;
@@ -187,6 +188,8 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
         this.rotateDevice(kind, slot, reason),
       getUserSession: () => this.getUserSessionInternal(),
       saveUserJar: (jar, epoch) => this.saveUserJarInternal(jar, epoch),
+      applyUserSetCookies: (setCookies, epoch) =>
+        this.applyUserSetCookiesInternal(setCookies, epoch),
       markUserExpired: (epoch) => this.markUserExpiredInternal(epoch),
       laneGate: (laneKind, pacingMs, fn, exclusive, signal) =>
         this.runInLane(laneKind, pacingMs, fn, exclusive, signal),
@@ -290,6 +293,20 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     const prev = this.deviceMutex;
     let release!: () => void;
     this.deviceMutex = new Promise<void>((r) => {
+      release = r;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  private async withUserJarLock<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.userJarMutex;
+    let release!: () => void;
+    this.userJarMutex = new Promise<void>((r) => {
       release = r;
     });
     await prev;
@@ -424,15 +441,22 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     kind: "maicy" | "j3",
     signal: AbortSignal,
   ): Promise<RuntimeDevice> {
+    const cancelledError = () =>
+      new TomatoError("INTERRUPTED", "Request cancelled", {
+        retryable: true,
+      });
+    if (signal?.aborted) throw cancelledError();
     for (const slot of [0, 1]) {
       const dev = await this.loadUsableDevice(kind, slot);
       if (dev) return dev;
     }
     return this.withDeviceLock(async () => {
+      if (signal?.aborted) throw cancelledError();
       for (const slot of [0, 1]) {
         const dev = await this.loadUsableDevice(kind, slot);
         if (dev) return dev;
       }
+      if (signal?.aborted) throw cancelledError();
       const listRows = () =>
         this.sql(
           "SELECT slot, status, cooldown_until FROM devices WHERE profile_kind = ?",
@@ -451,9 +475,17 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
       if (coolingSlots.size === 2 || openSlots.length === 0)
         throw this.devicePoolCooldownError(rows);
       for (const openSlot of openSlots) {
+        if (signal?.aborted) throw cancelledError();
         try {
           return await this.registerSlot(kind, openSlot, signal);
-        } catch {
+        } catch (e) {
+          if (
+            signal?.aborted ||
+            (e instanceof TomatoError && e.code === "INTERRUPTED")
+          )
+            throw e instanceof TomatoError && e.code === "INTERRUPTED"
+              ? e
+              : cancelledError();
           this.markSlotCooldown(kind, openSlot, 600_000);
         }
       }
@@ -618,6 +650,45 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
         retryable: false,
       });
     }
+  }
+
+  private async applyUserSetCookiesInternal(
+    setCookies: string[],
+    epoch: number,
+  ): Promise<void> {
+    if (!setCookies.length) return;
+    await this.withUserJarLock(async () => {
+      const rows = this.sql(
+        "SELECT jar_cipher, credential_epoch, session_status FROM credential WHERE id = 1",
+      );
+      const r = rows[0];
+      if (
+        !r ||
+        Number(r.credential_epoch) !== epoch ||
+        r.session_status !== "active" ||
+        !r.jar_cipher
+      )
+        return;
+      const jar = await this.getVault().decryptJson<CookieJar>(
+        String(r.jar_cipher),
+        "tomato:v1:user-jar",
+      );
+      const before = JSON.stringify(jar);
+      mergeSetCookieLines(jar, setCookies);
+      if (JSON.stringify(jar) === before) return;
+      const cipher = await this.getVault().encryptJson(
+        jar,
+        "tomato:v1:user-jar",
+      );
+      const now = Date.now();
+      this.sql(
+        "UPDATE credential SET jar_cipher = ?, credential_updated_at = ?, updated_at = ? WHERE id = 1 AND credential_epoch = ? AND session_status = 'active'",
+        cipher,
+        now,
+        now,
+        epoch,
+      );
+    });
   }
 
   private async saveUserJarInternal(jar: CookieJar, epoch: number) {

@@ -48,6 +48,10 @@ vi.mock("../../gateway/policy/library", () => ({
 }));
 
 import { TomatoRuntimeDO } from "../../gateway/adapters/tomato/runtime-do";
+import {
+  executeUserLaneCall,
+  type LaneRuntimePorts,
+} from "../../servers/tomato-novel/protocol/lanes";
 import type {
   HttpTransport,
   TransportRequest,
@@ -998,3 +1002,238 @@ it("marks a failed open slot cooldown for 10min and stops when all slots cool", 
   expect(row1.cooldown_until - Date.now()).toBeGreaterThan(590_000);
   expect(row1.cooldown_until - Date.now()).toBeLessThanOrEqual(600_000);
 });
+
+async function seedUserJar(
+  h: ReturnType<typeof makeHarness>,
+  jar: Record<string, string>,
+  epoch: number,
+  status = "active",
+) {
+  const cipher = await (h.runtime as any)
+    .getVault()
+    .encryptJson(jar, "tomato:v1:user-jar");
+  h.doDb
+    .prepare(
+      "UPDATE credential SET jar_cipher = ?, credential_epoch = ?, session_status = ?, updated_at = ? WHERE id = 1",
+    )
+    .run(cipher, epoch, status, Date.now());
+}
+
+function laneTestPorts(
+  h: ReturnType<typeof makeHarness>,
+  transport: HttpTransport,
+): LaneRuntimePorts {
+  const base = (h.runtime as any).lanePorts as LaneRuntimePorts;
+  return {
+    ...base,
+    transport,
+    getDevice: async () =>
+      ({
+        device_id: "7123456789012345678",
+        install_id: "8123456789012345678",
+        slot: 0,
+      }) as any,
+  };
+}
+
+async function waitFor(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  expect(check()).toBe(true);
+}
+
+it("P1-1: marks 401/103006 expired inside the lane before a queued exclusive POST can send", async () => {
+  for (const tc of [
+    { status: 401, body: '{"code":-1}' },
+    { status: 200, body: '{"code":103006}' },
+  ]) {
+    const h = makeHarness();
+    await seedUserJar(h, { sessionid: "initial-session-token-123456" }, 5);
+    const methods: string[] = [];
+    let releaseGet!: () => void;
+    const getGate = new Promise<void>((r) => {
+      releaseGet = r;
+    });
+    const transport: HttpTransport = {
+      async send(req) {
+        methods.push(req.method);
+        if (req.method === "GET") {
+          await getGate;
+          return trRes(tc.status, tc.body);
+        }
+        return trRes(200, '{"code":0}');
+      },
+    };
+    const ports = laneTestPorts(h, transport);
+    const signal = AbortSignal.timeout(10_000);
+    const getP = executeUserLaneCall(
+      {
+        apiId: "API-123",
+        lane: "user",
+        host: "https://api5-normal-sinfonlineb.fqnovel.com",
+        path: "/reading/bookapi/bookshelf/list/v1/",
+        sign: "none",
+        pacingMs: 0,
+      },
+      ports,
+      signal,
+    );
+    await waitFor(() => methods.length === 1);
+    const queuedPost = executeUserLaneCall(
+      {
+        apiId: "API-134",
+        lane: "user",
+        host: "https://fanqienovel.com",
+        path: "/reading/bookapi/bookshelf/add/v:version/",
+        method: "POST",
+        sign: "none",
+        exclusive: true,
+        pacingMs: 0,
+      },
+      ports,
+      signal,
+    );
+    const settled = Promise.allSettled([getP, queuedPost]);
+    releaseGet();
+    const [g, w] = await settled;
+    expect(g.status).toBe("rejected");
+    expect((g as PromiseRejectedResult).reason.code).toBe("TOOL_NOT_ALLOWED");
+    expect(w.status).toBe("rejected");
+    expect((w as PromiseRejectedResult).reason.code).toBe("TOOL_NOT_ALLOWED");
+    expect(methods).toEqual(["GET"]);
+    const row = h.doDb
+      .prepare(
+        "SELECT session_status, credential_epoch FROM credential WHERE id = 1",
+      )
+      .get() as any;
+    expect(row.session_status).toBe("expired");
+    expect(row.credential_epoch).toBe(6);
+  }
+});
+
+it("P1-2: merges concurrent Set-Cookie deltas in the DO and drops stale epoch cookies", async () => {
+  const h = makeHarness();
+  await seedUserJar(
+    h,
+    { sessionid: "initial-session-token-123456", target: "to-delete" },
+    12,
+  );
+  const pending = new Map<string, (r: TransportResponse) => void>();
+  const cookieRes = (lines: string[]) => {
+    const headers = new Headers();
+    for (const l of lines) headers.append("Set-Cookie", l);
+    return {
+      status: 200,
+      headers,
+      setCookies: lines,
+      body: new TextEncoder().encode('{"code":0}'),
+      json: () => ({ code: 0 }),
+      text: () => '{"code":0}',
+    } satisfies TransportResponse;
+  };
+  const transport: HttpTransport = {
+    send(req) {
+      const q = new URL(req.url).searchParams.get("q")!;
+      return new Promise<TransportResponse>((resolve) => {
+        pending.set(q, resolve);
+      });
+    },
+  };
+  const ports = laneTestPorts(h, transport);
+  const signal = AbortSignal.timeout(10_000);
+  const callGet = (q: string) =>
+    executeUserLaneCall(
+      {
+        apiId: "API-123",
+        lane: "user",
+        host: "https://api5-normal-sinfonlineb.fqnovel.com",
+        path: "/reading/bookapi/bookshelf/list/v1/",
+        sign: "none",
+        bag: "raw",
+        query: { q },
+        pacingMs: 0,
+      },
+      ports,
+      signal,
+    );
+
+  const r1 = callGet("1");
+  const r2 = callGet("2");
+  await waitFor(() => pending.size === 2);
+  pending.get("2")!(cookieRes(["b=2", "target=; Max-Age=0"]));
+  await r2;
+  pending.get("1")!(cookieRes(["a=1"]));
+  await r1;
+
+  const merged = await (h.runtime as any).getUserSessionInternal();
+  expect(merged.jar.a).toBe("1");
+  expect(merged.jar.b).toBe("2");
+  expect("target" in merged.jar).toBe(false);
+  expect(merged.jar.sessionid).toBe("initial-session-token-123456");
+
+  const stale = callGet("3");
+  await waitFor(() => pending.has("3"));
+  await seedUserJar(h, { sessionid: "new-epoch-session-token-789" }, 13);
+  pending.get("3")!(
+    cookieRes(["stale=1", "sessionid=old-session", "fresh=corrupt"]),
+  );
+  await stale;
+
+  const afterSwitch = await (h.runtime as any).getUserSessionInternal();
+  expect(afterSwitch.epoch).toBe(13);
+  expect(afterSwitch.jar.sessionid).toBe("new-epoch-session-token-789");
+  expect("stale" in afterSwitch.jar).toBe(false);
+  expect("fresh" in afterSwitch.jar).toBe(false);
+});
+
+it("P1-4: caller cancellation never writes device cooldown and a later normal request registers", async () => {
+  const h = makeHarness();
+  const rt = h.runtime as any;
+  const baseT = rt.transport as HttpTransport;
+  let regCalls = 0;
+  rt.transport = {
+    async send(req: TransportRequest) {
+      if (req.url.includes("device_register")) regCalls++;
+      return baseT.send(req);
+    },
+  } as HttpTransport;
+
+  const ac = new AbortController();
+  ac.abort();
+  await expect(rt.getDevice("j3", ac.signal)).rejects.toMatchObject({
+    code: "INTERRUPTED",
+  });
+
+  let releaseLock: (() => void) | undefined;
+  const heldLock = rt.withDeviceLock(
+    () => new Promise<void>((r) => (releaseLock = r)),
+  );
+  await waitFor(() => typeof releaseLock === "function");
+  const ac2 = new AbortController();
+  const outcome = rt.getDevice("j3", ac2.signal).catch((e: unknown) => e);
+  ac2.abort();
+  releaseLock!();
+  await heldLock;
+  expect(await outcome).toMatchObject({ code: "INTERRUPTED" });
+
+  const rows = h.doDb
+    .prepare(
+      "SELECT status, cooldown_until FROM devices WHERE profile_kind = 'j3'",
+    )
+    .all();
+  expect(rows).toEqual([]);
+  expect(regCalls).toBe(0);
+
+  const dev = await rt.getDevice("j3", AbortSignal.timeout(10_000));
+  expect(dev.slot).toBe(0);
+  expect(dev.keyBytes.byteLength).toBeGreaterThanOrEqual(16);
+  expect(regCalls).toBe(1);
+  const activeRows = h.doDb
+    .prepare(
+      "SELECT status FROM devices WHERE profile_kind = 'j3' AND status = 'active'",
+    )
+    .all();
+  expect(activeRows).toHaveLength(1);
+}, 15_000);
