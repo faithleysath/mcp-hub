@@ -139,12 +139,10 @@ export async function upsertBooks(
   opts: { fullDetail?: boolean; preserveExistingTitle?: boolean } = {},
 ): Promise<void> {
   if (!cards.length) return;
-  const beforeRows = await db
-    .prepare(
-      `SELECT id, book_id, title, author, abstract, category, tags_json FROM tomato_books WHERE book_id IN (${cards.map(() => "?").join(",")})`,
-    )
-    .bind(...cards.map((c) => c.book_id))
-    .all<{
+  const bookIds = [...new Set(cards.map((c) => c.book_id))];
+  const before = new Map<
+    string,
+    {
       id: number;
       book_id: string;
       title: string;
@@ -152,8 +150,27 @@ export async function upsertBooks(
       abstract: string;
       category: string;
       tags_json: string;
-    }>();
-  const before = new Map(beforeRows.results.map((r) => [r.book_id, r]));
+    }
+  >();
+  // D1 enforces 100 bound parameters per statement; chunk all IN (...) lookups.
+  for (let i = 0; i < bookIds.length; i += 80) {
+    const part = bookIds.slice(i, i + 80);
+    const beforeRows = await db
+      .prepare(
+        `SELECT id, book_id, title, author, abstract, category, tags_json FROM tomato_books WHERE book_id IN (${part.map(() => "?").join(",")})`,
+      )
+      .bind(...part)
+      .all<{
+        id: number;
+        book_id: string;
+        title: string;
+        author: string;
+        abstract: string;
+        category: string;
+        tags_json: string;
+      }>();
+    for (const r of beforeRows.results) before.set(r.book_id, r);
+  }
   const bookStmts: D1PreparedStatement[] = [];
   for (const c of cards) {
     bookStmts.push(
@@ -207,13 +224,13 @@ export async function upsertBooks(
     category: string;
     tags_json: string;
   }[] = [];
-  for (let i = 0; i < cards.length; i += 80) {
-    const part = cards.slice(i, i + 80);
+  for (let i = 0; i < bookIds.length; i += 80) {
+    const part = bookIds.slice(i, i + 80);
     const ids = await db
       .prepare(
         `SELECT id, book_id, title, author, abstract, category, tags_json FROM tomato_books WHERE book_id IN (${part.map(() => "?").join(",")})`,
       )
-      .bind(...part.map((c) => c.book_id))
+      .bind(...part)
       .all<{
         id: number;
         book_id: string;
@@ -225,13 +242,17 @@ export async function upsertBooks(
       }>();
     idRowsAll.push(...ids.results);
   }
-  const existingFts = await db
-    .prepare(
-      `SELECT b.book_id FROM tomato_books b JOIN tomato_book_fts f ON f.rowid = b.id WHERE b.book_id IN (${cards.map(() => "?").join(",")})`,
-    )
-    .bind(...cards.map((c) => c.book_id))
-    .all<{ book_id: string }>();
-  const indexed = new Set(existingFts.results.map((r) => r.book_id));
+  const indexed = new Set<string>();
+  for (let i = 0; i < bookIds.length; i += 80) {
+    const part = bookIds.slice(i, i + 80);
+    const existingFts = await db
+      .prepare(
+        `SELECT b.book_id FROM tomato_books b JOIN tomato_book_fts f ON f.rowid = b.id WHERE b.book_id IN (${part.map(() => "?").join(",")})`,
+      )
+      .bind(...part)
+      .all<{ book_id: string }>();
+    for (const r of existingFts.results) indexed.add(r.book_id);
+  }
   const ftsStmts: D1PreparedStatement[] = [];
   for (const r of idRowsAll) {
     const old = before.get(r.book_id);

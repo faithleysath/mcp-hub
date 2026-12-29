@@ -4,6 +4,7 @@ import {
   handleListShelf,
   handleListMarks,
 } from "../../servers/tomato-novel/tools/user-handlers";
+import { readWithSnapshot } from "../../servers/tomato-novel/freshness/coordinator";
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1237,3 +1238,123 @@ it("P1-4: caller cancellation never writes device cooldown and a later normal re
     .all();
   expect(activeRows).toHaveLength(1);
 }, 15_000);
+
+it("chunks upsertBooks IN lookups under D1's 100-parameter limit for large history refreshes", async () => {
+  const { env } = makeHarness();
+  const baseDb = env.TOMATO_DB;
+  const limitedDb = {
+    prepare(sql: string) {
+      const stmt = baseDb.prepare(sql);
+      return {
+        bind(...args: unknown[]) {
+          if (args.length > 100)
+            throw new Error(
+              `D1_ERROR: too many SQL variables (${args.length})`,
+            );
+          return stmt.bind(...args);
+        },
+        all: () => stmt.all(),
+        first: () => stmt.first(),
+        run: () => stmt.run(),
+      };
+    },
+    batch: (stmts: unknown[]) => baseDb.batch(stmts as never[]),
+  } as unknown as D1Database;
+
+  const total = 485;
+  const allRows = Array.from({ length: total }, (_, i) => ({
+    book_id: String(7000000000000000000n + BigInt(i)),
+    book_type: 0,
+    book_name: `历史书${i}`,
+    author_name: `作者${i}`,
+    read_timestamp_ms: 1700000000000 + i,
+  }));
+  const shelfList = vi.fn(
+    async (_view: string, { offset }: { offset: number }) => {
+      const chunk = allRows.slice(offset, offset + 100);
+      if (offset === 0) chunk.push(allRows[0]!);
+      return {
+        json: {
+          code: 0,
+          data: {
+            data_list: chunk,
+            has_more: offset + 100 < total ? 1 : 0,
+            next_offset: offset + 100,
+          },
+        },
+        trace: [`API-133:0`],
+      };
+    },
+  );
+  const ctx = {
+    db: limitedDb,
+    now: Date.now,
+    api: { usr: { shelfList } },
+  } as any;
+
+  const first = await handleListShelf(
+    { view: "history", force_refresh: true, limit: 30 },
+    ctx,
+  );
+  expect(first).toMatchObject({
+    view: "history",
+    total: total + 1,
+    returned: 30,
+    source: "upstream",
+    stale: false,
+    degraded: false,
+  });
+
+  const second = await handleListShelf(
+    { view: "history", force_refresh: true, limit: 30 },
+    ctx,
+  );
+  expect(second).toMatchObject({
+    source: "upstream",
+    stale: false,
+    degraded: false,
+  });
+});
+
+it("readWithSnapshot records sanitized LOCAL_ERROR trace for non-TomatoError failures", async () => {
+  const { env } = makeHarness();
+  const baseNow = 1_700_000_000_000;
+  await readWithSnapshot({
+    db: env.TOMATO_DB,
+    lane: "user",
+    accountScope: "acct",
+    apiId: "API-133",
+    tier: "F5",
+    windowSec: 120,
+    params: { view: "history" },
+    now: baseNow,
+    fetcher: async () => ({
+      value: { rows: [{ book_id: "1" }] },
+      meaningful: true,
+      trace: ["API-133:0"],
+    }),
+  });
+  const degraded = await readWithSnapshot({
+    db: env.TOMATO_DB,
+    lane: "user",
+    accountScope: "acct",
+    apiId: "API-133",
+    tier: "F5",
+    windowSec: 120,
+    params: { view: "history" },
+    forceRefresh: true,
+    now: baseNow + 1000,
+    fetcher: async () => {
+      throw new Error("D1_ERROR: secret sql detail");
+    },
+  });
+  expect(degraded.value).toEqual({ rows: [{ book_id: "1" }] });
+  expect(degraded.meta.stale).toBe(true);
+  expect(degraded.meta.degraded).toBe(true);
+  expect(degraded.meta.refreshErrorCode).toBe("REQUEST_FAILED");
+  expect(degraded.meta.message).toBe(
+    "Upstream refresh failed; serving stored snapshot",
+  );
+  expect(degraded.meta.trace).toEqual(["API-133:LOCAL_ERROR"]);
+  expect(JSON.stringify(degraded)).not.toContain("secret sql detail");
+});

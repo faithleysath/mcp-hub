@@ -190,7 +190,9 @@ export async function readWithSnapshot<T>(opts: {
     const err =
       e instanceof TomatoError
         ? e
-        : new TomatoError("REQUEST_FAILED", "Refresh failed");
+        : new TomatoError("REQUEST_FAILED", "Refresh failed", {
+            trace: [`${opts.apiId}:LOCAL_ERROR`],
+          });
     // Never mask a required user login failure with a cached personal snapshot.
     if (err.code === "TOOL_NOT_ALLOWED") throw err;
     if (row)
