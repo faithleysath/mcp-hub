@@ -203,24 +203,37 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
 });
 
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
-  for (const service of ["tomato-novel", "files"]) {
-    const page = search({ service, limit: 50 });
-    const bytes = Buffer.byteLength(JSON.stringify(page));
-    expect(bytes).toBeLessThanOrEqual(12288);
-    expect(page.service_instructions[service]).toContain("shared T");
-    if (service === "tomato-novel") {
-      const text = page.items.find(
-        (x) => x.id === "tomato-novel.search_book_text",
-      )!.signature;
-      expect(text).toContain("item_id:string");
-      expect(text).toContain("chapter_title:string");
-      expect(text).toContain("snippet:string");
-    }
-  }
-  expect(
-    search({ service: "tomato-novel", limit: 50 }).next_cursor,
-  ).toBeTruthy();
-  expect(search({ service: "files", limit: 50 }).next_cursor).toBeNull();
+  const tomato = search({ service: "tomato-novel", limit: 50 });
+  const files = search({ service: "files", limit: 50 });
+  expect(Buffer.byteLength(JSON.stringify(tomato))).toBe(11436);
+  expect(Buffer.byteLength(JSON.stringify(files))).toBe(5275);
+  expect(tomato.returned).toBe(17);
+  expect(tomato.next_cursor).toBeNull();
+  expect(files.returned).toBe(11);
+  expect(files.next_cursor).toBeNull();
+  expect(tomato.service_instructions["tomato-novel"]).toContain("shared T");
+  const searchBookText = tomato.items.find(
+    (x) => x.id === "tomato-novel.search_book_text",
+  )!.signature;
+  expect(searchBookText).toContain(
+    "items:Array<{item_id:string,chapter_title:string,snippet:string}>",
+  );
+  expect(searchBookText).toContain("&T");
+  const shelf = tomato.items.find((x) => x.id === "tomato-novel.list_shelf")!;
+  expect(shelf.signature).toContain("items:Array<{book_id:string,title:string");
+  expect(shelf.signature).toContain("&T");
+
+  const small = search({ service: "tomato-novel", limit: 5 });
+  expect(small.returned).toBe(5);
+  expect(small.next_cursor).toBe("5");
+  const second = search({ service: "tomato-novel", limit: 5, cursor: "5" });
+  expect(second.returned).toBe(5);
+  expect(second.next_cursor).toBe("10");
+  expect(second.service_instructions["tomato-novel"]).toContain("shared T");
+
+  const detail = search({ service: "tomato-novel", tool: "search_book_text" });
+  expect(detail.items[0].signature).not.toContain("&T");
+  expect(detail.service_instructions["tomato-novel"]).not.toContain("shared T");
 });
 
 it("attaches guides only for services on the returned page and includes short guides verbatim", () => {
@@ -455,11 +468,11 @@ it("SDK handshake, echoes and notification", async () => {
 it("returns a resumable page for oversized service discovery without stopping the script", async () => {
   const invoke = vi.fn();
   const result = await execute(
-    'const page=hub.api("tomato-novel");return [page,hub.api({service:"tomato-novel", cursor:page.next_cursor}).items[0]]',
+    'const page=hub.api({service:"tomato-novel", limit:5});return [page,hub.api({service:"tomato-novel", limit:5, cursor:page.next_cursor}).items[0]]',
     invoke,
   );
-  const page = search({ service: "tomato-novel", limit: 50 });
-  expect(page.next_cursor).toBeTruthy();
+  const page = search({ service: "tomato-novel", limit: 5 });
+  expect(page.next_cursor).toBe("5");
   expect(result.structuredContent.value).toEqual([
     page,
     search({ service: "tomato-novel", cursor: page.next_cursor }).items[0],
