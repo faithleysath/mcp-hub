@@ -1,4 +1,4 @@
-# MCP Hub · Agent Guidelines
+# MCP Hub · 单人专属绿地项目
 
 单人专属开源 MCP 聚合网关，使用 Node 24、TypeScript、Cloudflare Workers、D1 和 R2。
 
