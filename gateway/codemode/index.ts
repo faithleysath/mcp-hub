@@ -203,160 +203,109 @@ function detailSchema(t: object) {
     }),
   );
 }
-type SharedPlan = {
-  definitions: Map<string, string>;
-  topMixins: Map<string, { name: string; fields: Set<string> }>;
-};
+type DiscoveryTool = (typeof index)[number];
+const jsonBytes = (value: unknown) =>
+  encoder.encode(JSON.stringify(value)).length;
 
-function compactText(text: string): string {
-  return text.replaceAll(", ", ",").replaceAll(": ", ":");
-}
-
-function compactSharedPlan(service: string): SharedPlan {
-  const tools = index.filter((x) => x.service === service);
-  const counts = new Map<string, { text: string; count: number }>();
-  const visit = (node: any) => {
-    if (!node || typeof node !== "object") return;
-    if (node.type === "object" && Object.keys(node.properties ?? {}).length) {
-      const text = compactText(signature(node));
-      const key = JSON.stringify(detailSchema(node));
-      const entry = counts.get(key) ?? { text, count: 0 };
-      entry.count++;
-      counts.set(key, entry);
-    }
-    for (const value of Object.values(node)) visit(value);
-  };
-  for (const tool of tools) visit(tool.outputSchema);
-  const definitions = new Map<string, string>();
-  let next = 1;
-  for (const entry of counts.values())
-    if (entry.count >= 2 && entry.text.length >= 24)
-      definitions.set(entry.text, `T${next++}`);
-
-  const fieldGroups = new Map<
-    string,
-    { fields: Map<string, string>; tools: string[] }
-  >();
-  for (const tool of tools) {
-    const schema = tool.outputSchema as any;
-    const required = new Set<string>(schema.required ?? []);
-    const fields = Object.entries(schema.properties ?? {}).map(
-      ([name, prop]) => {
-        const type = compactText(
-          [...definitions.entries()]
-            .sort((a, b) => b[0].length - a[0].length)
-            .reduce(
-              (text, [shape, alias]) => text.replaceAll(shape, alias),
-              signature(prop),
-            ),
-        );
-        return {
-          name,
-          text: `${name}${required.has(name) ? "" : "?"}:${type}`,
-          key: `${name}|${required.has(name) ? "required" : "optional"}|${type}`,
-        };
-      },
-    );
-    for (const field of fields) {
-      const matchingTools = tools
-        .filter((other) => {
-          const otherSchema = other.outputSchema as any;
-          const otherRequired = new Set<string>(otherSchema.required ?? []);
-          const otherProp = otherSchema.properties?.[field.name];
-          if (!otherProp) return false;
-          const otherType = compactText(
-            [...definitions.entries()]
-              .sort((a, b) => b[0].length - a[0].length)
-              .reduce(
-                (text, [shape, alias]) => text.replaceAll(shape, alias),
-                signature(otherProp),
-              ),
-          );
-          return (
-            `${field.name}${otherRequired.has(field.name) ? "" : "?"}:${otherType}` ===
-            field.text
-          );
-        })
-        .map((other) => other.id)
-        .sort();
-      if (matchingTools.length < 2) continue;
-      const groupKey = matchingTools.join("\u0000");
-      const group = fieldGroups.get(groupKey) ?? {
-        fields: new Map<string, string>(),
-        tools: matchingTools,
-      };
-      group.fields.set(field.name, field.text);
-      fieldGroups.set(groupKey, group);
-    }
-  }
-
-  const topMixins = new Map<string, { name: string; fields: Set<string> }>();
-  for (const group of fieldGroups.values()) {
-    const fields = [...group.fields.entries()].sort(([a], [b]) =>
-      a.localeCompare(b),
-    );
-    const shape = `{${fields.map(([, text]) => text).join(",")}}`;
-    const name = `T${next++}`;
-    const removedLength = fields.reduce(
-      (sum, [, text]) => sum + text.length + 1,
-      0,
-    );
-    const addedLength = shape.length + group.tools.length * (name.length + 1);
-    const netSavings = removedLength * group.tools.length - addedLength;
-    if (netSavings <= 0 || (fields.length === 1 && group.tools.length < 4))
-      continue;
-    definitions.set(shape, name);
-    for (const toolId of group.tools)
-      topMixins.set(`${toolId}:${name}`, {
-        name,
-        fields: new Set(fields.map(([field]) => field)),
-      });
-  }
-  return { definitions, topMixins };
-}
-
-function compactSignature(
-  schema: any,
-  shared: Map<string, string>,
-  mixins: { name: string; fields: Set<string> }[] = [],
-): string {
-  if (
-    schema?.type === "object" &&
-    Object.keys(schema.properties ?? {}).length
-  ) {
-    const required = new Set<string>(schema.required ?? []);
-    const fields = Object.entries(schema.properties)
-      .filter(([name]) => !mixins.some((m) => m.fields.has(name)))
-      .map(
-        ([name, prop]) =>
-          `${name}${required.has(name) ? "" : "?"}:${compactSignature(prop, shared)}`,
-      );
-    const base = `{${fields.join(",")}}`;
-    const compacted = [...shared.entries()]
-      .sort((a, b) => b[0].length - a[0].length)
-      .reduce((text, [shape, name]) => text.replaceAll(shape, name), base);
-    return compacted + mixins.map((m) => `&${m.name}`).join("");
-  }
-  const raw = signature(schema);
-  if (!shared.size) return compactText(raw);
-  return compactText(
-    [...shared.entries()]
-      .sort((a, b) => b[0].length - a[0].length)
-      .reduce((text, [shape, name]) => text.replaceAll(shape, name), raw),
+function compactType(schema: any) {
+  return signature(schema).replace(/"(?:\\.|[^"\\])*"|, /g, (token) =>
+    token === ", " ? "," : token,
   );
 }
 
-function serviceGuide(slug: string, shared: Map<string, string>): string {
-  const base = [...(meta[slug as keyof typeof meta].instructions ?? "")];
+function compactSharedPlan(tools: DiscoveryTool[]) {
+  const occurrences = new Map<string, number[]>();
+  const nested = new Set<string>();
+  function visit(node: any) {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "object" && node.properties)
+      nested.add(compactType(node));
+    for (const child of Object.values(node)) visit(child);
+  }
+  const rows = tools.map((tool, i) => {
+    const schema = tool.outputSchema as any;
+    return Object.entries(schema.properties ?? {}).map(([key, prop]) => {
+      visit(prop);
+      const field =
+        key + (schema.required?.includes(key) ? ":" : "?:") + compactType(prop);
+      const ids = occurrences.get(field) ?? [];
+      ids.push(i);
+      occurrences.set(field, ids);
+      return field;
+    });
+  });
+  const groups = new Map<string, string[]>();
+  for (const [field, ids] of occurrences) {
+    if (ids.length < 2) continue;
+    const key = ids.join(",");
+    const fields = groups.get(key) ?? [];
+    fields.push(field);
+    groups.set(key, fields);
+  }
+  const shapes = [...nested].sort((a, b) => b.length - a.length);
+  const object = (fields: string[]) => "{" + fields.join(",") + "}";
+  function render(mixins: string[][]) {
+    const removed = new Set(mixins.flat());
+    const bodies = rows.map((fields) =>
+      object(fields.filter((f) => !removed.has(f))),
+    );
+    const values = [...bodies, ...mixins.map(object)];
+    const firstType = values.length;
+    // Fold parents first so a child shared only inside one definition stays inline.
+    for (const shape of shapes) {
+      const count = values.reduce((n, v) => n + v.split(shape).length - 1, 0);
+      if (count < 2) continue;
+      const name = "T" + (values.length - firstType + 1);
+      if (
+        count * (jsonBytes(shape) - jsonBytes(name)) <=
+        jsonBytes("\nshared " + name + "=" + shape) - 2
+      )
+        continue;
+      for (let i = 0; i < values.length; i++)
+        values[i] = values[i].replaceAll(shape, name);
+      values.push(shape);
+    }
+    const types = [
+      ...values.slice(firstType),
+      ...values.slice(rows.length, firstType),
+    ];
+    const outputs = rows.map((fields, i) => {
+      const parts = [values[i]];
+      mixins.forEach(([field], j) => {
+        if (fields.includes(field))
+          parts.push("T" + (values.length - firstType + j + 1));
+      });
+      return parts.join("&");
+    });
+    const guide = types
+      .map((shape, i) => "\nshared T" + (i + 1) + "=" + shape)
+      .join("");
+    // All other response bytes are invariant between plans, including string delimiters.
+    return { outputs, guide, bytes: jsonBytes([outputs, guide]) };
+  }
+  const accepted: string[][] = [];
+  let best = render(accepted);
+  for (const fields of groups.values()) {
+    if (
+      fields.length === 1 &&
+      encoder.encode(fields[0].slice(fields[0].indexOf(":") + 1)).length < 32
+    )
+      continue;
+    const trial = render([...accepted, fields]);
+    if (best.bytes - trial.bytes >= 24) {
+      accepted.push(fields);
+      best = trial;
+    }
+  }
+  return best;
+}
+
+function serviceGuide(slug: Entry["slug"]) {
+  const base = [...(meta[slug].instructions ?? "")];
   const suffix = "…（指令已截断）";
-  const instruction =
-    base.length <= 500
-      ? base.join("")
-      : base.slice(0, 500 - suffix.length).join("") + suffix;
-  const definitions = [...shared.entries()]
-    .map(([shape, name]) => `shared ${name}=${compactText(shape)}`)
-    .join("");
-  return instruction + definitions;
+  return base.length <= 500
+    ? base.join("")
+    : base.slice(0, 500 - suffix.length).join("") + suffix;
 }
 
 export function search(input: unknown, access: Scope = all) {
@@ -442,44 +391,24 @@ export function search(input: unknown, access: Scope = all) {
   ]
     .filter(Boolean)
     .join(" ");
-  const page = [];
-  const plansByService = new Map<string, SharedPlan>();
-  const service_instructions: Record<string, string> = {};
-  const header = {
-    total,
-    service_instructions,
-    limit: a.limit ?? 20,
-    cursor: a.cursor ?? null,
-    ...(notice ? { notice } : {}),
-  };
-  // Reserve the largest possible cursor before adding whole entries.
-  let remaining =
-    (a.detail ? 24576 : 12288) -
-    encoder.encode(
-      JSON.stringify({
-        ...header,
-        next_cursor: String(total),
-        returned: 50,
-        items: [],
-      }),
-    ).length;
-  for (const { t } of found.slice(offset, offset + (a.limit ?? 20))) {
-    const slug = t.service as Entry["slug"];
-    let guide = "";
-    if (!Object.hasOwn(service_instructions, slug)) {
-      const plan =
-        !a.detail && !a.tool
-          ? (plansByService.get(slug) ?? compactSharedPlan(slug))
-          : { definitions: new Map<string, string>(), topMixins: new Map() };
-      plansByService.set(slug, plan);
-      guide = serviceGuide(slug, plan.definitions);
-      // The empty object braces are already included in the header.
-      remaining -=
-        encoder.encode(JSON.stringify({ [slug]: guide })).length -
-        2 +
-        (page.length ? 1 : 0);
+  const limit = a.limit ?? 20;
+  const compact = !a.detail && !a.tool;
+  const candidates = found.slice(offset, offset + limit).map(({ t }) => t);
+  function renderPage(count: number) {
+    const selected = candidates.slice(0, count);
+    const service_instructions: Record<string, string> = {};
+    const outputs = new Map<string, string>();
+    for (const slug of new Set(
+      selected.map((t) => t.service as Entry["slug"]),
+    )) {
+      const tools = selected.filter((t) => t.service === slug);
+      const plan = compact ? compactSharedPlan(tools) : undefined;
+      service_instructions[slug] = serviceGuide(slug) + (plan?.guide ?? "");
+      tools.forEach((t, i) =>
+        outputs.set(t.id, plan?.outputs[i] ?? compactType(t.outputSchema)),
+      );
     }
-    const item = {
+    const items = selected.map((t) => ({
       id: t.id,
       signature:
         "hub." +
@@ -487,41 +416,41 @@ export function search(input: unknown, access: Scope = all) {
         "." +
         normalize(t.name) +
         "(args: " +
-        compactSignature(t.inputSchema, new Map()) +
+        compactType(t.inputSchema) +
         "): Promise<" +
-        compactSignature(
-          t.outputSchema ?? {},
-          !a.detail && !a.tool
-            ? (plansByService.get(t.service) ?? compactSharedPlan(t.service))
-                .definitions
-            : new Map<string, string>(),
-          !a.detail && !a.tool
-            ? [
-                ...(
-                  plansByService.get(t.service) ?? compactSharedPlan(t.service)
-                ).topMixins.entries(),
-              ]
-                .filter(([key]) => key.startsWith(`${t.id}:`))
-                .map(([, mixin]) => mixin)
-            : [],
-        ) +
+        outputs.get(t.id) +
         ">",
       title: t.title,
       ...(a.detail ? detailSchema(t) : {}),
+    }));
+    const next = offset + count;
+    return {
+      total,
+      service_instructions,
+      limit,
+      cursor: a.cursor ?? null,
+      ...(notice ? { notice } : {}),
+      items,
+      returned: count,
+      next_cursor: next < total ? String(next) : null,
     };
-    remaining -=
-      encoder.encode(JSON.stringify(item)).length + (page.length ? 1 : 0);
-    if (remaining < 0 && page.length) break;
-    if (guide) service_instructions[slug] = guide;
-    page.push(item);
   }
-  const next = offset + page.length;
-  return {
-    ...header,
-    items: page,
-    returned: page.length,
-    next_cursor: next < total ? String(next) : null,
-  };
+  const budget = a.detail ? 24576 : 12288;
+  let page = renderPage(candidates.length);
+  if (jsonBytes(page) <= budget) return page;
+  // Rebuild the guide for the selected prefix so later tools leave no unused types.
+  let low = 2,
+    high = candidates.length - 1;
+  page = renderPage(1);
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const trial = renderPage(mid);
+    if (jsonBytes(trial) <= budget) {
+      page = trial;
+      low = mid + 1;
+    } else high = mid - 1;
+  }
+  return page;
 }
 function discover(input: unknown, access: Scope) {
   if (input === undefined) return overview(access);

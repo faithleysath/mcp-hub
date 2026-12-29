@@ -202,11 +202,76 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
   );
 });
 
+it("expands each page's live, consecutive shared types to the full tool fields", () => {
+  function fields(type: string) {
+    let depth = 0,
+      start = 1;
+    const result: string[] = [];
+    for (let i = 1; i < type.length; i++) {
+      const ch = type[i];
+      if (!depth && (ch === "," || ch === "}")) {
+        if (i > start) result.push(type.slice(start, i));
+        start = i + 1;
+      } else if (ch === "{" || ch === "<") depth++;
+      else if (ch === "}" || ch === ">") depth--;
+    }
+    return result;
+  }
+  for (const service of ["tomato-novel", "files"]) {
+    for (const limit of [50, 5, 1]) {
+      let cursor: string | undefined;
+      do {
+        const page = search({ service, limit, cursor });
+        const guide = page.service_instructions[service];
+        const defs = new Map<string, string>();
+        for (const [, name, shape] of guide.matchAll(
+          /^shared (T\d+)=(.+)$/gm,
+        )) {
+          expect(name).toBe("T" + (defs.size + 1));
+          defs.set(name, shape);
+        }
+        const uses =
+          [...page.items.map((t) => t.signature), ...defs.values()]
+            .join("\n")
+            .match(/\bT\d+\b/g) ?? [];
+        for (const name of defs.keys())
+          expect(uses.filter((x) => x === name).length).toBeGreaterThan(1);
+        const expand = (type: string): string =>
+          type.replace(/\bT\d+\b/g, (name) => expand(defs.get(name)!));
+        for (const item of page.items) {
+          const full = search({ tool: item.id }).items[0].signature.replaceAll(
+            ", ",
+            ",",
+          );
+          const [input, output] = item.signature
+            .slice(0, -1)
+            .split("): Promise<");
+          const [args, expected] = full.slice(0, -1).split("): Promise<");
+          expect(input).toBe(args);
+          const [base, ...mixins] = output.split("&");
+          for (const mixin of mixins) {
+            const parts = fields(defs.get(mixin)!);
+            if (parts.length === 1)
+              expect(
+                Buffer.byteLength(parts[0].split(/:(.*)/)[1]),
+              ).toBeGreaterThanOrEqual(32);
+          }
+          expect(
+            [base, ...mixins].flatMap((x) => fields(expand(x))).sort(),
+            item.id,
+          ).toEqual(fields(expected).sort());
+        }
+        cursor = page.next_cursor ?? undefined;
+      } while (cursor);
+    }
+  }
+});
+
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
   const tomato = search({ service: "tomato-novel", limit: 50 });
   const files = search({ service: "files", limit: 50 });
-  expect(Buffer.byteLength(JSON.stringify(tomato))).toBe(11436);
-  expect(Buffer.byteLength(JSON.stringify(files))).toBe(5275);
+  expect(Buffer.byteLength(JSON.stringify(tomato))).toBeLessThan(12288);
+  expect(Buffer.byteLength(JSON.stringify(files))).toBeLessThanOrEqual(4979);
   expect(tomato.returned).toBe(17);
   expect(tomato.next_cursor).toBeNull();
   expect(files.returned).toBe(11);
@@ -243,15 +308,10 @@ it("attaches guides only for services on the returned page and includes short gu
       "tomato-novel",
       "bilibili",
     ]);
-    expect(page.service_instructions["tomato-novel"]).toContain(
+
+    expect(page.service_instructions["tomato-novel"]).toBe(
       meta["tomato-novel"].instructions,
     );
-    if (detail)
-      expect(page.service_instructions["tomato-novel"]).not.toContain(
-        "shared T",
-      );
-    else
-      expect(page.service_instructions["tomato-novel"]).toContain("shared T");
     expect(page.service_instructions.bilibili).toBe(meta.bilibili.instructions);
     const files = search({ service: "files", limit: 2, detail });
     if (detail) {
@@ -465,7 +525,7 @@ it("SDK handshake, echoes and notification", async () => {
   await Promise.all(waits);
   await client.close();
 });
-it("returns a resumable page for oversized service discovery without stopping the script", async () => {
+it("resumes discovery with the same page size and page-local types", async () => {
   const invoke = vi.fn();
   const result = await execute(
     'const page=hub.api({service:"tomato-novel", limit:5});return [page,hub.api({service:"tomato-novel", limit:5, cursor:page.next_cursor}).items[0]]',
@@ -475,7 +535,8 @@ it("returns a resumable page for oversized service discovery without stopping th
   expect(page.next_cursor).toBe("5");
   expect(result.structuredContent.value).toEqual([
     page,
-    search({ service: "tomato-novel", cursor: page.next_cursor }).items[0],
+    search({ service: "tomato-novel", limit: 5, cursor: page.next_cursor })
+      .items[0],
   ]);
   expect(invoke).not.toHaveBeenCalled();
 });
