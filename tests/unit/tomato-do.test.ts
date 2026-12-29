@@ -1927,3 +1927,64 @@ it("P1-4 & enrich details: omits missing progress timestamp, rejects falsy code,
     serial_count: 88,
   });
 });
+
+it("P1-1: cancelled readWithSnapshot fetcher skips business-table D1 writes after a newer refresh", async () => {
+  const { libDb, env } = makeHarness();
+  const bookId = "7400000000000000001";
+  let releaseA!: () => void;
+  const gateA = new Promise<void>((r) => (releaseA = r));
+  let calls = 0;
+
+  const makeCtx = (signal?: AbortSignal) =>
+    ({
+      db: env.TOMATO_DB,
+      now: () => 1_700_005_000_000,
+      signal,
+      api: {
+        usr: {
+          progressList: vi.fn(async () => {
+            calls++;
+            const n = calls;
+            if (n === 1) {
+              await gateA;
+              return { list: ["111"], trace: ["API-140:0"] };
+            }
+            return { list: ["222"], trace: ["API-140:0"] };
+          }),
+        },
+      },
+    }) as any;
+
+  const acA = new AbortController();
+  const pA = handleGetProgress(
+    { view: "read_chapters", book_id: bookId, force_refresh: true },
+    makeCtx(acA.signal),
+  );
+  await waitFor(() => calls === 1);
+  acA.abort();
+  await expect(pA).rejects.toMatchObject({ code: "INTERRUPTED" });
+
+  const rB = (await handleGetProgress(
+    { view: "read_chapters", book_id: bookId, force_refresh: true },
+    makeCtx(),
+  )) as any;
+  expect(rB.read_item_ids).toEqual(["222"]);
+
+  releaseA();
+  await new Promise((r) => setTimeout(r, 30));
+
+  const chapters = libDb
+    .prepare(
+      "SELECT item_id FROM tomato_read_chapters WHERE book_id = ? ORDER BY item_id",
+    )
+    .all(bookId) as { item_id: string }[];
+  expect(chapters.map((x) => x.item_id)).toEqual(["222"]);
+  const snaps = libDb
+    .prepare(
+      "SELECT payload_json FROM tomato_snapshots WHERE api_id = 'API-140' AND entity_id = ?",
+    )
+    .all(bookId) as { payload_json: string }[];
+  expect(snaps.map((x) => JSON.parse(x.payload_json))).toEqual([
+    { ids: ["222"] },
+  ]);
+});

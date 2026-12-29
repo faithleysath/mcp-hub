@@ -85,7 +85,7 @@ export async function handleSearchBooks(
     now: ctx.now(),
     nowFn: ctx.now,
     signal: ctx.signal,
-    fetcher: async () => {
+    fetcher: async (signal) => {
       const r = await ctx.api.pub.search(mode, {
         query: args.query,
         tab: args.tab ?? "book",
@@ -99,7 +99,11 @@ export async function handleSearchBooks(
         const tabType =
           args.tab === "all" ? 1 : args.tab === "fulltext" ? 5 : 3;
         const cards = parseSearchBooks(j, tabType).slice(0, args.limit ?? 15);
-        if (cards.length) await upsertBooks(ctx.db, cards, ctx.now());
+        if (cards.length) {
+          if (signal.aborted)
+            throw new TomatoError("INTERRUPTED", "Request cancelled");
+          await upsertBooks(ctx.db, cards, ctx.now());
+        }
         payload.books = cards;
         count = cards.length;
       } else if (mode === "suggest") {
@@ -194,7 +198,7 @@ export async function handleDiscoverCatalog(
     now: ctx.now(),
     nowFn: ctx.now,
     signal: ctx.signal,
-    fetcher: async () => {
+    fetcher: async (signal) => {
       const r = await ctx.api.pub.discover(mode, {
         gender: args.gender,
         selection: args.selection,
@@ -217,7 +221,11 @@ export async function handleDiscoverCatalog(
         mode === "rank"
       ) {
         const cards = bookCards(r.json).slice(0, args.limit ?? 15);
-        if (cards.length) await upsertBooks(ctx.db, cards, ctx.now());
+        if (cards.length) {
+          if (signal.aborted)
+            throw new TomatoError("INTERRUPTED", "Request cancelled");
+          await upsertBooks(ctx.db, cards, ctx.now());
+        }
         payload.books = cards;
         count = cards.length;
         meaningful = count > 0;

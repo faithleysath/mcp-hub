@@ -123,7 +123,7 @@ export async function readWithSnapshot<T>(opts: {
   now: number;
   nowFn?: () => number;
   signal?: AbortSignal;
-  fetcher: () => Promise<{
+  fetcher: (signal: AbortSignal) => Promise<{
     value: T;
     meaningful: boolean;
     trace?: string[];
@@ -203,7 +203,7 @@ export async function readWithSnapshot<T>(opts: {
       async (flightSignal) => {
         if (flightSignal.aborted)
           throw new TomatoError("INTERRUPTED", "Cancelled");
-        const freshResult = await opts.fetcher();
+        const freshResult = await opts.fetcher(flightSignal);
         if (flightSignal.aborted)
           throw new TomatoError("INTERRUPTED", "Cancelled");
         const fetchedAtMs = opts.nowFn ? opts.nowFn() : opts.now;

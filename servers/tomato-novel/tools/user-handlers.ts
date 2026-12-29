@@ -189,11 +189,13 @@ export async function handleListShelf(
       now: ctx.now(),
       nowFn: ctx.now,
       signal: ctx.signal,
-      fetcher: async () => {
+      fetcher: async (signal) => {
         const list: any[] = [];
         const trace: string[] = [];
         let cursor = 0;
         for (let page = 0; page < 10; page++) {
+          if (signal.aborted)
+            throw new TomatoError("INTERRUPTED", "Request cancelled");
           const r = await ctx.api.usr.shelfList("history", { offset: cursor });
           trace.push(...r.trace);
           const data = r.json?.data;
@@ -253,10 +255,13 @@ export async function handleListShelf(
               archived_chapters: 0,
             };
           });
-        if (cards.some((c) => c.title))
+        if (cards.some((c) => c.title)) {
+          if (signal.aborted)
+            throw new TomatoError("INTERRUPTED", "Request cancelled");
           await upsertBooks(ctx.db, cards, ctx.now(), {
             preserveExistingTitle: true,
           });
+        }
         const valid = rows.filter((x) => /^\d+$/.test(x.book_id));
         return {
           value: { rows: valid },
@@ -747,7 +752,7 @@ export async function handleGetProgress(
       now: ctx.now(),
       nowFn: ctx.now,
       signal: ctx.signal,
-      fetcher: async () => {
+      fetcher: async (signal) => {
         const r = await ctx.api.usr.progressList("read_chapters", {
           book_id: bookId,
           offset: 0,
@@ -755,6 +760,8 @@ export async function handleGetProgress(
         });
         const ids = r.list.filter((x) => /^\d+$/.test(x));
         if (ids.length > 0) {
+          if (signal.aborted)
+            throw new TomatoError("INTERRUPTED", "Request cancelled");
           const now = ctx.now();
           await ctx.db.batch([
             ctx.db
@@ -1102,10 +1109,12 @@ export async function handleListMarks(
           now: ctx.now(),
           nowFn: ctx.now,
           signal: ctx.signal,
-          fetcher: async () => {
+          fetcher: async (signal) => {
             const r = await readMarkPages(ctx, "items", args.book_id);
             const list = r.list;
             if (Array.isArray(list) && list.length) {
+              if (signal.aborted)
+                throw new TomatoError("INTERRUPTED", "Request cancelled");
               await upsertRemoteMarks(ctx.db, args.book_id, list, ctx.now());
             }
             return {
@@ -1123,6 +1132,12 @@ export async function handleListMarks(
         }
       }
     } catch (e) {
+      if (
+        e instanceof TomatoError &&
+        e.code === "INTERRUPTED" &&
+        ctx.signal?.aborted
+      )
+        throw e;
       if (e instanceof TomatoError && e.code === "TOOL_NOT_ALLOWED") {
         if (origin === "remote") throw e;
         message = "Account not connected; showing local marks only";
