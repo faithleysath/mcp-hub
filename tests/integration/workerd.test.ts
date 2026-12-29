@@ -593,6 +593,13 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
       name: "notes.txt",
       content: "中文笔记",
     });
+    expect(file.file_id).toMatch(/^f_[0-9a-z]{12}$/);
+    const { link } = await call("create_link", { file_id: file.file_id });
+    expect(link.link_id).toMatch(/^l_[0-9a-z]{12}$/);
+    expect(link.url).toMatch(/\/d\/[\w-]{43}$/);
+    expect(await call("revoke_link", { link_id: link.link_id })).toMatchObject({
+      revoked: 1,
+    });
     expect(
       await call("get_file", {
         file_id: file.file_id,

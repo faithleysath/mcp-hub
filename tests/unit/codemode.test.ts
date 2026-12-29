@@ -560,7 +560,7 @@ it("preserves structured errors across QuickJS without trusting guest messages",
 });
 it("exports eligible files in first-use order and omits excess images", async () => {
   const files = Array.from({ length: 9 }, (_, i) => ({
-    file_id: crypto.randomUUID(),
+    file_id: "f_" + String(i).padStart(12, "0"),
     kind: "image",
     name: i + ".png",
     mime_type: "image/png",

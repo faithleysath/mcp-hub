@@ -4640,8 +4640,7 @@
           "properties": {
             "file_id": {
               "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "pattern": "^f_[0-9a-z]{12}$",
               "description": "文件编号。"
             },
             "name": {
@@ -4716,8 +4715,7 @@
           "properties": {
             "link_id": {
               "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "pattern": "^l_[0-9a-z]{12}$",
               "description": "短链编号。"
             },
             "filename": {
@@ -4838,8 +4836,7 @@
       "properties": {
         "file_id": {
           "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "pattern": "^f_[0-9a-z]{12}$",
           "description": "预留的文件编号。"
         },
         "upload": {
@@ -4947,8 +4944,7 @@
       "properties": {
         "file_id": {
           "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "pattern": "^f_[0-9a-z]{12}$",
           "description": "预留上传取得的文件编号。"
         },
         "create_link": {
@@ -4978,8 +4974,7 @@
           "properties": {
             "file_id": {
               "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "pattern": "^f_[0-9a-z]{12}$",
               "description": "文件编号。"
             },
             "name": {
@@ -5054,8 +5049,7 @@
           "properties": {
             "link_id": {
               "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "pattern": "^l_[0-9a-z]{12}$",
               "description": "短链编号。"
             },
             "filename": {
@@ -5169,7 +5163,7 @@
         "cursor": {
           "description": "翻页游标，填写上一页返回的 next_cursor。",
           "type": "string",
-          "pattern": "^\\d{13}:[a-f0-9-]{36}$"
+          "pattern": "^\\d{13}:f_[0-9a-z]{12}$"
         },
         "limit": {
           "default": 20,
@@ -5192,8 +5186,7 @@
             "properties": {
               "file_id": {
                 "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "pattern": "^f_[0-9a-z]{12}$",
                 "description": "文件编号。"
               },
               "name": {
@@ -5265,10 +5258,16 @@
           }
         },
         "next_cursor": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{13}:f_[0-9a-z]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "下一页的游标，末页为空。"
         },
         "freshness": {
           "type": "object",
@@ -5325,8 +5324,7 @@
       "properties": {
         "file_id": {
           "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "pattern": "^f_[0-9a-z]{12}$",
           "description": "要查看的文件编号。"
         },
         "mode": {
@@ -5368,8 +5366,7 @@
           "properties": {
             "file_id": {
               "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "pattern": "^f_[0-9a-z]{12}$",
               "description": "文件编号。"
             },
             "name": {
@@ -5446,8 +5443,7 @@
             "properties": {
               "link_id": {
                 "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "pattern": "^l_[0-9a-z]{12}$",
                 "description": "短链编号。"
               },
               "filename": {
@@ -5786,8 +5782,7 @@
       "properties": {
         "file_id": {
           "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "pattern": "^f_[0-9a-z]{12}$",
           "description": "要更新的文件编号。"
         },
         "name": {
@@ -5827,8 +5822,7 @@
           "properties": {
             "file_id": {
               "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "pattern": "^f_[0-9a-z]{12}$",
               "description": "文件编号。"
             },
             "name": {
@@ -5956,8 +5950,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "pattern": "^f_[0-9a-z]{12}$",
             "description": "待删除的文件编号。"
           },
           "description": "待删除的文件编号列表。"
@@ -5976,8 +5969,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "pattern": "^f_[0-9a-z]{12}$",
             "description": "已删除的文件编号。"
           },
           "description": "本次实际完成删除的文件编号列表。"
@@ -6043,8 +6035,7 @@
       "properties": {
         "file_id": {
           "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "pattern": "^f_[0-9a-z]{12}$",
           "description": "要分享的文件编号。"
         },
         "ttl_sec": {
@@ -6074,8 +6065,7 @@
           "properties": {
             "link_id": {
               "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "pattern": "^l_[0-9a-z]{12}$",
               "description": "短链编号。"
             },
             "filename": {
@@ -6162,14 +6152,12 @@
         "file_id": {
           "description": "要撤销全部短链的文件编号。",
           "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          "pattern": "^f_[0-9a-z]{12}$"
         },
         "link_id": {
           "description": "要单独停用的短链编号。",
           "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          "pattern": "^l_[0-9a-z]{12}$"
         }
       },
       "additionalProperties": false

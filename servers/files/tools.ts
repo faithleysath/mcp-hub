@@ -8,7 +8,8 @@ import {
   size,
   issued as issuedSchema,
   link as linkSchema,
-  id,
+  fileId,
+  linkId,
   linkTTL,
   ttl,
   mime,
@@ -50,11 +51,11 @@ const file = fileSchema.extend({
   ),
   source_service:
     fileSchema.shape.source_service.describe("产出文件的服务标识。"),
-  file_id: id.describe("文件编号。"),
+  file_id: fileId.describe("文件编号。"),
   name: name.describe("文件名。"),
 });
 const linkFields = {
-  link_id: id.describe("短链编号。"),
+  link_id: linkId.describe("短链编号。"),
   filename: name.describe("下载文件名。"),
 };
 const link = linkSchema.extend(linkFields);
@@ -107,7 +108,7 @@ export const tools = [
       ttl_sec: ttl.optional().describe("文件保留时长，单位为秒。"),
     }),
     {
-      file_id: id.describe("预留的文件编号。"),
+      file_id: fileId.describe("预留的文件编号。"),
       upload: z
         .strictObject({
           method: z.literal("PUT").describe("上传使用的 HTTP 方法。"),
@@ -131,7 +132,7 @@ export const tools = [
     "确认上传入库",
     "直传完成后核验文件字节数并将其转为可读状态。对已入库文件重复调用会直接返回文件信息，不会重复签发短链。",
     z.strictObject({
-      file_id: id.describe("预留上传取得的文件编号。"),
+      file_id: fileId.describe("预留上传取得的文件编号。"),
       create_link: z
         .boolean()
         .default(false)
@@ -170,7 +171,13 @@ export const tools = [
         .default(20)
         .describe("本页返回的文件条数。"),
     }),
-    { items: z.array(file), next_cursor: z.string().nullable() },
+    {
+      items: z.array(file),
+      next_cursor: listing.shape.cursor
+        .unwrap()
+        .nullable()
+        .describe("下一页的游标，末页为空。"),
+    },
     "1010",
   ),
   def(
@@ -178,7 +185,7 @@ export const tools = [
     "查看与预览文件",
     "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。",
     z.strictObject({
-      file_id: id.describe("要查看的文件编号。"),
+      file_id: fileId.describe("要查看的文件编号。"),
       mode: z
         .enum(["meta", "text", "image"])
         .default("meta")
@@ -257,7 +264,7 @@ export const tools = [
     "修改文件名或媒体类型、延长保留期（最晚至创建后 30 天，不延长已有短链），或向 1 MiB 内的文本文件末尾追加内容。",
     z
       .strictObject({
-        file_id: id.describe("要更新的文件编号。"),
+        file_id: fileId.describe("要更新的文件编号。"),
         name: name.optional().describe("新的文件名，不含路径或首尾空白。"),
         mime_type: mime
           .optional()
@@ -285,14 +292,14 @@ export const tools = [
     "永久删除一个或多个文件并使关联短链全部失效，调用前须确认用户意图。已过期或不存在的编号会自动跳过。",
     z.strictObject({
       file_ids: z
-        .array(id.describe("待删除的文件编号。"))
+        .array(fileId.describe("待删除的文件编号。"))
         .min(1)
         .max(20)
         .describe("待删除的文件编号列表。"),
     }),
     {
       deleted_ids: z
-        .array(id.describe("已删除的文件编号。"))
+        .array(fileId.describe("已删除的文件编号。"))
         .describe("本次实际完成删除的文件编号列表。"),
       deleted_count: z.int().describe("本次实际删除的文件总数。"),
     },
@@ -303,7 +310,7 @@ export const tools = [
     "签发下载短链",
     "为已入库文件生成可随时撤销的下载短链，有效期不超过文件到期时间。完整地址只在此处返回一次，切勿记录日志。",
     z.strictObject({
-      file_id: id.describe("要分享的文件编号。"),
+      file_id: fileId.describe("要分享的文件编号。"),
       ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
       filename: name
         .optional()
@@ -318,8 +325,8 @@ export const tools = [
     "立即停用指定短链或某文件的全部短链，文件本身保留。link_id 与 file_id 须且仅填其一，执行前先确认撤销范围。",
     z
       .strictObject({
-        file_id: id.optional().describe("要撤销全部短链的文件编号。"),
-        link_id: id.optional().describe("要单独停用的短链编号。"),
+        file_id: fileId.optional().describe("要撤销全部短链的文件编号。"),
+        link_id: linkId.optional().describe("要单独停用的短链编号。"),
       })
       .refine((a) => !!a.file_id !== !!a.link_id),
     { revoked: z.int().describe("本次实际停用的短链条数。") },

@@ -90,7 +90,7 @@ export async function files(
       const [time, last] = a.cursor?.split(":") ?? [null, null];
       const rows = await db
         .prepare(
-          "SELECT * FROM files WHERE state='ready' AND expires_at>? AND kind=coalesce(?,kind) AND source_service=coalesce(?,source_service) AND instr(lower(name),lower(?))>0 AND (? IS NULL OR (created_at,id)<(?,?)) ORDER BY created_at DESC,id DESC LIMIT ?",
+          "SELECT * FROM files WHERE id GLOB 'f_*' AND state='ready' AND expires_at>? AND kind=coalesce(?,kind) AND source_service=coalesce(?,source_service) AND instr(lower(name),lower(?))>0 AND (? IS NULL OR (created_at,id)<(?,?)) ORDER BY created_at DESC,id DESC LIMIT ?",
         )
         .bind(
           Date.now(),

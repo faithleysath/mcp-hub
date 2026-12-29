@@ -86,6 +86,18 @@ export async function ready(env: Env, id: string) {
 }
 const maxBytes = 10 * 1024 ** 3,
   maxFiles = 2000;
+function shortId(prefix: "f_" | "l_") {
+  const bytes = new Uint8Array(16);
+  let suffix = "";
+  for (;;) {
+    for (const byte of crypto.getRandomValues(bytes)) {
+      // Each base36 digit has exactly seven representatives below 252.
+      if (byte >= 252) continue;
+      suffix += (byte % 36).toString(36);
+      if (suffix.length === 12) return prefix + suffix;
+    }
+  }
+}
 export async function reserve(
   env: Env,
   input: unknown,
@@ -95,7 +107,7 @@ export async function reserve(
   const a = upload.parse(input),
     now = signed ? Math.floor(Date.now() / 1000) * 1000 : Date.now(),
     expires = now + (a.ttl_sec ?? policy.file_ttl_sec) * 1000,
-    id = crypto.randomUUID(),
+    id = shortId("f_"),
     key =
       "f/" +
       new Date(now).toISOString().slice(0, 7) +
@@ -254,15 +266,7 @@ export async function issue(
   const row = await env.DB.prepare(
     "INSERT INTO file_links(id,file_id,token_hash,filename,created_at,expires_at) SELECT ?,id,?,coalesce(?,name),?,min(?,expires_at) FROM files WHERE id=? AND state='ready' AND expires_at>? RETURNING id link_id,filename,created_at,expires_at",
   )
-    .bind(
-      crypto.randomUUID(),
-      hash,
-      name ?? null,
-      now,
-      now + ttl * 1000,
-      id,
-      now,
-    )
+    .bind(shortId("l_"), hash, name ?? null, now, now + ttl * 1000, id, now)
     .first();
   if (!row) throw new Fault("NOT_FOUND");
   return { ...row, url: downloadOrigin(env) + "/d/" + token };

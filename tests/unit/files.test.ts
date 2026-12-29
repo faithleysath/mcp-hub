@@ -20,6 +20,7 @@ it("aligns short PUT windows and rejects extensions past the absolute lifetime",
     mime_type: "text/plain",
     ttl_sec: 60,
   });
+  expect(upload.file_id).toMatch(/^f_[0-9a-z]{12}$/);
   expect(new URL(upload.upload.url).searchParams.get("X-Amz-Expires")).toBe(
     "60",
   );
@@ -39,6 +40,69 @@ it("aligns short PUT windows and rejects extensions past the absolute lifetime",
     call("update_file", { file_id: file.file_id, ttl_sec });
   expect((await extend(2592000)).code).toBe("LIMIT_EXCEEDED");
   expect((await extend(60)).file.file_id).toBe(file.file_id);
+});
+it("rejects biased bytes and refills before issuing a file ID", async () => {
+  const { call } = setup();
+  const random = vi.spyOn(crypto, "getRandomValues");
+  random.mockImplementationOnce((buffer) => {
+    (buffer as Uint8Array).fill(255).set([252, 253, 254, 255, 0, 35, 36, 251]);
+    return buffer;
+  });
+  random.mockImplementationOnce((buffer) => {
+    (buffer as Uint8Array).fill(10);
+    return buffer;
+  });
+  const { file } = await call("put_file", { name: "a", content: "a" });
+  expect(file.file_id).toBe("f_0z0zaaaaaaaa");
+});
+it("isolates file and link IDs and pages past only current file records", async () => {
+  const { call, db, env } = setup();
+  const { file, link } = await call("put_file", {
+    name: "a",
+    content: "a",
+    create_link: true,
+  });
+  const { file: other } = await call("put_file", { name: "b", content: "b" });
+  expect(file.file_id).toMatch(/^f_[0-9a-z]{12}$/);
+  expect(link.link_id).toMatch(/^l_[0-9a-z]{12}$/);
+  const old = crypto.randomUUID(),
+    now = Date.now();
+  db.prepare(
+    "INSERT INTO files VALUES(?, 'obsolete','x','text/plain','text','files','ready',1,1,'tag',?,?,0)",
+  ).run(old, now + 1, now + 60000);
+  const page = await call("list_files", { limit: 1 });
+  expect(page.next_cursor).toMatch(/^\d{13}:f_[0-9a-z]{12}$/);
+  const last = await call("list_files", { cursor: page.next_cursor, limit: 1 });
+  expect(last.next_cursor).toBeNull();
+  expect(new Set([page.items[0].file_id, last.items[0].file_id])).toEqual(
+    new Set([file.file_id, other.file_id]),
+  );
+  for (const file_id of [
+    old,
+    link.link_id,
+    "f_12345678901",
+    "f_1234567890123",
+    "f_12345678901A",
+  ]) {
+    expect((await call("get_file", { file_id })).code).toBe(
+      "INVALID_ARGUMENTS",
+    );
+    expect(
+      (await call("list_files", { cursor: now + ":" + file_id })).code,
+    ).toBe("INVALID_ARGUMENTS");
+  }
+  expect(
+    (await call("delete_files", { file_ids: [file.file_id, link.link_id] }))
+      .code,
+  ).toBe("INVALID_ARGUMENTS");
+  expect((await call("revoke_link", { link_id: file.file_id })).code).toBe(
+    "INVALID_ARGUMENTS",
+  );
+  db.prepare("UPDATE files SET expires_at=1 WHERE id=?").run(old);
+  await cleanFiles(env);
+  expect(
+    db.prepare("SELECT id FROM files WHERE id=?").get(old),
+  ).toBeUndefined();
 });
 function setup() {
   const { DB, db } = fixture();
@@ -341,7 +405,7 @@ it("rolls back failed direct puts and serializes competing appends with a new ke
   const ids = [file.file_id, other.file.file_id];
   expect(
     await call("delete_files", {
-      file_ids: [...ids, ...ids, crypto.randomUUID()],
+      file_ids: [...ids, ...ids, "f_000000000000"],
     }),
   ).toMatchObject({ deleted_count: 2, deleted_ids: ids });
   expect(objects.size).toBe(0);

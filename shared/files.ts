@@ -33,14 +33,21 @@ export const mime = z
   .regex(/^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/)
   .describe("无参数的小写媒体类型。");
 export const fileKind = z.enum(["image", "audio", "video", "text", "binary"]);
-export const id = z.uuid().describe("文件或短链的编号。");
+export const fileId = z
+  .string()
+  .regex(/^f_[0-9a-z]{12}$/)
+  .describe("文件编号。");
+export const linkId = z
+  .string()
+  .regex(/^l_[0-9a-z]{12}$/)
+  .describe("短链编号。");
 export const size = z
   .int()
   .min(1)
   .max(limits.max_file_bytes)
   .describe("文件的精确字节数。");
 export const fileObject = z.strictObject({
-  file_id: id,
+  file_id: fileId,
   name,
   mime_type: mime,
   kind: fileKind,
@@ -51,7 +58,7 @@ export const fileObject = z.strictObject({
   expires_at: z.int(),
 });
 export const link = z.strictObject({
-  link_id: id,
+  link_id: linkId,
   filename: name,
   created_at: z.int(),
   expires_at: z.int(),
@@ -141,8 +148,8 @@ export const listing = z.strictObject({
   query: z.string().max(180).optional().describe("文件名中包含的文字。"),
   cursor: z
     .string()
-    .regex(/^\d{13}:[a-f0-9-]{36}$/)
-    .describe("上一页返回的翻页游标。")
-    .optional(),
+    .regex(/^\d{13}:f_[0-9a-z]{12}$/)
+    .optional()
+    .describe("上一页返回的翻页游标。"),
   limit: z.int().min(1).max(50).default(20).describe("每页显示的文件数。"),
 });
