@@ -463,6 +463,16 @@ export async function runArchiveSlice(
         stuck,
         clock(),
       );
+      if (recovered === "rate") {
+        backoffUntil = await applyCooldown(
+          db,
+          bookId,
+          Number(cur.consecutive_errors),
+          clock(),
+          "HTTP_RATE",
+        );
+        break;
+      }
       if (recovered) {
         okIds.add(stuck.item_id);
         const adv2 = advanceContiguousCursor(
@@ -575,7 +585,7 @@ async function trySingleChapterFallback(
     upstream_version: string;
   },
   now: number,
-): Promise<boolean> {
+): Promise<boolean | "rate"> {
   try {
     if (deps.upstream.readChapter) {
       const r = await deps.upstream.readChapter(bookId, target.item_id);
@@ -598,7 +608,7 @@ async function trySingleChapterFallback(
     }
     const b = await deps.upstream.fetchBatch155(bookId, [target.item_id], []);
     if (b.topCode === 101003 || b.httpStatus === 429 || b.httpStatus === 412)
-      return false;
+      return "rate";
     const got = b.items[target.item_id];
     if (!got?.clean || !got.text) return false;
     const parsed = parseChapterHtml(got.text);
@@ -613,7 +623,15 @@ async function trySingleChapterFallback(
       now,
     });
     return true;
-  } catch {
+  } catch (e) {
+    if (
+      e instanceof TomatoError &&
+      (e.code === "RATE_LIMITED" ||
+        Number(e.opts.upstreamCode) === 101003 ||
+        e.opts.httpStatus === 429 ||
+        e.opts.httpStatus === 412)
+    )
+      return "rate";
     return false;
   }
 }

@@ -1,4 +1,4 @@
-import { gunzipBytes, gzipBytes } from "../protocol/crypto";
+import { gunzipBytes, gzipBytes, sha256hex } from "../protocol/crypto";
 import { tokenizeForIndex } from "../search/bigram";
 import type { LibraryBlobStore } from "../ports";
 
@@ -70,6 +70,7 @@ export async function exportWeeklySnapshot(
 ): Promise<{ week: string; tables: Record<string, number> }> {
   const week = isoWeekKey(nowMs);
   const counts: Record<string, number> = {};
+  const checksums: Record<string, string> = {};
   for (const table of BACKUP_TABLES) {
     const rows = await db
       .prepare(`SELECT * FROM ${table}`)
@@ -77,6 +78,7 @@ export async function exportWeeklySnapshot(
     const lines = rows.results.map((r) => JSON.stringify(r)).join("\n");
     const body = gzipBytes(new TextEncoder().encode(lines ? lines + "\n" : ""));
     counts[table] = rows.results.length;
+    checksums[table] = sha256hex(body);
     await library.put(`tomato/snapshots/${week}/${table}.jsonl.gz`, body, {
       contentType: "application/gzip",
       onlyIfAbsent: false,
@@ -88,7 +90,8 @@ export async function exportWeeklySnapshot(
     week,
     exported_at: new Date(nowMs).toISOString(),
     tables: BACKUP_TABLES,
-    counts: counts,
+    counts,
+    checksums,
   });
   await library.put(
     `tomato/snapshots/${week}/manifest.json`,
@@ -136,6 +139,7 @@ export async function restoreWeeklySnapshot(
   );
   if (!manifestObj) throw new Error("Backup manifest not found");
   const manifest = JSON.parse(new TextDecoder().decode(manifestObj.bytes)) as {
+    checksums: Record<string, string>;
     tables: BackupTable[];
     counts: Record<string, number>;
   };
@@ -144,7 +148,8 @@ export async function restoreWeeklySnapshot(
   for (const table of BACKUP_TABLES) {
     if (!manifest.tables.includes(table)) continue;
     const obj = await library.get(`tomato/snapshots/${week}/${table}.jsonl.gz`);
-    if (!obj) continue;
+    if (!obj || sha256hex(obj.bytes) !== manifest.checksums?.[table])
+      throw new Error("Backup table missing or checksum mismatch");
     const text = new TextDecoder().decode(gunzipBytes(obj.bytes));
     const lines = text.split("\n").filter((l) => l.trim());
     const pkCols = PK_MAP[table].split(", ");

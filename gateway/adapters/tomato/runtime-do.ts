@@ -72,8 +72,10 @@ const USER_METHODS = new Set([
 const APPROVED_QR_REDIRECT_SUFFIXES = ["fanqienovel.com", "snssdk.com"];
 
 type LaneState = {
-  tail: Promise<void>;
-  pending: number;
+  queue: { exclusive: boolean; pacingMs: number; start: () => void }[];
+  active: number;
+  exclusive: boolean;
+  timer?: ReturnType<typeof setTimeout>;
   lastStartAt: number;
 };
 
@@ -106,8 +108,8 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
   private vault: CredentialVault | null = null;
   private transport: HttpTransport = new DirectHttpTransport();
   private lanes: Record<"public" | "user", LaneState> = {
-    public: { tail: Promise.resolve(), pending: 0, lastStartAt: 0 },
-    user: { tail: Promise.resolve(), pending: 0, lastStartAt: 0 },
+    public: { queue: [], active: 0, exclusive: false, lastStartAt: 0 },
+    user: { queue: [], active: 0, exclusive: false, lastStartAt: 0 },
   };
   private deviceMem = new Map<
     string,
@@ -116,6 +118,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
   private deviceMutex: Promise<void> = Promise.resolve();
   private archiveChain: Promise<unknown> = Promise.resolve();
   private alarmRunning = false;
+  private snapshotRunning = false;
   private lanePorts: LaneRuntimePorts;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -182,10 +185,10 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
       getDevice: (kind, signal) => this.getDevice(kind, signal),
       rotateDevice: (kind) => this.rotateDevice(kind),
       getUserSession: () => this.getUserSessionInternal(),
-      saveUserJar: (jar) => this.saveUserJarInternal(jar),
-      markUserExpired: () => this.markUserExpiredInternal(),
-      laneGate: (laneKind, pacingMs, fn) =>
-        this.runInLane(laneKind, pacingMs, fn),
+      saveUserJar: (jar, epoch) => this.saveUserJarInternal(jar, epoch),
+      markUserExpired: (epoch) => this.markUserExpiredInternal(epoch),
+      laneGate: (laneKind, pacingMs, fn, exclusive, signal) =>
+        this.runInLane(laneKind, pacingMs, fn, exclusive, signal),
     };
   }
 
@@ -205,29 +208,70 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     lane: "public" | "user",
     pacingMs: number,
     fn: () => Promise<T>,
+    exclusive = lane === "user",
+    signal?: AbortSignal,
   ): Promise<T> {
     const s = this.lanes[lane];
-    if (s.pending >= 16)
+    if (s.queue.length + s.active >= 16)
       throw new TomatoError("BUSY", "Runtime lane queue is full", {
         retryable: true,
         retryAfterSec: 3,
       });
-    s.pending++;
-    let release!: () => void;
-    const prev = s.tail;
-    s.tail = new Promise<void>((resolve) => {
-      release = resolve;
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => {
+        const index = s.queue.indexOf(entry);
+        if (index >= 0) s.queue.splice(index, 1);
+        reject(new TomatoError("INTERRUPTED", "Cancelled before dispatch"));
+        this.drainLane(lane);
+      };
+      const entry = {
+        exclusive,
+        pacingMs,
+        start: () => {
+          signal?.removeEventListener("abort", abort);
+          void (async () => {
+            try {
+              resolve(await fn());
+            } catch (error) {
+              reject(error);
+            } finally {
+              s.active--;
+              s.exclusive = false;
+              this.drainLane(lane);
+            }
+          })();
+        },
+      };
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      s.queue.push(entry);
+      this.drainLane(lane);
     });
-    await prev;
-    try {
-      const waitMs = Math.max(0, pacingMs - (Date.now() - s.lastStartAt));
-      if (waitMs > 0) await sleep(waitMs);
-      s.lastStartAt = Date.now();
-      return await fn();
-    } finally {
-      s.pending--;
-      release();
+  }
+
+  private drainLane(lane: "public" | "user") {
+    const s = this.lanes[lane];
+    if (s.timer !== undefined) clearTimeout(s.timer);
+    s.timer = undefined;
+    const head = s.queue[0];
+    if (
+      !head ||
+      s.exclusive ||
+      (head.exclusive && s.active) ||
+      s.active >= (lane === "public" ? 3 : 2)
+    )
+      return;
+    const wait = s.lastStartAt + head.pacingMs - Date.now();
+    if (wait > 0) {
+      s.timer = setTimeout(() => this.drainLane(lane), wait);
+      return;
     }
+    s.queue.shift();
+    s.lastStartAt = Date.now();
+    s.active++;
+    s.exclusive = head.exclusive;
+    head.start();
+    if (s.queue.length) this.drainLane(lane);
   }
 
   private async scheduleNextAlarm(nextMs: number, force = false) {
@@ -465,22 +509,24 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     }
   }
 
-  private async saveUserJarInternal(jar: CookieJar) {
+  private async saveUserJarInternal(jar: CookieJar, epoch: number) {
     const cipher = await this.getVault().encryptJson(jar, "tomato:v1:user-jar");
     const now = Date.now();
     this.sql(
-      "UPDATE credential SET jar_cipher = ?, credential_updated_at = ?, updated_at = ? WHERE id = 1",
+      "UPDATE credential SET jar_cipher = ?, credential_updated_at = ?, updated_at = ? WHERE id = 1 AND credential_epoch = ?",
       cipher,
       now,
       now,
+      epoch,
     );
   }
 
-  private async markUserExpiredInternal() {
+  private async markUserExpiredInternal(epoch: number) {
     const now = Date.now();
     this.sql(
-      "UPDATE credential SET session_status = 'expired', last_error_code = 'SESSION_EXPIRED', updated_at = ? WHERE id = 1",
+      "UPDATE credential SET credential_epoch = credential_epoch + 1, session_status = 'expired', last_error_code = 'SESSION_EXPIRED', updated_at = ? WHERE id = 1 AND credential_epoch = ?",
       now,
+      epoch,
     );
     await this.mirrorAccountToD1();
   }
@@ -556,7 +602,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
         };
       const engine = new TomatoProtocolEngine(
         this.lanePorts,
-        AbortSignal.timeout(90_000),
+        AbortSignal.timeout(55_000),
       );
       const target = (req.target === "pub"
         ? engine.pub
@@ -702,6 +748,19 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
   }
 
   async pollQrLogin(
+    ownerHash: string,
+    attemptId: string,
+  ): Promise<RpcResult<unknown>> {
+    try {
+      return await this.runInLane("user", 450, () =>
+        this.pollQrExclusive(ownerHash, attemptId),
+      );
+    } catch (e) {
+      return this.mapModalException(e);
+    }
+  }
+
+  private async pollQrExclusive(
     ownerHash: string,
     attemptId: string,
   ): Promise<RpcResult<unknown>> {
@@ -1021,18 +1080,28 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     ownerHash: string,
     attemptId: string,
   ): Promise<RpcResult<{ cancelled: true }>> {
-    const rows = this.sql(
-      "SELECT owner_hash FROM login_attempts WHERE attempt_id = ?",
-      attemptId,
-    );
-    if (rows[0] && String(rows[0].owner_hash) !== ownerHash)
-      return err(404, "ATTEMPT_NOT_FOUND", "QR attempt not found");
-    this.sql(
-      "UPDATE login_attempts SET status = 'expired', state_cipher = '', cached_status_json = ? WHERE attempt_id = ?",
-      JSON.stringify({ status: "expired", error_code: null }),
-      attemptId,
-    );
-    return { ok: true, value: { cancelled: true } };
+    try {
+      return await this.runInLane<RpcResult<{ cancelled: true }>>(
+        "user",
+        450,
+        async () => {
+          const rows = this.sql(
+            "SELECT owner_hash FROM login_attempts WHERE attempt_id = ?",
+            attemptId,
+          );
+          if (rows[0] && String(rows[0].owner_hash) !== ownerHash)
+            return err(404, "ATTEMPT_NOT_FOUND", "QR attempt not found");
+          this.sql(
+            "UPDATE login_attempts SET status = 'expired', state_cipher = '', cached_status_json = ? WHERE attempt_id = ?",
+            JSON.stringify({ status: "expired", error_code: null }),
+            attemptId,
+          );
+          return { ok: true, value: { cancelled: true } };
+        },
+      );
+    } catch (e) {
+      return this.mapModalException(e);
+    }
   }
 
   async connectCookie(
@@ -1149,7 +1218,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
           );
         } else if (info.json?.code === -1 || info.status === 401) {
           this.sql(
-            "UPDATE credential SET session_status = 'expired', last_error_code = 'SESSION_EXPIRED', updated_at = ? WHERE id = 1",
+            "UPDATE credential SET credential_epoch = credential_epoch + 1, session_status = 'expired', last_error_code = 'SESSION_EXPIRED', updated_at = ? WHERE id = 1",
             now,
           );
         } else {
@@ -1376,9 +1445,16 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
           .first<{ n: number }>()
       : null;
     const currentAlarm = await this.ctx.storage.getAlarm();
-    if (currentAlarm === null) {
+    const meta = this.sql(
+      "SELECT json_extract(v, '$.next_expected_at') AS expected FROM runtime_state WHERE k = 'alarm_meta' AND json_valid(v)",
+    )[0];
+    if (
+      currentAlarm === null ||
+      currentAlarm !== Number(meta?.expected) ||
+      ((due?.n ?? 0) > 0 && currentAlarm > now)
+    ) {
       if ((due?.n ?? 0) > 0) {
-        await this.ctx.storage.setAlarm(now);
+        await this.scheduleNextAlarm(now, true);
         rearmed = Number(due?.n ?? 1);
       } else if (this.env.TOMATO_DB) {
         const future = await this.env.TOMATO_DB.prepare(
@@ -1387,7 +1463,10 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
           .bind(now)
           .first<{ next_at: number | null }>();
         if (future?.next_at) {
-          await this.scheduleNextAlarm(Number(future.next_at), true);
+          await this.scheduleNextAlarm(
+            Math.min(currentAlarm ?? Infinity, Number(future.next_at)),
+            true,
+          );
           rearmed = 1;
         }
       }
@@ -1400,14 +1479,19 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
         "SELECT snapshot_week FROM tomato_app_state WHERE id = 1",
       ).first<{ snapshot_week: string | null }>();
       week = st?.snapshot_week ?? null;
-      if (isWeeklyBackupDue(now, week)) {
-        const exp = await exportWeeklySnapshot(
-          this.env.TOMATO_DB,
-          libraryStore(this.env),
-          now,
-        );
-        snapshotExported = true;
-        week = exp.week;
+      if (!this.snapshotRunning && isWeeklyBackupDue(now, week)) {
+        this.snapshotRunning = true;
+        try {
+          const exp = await exportWeeklySnapshot(
+            this.env.TOMATO_DB,
+            libraryStore(this.env),
+            now,
+          );
+          snapshotExported = true;
+          week = exp.week;
+        } finally {
+          this.snapshotRunning = false;
+        }
       }
     } catch {
       snapshotExported = false;
@@ -1439,7 +1523,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
       }
     } catch {
       // Safe fallback alarm on unexpected slice failure; never log sensitive payloads.
-      await this.ctx.storage.setAlarm(Date.now() + 30_000);
+      await this.scheduleNextAlarm(Date.now() + 30_000, true);
     } finally {
       this.alarmRunning = false;
     }

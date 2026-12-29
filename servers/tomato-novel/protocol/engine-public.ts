@@ -607,18 +607,33 @@ export class PublicRecipes extends BaseEngine {
     } catch {
       throw new TomatoError("INVALID_ARGUMENTS", "Invalid URL");
     }
-    const pageMatch = /^\/page\/(\d{6,24})\/?$/.exec(u.pathname);
-    if (
+    const share =
       u.protocol === "https:" &&
-      (u.hostname === "fanqienovel.com" ||
-        u.hostname === "www.fanqienovel.com") &&
-      pageMatch
+      /^(?:www\.)?(?:changdunovel|fanqienovel)\.com$/.test(u.hostname) &&
+      /\/share-v2\.html$/.test(u.pathname);
+    const deep = u.protocol === "dragon1967:" && !!u.hostname;
+    const bookId =
+      share || deep
+        ? (u.searchParams.get("book_id") ??
+          u.searchParams.get("bookId") ??
+          u.searchParams.get("group_id"))
+        : u.protocol === "https:" &&
+            /^(?:www\.)?fanqienovel\.com$/.test(u.hostname)
+          ? /^\/page\/(\d{6,24})\/?$/.exec(u.pathname)?.[1]
+          : null;
+    if (
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      bookId &&
+      /^\d{6,24}$/.test(bookId)
     ) {
-      const itemId = u.searchParams.get("item_id");
+      const itemId =
+        u.searchParams.get("item_id") ?? u.searchParams.get("itemId");
       return {
-        book_id: pageMatch[1]!,
+        book_id: bookId,
         ...(itemId && /^\d{1,24}$/.test(itemId) ? { item_id: itemId } : {}),
-        canonical_url: `https://fanqienovel.com/page/${pageMatch[1]}`,
+        canonical_url: `https://fanqienovel.com/page/${bookId}`,
         trace,
         live: false,
       };
@@ -932,6 +947,14 @@ export class PublicRecipes extends BaseEngine {
   }
 
   async readChapter(bookId: string, itemId: string): Promise<DecodedChapter> {
+    const checkRate = (status: number, code: unknown) => {
+      if (status === 429 || status === 412 || Number(code) === 101003)
+        throw new TomatoError("RATE_LIMITED", "Chapter upstream throttled", {
+          httpStatus: status,
+          upstreamCode: Number(code) === 101003 ? 101003 : undefined,
+          trace,
+        });
+    };
     const trace: string[] = [];
     const failures: string[] = [];
 
@@ -950,10 +973,11 @@ export class PublicRecipes extends BaseEngine {
           rawQuery: u.search.slice(1),
           headers: dh.headers,
           cookieMode: "none",
-          timeoutMs: 25000,
+          timeoutMs: 20_000,
         },
         trace,
       );
+      checkRate(r.status, r.code);
       const html = decryptDhResponse(r.status, r.headers, r.json, dh.priv);
       if (html) {
         const parsed = parseChapterHtml(html);
@@ -967,7 +991,8 @@ export class PublicRecipes extends BaseEngine {
           };
       }
       failures.push("API-104:EMPTY");
-    } catch {
+    } catch (e) {
+      if (e instanceof TomatoError && e.code === "RATE_LIMITED") throw e;
       failures.push("API-104:ERR");
     }
 
@@ -992,6 +1017,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
+      checkRate(r.status, r.code);
       const dec = decodeChapterItem(r.json?.data, dev.keyBytes);
       if (dec.ok && dec.text) {
         const parsed = parseChapterHtml(dec.text);
@@ -1005,13 +1031,15 @@ export class PublicRecipes extends BaseEngine {
           };
       }
       failures.push("API-154:DECRYPT");
-    } catch {
+    } catch (e) {
+      if (e instanceof TomatoError && e.code === "RATE_LIMITED") throw e;
       failures.push("API-154:ERR");
     }
 
     // 3. API-155 single item batch_full
     try {
       const b = await this.fetchBatch155(bookId, [itemId], trace);
+      checkRate(b.httpStatus, b.topCode);
       const got = b.items[itemId];
       if (b.topCode === 0 && got?.clean && got.text) {
         return {
@@ -1023,7 +1051,8 @@ export class PublicRecipes extends BaseEngine {
         };
       }
       failures.push(`API-155:${b.topCode}`);
-    } catch {
+    } catch (e) {
+      if (e instanceof TomatoError && e.code === "RATE_LIMITED") throw e;
       failures.push("API-155:ERR");
     }
 
@@ -1044,10 +1073,11 @@ export class PublicRecipes extends BaseEngine {
           bodyB64: b64encode(cm.bodyBytes),
           headers: cm.headers,
           cookieMode: "none",
-          timeoutMs: 25000,
+          timeoutMs: 20_000,
         },
         trace,
       );
+      checkRate(r.status, r.code);
       const map = decryptCmResponse(r.json, cm.priv);
       const got = map[itemId];
       if (got?.ok && got.text) {
@@ -1062,7 +1092,8 @@ export class PublicRecipes extends BaseEngine {
           };
       }
       failures.push("API-156:DECRYPT");
-    } catch {
+    } catch (e) {
+      if (e instanceof TomatoError && e.code === "RATE_LIMITED") throw e;
       failures.push("API-156:ERR");
     }
 

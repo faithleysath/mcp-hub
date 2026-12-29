@@ -5,7 +5,7 @@ export const SEARCH_TOOLS_DESCRIPTION =
   "用中英文关键词查找工具，或按服务浏览目录。结果会附上本页涉及的服务说明。";
 
 export const RUN_CODE_DESCRIPTION =
-  "用 hub.api(服务名字符串) 查用法，按 await hub.<service>.<tool>(args) 调用。限 16 次调用、60 秒。有已确认失败时附 failed_calls，seq 为从 1 开始的原调用序号。ToolError 可按 err.code 处理，MetaError 无法捕获，会终止执行并附调用记录。";
+  "用 hub.api(服务名) 查用法，执行 await hub.<service>.<tool>(args)。限 16 次工具调用、60 秒。写入前请用户确认。有已确认失败的调用时，结果附 failed_calls，seq 为从 1 开始的原调用序号。按 err.code 处理 ToolError。MetaError 不可捕获，终止执行并附调用记录。";
 
 export const SEARCH_PARAM_DESCRIPTIONS: Record<string, string> = {
   query:

@@ -181,48 +181,69 @@ export async function handleListShelf(
       forceRefresh: args.force_refresh,
       now: ctx.now(),
       fetcher: async () => {
-        const r = await ctx.api.usr.shelfList("history", {
-          offset: 0,
-          limit: 500,
-        });
-        const list = r.json?.data?.data_list ?? [];
-        if (!Array.isArray(list) || (r.json?.code ?? 0) !== 0)
-          throw new TomatoError("REQUEST_FAILED", "History upstream failed", {
-            retryable: true,
-            trace: r.trace,
-          });
+        const list: any[] = [];
+        const trace: string[] = [];
+        let cursor = 0;
+        for (let page = 0; page < 10; page++) {
+          const r = await ctx.api.usr.shelfList("history", { offset: cursor });
+          trace.push(...r.trace);
+          const data = r.json?.data;
+          if (
+            !Array.isArray(data?.data_list) ||
+            Number(r.json?.code ?? 0) !== 0
+          )
+            throw new TomatoError("REQUEST_FAILED", "History upstream failed", {
+              retryable: true,
+              trace,
+            });
+          list.push(...data.data_list);
+          if (!Number(data.has_more)) break;
+          const next = Number(data.next_offset);
+          if (!Number.isSafeInteger(next) || next <= cursor || page === 9)
+            throw new TomatoError(
+              "REQUEST_FAILED",
+              "Incomplete history pagination",
+              { trace },
+            );
+          cursor = next;
+        }
         const cards: BookCardRow[] = [];
-        const rows = list.map((x: any) => {
-          const bid = String(x?.book_id ?? x?.book_id_str ?? "");
-          if (/^\d+$/.test(bid))
-            cards.push({
+        const rows = list
+          .filter(
+            (x: any) =>
+              !Number(x?.is_delete) && Number(x?.book_type ?? 0) === 0,
+          )
+          .map((x: any) => {
+            const bid = String(x?.book_id ?? x?.book_id_str ?? "");
+            if (/^\d+$/.test(bid))
+              cards.push({
+                book_id: bid,
+                title: cleanText(x?.book_name ?? x?.title, 200),
+                author: cleanText(x?.author ?? x?.author_name, 100),
+                cover_url: "",
+                abstract: "",
+                category: "",
+              });
+            const ts = toInt(
+              x?.read_timestamp_ms ?? x?.read_timestamp ?? x?.last_read_time,
+              0,
+            );
+            const isoTs =
+              ts > 0
+                ? new Date(ts < 1e12 ? ts * 1000 : ts).toISOString()
+                : undefined;
+            return {
               book_id: bid,
               title: cleanText(x?.book_name ?? x?.title, 200),
               author: cleanText(x?.author ?? x?.author_name, 100),
-              cover_url: "",
-              abstract: "",
-              category: "",
-            });
-          const ts = toInt(
-            x?.read_timestamp_ms ?? x?.read_timestamp ?? x?.last_read_time,
-            0,
-          );
-          const isoTs =
-            ts > 0
-              ? new Date(ts < 1e12 ? ts * 1000 : ts).toISOString()
-              : undefined;
-          return {
-            book_id: bid,
-            title: cleanText(x?.book_name ?? x?.title, 200),
-            author: cleanText(x?.author ?? x?.author_name, 100),
-            current_item_id: x?.item_id ? String(x.item_id) : undefined,
-            current_chapter_title:
-              cleanText(x?.item_show_title ?? x?.chapter_title, 200) ||
-              undefined,
-            ...(isoTs ? { last_read_at: isoTs } : {}),
-            archived_chapters: 0,
-          };
-        });
+              current_item_id: x?.item_id ? String(x.item_id) : undefined,
+              current_chapter_title:
+                cleanText(x?.item_show_title ?? x?.chapter_title, 200) ||
+                undefined,
+              ...(isoTs ? { last_read_at: isoTs } : {}),
+              archived_chapters: 0,
+            };
+          });
         if (cards.some((c) => c.title))
           await upsertBooks(ctx.db, cards, ctx.now(), {
             preserveExistingTitle: true,
@@ -231,15 +252,16 @@ export async function handleListShelf(
         return {
           value: { rows: valid },
           meaningful: valid.length > 0,
-          trace: r.trace,
+          trace,
           lane: "user",
         };
       },
     });
     const all = (snap.value.rows ?? []) as any[];
+    const page = all.slice(offset, offset + limit);
     const localTitles = new Map<string, string>();
-    if (all.length) {
-      const ids = all
+    if (page.length) {
+      const ids = page
         .map((x) => String(x.book_id))
         .filter((x) => /^\d+$/.test(x));
       if (ids.length) {
@@ -254,7 +276,6 @@ export async function handleListShelf(
             localTitles.set(String(row.book_id), row.title);
       }
     }
-    const page = all.slice(offset, offset + limit);
     const hasMore = offset + page.length < all.length;
     const archMap = new Map<string, number>();
     if (page.length) {
@@ -768,7 +789,8 @@ export async function handleGetProgress(
           ),
       );
     }
-    if (cards.length) await upsertBooks(ctx.db, cards, now);
+    if (cards.length)
+      await upsertBooks(ctx.db, cards, now, { preserveExistingTitle: true });
     stmts.push(
       ctx.db
         .prepare(
@@ -887,6 +909,41 @@ export async function handlePutProgress(
   };
 }
 
+async function readMarkPages(
+  ctx: TomatoToolContext,
+  view: "books" | "items",
+  book_id?: string,
+) {
+  const trace: string[] = [];
+  const list: any[] = [];
+  let next_id = "0";
+  for (let page = 0; page < 10; page++) {
+    const r = await ctx.api.usr.marksRemote(view, {
+      offset: list.length,
+      limit: 100,
+      ...(book_id ? { book_id, next_id } : {}),
+    });
+    trace.push(...r.trace);
+    const d = r.json?.data;
+    const rows =
+      view === "books"
+        ? d?.personal_bookmark_data
+        : (d?.bookmark_data ?? d?.data_list ?? d?.list ?? d);
+    if (Number(r.json?.code ?? 0) !== 0 || !Array.isArray(rows))
+      throw new TomatoError("REQUEST_FAILED", "Invalid marks page", { trace });
+    list.push(...rows);
+    if (
+      !(d.has_more == null ? rows.length === 100 : Boolean(Number(d.has_more)))
+    )
+      return { list, trace };
+    if (!rows.length) break;
+    next_id = String(d.next_id ?? "0");
+  }
+  throw new TomatoError("REQUEST_FAILED", "Incomplete marks pagination", {
+    trace,
+  });
+}
+
 export async function handleListMarks(
   args: Record<string, any>,
   ctx: TomatoToolContext,
@@ -914,11 +971,8 @@ export async function handleListMarks(
           forceRefresh: args.force_refresh,
           now: ctx.now(),
           fetcher: async () => {
-            const r = await ctx.api.usr.marksRemote("books", {
-              offset: 0,
-              limit: 100,
-            });
-            const list = r.json?.data?.personal_bookmark_data ?? [];
+            const r = await readMarkPages(ctx, "books");
+            const list = r.list;
             const books = (Array.isArray(list) ? list : [])
               .map((row: any) => ({
                 book_id: String(row?.data?.book_id ?? ""),
@@ -963,18 +1017,8 @@ export async function handleListMarks(
           params: { view: "items", book_id: args.book_id },
           now: ctx.now(),
           fetcher: async () => {
-            const r = await ctx.api.usr.marksRemote("items", {
-              book_id: args.book_id,
-              offset: 0,
-              limit: 100,
-              next_id: "0",
-            });
-            const d = r.json?.data ?? {};
-            const list =
-              d.bookmark_data ||
-              d.data_list ||
-              d.list ||
-              (Array.isArray(d) ? d : []);
+            const r = await readMarkPages(ctx, "items", args.book_id);
+            const list = r.list;
             if (Array.isArray(list) && list.length) {
               await upsertRemoteMarks(ctx.db, args.book_id, list, ctx.now());
             }

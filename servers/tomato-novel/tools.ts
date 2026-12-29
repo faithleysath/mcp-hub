@@ -299,7 +299,7 @@ export const tools = [
         .max(512)
         .optional()
         .describe(
-          "解析时需书页或分享短链，生成短链时传 https://changdunovel.com/wap/ 链接或改传 book_id。",
+          "解析时传书页、分享链接或以 dragon1967:// 开头的番茄 App 链接，生成短链时传 https://changdunovel.com/wap/ 链接或改传 book_id。",
         ),
       offset: pageInput.offset.describe("跳过的相似书数。"),
       limit: pageInput.limit.describe("每页相似书数。"),
@@ -587,7 +587,7 @@ export const tools = [
     name: "post_community",
     title: "发布评论与互动",
     description:
-      "公开发表评论、回复或赞踩时，请勿自动重试。遇到超时或中断，请先用 list_community 核实结果，以免重复发布。",
+      "公开发表评论、回复或赞踩。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。禁止自动重试。超时、中断或调用状态为 unconfirmed（结果未确认）时，严禁换书或重试。评论和回复可用 list_community 核实，赞踩结果未知请告知用户。",
     annotations: writeAnno(false, false, true),
     input: z.strictObject({
       action: z
@@ -626,7 +626,9 @@ export const tools = [
         .max(10)
         .refine((v) => v % 2 === 0)
         .optional()
-        .describe("书评星级分值，只接受偶数。"),
+        .describe(
+          "10 分制偶数值（5 星=10、4 星=8、3 星=6），取 0/2/4/6/8/10。",
+        ),
       reply_to_comment_id: idStr
         .optional()
         .describe("回复时填写原评论的 comment_id。"),
@@ -684,7 +686,8 @@ export const tools = [
   defineGatewayTool({
     name: "update_shelf",
     title: "管理个人书架",
-    description: "调整线上书架和分组，移出书架会保留本地归档与笔记。",
+    description:
+      "调整线上书架和分组，移出书架会保留本地归档与笔记。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
     annotations: writeAnno(true, true, true),
     input: z.strictObject({
       action: z
@@ -743,7 +746,8 @@ export const tools = [
   defineGatewayTool({
     name: "put_progress",
     title: "同步阅读进度",
-    description: "上传阅读位置到番茄，成功后更新本地进度副本。",
+    description:
+      "上传阅读位置到番茄，成功后更新本地进度副本。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
     annotations: writeAnno(true, false, true),
     input: z.strictObject({
       book_id: idStr.describe("章节所属书号。"),
@@ -974,7 +978,7 @@ export const tools = [
     name: "manage_library",
     title: "整书归档与索引",
     description:
-      "后台分批归档整本书，也可管理全文索引或清空单书正文。清空后无法恢复。",
+      "后台分批归档整本书，也可管理全文索引或清空单书正文。清空后无法恢复。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
     annotations: writeAnno(false, true, true),
     input: z.strictObject({
       action: z

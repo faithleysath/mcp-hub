@@ -88,6 +88,7 @@ export type LaneCallSpec = {
   web?: boolean;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  exclusive?: boolean;
   pacingMs?: number;
 };
 
@@ -115,12 +116,14 @@ export type LaneRuntimePorts = {
     jar: CookieJar;
     epoch: number;
   } | null>;
-  saveUserJar?: (jar: CookieJar) => Promise<void>;
-  markUserExpired?: () => Promise<void>;
+  saveUserJar?: (jar: CookieJar, epoch: number) => Promise<void>;
+  markUserExpired?: (epoch: number) => Promise<void>;
   laneGate?: (
     lane: "public" | "user",
     pacingMs: number,
     fn: () => Promise<TransportResponse>,
+    exclusive: boolean,
+    signal: AbortSignal,
   ) => Promise<TransportResponse>;
 };
 
@@ -312,7 +315,11 @@ async function runOnLane(
       activeSession = ports.getUserSession
         ? await ports.getUserSession()
         : null;
-      makeUserLaneFromSession(activeSession);
+      if (
+        makeUserLaneFromSession(activeSession).credentialEpoch !==
+        lane.credentialEpoch
+      )
+        throw new TomatoError("TOOL_NOT_ALLOWED", "Account session changed");
       const u = new URL(url);
       headers["Cookie"] = jarToString(activeSession!.jar);
       if (spec.web) {
@@ -332,14 +339,14 @@ async function runOnLane(
       method,
       headers,
       body: bodyBytes,
-      timeoutMs: spec.timeoutMs ?? 25000,
+      timeoutMs: spec.timeoutMs ?? 15_000,
       signal,
     });
     if (activeSession && r.setCookies.length) {
       const before = JSON.stringify(activeSession.jar);
       mergeSetCookieLines(activeSession.jar, r.setCookies);
       if (JSON.stringify(activeSession.jar) !== before && ports.saveUserJar)
-        await ports.saveUserJar({ ...activeSession.jar });
+        await ports.saveUserJar({ ...activeSession.jar }, activeSession.epoch);
     }
     return r;
   };
@@ -347,7 +354,13 @@ async function runOnLane(
   let res: TransportResponse;
   try {
     res = ports.laneGate
-      ? await ports.laneGate(lane.kind, defaultPacing, doHttp)
+      ? await ports.laneGate(
+          lane.kind,
+          defaultPacing,
+          doHttp,
+          spec.exclusive ?? false,
+          signal,
+        )
       : await doHttp();
   } catch (e) {
     if (e instanceof TomatoError) {
@@ -376,11 +389,9 @@ async function runOnLane(
         ? json.code_i32
         : null;
 
-  if (
-    lane.kind === "user" &&
-    (code === -1 || code === 103006 || res.status === 401)
-  ) {
-    if (ports.markUserExpired) await ports.markUserExpired();
+  if (lane.kind === "user" && (Number(code) === 103006 || res.status === 401)) {
+    if (ports.markUserExpired)
+      await ports.markUserExpired(lane.credentialEpoch);
     throw new TomatoError(
       "TOOL_NOT_ALLOWED",
       "Tomato account session expired; reconnect the account",

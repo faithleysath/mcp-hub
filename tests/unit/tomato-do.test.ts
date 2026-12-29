@@ -1,4 +1,9 @@
 import { it, expect, vi, beforeEach } from "vitest";
+import {
+  handleGetProgress,
+  handleListShelf,
+  handleListMarks,
+} from "../../servers/tomato-novel/tools/user-handlers";
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -419,7 +424,182 @@ it("keeps encrypted credentials, device keys, QR attempts and chapter text out o
   expect(h.state.logoutCalls).toBe(1);
 }, 30_000);
 
-it("serializes lanes FIFO with start-to-start pacing and enforces queue cap", async () => {
+it.each([
+  ["public", 3, 350],
+  ["user", 2, 450],
+] as const)(
+  "paces and bounds %s reads and cancels waiters",
+  async (lane, max, pace) => {
+    const h = makeHarness();
+    vi.useFakeTimers();
+    try {
+      const starts: number[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const run = (
+        fn: () => Promise<void>,
+        exclusive = false,
+        signal?: AbortSignal,
+      ) => (h.runtime as any).runInLane(lane, pace, fn, exclusive, signal);
+      const read = async () => {
+        starts.push(Date.now());
+        await gate;
+      };
+      const tasks = Array.from({ length: max + 1 }, () => run(read));
+      const controller = new AbortController();
+      const cancelled = run(read, false, controller.signal);
+      controller.abort();
+      await expect(cancelled).rejects.toMatchObject({ code: "INTERRUPTED" });
+      await vi.advanceTimersByTimeAsync(pace * (max + 1));
+      expect(starts).toHaveLength(max);
+      expect(starts[1]! - starts[0]!).toBe(pace);
+      release();
+      await Promise.all(tasks);
+      expect(starts).toHaveLength(max + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("keeps an exclusive write between earlier and later reads", async () => {
+  const h = makeHarness();
+  const events: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const run = (name: string, exclusive: boolean) =>
+    (h.runtime as any).runInLane(
+      "user",
+      0,
+      async () => {
+        events.push(name);
+        await gate;
+        events.push(name + " done");
+      },
+      exclusive,
+    );
+  const tasks = [run("read", false), run("write", true), run("after", false)];
+  expect(events).toEqual(["read"]);
+  release();
+  await Promise.all(tasks);
+  expect(events).toEqual([
+    "read",
+    "read done",
+    "write",
+    "write done",
+    "after",
+    "after done",
+  ]);
+});
+
+it("rejects stale credential writes and invalidates the expired epoch", async () => {
+  const { runtime, doDb } = makeHarness();
+  doDb.exec(
+    "UPDATE credential SET credential_epoch=3, session_status='active', jar_cipher='sentinel' WHERE id=1",
+  );
+  await (runtime as any).saveUserJarInternal({}, 2);
+  await (runtime as any).markUserExpiredInternal(2);
+  const state = () =>
+    doDb
+      .prepare(
+        "SELECT credential_epoch,session_status,jar_cipher FROM credential WHERE id=1",
+      )
+      .get();
+  expect(state()).toMatchObject({
+    credential_epoch: 3,
+    session_status: "active",
+    jar_cipher: "sentinel",
+  });
+  await (runtime as any).markUserExpiredInternal(3);
+  expect(state()).toMatchObject({
+    credential_epoch: 4,
+    session_status: "expired",
+  });
+});
+
+it("follows history offsets and excludes deleted and non-book entries", async () => {
+  const { env } = makeHarness();
+  const shelfList = vi.fn(
+    async (_view: string, { offset }: { offset: number }) => ({
+      json: {
+        code: 0,
+        data: {
+          data_list: offset
+            ? [{ book_id: "123458", book_type: 0, book_name: "有效" }]
+            : [
+                { book_id: "123456", is_delete: 1 },
+                { book_id: "123457", book_type: 1 },
+              ],
+          has_more: !offset,
+          next_offset: 2,
+        },
+      },
+      trace: [],
+    }),
+  );
+  const ctx = {
+    db: env.TOMATO_DB,
+    now: Date.now,
+    api: { usr: { shelfList } },
+  } as any;
+  const result = await handleListShelf(
+    { view: "history", force_refresh: true },
+    ctx,
+  );
+  expect(result.items.map((x: any) => x.book_id)).toEqual(["123458"]);
+  expect(shelfList.mock.calls.map((x) => x[1].offset)).toEqual([0, 2]);
+});
+
+it("preserves canonical titles on progress refresh and follows mark pages", async () => {
+  const { libDb, env } = makeHarness();
+  libDb.exec(
+    "INSERT INTO tomato_books(book_id,title,created_at,updated_at) VALUES('123456','原名',1,1)",
+  );
+  const marksRemote = vi.fn(
+    async (_view: string, { offset }: { offset: number }) => ({
+      json: {
+        code: 0,
+        data: {
+          personal_bookmark_data: [
+            { data: { book_id: String(123456 + offset), book_name: "书" } },
+          ],
+          has_more: offset === 0,
+        },
+      },
+      trace: [],
+    }),
+  );
+  const ctx = {
+    db: env.TOMATO_DB,
+    now: Date.now,
+    api: {
+      usr: {
+        progressList: async () => ({
+          list: [{ book_id: "123456", book_name: "别名", item_id: "123457" }],
+          trace: [],
+        }),
+        marksRemote,
+      },
+    },
+  } as any;
+  await handleGetProgress({ force_refresh: true }, ctx);
+  expect(
+    libDb
+      .prepare("SELECT title FROM tomato_books WHERE book_id='123456'")
+      .get(),
+  ).toMatchObject({ title: "原名" });
+  await handleListMarks(
+    { view: "books", origin: "remote", force_refresh: true },
+    ctx,
+  );
+  expect(marksRemote.mock.calls.map((x) => x[1].offset)).toEqual([0, 1]);
+});
+
+it("starts lanes FIFO with start-to-start pacing and enforces queue cap", async () => {
   const h = makeHarness();
   const order: number[] = [];
   const times: number[] = [];

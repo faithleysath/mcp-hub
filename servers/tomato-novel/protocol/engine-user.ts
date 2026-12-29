@@ -17,7 +17,10 @@ export class UserRecipes {
     trace: Trace,
     apiId: string,
   ) {
-    const r = await this.b.run({ ...spec, apiId, lane: "user" }, trace);
+    const r = await this.b.run(
+      { ...spec, apiId, lane: "user", exclusive: true },
+      trace,
+    );
     if (r.status !== 200 || Number(r.code) !== 0)
       throw new TomatoError(
         this.b.isRateSignal(r) ? "RATE_LIMITED" : "REQUEST_FAILED",
@@ -109,6 +112,7 @@ export class UserRecipes {
       const cid =
         r.json?.data?.comment_id ??
         r.json?.data?.comment?.comment_id ??
+        r.json?.data?.comment_info?.comment_id ??
         r.json?.data?.id ??
         "";
       return {
@@ -159,6 +163,11 @@ export class UserRecipes {
       );
       const cid =
         r.json?.data?.reply_id ??
+        r.json?.data?.reply?.reply_id ??
+        r.json?.data?.reply_info?.reply_id ??
+        r.json?.data?.reply?.comment_id ??
+        r.json?.data?.reply_info?.comment_id ??
+        r.json?.data?.comment_info?.comment_id ??
         r.json?.data?.comment_id ??
         r.json?.data?.id ??
         "";
@@ -244,7 +253,7 @@ export class UserRecipes {
             book_type: "0",
             limit: "0",
             offset: String(payload.offset ?? 0),
-            is_first_load: "true",
+            is_first_load: String(!Number(payload.offset)),
             last_min_read_timestamp_ms: "0",
             full_field: "true",
             query_soft_deleted: "false",
@@ -252,6 +261,17 @@ export class UserRecipes {
         },
         trace,
       );
+      if (
+        r.status !== 200 ||
+        !Array.isArray(r.json?.data?.data_list) ||
+        Number(r.code ?? 0) !== 0
+      )
+        throw new TomatoError("REQUEST_FAILED", "History upstream failed", {
+          retryable: true,
+          httpStatus: r.status,
+          upstreamCode: r.code ?? undefined,
+          trace,
+        });
       return { json: r.json ?? {}, trace };
     }
     const r = await this.b.run(

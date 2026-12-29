@@ -246,6 +246,100 @@ it("keeps the three query encoders distinct and non-interchangeable", () => {
   expect(commonQuery(DEV, 1798340000123).iid).toBe(DEV.install_id);
 });
 
+it("parses trusted shares and deep links without transport", async () => {
+  const h = mockPorts(() => {
+    throw Error("unexpected fetch");
+  });
+  const pub = new TomatoProtocolEngine(h.ports, AbortSignal.timeout(5000)).pub;
+  for (const url of [
+    "https://changdunovel.com/wap/share-v2.html?a=1&book_id=123456&item_id=789",
+    "https://www.fanqienovel.com/share-v2.html?book_id=123456&item_id=789",
+    "dragon1967://bookDetail?bookId=123456&itemId=789",
+  ])
+    await expect(pub.resolveLink(url)).resolves.toMatchObject({
+      book_id: "123456",
+      item_id: "789",
+      live: false,
+    });
+  for (const url of [
+    "https://fanqienovel.com.invalid/share-v2.html?book_id=123456",
+    "dragon1967://bookDetail",
+  ])
+    await expect(pub.resolveLink(url)).rejects.toMatchObject({
+      code: "INVALID_ARGUMENTS",
+    });
+  expect(h.calls).toHaveLength(0);
+});
+
+it("extracts nested comment and reply ids and requests exclusive writes", async () => {
+  for (const [key, field] of [
+    ["comment_info", "comment_id"],
+    ["reply", "reply_id"],
+    ["reply_info", "reply_id"],
+  ] as const) {
+    const h = mockPorts(
+      () =>
+        makeTrRes(
+          200,
+          JSON.stringify({ code: 0, data: { [key]: { [field]: "987" } } }),
+        ),
+      { userJar: { sessionid: "test" } },
+    );
+    h.ports.laneGate = async (_lane, _pace, send, exclusive) => {
+      expect(exclusive).toBe(true);
+      return send();
+    };
+    const usr = new TomatoProtocolEngine(h.ports, AbortSignal.timeout(5000))
+      .usr;
+    const result = await usr.communityWrite(
+      key === "comment_info" ? "add_para_comment" : "add_reply",
+      {
+        book_id: "123456",
+        item_id: "123457",
+        text: "内容",
+        reply_to_comment_id: "1",
+        reply_to_user_id: "2",
+        para_index: 0,
+      },
+    );
+    expect(result.data).toMatchObject({ comment_id: "987" });
+  }
+});
+
+it("checks account epoch on dispatch and separates parameter errors from expiry", async () => {
+  const h = mockPorts(() => makeTrRes(200, '{"code":-1}'), {
+    userJar: { sessionid: "test" },
+  });
+  const expired = vi.fn(async () => {});
+  h.ports.markUserExpired = expired;
+  const usr = new TomatoProtocolEngine(h.ports, AbortSignal.timeout(5000)).usr;
+  await expect(usr.shelfList("history", {})).rejects.toMatchObject({
+    opts: { httpStatus: 200, upstreamCode: -1 },
+  });
+  expect(expired).not.toHaveBeenCalled();
+  h.ports.laneGate = async (_lane, _pace, send) => {
+    h.ports.getUserSession = async () => ({
+      epoch: 2,
+      status: "active",
+      jar: { sessionid: "new" },
+    });
+    return send();
+  };
+  await expect(usr.shelfList("history", {})).rejects.toMatchObject({
+    code: "TOOL_NOT_ALLOWED",
+  });
+  expect(h.calls).toHaveLength(1);
+});
+
+it("stops chapter fallback on throttling", async () => {
+  const h = mockPorts(() => makeTrRes(429, "{}"));
+  const pub = new TomatoProtocolEngine(h.ports, AbortSignal.timeout(5000)).pub;
+  await expect(pub.readChapter("123456", "123457")).rejects.toMatchObject({
+    code: "RATE_LIMITED",
+  });
+  expect(h.calls).toHaveLength(1);
+});
+
 it("enforces PublicLane cookie ban and UserLane session + CSRF host rules", async () => {
   expect(buildPublicCookieHeader("none", "123")).toBeNull();
   expect(buildPublicCookieHeader("install_id", "123")).toBe("install_id=123");
