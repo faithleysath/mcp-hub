@@ -67,6 +67,7 @@ const USER_METHODS = new Set([
   "progressList",
   "progressUpload",
   "marksRemote",
+  "messages",
 ]);
 
 const APPROVED_QR_REDIRECT_SUFFIXES = ["fanqienovel.com", "snssdk.com"];

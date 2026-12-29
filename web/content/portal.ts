@@ -66,6 +66,6 @@ export const metrics: Record<ServiceSlug, string[]> = {
   files: ["单文件 ≤ 100 MiB", "容量 10 GiB", "最多 2000 个"],
   ai: ["仅供测试", "原样回显", "不访问外部服务"],
   bilibili: ["仅供测试", "原样回显", "不访问外部服务"],
-  "tomato-novel": ["17 个读写分离工具", "双车道串行", "整书慢速归档"],
+  "tomato-novel": ["18 个读写分离工具", "双车道串行", "整书慢速归档"],
   "netease-music": ["仅供测试", "原样回显", "不访问外部服务"],
 };

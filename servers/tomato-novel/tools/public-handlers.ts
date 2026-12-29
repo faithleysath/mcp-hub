@@ -1015,6 +1015,7 @@ const COMMUNITY_API: Record<string, string> = {
   circle_topics: "API-116",
   circle_comments: "API-117",
   circle_forum: "API-118",
+  comment_detail: "API-163",
 };
 
 function decodeCommunityCursor(raw: string | undefined): {
@@ -1061,9 +1062,12 @@ export async function handleListCommunity(
       "circle_topics",
       "circle_comments",
       "circle_forum",
+      "comment_detail",
     ].includes(kind)
   )
     requireId(bookId, "book_id");
+  if (kind === "comment_detail")
+    requireId(args.comment_id, "comment_id");
   if (
     [
       "chapter_comments",
@@ -1121,7 +1125,7 @@ export async function handleListCommunity(
       offset: effectiveOffset,
       limit,
       item_version: itemVersion,
-      pv: kind === "excerpts" ? 3 : 2,
+      pv: kind === "excerpts" ? 4 : 3,
     },
     tier: "F3",
     windowSec: windowClean,
@@ -1147,6 +1151,7 @@ export async function handleListCommunity(
         "para_counts",
         "highlights",
         "circle_forum",
+        "comment_detail",
       ].includes(kind);
       if (kind === "para_counts") {
         value.para_counts = parseParaCounts(r.json);
@@ -1181,7 +1186,7 @@ export async function handleListCommunity(
         count = fid ? 1 : 0;
         meaningful = Boolean(fid);
       } else {
-        const p = parseComments(r.json);
+        const p = parseComments(r.json, { lane: "public" });
         value.comments = p.comments.slice(0, limit);
         count = value.comments.length;
         if (p.total !== undefined) value.total = p.total;

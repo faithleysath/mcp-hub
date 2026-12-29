@@ -12,13 +12,15 @@ export const keywords: Record<string, string> = {
   "tomato-novel.search_book_text":
     "书内搜索 全文检索 关键词 单书搜索 搜正文 找片段 search book text chapter fulltext keyword",
   "tomato-novel.list_community":
-    "评论 书评 章评 段评 本章说 章节评论 书友圈 duanping 弹幕 回复 划线 摘录 书圈 book club comment review chapter paragraph replies highlights bullet forum",
+    "评论 书评 章评 段评 本章说 章节评论 书友圈 duanping 弹幕 回复 划线 摘录 书圈 评论详情 book club comment review chapter paragraph replies highlights bullet forum detail",
+  "tomato-novel.list_messages":
+    "消息 消息中心 通知 系统通知 未读消息 互动消息 提及 点赞消息 话题消息 回复提醒 message notification messages inbox unread alert notices mentions",
   "tomato-novel.post_community":
-    "发评论 评论 发书评 写书评 发段评 段评 回复评论 回复 点赞 点踩 互动 post comment review paragraph reply like react",
+    "发评论 评论 发书评 写书评 发段评 段评 回复评论 回复 点赞 点踩 互动 删除评论 删回复 delete comment review paragraph reply like react",
   "tomato-novel.list_shelf":
-    "书架 我的书架 在读 历史记录 分组 阅读历史 shelf bookshelf history",
+    "书架 我的书架 在读 历史记录 分组 阅读历史 追更列表 shelf bookshelf history chase",
   "tomato-novel.update_shelf":
-    "加书架 移出书架 收藏 删书 移动分组 整理书架 书架分组 shelf add remove update bookshelf",
+    "加书架 移出书架 收藏 删书 移动分组 整理书架 书架分组 加入追更 取消追更 shelf add remove update bookshelf chase",
   "tomato-novel.get_progress":
     "阅读进度 已读章节 续读 读到哪 进度同步 已读列表 progress reading position",
   "tomato-novel.put_progress":
@@ -26,7 +28,7 @@ export const keywords: Record<string, string> = {
   "tomato-novel.list_marks":
     "划线 书签 笔记 标注列表 我的划线 个人笔记 摘录 批注 bookmark bookmarks highlight highlights marks notes",
   "tomato-novel.put_mark":
-    "本地笔记 书签 批注 写笔记 记笔记 加书签 删除笔记 local note bookmark highlight mark",
+    "本地笔记 书签 批注 写笔记 记笔记 加书签 删除笔记 云端划线 远端标注 远端书签 note bookmark highlight mark remote",
   "tomato-novel.search_library":
     "本地书库检索 全文检索 离线中文搜索 离线搜索 搜书库 查笔记 书库搜索 本地搜索 library offline search local notes",
   "tomato-novel.get_library_status":

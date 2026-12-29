@@ -1295,28 +1295,17 @@ export class PublicRecipes extends BaseEngine {
           trace,
         );
         if (r.code === 110001 || r.code === "110001") {
-          const fbDev = await this.device("maicy");
           const fb = await this.run(
             {
               apiId: "API-106",
               lane: "public",
-              host: "https://api3-normal-sinfonlineb.fqnovel.com",
-              path: "/reading/ugc/novel_comment/book/v/",
+              host: H_SINF_A,
+              path: "/reading/ugc/novel_comment/book/v2/",
               sign: "maicy",
-              bag: "raw",
-              device: fbDev,
+              bag: "reading724",
               query: {
-                app_name: "novelapp",
-                channel: "0",
                 book_id: args.book_id,
-                device_type: "Honor10",
-                aid: "1967",
-                version_name: "5.1.5.32",
                 count: lim,
-                os_version: "9.3.5",
-                device_platform: "android",
-                version_code: "515",
-                device_id: fbDev.device_id,
                 offset: off,
               },
             },
@@ -1324,6 +1313,27 @@ export class PublicRecipes extends BaseEngine {
           );
           return { json: fb.json ?? {}, trace, fallbackUsed: true };
         }
+        return { json: r.json ?? {}, trace };
+      }
+      case "comment_detail": {
+        const r = await this.run(
+          {
+            apiId: "API-163",
+            lane: "public",
+            host: H_SINF_B,
+            path: "/reading/ugc/novel_comment/book_detail/v/",
+            sign: "maicy",
+            bag: "reading724",
+            query: {
+              book_id: args.book_id,
+              comment_id: args.comment_id,
+              count: lim,
+              offset: off,
+              service_id: "2",
+            },
+          },
+          trace,
+        );
         return { json: r.json ?? {}, trace };
       }
       case "chapter_comments": {

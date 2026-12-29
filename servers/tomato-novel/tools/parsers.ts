@@ -262,7 +262,10 @@ export function rawCommunityListLength(json: any, kind?: string): number {
   return 0;
 }
 
-export function parseComments(json: any) {
+export function parseComments(
+  json: any,
+  opts: { lane?: "public" | "user" } = {},
+) {
   const d = json?.data;
   let raw: any[] = [];
   if (Array.isArray(d?.data_list)) raw = d.data_list;
@@ -270,6 +273,7 @@ export function parseComments(json: any) {
   else if (Array.isArray(d?.comments)) raw = d.comments;
   else if (Array.isArray(d?.reply_list)) raw = d.reply_list;
   else if (Array.isArray(d)) raw = d;
+  else if (d?.comment && typeof d.comment === "object") raw = [d.comment];
   const items = raw
     .map((w: any) => {
       const c = w?.comment && typeof w.comment === "object" ? w.comment : w;
@@ -290,11 +294,25 @@ export function parseComments(json: any) {
       const piRaw =
         c.para_index ??
         c.expand?.comment_pos?.start_para_index ??
+        c.comment_pos?.start_para_index ??
         c.position_info_v2?.start_container_index;
       const pi = Number(piRaw);
       const rawUid = cUser?.user_id ?? cUser?.base_info?.user_id ?? c.user_id;
       const uid =
         rawUid !== undefined && rawUid !== null ? String(rawUid).trim() : "";
+      const sidRaw =
+        c.service_id ?? c.common?.service_id ?? w?.service_id;
+      const sid = Number(sidRaw);
+      const delFlag =
+        c.can_user_del ?? c.user_action?.can_user_del ?? w?.can_user_del;
+      const canDel =
+        typeof delFlag === "boolean"
+          ? delFlag
+          : delFlag === 1
+            ? true
+            : delFlag === 0
+              ? false
+              : undefined;
       return {
         comment_id: cid,
         text,
@@ -319,16 +337,27 @@ export function parseComments(json: any) {
         ...(piRaw !== undefined && piRaw !== null && Number.isFinite(pi)
           ? { para_index: pi }
           : {}),
+        ...(Number.isInteger(sid) && sidRaw !== undefined && sidRaw !== ""
+          ? { service_id: sid }
+          : {}),
+        ...(opts.lane !== "public" && canDel !== undefined
+          ? { can_user_del: canDel }
+          : {}),
       };
     })
     .filter((x: any): x is NonNullable<typeof x> => Boolean(x && x.comment_id));
-  const totalRaw =
-    d?.common_list_info?.total ??
-    d?.comment_list_info?.total ??
-    d?.total ??
-    d?.total_count ??
-    d?.comment_cnt ??
-    d?.count;
+  const totalCandidates = [
+    d?.common_list_info?.total,
+    d?.comment_list_info?.total,
+    d?.total,
+    d?.total_count,
+    d?.comment_cnt,
+    d?.count,
+  ].filter((v) => v !== undefined && v !== null);
+  const positiveTotal = totalCandidates.find((v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0;
+  });
   const scoreExtra = d?.extra ?? {};
   const scoreCnt = scoreExtra.score_cnt ?? d?.score_cnt;
   const scoreText = scoreExtra.score_text ?? d?.score_text;
@@ -343,7 +372,12 @@ export function parseComments(json: any) {
     d?.has_more;
   return {
     comments: items,
-    total: totalRaw !== undefined ? toInt(totalRaw, items.length) : undefined,
+    total:
+      positiveTotal !== undefined
+        ? toInt(positiveTotal, items.length)
+        : totalCandidates.length
+          ? toInt(totalCandidates[0], items.length)
+          : undefined,
     hasMore:
       typeof rawHasMore === "boolean"
         ? rawHasMore
@@ -471,6 +505,171 @@ export function parseTopics(json: any) {
     }
   }
   return out.slice(0, 50);
+}
+
+function toFlag(v: unknown): boolean {
+  return v === true || v === 1 || v === "1";
+}
+
+function isoTime(v: unknown): string {
+  const n = Number(v);
+  const ms = Number.isFinite(n) && n > 0 ? (n < 1e12 ? n * 1000 : n) : 0;
+  return new Date(ms).toISOString();
+}
+
+function idText(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  const s = String(v).trim();
+  return /^\d{1,24}$/.test(s) && s !== "0" ? s : undefined;
+}
+
+export function parseUnreadSummary(json: any) {
+  const d =
+    (json?.data && typeof json.data === "object" ? json.data : json) ?? {};
+  const comments = toInt(d.comment_and_at_me_count, 0);
+  const likes = toInt(d.im_digg_count ?? d.digg_count ?? d.praise_count, 0);
+  const topics = toInt(d.topic_comment_count, 0);
+  const notifications = toInt(
+    d.notification_count ?? d.system_notification_count,
+    0,
+  );
+  return {
+    total:
+      d.total !== undefined && d.total !== null
+        ? toInt(d.total, 0)
+        : comments + likes + topics + notifications,
+    comments,
+    likes,
+    topics,
+    notifications,
+  };
+}
+
+export function parseMessageItems(
+  view: "notifications" | "comments" | "topics" | "likes",
+  json: any,
+) {
+  const d = json?.data ?? {};
+  let raw: any[] = [];
+  if (view === "notifications") {
+    if (Array.isArray(d?.data)) raw = d.data;
+    else if (Array.isArray(d?.items)) raw = d.items;
+    else if (Array.isArray(d?.messages)) raw = d.messages;
+  } else {
+    if (Array.isArray(d?.messages)) raw = d.messages;
+    else if (Array.isArray(d?.data)) raw = d.data;
+    else if (Array.isArray(d?.items)) raw = d.items;
+  }
+  const itemKind =
+    view === "notifications"
+      ? "notification"
+      : view === "comments"
+        ? "comment"
+        : view === "topics"
+          ? "topic"
+          : "like";
+  const items: Array<{
+    id: string;
+    kind: "notification" | "comment" | "topic" | "like";
+    title: string;
+    text: string;
+    sender_name?: string;
+    time: string;
+    unread: boolean;
+    comment_id?: string;
+    book_id?: string;
+  }> = [];
+  for (const entry of raw) {
+    const m =
+      entry && typeof entry === "object"
+        ? entry.msg && typeof entry.msg === "object"
+          ? { ...entry, ...entry.msg }
+          : entry.message && typeof entry.message === "object"
+            ? { ...entry, ...entry.message }
+            : entry
+        : null;
+    if (!m) continue;
+    const id = String(m.msg_id ?? m.MsgId ?? m.id ?? "").trim();
+    if (!id) continue;
+    let title = "";
+    let text = "";
+    let sender: unknown;
+    if (view === "notifications") {
+      let content: any = m.Content ?? m.content;
+      if (typeof content === "string") {
+        try {
+          const parsed = JSON.parse(content);
+          content = parsed && typeof parsed === "object" ? parsed : content;
+        } catch {
+          // Plain string content.
+        }
+      }
+      const cObj = content && typeof content === "object" ? content : null;
+      title = cleanText(cObj?.title ?? m.ContentTitle ?? m.msg_title, 120);
+      text = cleanText(
+        cObj?.content ??
+          cObj?.text ??
+          cObj?.body ??
+          (typeof content === "string" ? content : undefined),
+        500,
+      );
+      if (!text) text = title;
+      sender = m.user_info?.user_name ?? m.user_info?.base_info?.user_name;
+    } else {
+      const ugc = m.ugc_msg_content;
+      const uc = ugc?.content;
+      title = cleanText(
+        m.title ??
+          m.msg_title ??
+          ugc?.title ??
+          m.msg_expand?.msg_jump_tag?.text,
+        120,
+      );
+      text = cleanText(
+        (uc && typeof uc === "object"
+          ? (uc.body ?? uc.text ?? uc.content)
+          : uc) ??
+          ugc?.origin_content?.body ??
+          m.text ??
+          m.pure_content ??
+          m.comment_text ??
+          (typeof m.content === "string" ? m.content : undefined),
+        500,
+      );
+      sender =
+        m.msg_sender?.base_info?.user_name ??
+        m.msg_sender?.user_name ??
+        m.user_info?.user_name ??
+        m.user_info?.base_info?.user_name;
+    }
+    const senderName = cleanText(sender, 80);
+    const commentId = idText(m.extra?.comment_id);
+    const bookId = idText(m.extra?.book_id);
+    items.push({
+      id,
+      kind: itemKind,
+      title,
+      text,
+      ...(senderName ? { sender_name: senderName } : {}),
+      time: isoTime(
+        m.create_time ?? m.CreateTime ?? m.timestamp,
+      ),
+      unread: toFlag(
+        m.is_unread_message ?? m.IsNew ?? m.is_new ?? m.unread,
+      ),
+      ...(commentId ? { comment_id: commentId } : {}),
+      ...(bookId ? { book_id: bookId } : {}),
+    });
+  }
+  const nextRaw = view === "notifications"
+    ? ""
+    : String(d?.next_cursor ?? d?.next_max_msg_id ?? "");
+  const cleanNext = nextRaw && nextRaw !== "0" ? nextRaw : "";
+  return {
+    items,
+    rawHasMore: d?.has_more === true || d?.has_more === 1,
+    nextRawCursor: cleanNext,
+  };
 }
 
 export function mapMarkRow(r: any) {

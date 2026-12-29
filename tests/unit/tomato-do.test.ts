@@ -578,10 +578,15 @@ it("guides book progress misses without degrading fresh or cached results", asyn
       degraded: false,
       stale: false,
       message:
-        '最近约 31 天的精确阅读进度中未查到这本书，不代表未读。可用 view="read_chapters" 查看已读章节，或用 list_shelf(view="history") 核对阅读历史。',
+        '近期列表与单书补查均未查到这本书的进度，不代表未读。可用 view="read_chapters" 查看已读章节。',
     });
   }
-  expect(progressList).toHaveBeenCalledTimes(1);
+  expect(
+    progressList.mock.calls.filter((c: any) => c[0] === "all"),
+  ).toHaveLength(1);
+  expect(
+    progressList.mock.calls.filter((c: any) => c[0] === "books").length,
+  ).toBeGreaterThan(0);
 });
 
 it("preserves canonical titles on progress refresh and follows mark pages", async () => {

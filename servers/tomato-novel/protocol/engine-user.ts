@@ -1,9 +1,23 @@
-import { TomatoError } from "../errors";
-import { H_SINF_B } from "./engine-base";
+import { TomatoError, TomatoInputError } from "../errors";
+import { H_SINF_B, H_SINF_C } from "./engine-base";
 import type { LaneCallSpec } from "./lanes";
 import type { BaseEngine } from "./engine-base";
 
 type Trace = string[];
+
+export function int64ArrayJson(ids: string[]): string {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100)
+    throw new TomatoInputError("id list must contain 1 to 100 items");
+  for (const id of ids) {
+    if (
+      typeof id !== "string" ||
+      !/^[1-9]\d{0,18}$/.test(id) ||
+      BigInt(id) > 9223372036854775807n
+    )
+      throw new TomatoInputError("id must be a positive int64 decimal string");
+  }
+  return `[${ids.join(",")}]`;
+}
 
 export class UserRecipes {
   constructor(private base: BaseEngine) {}
@@ -16,31 +30,95 @@ export class UserRecipes {
     spec: Omit<LaneCallSpec, "lane" | "apiId">,
     trace: Trace,
     apiId: string,
+    opts: { noRetry?: boolean } = {},
   ) {
     const r = await this.b.run(
       { ...spec, apiId, lane: "user", exclusive: true },
       trace,
     );
-    if (r.status !== 200 || Number(r.code) !== 0)
+    if (r.status !== 200 || (r.code !== 0 && r.code !== "0")) {
       throw new TomatoError(
-        this.b.isRateSignal(r) ? "RATE_LIMITED" : "REQUEST_FAILED",
-        "Upstream write was not accepted",
+        "REQUEST_FAILED",
+        "Upstream write result unconfirmed or rejected; verify state before manual retry",
         {
-          retryable: this.b.isRateSignal(r),
+          retryable: false,
           httpStatus: r.status,
           upstreamCode: r.code ?? undefined,
           trace,
         },
       );
+    }
     return r;
   }
 
   async communityWrite(
-    action: "add_book_review" | "add_para_comment" | "add_reply" | "react",
+    action:
+      | "add_book_review"
+      | "add_para_comment"
+      | "add_reply"
+      | "react"
+      | "delete_comment"
+      | "delete_reply",
     args: Record<string, any>,
   ): Promise<{ data: Record<string, any>; trace: Trace }> {
     const trace: Trace = [];
-    const now = Date.now();
+    if (action === "delete_comment") {
+      await this.writeCall(
+        {
+          method: "POST",
+          host: H_SINF_B,
+          path: "/reading/ugc/novel_comment/del/v",
+          sign: "maicy",
+          bag: "reading724",
+          bodyObj: {
+            book_id: String(args.book_id),
+            comment_id: String(args.comment_id),
+          },
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          pacingMs: 2000,
+          timeoutMs: 20_000,
+        },
+        trace,
+        "API-172",
+        { noRetry: true },
+      );
+      return {
+        data: { ok: true as const, comment_id: String(args.comment_id) },
+        trace,
+      };
+    }
+    if (action === "delete_reply") {
+      await this.writeCall(
+        {
+          method: "POST",
+          host: H_SINF_B,
+          path: "/reading/ugc/reply/del/v",
+          sign: "j3",
+          bag: "j3",
+          deviceKind: "j3",
+          query: { compliance_status: "0" },
+          bodyObj: {
+            book_id: String(args.book_id),
+            comment_id: String(args.parent_comment_id),
+            reply_id: String(args.reply_id),
+          },
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          pacingMs: 2000,
+          timeoutMs: 20_000,
+        },
+        trace,
+        "API-173",
+        { noRetry: true },
+      );
+      return {
+        data: {
+          ok: true as const,
+          reply_id: String(args.reply_id),
+          parent_comment_id: String(args.parent_comment_id),
+        },
+        trace,
+      };
+    }
     const bagQuery = {
       version_code: "73733",
       version_name: "7.3.7.33",
@@ -115,8 +193,19 @@ export class UserRecipes {
         r.json?.data?.comment_info?.comment_id ??
         r.json?.data?.id ??
         "";
+      const sidRaw =
+        r.json?.data?.comment_info?.common?.service_id ??
+        r.json?.data?.comment?.common?.service_id ??
+        r.json?.data?.common?.service_id;
+      const sid = Number(sidRaw);
       return {
-        data: { ok: true as const, comment_id: String(cid || "") },
+        data: {
+          ok: true as const,
+          ...(String(cid || "") ? { comment_id: String(cid) } : {}),
+          ...(Number.isInteger(sid) && sidRaw !== undefined && sidRaw !== ""
+            ? { service_id: sid }
+            : {}),
+        },
         trace,
       };
     }
@@ -161,18 +250,26 @@ export class UserRecipes {
         trace,
         "API-120",
       );
-      const cid =
+      const rid =
         r.json?.data?.reply_id ??
         r.json?.data?.reply?.reply_id ??
         r.json?.data?.reply_info?.reply_id ??
-        r.json?.data?.reply?.comment_id ??
-        r.json?.data?.reply_info?.comment_id ??
-        r.json?.data?.comment_info?.comment_id ??
-        r.json?.data?.comment_id ??
-        r.json?.data?.id ??
         "";
+      const sidRaw =
+        r.json?.data?.reply?.Common?.service_id ??
+        r.json?.data?.reply?.common?.service_id ??
+        r.json?.data?.reply_info?.common?.service_id ??
+        r.json?.data?.comment_info?.common?.service_id;
+      const sid = Number(sidRaw);
       return {
-        data: { ok: true as const, comment_id: String(cid || "") },
+        data: {
+          ok: true as const,
+          ...(String(rid || "") ? { reply_id: String(rid) } : {}),
+          parent_comment_id: String(args.reply_to_comment_id),
+          ...(Number.isInteger(sid) && sidRaw !== undefined && sidRaw !== ""
+            ? { service_id: sid }
+            : {}),
+        },
         trace,
       };
     }
@@ -213,10 +310,32 @@ export class UserRecipes {
   }
 
   async shelfList(
-    upstream: "shelf" | "history" | "enrich",
+    upstream: "shelf" | "history" | "enrich" | "chase",
     payload: Record<string, any>,
   ) {
     const trace: Trace = [];
+    if (upstream === "chase") {
+      const r = await this.b.run(
+        {
+          apiId: "API-170",
+          lane: "user",
+          host: H_SINF_B,
+          path: "/reading/bookapi/chase_book/list/v1/",
+          method: "GET",
+          bag: "appRpc",
+          sign: "maicy",
+        },
+        trace,
+      );
+      if (r.status !== 200 || Number(r.code) !== 0)
+        throw new TomatoError("REQUEST_FAILED", "Chase list upstream failed", {
+          retryable: this.b.isRateSignal(r),
+          httpStatus: r.status,
+          upstreamCode: r.code ?? undefined,
+          trace,
+        });
+      return { json: r.json ?? {}, trace };
+    }
     if (upstream === "shelf") {
       const r = await this.b.run(
         {
@@ -333,11 +452,43 @@ export class UserRecipes {
   }
 
   async shelfWrite(
-    action: "add" | "remove" | "move_group",
+    action: "add" | "remove" | "move_group" | "add_chase" | "remove_chase",
     bookIds: string[],
     opts: { group_name?: string; group_id?: string; now: number },
   ) {
     const trace: Trace = [];
+    if (action === "add_chase" || action === "remove_chase") {
+      const r = await this.writeCall(
+        {
+          method: "POST",
+          host: H_SINF_B,
+          path: "/reading/bookapi/chase_book/update/v1/",
+          sign: "maicy",
+          bag: "appRpc",
+          bodyObj: {
+            update_datas: bookIds.map((id) => ({
+              book_id: String(id),
+              is_add: action === "add_chase",
+              book_type: 0,
+            })),
+          },
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          pacingMs: 2000,
+          timeoutMs: 20_000,
+        },
+        trace,
+        "API-171",
+        { noRetry: true },
+      );
+      const failIds = r.json?.data?.fail_bookids;
+      if (!(failIds === null || (Array.isArray(failIds) && failIds.length === 0)))
+        throw new TomatoError(
+          "REQUEST_FAILED",
+          "Chase update result unconfirmed; verify chase list before manual retry",
+          { retryable: false, trace },
+        );
+      return { json: r.json, trace };
+    }
     const SHELF_QS = {
       aid: "1967",
       iid: "0",
@@ -429,10 +580,50 @@ export class UserRecipes {
   }
 
   async progressList(
-    kind: "all" | "read_chapters",
-    opts: { book_id?: string; offset: number; limit: number },
+    kind: "all" | "read_chapters" | "books",
+    opts: {
+      book_id?: string;
+      book_ids?: string[];
+      offset?: number;
+      limit?: number;
+    } = {},
   ) {
     const trace: Trace = [];
+    if (kind === "books") {
+      const ids = opts.book_ids ?? [];
+      if (!ids.length || ids.length > 50)
+        throw new TomatoInputError("book_ids must contain 1 to 50 items");
+      const arrJson = int64ArrayJson(ids);
+      const bodyText = `{"book_ids":{"0":${arrJson}}}`;
+      const r = await this.b.run(
+        {
+          apiId: "API-164",
+          lane: "user",
+          host: H_SINF_B,
+          path: "/reading/bookapi/read_progress/get/v1/",
+          method: "POST",
+          sign: "maicy",
+          bag: "appRpc",
+          bodyText,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          timeoutMs: 15_000,
+        },
+        trace,
+      );
+      if (r.status !== 200 || (r.code !== 0 && r.code !== "0"))
+        throw new TomatoError("REQUEST_FAILED", "Progress batch query failed", {
+          retryable: this.b.isRateSignal(r),
+          httpStatus: r.status,
+          upstreamCode: r.code ?? undefined,
+          trace,
+        });
+      const d = r.json?.data;
+      return {
+        list: Array.isArray(d) ? d : [],
+        json: r.json ?? {},
+        trace,
+      };
+    }
     if (kind === "all") {
       const r = await this.b.run(
         {
@@ -529,10 +720,73 @@ export class UserRecipes {
   }
 
   async marksRemote(
-    kind: "books" | "items",
-    opts: { book_id?: string; offset: number; limit: number; next_id?: string },
+    kind: "books" | "items" | "add" | "delete",
+    opts: {
+      book_id?: string;
+      offset?: number;
+      limit?: number;
+      entries?: Record<string, any>[];
+      bookmark_ids?: string[];
+    } = {},
   ) {
     const trace: Trace = [];
+    if (kind === "add") {
+      const entries = opts.entries ?? [];
+      if (!entries.length || entries.length > 5)
+        throw new TomatoInputError("entries must contain 1 to 5 items");
+      const r = await this.writeCall(
+        {
+          method: "POST",
+          host: H_SINF_B,
+          path: "/reading/reader/bookmark/add/",
+          sign: "maicy",
+          bag: "reading724",
+          bodyObj: { bookmark_data: entries },
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          pacingMs: 2000,
+          timeoutMs: 20_000,
+        },
+        trace,
+        "API-168",
+        { noRetry: true },
+      );
+      return { json: r.json ?? {}, trace };
+    }
+    if (kind === "delete") {
+      const ids = opts.bookmark_ids ?? [];
+      const idsJson = int64ArrayJson(ids);
+      const r = await this.writeCall(
+        {
+          method: "POST",
+          host: H_SINF_B,
+          path: "/reading/reader/bookmark/del/",
+          sign: "maicy",
+          bag: "reading724",
+          bodyText: `{"bookmark_ids":${idsJson}}`,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          pacingMs: 2000,
+          timeoutMs: 20_000,
+        },
+        trace,
+        "API-169",
+        { noRetry: true },
+      );
+      const dcRaw = r.json?.data?.del_count;
+      const dc = Number(dcRaw);
+      if (
+        dcRaw === undefined ||
+        dcRaw === null ||
+        dcRaw === "" ||
+        !Number.isInteger(dc) ||
+        dc !== ids.length
+      )
+        throw new TomatoError(
+          "REQUEST_FAILED",
+          "Bookmark delete count unconfirmed; verify remote list before retry",
+          { retryable: false, trace },
+        );
+      return { json: r.json ?? {}, status: r.status, code: r.code, trace };
+    }
     const qs = { aid: "1967", iid: "0", version_code: "74132" };
     if (kind === "books") {
       const r = await this.b.run(
@@ -548,35 +802,120 @@ export class UserRecipes {
           queryOrder: "urlsearch",
           query: {
             ...qs,
-            offset: String(opts.offset),
-            limit: String(opts.limit),
+            offset: String(opts.offset ?? 0),
+            limit: String(opts.limit ?? 20),
           },
         },
         trace,
       );
-      return { json: r.json ?? {}, trace };
+      return { json: r.json ?? {}, status: r.status, code: r.code, trace };
     }
+    // App signed list returns form=3 notes (with `notes`) that the web list omits.
     const r = await this.b.run(
       {
         apiId: "API-145",
         lane: "user",
-        host: "https://fanqienovel.com",
+        host: H_SINF_B,
         path: "/reading/reader/bookmark/list/",
         method: "GET",
-        sign: "none",
-        web: true,
-        bag: "raw",
-        queryOrder: "urlsearch",
+        sign: "maicy",
+        bag: "waylonCommon",
         query: {
-          ...qs,
           book_id: opts.book_id!,
-          limit: String(opts.limit),
-          offset: String(opts.offset),
-          next_id: String(opts.next_id ?? "0"),
+          limit: String(opts.limit ?? 100),
+          offset: String(opts.offset ?? 0),
         },
       },
       trace,
     );
+    if (
+      r.status !== 200 ||
+      (r.code !== 0 && r.code !== "0") ||
+      !Array.isArray(r.json?.data?.bookmark_data)
+    )
+      throw new TomatoError("REQUEST_FAILED", "Marks list upstream failed", {
+        retryable: this.b.isRateSignal(r),
+        httpStatus: r.status,
+        upstreamCode: r.code ?? undefined,
+        trace,
+      });
+    return { json: r.json ?? {}, status: r.status, code: r.code, trace };
+  }
+
+  async messages(
+    view: "summary" | "notifications" | "comments" | "topics" | "likes",
+    opts: {
+      cursor?: string;
+      limit?: number;
+      offset?: number;
+      force_refresh?: boolean;
+    } = {},
+  ) {
+    const trace: Trace = [];
+    const j3Dev = await this.b.device("j3");
+    const dev73932 = {
+      ...j3Dev,
+      version_code: "73932",
+      version_name: "7.3.9.32",
+      channel: "xiaomi_1967_64",
+    };
+    const limit = Math.min(50, Math.max(1, Math.floor(Number(opts.limit) || 20)));
+    const base = {
+      lane: "user" as const,
+      host: H_SINF_C,
+      method: "GET" as const,
+      sign: "j3" as const,
+      bag: "j3" as const,
+      deviceKind: "j3" as const,
+      device: dev73932,
+      headers: { "x-ss-dp": "1967", "lc": "101" },
+      timeoutMs: 15_000,
+    };
+    let apiId: string;
+    let path: string;
+    let query: Record<string, unknown>;
+    if (view === "summary") {
+      apiId = "API-165";
+      path = "/reading/msgapi/getnewmsggroupcount/v";
+      query = {
+        skip_cache: opts.force_refresh ? "true" : "false",
+        im_merchant_msg_count: "0",
+        im_conversation_msg_count: "0",
+        is_pull_notifications: "false",
+        im_show_count: "true",
+        msg_group_list_type: "2",
+      };
+    } else if (view === "notifications") {
+      apiId = "API-166";
+      path = "/reading/msgapi/getnotification/v2/";
+      query = {
+        offset: String(Math.max(0, Math.floor(Number(opts.offset) || 0))),
+        count: String(limit),
+        direction: "0",
+        msg_group_type: "5",
+      };
+    } else {
+      apiId = "API-167";
+      path = "/reading/msgapi/get_ugc_message/v:version/";
+      const groupType = view === "comments" ? 11 : view === "topics" ? 12 : 3;
+      query = {
+        count: String(limit),
+        cursor: opts.cursor ?? "",
+        fe_version: "1",
+        msg_group_type: String(groupType),
+      };
+    }
+    const r = await this.b.run(
+      { ...base, apiId, path, query },
+      trace,
+    );
+    if (r.status !== 200 || Number(r.code) !== 0)
+      throw new TomatoError("REQUEST_FAILED", "Messages upstream failed", {
+        retryable: this.b.isRateSignal(r),
+        httpStatus: r.status,
+        upstreamCode: r.code ?? undefined,
+        trace,
+      });
     return { json: r.json ?? {}, trace };
   }
 }

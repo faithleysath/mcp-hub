@@ -10,11 +10,14 @@ import { searchLibraryIndex } from "../search/query";
 import type { TomatoToolContext } from "../ports";
 import { mapMarkRow } from "./parsers";
 import { getJob, jobRowToSummary, localMeta } from "./shared";
+import { handleRemotePutMark } from "./user-handlers";
 
 export async function handlePutMark(
   args: Record<string, any>,
   ctx: TomatoToolContext,
 ) {
+  if ((args.scope ?? "local") === "remote")
+    return handleRemotePutMark(args, ctx);
   const now = ctx.now();
   const action = args.action;
   if (action === "delete") {

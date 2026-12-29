@@ -12,6 +12,7 @@ import {
 import {
   handleGetProgress,
   handleListMarks,
+  handleListMessages,
   handleListShelf,
   handlePostCommunity,
   handlePutProgress,
@@ -42,6 +43,7 @@ const HANDLERS: Record<
   put_progress: handlePutProgress,
   list_marks: handleListMarks,
   put_mark: handlePutMark,
+  list_messages: handleListMessages,
   search_library: handleSearchLibrary,
   get_library_status: handleGetLibraryStatus,
   manage_library: handleManageLibrary,

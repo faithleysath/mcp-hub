@@ -60,6 +60,8 @@ const commentItem = z.strictObject({
   reply_count: z.int(),
   para_index: z.int().optional(),
   author_user_id: z.string().optional(),
+  service_id: z.int().optional(),
+  can_user_del: z.boolean().optional(),
 });
 
 const shelfItem = z.strictObject({
@@ -82,9 +84,22 @@ const progressItem = z.strictObject({
   chapter_order: z.int().optional(),
   chapter_title: z.string().optional(),
   paragraph_id: z.int().nullable(),
+  precision: z.enum(["paragraph", "chapter"]).optional(),
   paragraph_offset: z.int(),
   progress_rate: z.number(),
   read_timestamp_ms: z.int(),
+});
+
+const messageItem = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["notification", "comment", "topic", "like"]),
+  title: z.string(),
+  text: z.string(),
+  sender_name: z.string().optional(),
+  time: z.string(),
+  unread: z.boolean(),
+  comment_id: z.string().optional(),
+  book_id: z.string().optional(),
 });
 
 const markItem = z.strictObject({
@@ -488,7 +503,7 @@ export const tools = [
     name: "list_community",
     title: "社区书评与段评",
     description:
-      "浏览书评、段评和书圈讨论，定位可回复的评论或查看段落互动热度。",
+      "浏览公开书评、段评和书圈讨论，查看单条评论详情、可回复目标或段落互动热度。",
     annotations: ro,
     input: z.strictObject({
       kind: z
@@ -504,9 +519,10 @@ export const tools = [
           "circle_topics",
           "circle_comments",
           "circle_forum",
+          "comment_detail",
         ])
         .describe(
-          "para_counts 各段评论数，bullet_comments 弹幕，highlights 热门划线，excerpts 书摘。circle_forum 只查书圈编号 forum_id。",
+          "para_counts 各段评论数，comment_detail 单条评论详情，其余按类型浏览；circle_forum 查书圈编号 forum_id。",
         ),
       book_id: idStr
         .optional()
@@ -533,7 +549,7 @@ export const tools = [
         .describe("查段评需指定段落号。"),
       comment_id: idStr
         .optional()
-        .describe("查看回复时，填写被回复的评论编号。"),
+        .describe("查看回复或查询单条评论详情时，填写对应评论编号。"),
       reply_space: z
         .enum(["book", "chapter", "paragraph", "sub_reply"])
         .default("book")
@@ -584,16 +600,62 @@ export const tools = [
     }),
   }),
   defineGatewayTool({
+    name: "list_messages",
+    title: "消息中心与通知",
+    description:
+      "查询本人账号的未读汇总、系统通知、评论与提及、话题互动和点赞收藏消息。查看书籍公开书评或段评请用 list_community。",
+    annotations: ro,
+    input: z.strictObject({
+      view: z
+        .enum(["summary", "notifications", "comments", "topics", "likes"])
+        .default("summary")
+        .describe(
+          "选择查询视图：未读汇总、系统通知、评论提及、话题互动或点赞收藏记录。",
+        ),
+      cursor: z
+        .string()
+        .max(512)
+        .optional()
+        .describe("续页游标；汇总视图无需填写，其余视图填入上次返回的下一页游标。"),
+      limit: z.int().min(1).max(50).default(20).describe("每页返回的消息条数。"),
+      force_refresh: forceInput,
+    }),
+    output: z.strictObject({
+      view: z.string(),
+      unread: z
+        .strictObject({
+          total: z.int(),
+          comments: z.int(),
+          likes: z.int(),
+          topics: z.int(),
+          notifications: z.int(),
+        })
+        .optional(),
+      items: z.array(messageItem).optional(),
+      returned: z.int(),
+      has_more: z.boolean(),
+      next_cursor: z.string().nullable(),
+      ...baseOutputShape,
+    }),
+  }),
+  defineGatewayTool({
     name: "post_community",
     title: "发布评论与互动",
     description:
-      "公开发表评论、回复或赞踩。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。禁止自动重试。超时、中断或调用状态为 unconfirmed（结果未确认）时，严禁换书或重试。评论和回复可用 list_community 核实，赞踩结果未知请告知用户。",
-    annotations: writeAnno(false, false, true),
+      "发表评论、回复、赞踩，或删除本人评论与回复。执行前向用户说明目标与影响并获确认，禁止自行批量删除或替用户决定，禁止自动重试。超时或结果未确认时严禁重试或换书；评论、回复及其删除可用 list_community 核实，赞踩结果未知请告知用户。",
+    annotations: writeAnno(false, true, true),
     input: z.strictObject({
       action: z
-        .enum(["add_book_review", "add_para_comment", "add_reply", "react"])
+        .enum([
+          "add_book_review",
+          "add_para_comment",
+          "add_reply",
+          "react",
+          "delete_comment",
+          "delete_reply",
+        ])
         .describe(
-          "add_para_comment 发布段评，react 对已有评论点赞、点踩或取消操作。",
+          "发布段评或书评、回复与赞踩外，也可删除本人评论或本人回复。",
         ),
       book_id: idStr
         .optional()
@@ -619,7 +681,9 @@ export const tools = [
         .min(1)
         .max(2000)
         .optional()
-        .describe("除表态外均需提供正文。"),
+        .describe(
+          "发布书评、段评或回复时填写正文；表态与删除操作无需填写。",
+        ),
       score: z
         .int()
         .min(0)
@@ -642,11 +706,23 @@ export const tools = [
         .enum(["like", "unlike", "dislike", "undislike"])
         .optional()
         .describe("unlike 取消点赞，dislike 点踩，undislike 取消点踩。"),
+      comment_id: idStr
+        .optional()
+        .describe("删除评论时填写待删评论的编号。"),
+      reply_id: idStr
+        .optional()
+        .describe("删除回复时填写待删回复的编号。"),
+      parent_comment_id: idStr
+        .optional()
+        .describe("删除回复时填写待删回复所属父评论的编号。"),
     }),
     output: z.strictObject({
       action: z.string(),
       ok: z.literal(true),
       comment_id: z.string().optional(),
+      reply_id: z.string().optional(),
+      parent_comment_id: z.string().optional(),
+      service_id: z.int().optional(),
       object_id: z.string().optional(),
       reaction: z.string().optional(),
       ...baseOutputShape,
@@ -655,13 +731,13 @@ export const tools = [
   defineGatewayTool({
     name: "list_shelf",
     title: "书架与阅读历史",
-    description: "查看个人书架分组或阅读历史，了解每本书在本地已归档多少章。",
+    description: "查看个人书架分组、追更列表或阅读历史，了解作品归档情况。",
     annotations: ro,
     input: z.strictObject({
       view: z
-        .enum(["shelf", "history"])
+        .enum(["shelf", "history", "chase"])
         .default("shelf")
-        .describe("要浏览的个人记录。"),
+        .describe("选择个人书架、阅读历史或追更列表。"),
       group_name: z
         .string()
         .max(64)
@@ -687,12 +763,12 @@ export const tools = [
     name: "update_shelf",
     title: "管理个人书架",
     description:
-      "调整线上书架和分组，移出书架会保留本地归档与笔记。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
+      "调整线上书架、分组或追更状态，移出书架保留本地归档与笔记。执行前向用户说明目标与影响并获确认，禁止自行批量替用户决定，禁止自动重试。",
     annotations: writeAnno(true, true, true),
     input: z.strictObject({
       action: z
-        .enum(["add", "remove", "move_group"])
-        .describe("书架变更方式。"),
+        .enum(["add", "remove", "move_group", "add_chase", "remove_chase"])
+        .describe("书架变更或追更开关方向；加入追更与取消追更需明确区分。"),
       book_ids: z.array(idStr).min(1).max(20).describe("要处理的书号列表。"),
       group_name: z
         .string()
@@ -718,7 +794,7 @@ export const tools = [
     name: "get_progress",
     title: "查询阅读进度",
     description:
-      '查询阅读进度。all 和 book 仅同步最近约 31 天的精确阅读位置，可查到段落。查不到某本书不代表未读，可用 view="read_chapters" 查看已读章节，或用 list_shelf(view="history") 核对阅读历史。',
+      '查询阅读进度。all 同步近期精确位置，book 未命中时自动按单书补查，结果中的 precision 区分段落级与章节级。查不到不代表未读，可用 view="read_chapters" 查已读章节。',
     annotations: ro,
     input: z.strictObject({
       view: z
@@ -839,20 +915,27 @@ export const tools = [
   }),
   defineGatewayTool({
     name: "put_mark",
-    title: "本地笔记与书签",
-    description: "仅编辑本地标注，不能改动远端记录。删除会隐藏条目并移出索引。",
-    annotations: writeAnno(false, true, false),
+    title: "本地与云端标注",
+    description:
+      "编辑标注。scope 为 local 时仅写本地笔记，为 remote 时直接新增或删除番茄云端划线、书签或笔记。远端写入前须向用户说明目标并获确认，禁止自动重试；状态未确认先用 list_marks 核实。",
+    annotations: writeAnno(false, true, true),
     input: z.strictObject({
+      scope: z
+        .enum(["local", "remote"])
+        .default("local")
+        .describe("写入位置：仅本地或番茄云端；远端写入不改动本地私有笔记。"),
       action: z
         .enum(["upsert", "delete"])
-        .describe("用 upsert 新建或更新本地标注。"),
+        .describe(
+          "upsert 在本地新建或更新，远端仅新建不覆盖；delete 删除标注。远端不支持更新。",
+        ),
       mark_id: z
         .string()
         .min(1)
         .max(64)
         .optional()
         .describe(
-          "删除或更新时，请填写已有标注的本地编号。使用 upsert 时不填编号就会新建。",
+          "删除或更新本地标注时填已有编号；远端删除填远端镜像编号，远端新建不要填写。",
         ),
       kind: z
         .enum(["highlight", "bookmark", "note"])

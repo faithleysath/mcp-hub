@@ -1787,7 +1787,7 @@
     "service": "tomato-novel",
     "name": "list_community",
     "title": "社区书评与段评",
-    "description": "浏览书评、段评和书圈讨论，定位可回复的评论或查看段落互动热度。",
+    "description": "浏览公开书评、段评和书圈讨论，查看单条评论详情、可回复目标或段落互动热度。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -1811,9 +1811,10 @@
             "excerpts",
             "circle_topics",
             "circle_comments",
-            "circle_forum"
+            "circle_forum",
+            "comment_detail"
           ],
-          "description": "para_counts 各段评论数，bullet_comments 弹幕，highlights 热门划线，excerpts 书摘。circle_forum 只查书圈编号 forum_id。"
+          "description": "para_counts 各段评论数，comment_detail 单条评论详情，其余按类型浏览；circle_forum 查书圈编号 forum_id。"
         },
         "book_id": {
           "description": "查看书评、划线、书摘、书圈、章评或段评时需要书号。如果本地已有章节记录，系统可自动补全。",
@@ -1837,7 +1838,7 @@
           "maximum": 10000
         },
         "comment_id": {
-          "description": "查看回复时，填写被回复的评论编号。",
+          "description": "查看回复或查询单条评论详情时，填写对应评论编号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -1988,6 +1989,14 @@
               },
               "author_user_id": {
                 "type": "string"
+              },
+              "service_id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "can_user_del": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -2141,14 +2150,245 @@
     }
   },
   {
+    "id": "tomato-novel.list_messages",
+    "service": "tomato-novel",
+    "name": "list_messages",
+    "title": "消息中心与通知",
+    "description": "查询本人账号的未读汇总、系统通知、评论与提及、话题互动和点赞收藏消息。查看书籍公开书评或段评请用 list_community。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "default": "summary",
+          "description": "选择查询视图：未读汇总、系统通知、评论提及、话题互动或点赞收藏记录。",
+          "type": "string",
+          "enum": [
+            "summary",
+            "notifications",
+            "comments",
+            "topics",
+            "likes"
+          ]
+        },
+        "cursor": {
+          "description": "续页游标；汇总视图无需填写，其余视图填入上次返回的下一页游标。",
+          "type": "string",
+          "maxLength": 512
+        },
+        "limit": {
+          "default": 20,
+          "description": "每页返回的消息条数。",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "force_refresh": {
+          "default": false,
+          "description": "是否跳过缓存重新查询。",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string"
+        },
+        "unread": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "comments": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "likes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "topics": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "notifications": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "total",
+            "comments",
+            "likes",
+            "topics",
+            "notifications"
+          ],
+          "additionalProperties": false
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "notification",
+                  "comment",
+                  "topic",
+                  "like"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "sender_name": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "unread": {
+                "type": "boolean"
+              },
+              "comment_id": {
+                "type": "string"
+              },
+              "book_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "text",
+              "time",
+              "unread"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "local_d1",
+            "local_r2",
+            "local_mixed",
+            "upstream"
+          ]
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "public",
+            "user",
+            "local",
+            "mixed"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "degraded": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "view",
+        "returned",
+        "has_more",
+        "next_cursor",
+        "freshness",
+        "source",
+        "lane",
+        "stale",
+        "degraded",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "tomato-novel.post_community",
     "service": "tomato-novel",
     "name": "post_community",
     "title": "发布评论与互动",
-    "description": "公开发表评论、回复或赞踩。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。禁止自动重试。超时、中断或调用状态为 unconfirmed（结果未确认）时，严禁换书或重试。评论和回复可用 list_community 核实，赞踩结果未知请告知用户。",
+    "description": "发表评论、回复、赞踩，或删除本人评论与回复。执行前向用户说明目标与影响并获确认，禁止自行批量删除或替用户决定，禁止自动重试。超时或结果未确认时严禁重试或换书；评论、回复及其删除可用 list_community 核实，赞踩结果未知请告知用户。",
     "annotations": {
       "readOnlyHint": false,
-      "destructiveHint": false,
+      "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true
     },
@@ -2162,9 +2402,11 @@
             "add_book_review",
             "add_para_comment",
             "add_reply",
-            "react"
+            "react",
+            "delete_comment",
+            "delete_reply"
           ],
-          "description": "add_para_comment 发布段评，react 对已有评论点赞、点踩或取消操作。"
+          "description": "发布段评或书评、回复与赞踩外，也可删除本人评论或本人回复。"
         },
         "book_id": {
           "description": "发书评或段评时请提供书号。回复评论时，如果本地没有该章对应的书号，也需要填写。",
@@ -2188,7 +2430,7 @@
           "maxLength": 500
         },
         "text": {
-          "description": "除表态外均需提供正文。",
+          "description": "发布书评、段评或回复时填写正文；表态与删除操作无需填写。",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
@@ -2223,6 +2465,21 @@
             "dislike",
             "undislike"
           ]
+        },
+        "comment_id": {
+          "description": "删除评论时填写待删评论的编号。",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "reply_id": {
+          "description": "删除回复时填写待删回复的编号。",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "parent_comment_id": {
+          "description": "删除回复时填写待删回复所属父评论的编号。",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
         }
       },
       "required": [
@@ -2243,6 +2500,17 @@
         },
         "comment_id": {
           "type": "string"
+        },
+        "reply_id": {
+          "type": "string"
+        },
+        "parent_comment_id": {
+          "type": "string"
+        },
+        "service_id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
         "object_id": {
           "type": "string"
@@ -2327,7 +2595,7 @@
     "service": "tomato-novel",
     "name": "list_shelf",
     "title": "书架与阅读历史",
-    "description": "查看个人书架分组或阅读历史，了解每本书在本地已归档多少章。",
+    "description": "查看个人书架分组、追更列表或阅读历史，了解作品归档情况。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2340,11 +2608,12 @@
       "properties": {
         "view": {
           "default": "shelf",
-          "description": "要浏览的个人记录。",
+          "description": "选择个人书架、阅读历史或追更列表。",
           "type": "string",
           "enum": [
             "shelf",
-            "history"
+            "history",
+            "chase"
           ]
         },
         "group_name": {
@@ -2547,7 +2816,7 @@
     "service": "tomato-novel",
     "name": "update_shelf",
     "title": "管理个人书架",
-    "description": "调整线上书架和分组，移出书架会保留本地归档与笔记。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
+    "description": "调整线上书架、分组或追更状态，移出书架保留本地归档与笔记。执行前向用户说明目标与影响并获确认，禁止自行批量替用户决定，禁止自动重试。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -2563,9 +2832,11 @@
           "enum": [
             "add",
             "remove",
-            "move_group"
+            "move_group",
+            "add_chase",
+            "remove_chase"
           ],
-          "description": "书架变更方式。"
+          "description": "书架变更或追更开关方向；加入追更与取消追更需明确区分。"
         },
         "book_ids": {
           "minItems": 1,
@@ -2694,7 +2965,7 @@
     "service": "tomato-novel",
     "name": "get_progress",
     "title": "查询阅读进度",
-    "description": "查询阅读进度。all 和 book 仅同步最近约 31 天的精确阅读位置，可查到段落。查不到某本书不代表未读，可用 view=\"read_chapters\" 查看已读章节，或用 list_shelf(view=\"history\") 核对阅读历史。",
+    "description": "查询阅读进度。all 同步近期精确位置，book 未命中时自动按单书补查，结果中的 precision 区分段落级与章节级。查不到不代表未读，可用 view=\"read_chapters\" 查已读章节。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2781,6 +3052,13 @@
                   {
                     "type": "null"
                   }
+                ]
+              },
+              "precision": {
+                "type": "string",
+                "enum": [
+                  "paragraph",
+                  "chapter"
                 ]
               },
               "paragraph_offset": {
@@ -3367,28 +3645,37 @@
     "id": "tomato-novel.put_mark",
     "service": "tomato-novel",
     "name": "put_mark",
-    "title": "本地笔记与书签",
-    "description": "仅编辑本地标注，不能改动远端记录。删除会隐藏条目并移出索引。",
+    "title": "本地与云端标注",
+    "description": "编辑标注。scope 为 local 时仅写本地笔记，为 remote 时直接新增或删除番茄云端划线、书签或笔记。远端写入前须向用户说明目标并获确认，禁止自动重试；状态未确认先用 list_marks 核实。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
-      "openWorldHint": false
+      "openWorldHint": true
     },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "scope": {
+          "default": "local",
+          "description": "写入位置：仅本地或番茄云端；远端写入不改动本地私有笔记。",
+          "type": "string",
+          "enum": [
+            "local",
+            "remote"
+          ]
+        },
         "action": {
           "type": "string",
           "enum": [
             "upsert",
             "delete"
           ],
-          "description": "用 upsert 新建或更新本地标注。"
+          "description": "upsert 在本地新建或更新，远端仅新建不覆盖；delete 删除标注。远端不支持更新。"
         },
         "mark_id": {
-          "description": "删除或更新时，请填写已有标注的本地编号。使用 upsert 时不填编号就会新建。",
+          "description": "删除或更新本地标注时填已有编号；远端删除填远端镜像编号，远端新建不要填写。",
           "type": "string",
           "minLength": 1,
           "maxLength": 64

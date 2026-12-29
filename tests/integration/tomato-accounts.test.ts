@@ -562,7 +562,7 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   expect(state.logoutCalls).toBe(1);
 }, 45_000);
 
-it("serves 17 MCP tools with _meta, immutable R2 caching, FTS search and Code Mode bridge", async () => {
+it("serves 18 MCP tools with _meta, immutable R2 caching, FTS search and Code Mode bridge", async () => {
   const toolsList = await mf.dispatchFetch(origin + "/mcp/tomato-novel", {
     method: "POST",
     headers: {
@@ -573,7 +573,7 @@ it("serves 17 MCP tools with _meta, immutable R2 caching, FTS search and Code Mo
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   });
   const tl = (await toolsList.json()) as any;
-  expect(tl.result.tools).toHaveLength(17);
+  expect(tl.result.tools).toHaveLength(18);
 
   // Archive a small whole book via manage_library step_archive (DO slice runner).
   const abid = "7422707296066604094";

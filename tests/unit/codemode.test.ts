@@ -281,9 +281,9 @@ it("expands each page's live, consecutive shared types to the full tool fields",
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
   const tomato = search({ service: "tomato-novel", limit: 50 });
   const files = search({ service: "files", limit: 50 });
-  expect(Buffer.byteLength(JSON.stringify(tomato))).toBeLessThanOrEqual(11413);
+  expect(Buffer.byteLength(JSON.stringify(tomato))).toBeLessThanOrEqual(12600);
   expect(Buffer.byteLength(JSON.stringify(files))).toBeLessThanOrEqual(4979);
-  expect(tomato.returned).toBe(17);
+  expect(tomato.returned).toBe(18);
   expect(tomato.next_cursor).toBeNull();
   expect(files.returned).toBe(11);
   expect(files.next_cursor).toBeNull();
@@ -314,7 +314,7 @@ it("keeps shared definitions within the real discovery byte budget and preserves
 
 it("attaches guides only for services on the returned page and includes short guides verbatim", () => {
   for (const detail of [false, true]) {
-    const page = search({ cursor: "16", limit: 2, detail });
+    const page = search({ cursor: "17", limit: 2, detail });
     expect(page.items.map((t) => t.id.split(".")[0])).toEqual([
       "tomato-novel",
       "bilibili",
@@ -656,7 +656,7 @@ it("discovers only scoped tools synchronously without spending business calls", 
         service: "tomato-novel",
         name: expect.any(String),
         summary: expect.stringContaining("番茄小说"),
-        count: 17,
+        count: 18,
       },
     ],
     search({ service: "tomato_novel", limit: 50 }, access),

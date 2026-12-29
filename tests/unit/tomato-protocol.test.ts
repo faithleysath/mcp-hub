@@ -302,7 +302,13 @@ it("extracts nested comment and reply ids and requests exclusive writes", async 
         para_index: 0,
       },
     );
-    expect(result.data).toMatchObject({ comment_id: "987" });
+    if (key === "comment_info")
+      expect(result.data).toMatchObject({ comment_id: "987" });
+    else
+      expect(result.data).toMatchObject({
+        reply_id: "987",
+        parent_comment_id: "1",
+      });
   }
 });
 
@@ -673,10 +679,10 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
 
   // Community 105 -> 106 and 111 -> 159 on numeric code 110001.
   const cPorts = mockPorts((url) => {
-    if (url.includes("ugc/novel_comment/book/v/"))
+    if (url.includes("ugc/novel_comment/book/v2/"))
       return makeTrRes(
         200,
-        '{"code":0,"data":{"comment":[{"comment_id":"1","text":"hi"}]}}',
+        '{"code":0,"data":{"comment":[{"comment_id":"1","text":"hi"}],"comment_cnt":20,"has_more":true,"next_offset":10}}',
       );
     if (url.includes("ugc/idea/comment_list/v/"))
       return makeTrRes(
@@ -813,7 +819,7 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
   expect(chPorts.calls.length).toBe(beforeCap);
 });
 
-it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe contracts", () => {
+it("closes exactly 75 upstream APIs (60+4+11) and 18 strict tools with safe contracts", () => {
   const names = tomatoTools.map((t) => t.name);
   expect(names).toEqual([
     "search_books",
@@ -823,6 +829,7 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
     "get_chapter",
     "search_book_text",
     "list_community",
+    "list_messages",
     "post_community",
     "list_shelf",
     "update_shelf",
@@ -840,7 +847,7 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
   const w = tomatoTools
     .filter((t) => !t.annotations!.readOnlyHint)
     .map((t) => t.name);
-  expect(ro).toHaveLength(12);
+  expect(ro).toHaveLength(13);
   expect(w).toEqual([
     "post_community",
     "update_shelf",
@@ -853,13 +860,13 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
   }
 
   const exclusive = Object.values(TOOL_API_IDS).flat();
-  expect(exclusive).toHaveLength(49);
-  expect(new Set(exclusive).size).toBe(49);
+  expect(exclusive).toHaveLength(60);
+  expect(new Set(exclusive).size).toBe(60);
   expect(MODAL_API_IDS).toHaveLength(4);
   expect(PROTOCOL_API_IDS).toHaveLength(11);
   const union = [...exclusive, ...MODAL_API_IDS, ...PROTOCOL_API_IDS];
-  expect(new Set(union).size).toBe(64);
-  expect(ALL_UPSTREAM_IDS).toHaveLength(64);
+  expect(new Set(union).size).toBe(75);
+  expect(ALL_UPSTREAM_IDS).toHaveLength(75);
   expect(FALLBACK_CHAINS.chapter).toEqual([
     "API-104",
     "API-154",
@@ -869,8 +876,8 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
   expect(FALLBACK_CHAINS.directory).toEqual(["API-089", "API-157"]);
   expect(FALLBACK_CHAINS.search).toEqual(["API-070", "API-160"]);
 
-  expect(toolCount).toBe(31);
-  expect(tomatoManifest.tools).toHaveLength(17);
+  expect(toolCount).toBe(32);
+  expect(tomatoManifest.tools).toHaveLength(18);
 
   const forbiddenFields = new Set([
     "cookie",

@@ -402,13 +402,15 @@ it("P0-2 list_marks remote/all SQL bindings, local-only books merge with titles,
         data: {
           bookmark_data: [
             {
-              bookmark_id: "bm-" + nextId(),
+              bookmark_id: "1885918999000001",
+              book_id: bidRemote,
               item_id: itemRemote,
               para_content: "远端划线原文内容",
               bookmark_form_type: 2,
               para_index: 4,
             },
           ],
+          has_more: false,
         },
       },
       trace: ["API-145:0"],
@@ -1503,7 +1505,8 @@ it("list_marks(view=items) F5 cache is isolated per book and account, so a secon
         data: {
           bookmark_data: [
             {
-              bookmark_id: "bm-" + opts?.book_id,
+              bookmark_id: "18859000" + String(opts?.book_id).slice(-9),
+              book_id: opts?.book_id,
               item_id: isA ? itemA : itemB,
               para_content: isA
                 ? "A书专属远端划线段落内容甲"
@@ -1512,6 +1515,7 @@ it("list_marks(view=items) F5 cache is isolated per book and account, so a secon
               para_index: isA ? 3 : 8,
             },
           ],
+          has_more: false,
         },
       },
       trace: ["API-145:0"],
