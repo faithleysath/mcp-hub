@@ -717,7 +717,8 @@ export const tools = [
   defineGatewayTool({
     name: "get_progress",
     title: "查询阅读进度",
-    description: "查已读位置，精确到段落，也可列出某本书已读的章节。",
+    description:
+      '查询阅读进度。all 和 book 仅同步最近约 31 天的精确阅读位置，可查到段落。查不到某本书不代表未读，可用 view="read_chapters" 查看已读章节，或用 list_shelf(view="history") 核对阅读历史。',
     annotations: ro,
     input: z.strictObject({
       view: z

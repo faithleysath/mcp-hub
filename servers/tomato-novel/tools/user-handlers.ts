@@ -806,6 +806,10 @@ export async function handleGetProgress(
   const filterBook = view === "book" ? args.book_id : undefined;
   if (view === "book" && !filterBook)
     throw new TomatoError("INVALID_ARGUMENTS", "book_id is required");
+  const progressMessage = (count: number) =>
+    view === "book" && count === 0
+      ? '最近约 31 天的精确阅读进度中未查到这本书，不代表未读。可用 view="read_chapters" 查看已读章节，或用 list_shelf(view="history") 核对阅读历史。'
+      : null;
   const state = await ctx.db
     .prepare("SELECT progress_fetched_at FROM tomato_app_state WHERE id = 1")
     .first<{ progress_fetched_at: number | null }>();
@@ -825,6 +829,7 @@ export async function handleGetProgress(
       next_offset: hasMore ? offset + local.items.length : null,
       ...localMeta(ctx, {
         windowSec: FRESHNESS_SECONDS.twoMin,
+        message: progressMessage(local.items.length),
         fetchedAtMs: fetchedAt,
       }),
       _trace: [],
@@ -899,6 +904,7 @@ export async function handleGetProgress(
       next_offset: hasMore ? offset + local.items.length : null,
       ...localMeta(ctx, {
         windowSec: FRESHNESS_SECONDS.twoMin,
+        message: progressMessage(local.items.length),
         source: "local_d1",
         lane: "user",
         cached: false,

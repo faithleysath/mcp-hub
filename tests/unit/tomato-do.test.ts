@@ -560,6 +560,30 @@ it("follows history offsets and excludes deleted and non-book entries", async ()
   expect(shelfList.mock.calls.map((x) => x[1].offset)).toEqual([0, 2]);
 });
 
+it("guides book progress misses without degrading fresh or cached results", async () => {
+  const { env } = makeHarness();
+  const progressList = vi.fn(async () => ({ list: [], trace: [] }));
+  const ctx = {
+    db: env.TOMATO_DB,
+    now: Date.now,
+    api: { usr: { progressList } },
+  } as any;
+  for (const force_refresh of [true, false]) {
+    const result = await handleGetProgress(
+      { view: "book", book_id: "123456", force_refresh },
+      ctx,
+    );
+    expect(result).toMatchObject({
+      items: [],
+      degraded: false,
+      stale: false,
+      message:
+        '最近约 31 天的精确阅读进度中未查到这本书，不代表未读。可用 view="read_chapters" 查看已读章节，或用 list_shelf(view="history") 核对阅读历史。',
+    });
+  }
+  expect(progressList).toHaveBeenCalledTimes(1);
+});
+
 it("preserves canonical titles on progress refresh and follows mark pages", async () => {
   const { libDb, env } = makeHarness();
   libDb.exec(
