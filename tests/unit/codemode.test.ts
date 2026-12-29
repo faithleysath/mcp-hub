@@ -202,6 +202,27 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
   );
 });
 
+it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
+  for (const service of ["tomato-novel", "files"]) {
+    const page = search({ service, limit: 50 });
+    const bytes = Buffer.byteLength(JSON.stringify(page));
+    expect(bytes).toBeLessThanOrEqual(12288);
+    expect(page.service_instructions[service]).toContain("shared T");
+    if (service === "tomato-novel") {
+      const text = page.items.find(
+        (x) => x.id === "tomato-novel.search_book_text",
+      )!.signature;
+      expect(text).toContain("item_id:string");
+      expect(text).toContain("chapter_title:string");
+      expect(text).toContain("snippet:string");
+    }
+  }
+  expect(
+    search({ service: "tomato-novel", limit: 50 }).next_cursor,
+  ).toBeTruthy();
+  expect(search({ service: "files", limit: 50 }).next_cursor).toBeNull();
+});
+
 it("attaches guides only for services on the returned page and includes short guides verbatim", () => {
   for (const detail of [false, true]) {
     const page = search({ cursor: "16", limit: 2, detail });
@@ -209,14 +230,27 @@ it("attaches guides only for services on the returned page and includes short gu
       "tomato-novel",
       "bilibili",
     ]);
-    expect(page.service_instructions["tomato-novel"]).toBe(
+    expect(page.service_instructions["tomato-novel"]).toContain(
       meta["tomato-novel"].instructions,
     );
+    if (detail)
+      expect(page.service_instructions["tomato-novel"]).not.toContain(
+        "shared T",
+      );
+    else
+      expect(page.service_instructions["tomato-novel"]).toContain("shared T");
     expect(page.service_instructions.bilibili).toBe(meta.bilibili.instructions);
     const files = search({ service: "files", limit: 2, detail });
-    expect(files.service_instructions).toEqual({
-      files: meta.files.instructions,
-    });
+    if (detail) {
+      expect(files.service_instructions).toEqual({
+        files: meta.files.instructions,
+      });
+    } else {
+      expect(files.service_instructions.files).toContain(
+        meta.files.instructions,
+      );
+      expect(files.service_instructions.files).toContain("shared T");
+    }
     expect("annotations" in files.items[0]).toBe(detail);
   }
   expect(

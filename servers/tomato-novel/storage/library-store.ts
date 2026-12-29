@@ -34,9 +34,13 @@ function cleanStr(v: unknown, max = 2000): string {
   return "";
 }
 
-function mapStatus(v: unknown): string | undefined {
+export function mapStatus(v: unknown): string | undefined {
   if (typeof v === "number" && STATUS_MAP[v]) return STATUS_MAP[v];
-  if (typeof v === "string" && Object.values(STATUS_MAP).includes(v)) return v;
+  if (typeof v === "string") {
+    const value = v.trim();
+    if (Object.values(STATUS_MAP).includes(value)) return value;
+    if (/^\d+$/.test(value)) return STATUS_MAP[Number(value)];
+  }
   return undefined;
 }
 
@@ -132,9 +136,24 @@ export async function upsertBooks(
   db: D1Database,
   cards: BookCardRow[],
   now: number,
-  opts: { fullDetail?: boolean } = {},
+  opts: { fullDetail?: boolean; preserveExistingTitle?: boolean } = {},
 ): Promise<void> {
   if (!cards.length) return;
+  const beforeRows = await db
+    .prepare(
+      `SELECT id, book_id, title, author, abstract, category, tags_json FROM tomato_books WHERE book_id IN (${cards.map(() => "?").join(",")})`,
+    )
+    .bind(...cards.map((c) => c.book_id))
+    .all<{
+      id: number;
+      book_id: string;
+      title: string;
+      author: string;
+      abstract: string;
+      category: string;
+      tags_json: string;
+    }>();
+  const before = new Map(beforeRows.results.map((r) => [r.book_id, r]));
   const bookStmts: D1PreparedStatement[] = [];
   for (const c of cards) {
     bookStmts.push(
@@ -143,7 +162,7 @@ export async function upsertBooks(
           `INSERT INTO tomato_books (book_id, title, author, author_id, cover_url, abstract, category, tags_json, score, word_count, chapter_count, creation_status, detail_fetched_at, created_at, updated_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(book_id) DO UPDATE SET
-             title=CASE WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
+             title=CASE WHEN ? = 1 THEN tomato_books.title WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
              author=CASE WHEN excluded.author != '' THEN excluded.author ELSE tomato_books.author END,
              author_id=CASE WHEN excluded.author_id != '' THEN excluded.author_id ELSE tomato_books.author_id END,
              cover_url=CASE WHEN excluded.cover_url != '' THEN excluded.cover_url ELSE tomato_books.cover_url END,
@@ -173,6 +192,7 @@ export async function upsertBooks(
           opts.fullDetail ? now : 0,
           now,
           now,
+          opts.preserveExistingTitle ? 1 : 0,
           opts.fullDetail ? 1 : 0,
         ),
     );
@@ -184,12 +204,14 @@ export async function upsertBooks(
     title: string;
     author: string;
     abstract: string;
+    category: string;
+    tags_json: string;
   }[] = [];
   for (let i = 0; i < cards.length; i += 80) {
     const part = cards.slice(i, i + 80);
     const ids = await db
       .prepare(
-        `SELECT id, book_id, title, author, abstract FROM tomato_books WHERE book_id IN (${part.map(() => "?").join(",")})`,
+        `SELECT id, book_id, title, author, abstract, category, tags_json FROM tomato_books WHERE book_id IN (${part.map(() => "?").join(",")})`,
       )
       .bind(...part.map((c) => c.book_id))
       .all<{
@@ -198,12 +220,31 @@ export async function upsertBooks(
         title: string;
         author: string;
         abstract: string;
+        category: string;
+        tags_json: string;
       }>();
     idRowsAll.push(...ids.results);
   }
+  const existingFts = await db
+    .prepare(
+      `SELECT b.book_id FROM tomato_books b JOIN tomato_book_fts f ON f.rowid = b.id WHERE b.book_id IN (${cards.map(() => "?").join(",")})`,
+    )
+    .bind(...cards.map((c) => c.book_id))
+    .all<{ book_id: string }>();
+  const indexed = new Set(existingFts.results.map((r) => r.book_id));
   const ftsStmts: D1PreparedStatement[] = [];
   for (const r of idRowsAll) {
-    const card = cards.find((c) => c.book_id === r.book_id);
+    const old = before.get(r.book_id);
+    if (
+      indexed.has(r.book_id) &&
+      old &&
+      old.title === r.title &&
+      old.author === r.author &&
+      old.abstract === r.abstract &&
+      old.category === r.category &&
+      old.tags_json === r.tags_json
+    )
+      continue;
     ftsStmts.push(
       db.prepare("DELETE FROM tomato_book_fts WHERE rowid = ?").bind(r.id),
       db
@@ -213,9 +254,9 @@ export async function upsertBooks(
         .bind(
           r.id,
           tokenizeForIndex(r.title),
-          tokenizeForIndex(card?.author ?? r.author),
-          tokenizeForIndex(r.abstract || card?.abstract || ""),
-          tokenizeForIndex((card?.category ?? "") + " " + (card?.author ?? "")),
+          tokenizeForIndex(r.author),
+          tokenizeForIndex(r.abstract),
+          tokenizeForIndex(r.category + " " + r.author + " " + r.tags_json),
         ),
     );
   }

@@ -203,6 +203,55 @@ function detailSchema(t: object) {
     }),
   );
 }
+function compactSharedTypes(service: string): Map<string, string> {
+  const tools = index.filter((x) => x.service === service);
+  const counts = new Map<string, { text: string; count: number }>();
+  const visit = (node: any) => {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "object" && Object.keys(node.properties ?? {}).length) {
+      const text = signature(node);
+      const key = JSON.stringify(detailSchema(node));
+      const entry = counts.get(key) ?? { text, count: 0 };
+      entry.count++;
+      counts.set(key, entry);
+    }
+    for (const value of Object.values(node)) visit(value);
+  };
+  for (const tool of tools) visit(tool.outputSchema);
+  const shared = new Map<string, string>();
+  let n = 1;
+  for (const entry of counts.values())
+    if (entry.count >= 2 && entry.text.length >= 24)
+      shared.set(entry.text, `T${n++}`);
+  return shared;
+}
+
+function compactSignature(schema: any, shared: Map<string, string>): string {
+  const raw = signature(schema);
+  if (!shared.size) return raw;
+  return [...shared.entries()]
+    .sort((a, b) => b[0].length - a[0].length)
+    .reduce((text, [shape, name]) => text.replaceAll(shape, name), raw)
+    .replaceAll(", ", ",")
+    .replaceAll(": ", ":");
+}
+
+function serviceGuide(slug: string, shared: Map<string, string>): string {
+  const base = [...(meta[slug as keyof typeof meta].instructions ?? "")];
+  const suffix = "…（指令已截断）";
+  const instruction =
+    base.length <= 500
+      ? base.join("")
+      : base.slice(0, 500 - suffix.length).join("") + suffix;
+  const definitions = [...shared.entries()]
+    .map(
+      ([shape, name]) =>
+        `shared ${name}=${shape.replaceAll(", ", ",").replaceAll(": ", ":")}`,
+    )
+    .join("");
+  return instruction + definitions;
+}
+
 export function search(input: unknown, access: Scope = all) {
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
@@ -287,6 +336,7 @@ export function search(input: unknown, access: Scope = all) {
     .filter(Boolean)
     .join(" ");
   const page = [];
+  const sharedByService = new Map<string, Map<string, string>>();
   const service_instructions: Record<string, string> = {};
   const header = {
     total,
@@ -310,12 +360,12 @@ export function search(input: unknown, access: Scope = all) {
     const slug = t.service as Entry["slug"];
     let guide = "";
     if (!Object.hasOwn(service_instructions, slug)) {
-      const chars = [...(meta[slug].instructions ?? "")];
-      const suffix = "…（指令已截断）";
-      guide =
-        chars.length <= 500
-          ? chars.join("")
-          : chars.slice(0, 500 - suffix.length).join("") + suffix;
+      const shared =
+        !a.detail && !a.tool
+          ? (sharedByService.get(slug) ?? compactSharedTypes(slug))
+          : new Map<string, string>();
+      sharedByService.set(slug, shared);
+      guide = serviceGuide(slug, shared);
       // The empty object braces are already included in the header.
       remaining -=
         encoder.encode(JSON.stringify({ [slug]: guide })).length -
@@ -330,9 +380,14 @@ export function search(input: unknown, access: Scope = all) {
         "." +
         normalize(t.name) +
         "(args: " +
-        signature(t.inputSchema) +
+        compactSignature(t.inputSchema, new Map()) +
         "): Promise<" +
-        signature(t.outputSchema ?? {}, t.service + "." + t.name) +
+        compactSignature(
+          t.outputSchema ?? {},
+          !a.detail && !a.tool
+            ? (sharedByService.get(t.service) ?? compactSharedTypes(t.service))
+            : new Map<string, string>(),
+        ) +
         ">",
       title: t.title,
       ...(a.detail ? detailSchema(t) : {}),

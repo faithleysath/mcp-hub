@@ -447,6 +447,12 @@ export async function handleManageLibrary(
       .bind(enable ? 1 : 0, now, bookId)
       .run();
     if (!enable) {
+      await ctx.db
+        .prepare(
+          "UPDATE tomato_archive_jobs SET build_fulltext_index = 0, updated_at = ? WHERE book_id = ?",
+        )
+        .bind(now, bookId)
+        .run();
       await removeBodyFtsForBook(ctx.db, bookId, now);
     } else {
       const bf = await backfillBookBodyFts(ctx, bookId, now);
@@ -482,9 +488,14 @@ export async function handleManageLibrary(
         .bind(bookId),
       ctx.db
         .prepare(
-          "UPDATE tomato_archive_jobs SET status = 'paused', updated_at = ? WHERE book_id = ? AND status IN ('queued','running','cooldown')",
+          "UPDATE tomato_books SET fulltext_indexed = 0, updated_at = ? WHERE book_id = ?",
         )
         .bind(now, bookId),
+      ctx.db
+        .prepare(
+          "UPDATE tomato_archive_jobs SET status = 'cancelled', cursor_order = start_order, contiguous_item_id = '', completed_chapters = 0, failed_chapters = 0, retry_pass = 0, next_run_at = 0, consecutive_errors = 0, degraded_streak = 0, heartbeat_at = 0, build_fulltext_index = 0, last_error_code = 'PURGED', finished_at = ?, updated_at = ? WHERE book_id = ?",
+        )
+        .bind(now, now, bookId),
     ]);
     return {
       action,

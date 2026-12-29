@@ -337,7 +337,7 @@ export async function handleGetBook(
           tags,
         },
         ...localMeta(ctx, {
-          windowSec,
+          windowSec: bookWindowSec(row?.creation_status),
           source: "upstream",
           lane: "public",
           cached: false,

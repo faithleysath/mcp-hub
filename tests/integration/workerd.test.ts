@@ -377,9 +377,12 @@ it.each(routes)(
         const value = JSON.parse(result.content[0].text);
         if (path === "/mcp") {
           expect(value.total).toBe(toolCount);
-          expect(value.service_instructions).toEqual({
-            "tomato-novel": meta["tomato-novel"].instructions,
-          });
+          expect(value.service_instructions["tomato-novel"]).toContain(
+            meta["tomato-novel"].instructions,
+          );
+          expect(value.service_instructions["tomato-novel"]).toContain(
+            "shared T",
+          );
           if (current) {
             const detail = await call("tools/call", {
               name: "search_tools",

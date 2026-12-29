@@ -815,9 +815,9 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
       expect(t.outputSchema.properties.source.description).toContain(
         "实时上游查询",
       );
-      expect(t.outputSchema.properties.local_fulltext_available.description).toContain(
-        "不表示本次查询使用本地索引",
-      );
+      expect(
+        t.outputSchema.properties.local_fulltext_available.description,
+      ).toContain("不表示本次查询使用本地索引");
       expect(t.description).toContain("只查上游接口");
       expect(t.description).toContain("不查本地书库正文索引");
     }

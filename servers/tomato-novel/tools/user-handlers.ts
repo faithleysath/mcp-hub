@@ -224,7 +224,9 @@ export async function handleListShelf(
           };
         });
         if (cards.some((c) => c.title))
-          await upsertBooks(ctx.db, cards, ctx.now());
+          await upsertBooks(ctx.db, cards, ctx.now(), {
+            preserveExistingTitle: true,
+          });
         const valid = rows.filter((x) => /^\d+$/.test(x.book_id));
         return {
           value: { rows: valid },
@@ -235,6 +237,23 @@ export async function handleListShelf(
       },
     });
     const all = (snap.value.rows ?? []) as any[];
+    const localTitles = new Map<string, string>();
+    if (all.length) {
+      const ids = all
+        .map((x) => String(x.book_id))
+        .filter((x) => /^\d+$/.test(x));
+      if (ids.length) {
+        const titleRows = await ctx.db
+          .prepare(
+            `SELECT book_id, title FROM tomato_books WHERE book_id IN (${ids.map(() => "?").join(",")})`,
+          )
+          .bind(...ids)
+          .all<{ book_id: string; title: string }>();
+        for (const row of titleRows.results)
+          if (row.title?.trim())
+            localTitles.set(String(row.book_id), row.title);
+      }
+    }
     const page = all.slice(offset, offset + limit);
     const hasMore = offset + page.length < all.length;
     const archMap = new Map<string, number>();
@@ -254,6 +273,9 @@ export async function handleListShelf(
       total: all.length,
       items: page.map((x) => ({
         ...x,
+        ...(localTitles.get(String(x.book_id))
+          ? { title: localTitles.get(String(x.book_id)) }
+          : {}),
         archived_chapters: archMap.get(String(x.book_id)) ?? 0,
       })),
       returned: page.length,
@@ -387,10 +409,12 @@ export async function handleListShelf(
     if (args.enrich !== false) {
       const missing = await ctx.db
         .prepare(
-          "SELECT book_id FROM tomato_books WHERE title = '' AND book_id IN (SELECT book_id FROM tomato_shelf WHERE in_shelf = 1) LIMIT 60",
+          "SELECT book_id FROM tomato_books WHERE (title = '' OR author = '') AND book_id IN (SELECT book_id FROM tomato_shelf WHERE in_shelf = 1) AND NOT EXISTS (SELECT 1 FROM tomato_snapshots s WHERE s.api_id = 'API-130' AND s.entity_id = tomato_books.book_id AND s.fetched_at > ? ) LIMIT 60",
         )
+        .bind(ctx.now() - 86_400_000)
         .all<{ book_id: string }>();
       const ids = missing.results.map((x) => x.book_id);
+      const enrichScope = await accountScope(ctx);
       for (let i = 0; i < ids.length; i += 20) {
         const batchIds = ids
           .slice(i, i + 20)
@@ -412,10 +436,23 @@ export async function handleListShelf(
                 ? { chapter_count: toInt(d.serial_count) }
                 : {}),
             }))
-            .filter((c) => /^\d+$/.test(c.book_id) && c.title);
+            .filter(
+              (c) =>
+                /^\d+$/.test(c.book_id) &&
+                Boolean(c.title || c.author || c.abstract),
+            );
           if (cards.length) await upsertBooks(ctx.db, cards, now);
+          await ctx.db.batch(
+            batchIds.map(({ book_id }) =>
+              ctx.db
+                .prepare(
+                  "INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, fetched_at) VALUES (?, 'user', ?, 'API-130', 'F5', ?, '{}', ?) ON CONFLICT(cache_key) DO UPDATE SET fetched_at = excluded.fetched_at",
+                )
+                .bind(`enrich:${book_id}`, enrichScope, book_id, now),
+            ),
+          );
         } catch {
-          // Enrichment is optional; shelf rows remain valid with IDs.
+          // Enrichment is optional. Failed requests are not negatively cached.
         }
       }
     }

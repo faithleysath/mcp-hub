@@ -15,6 +15,7 @@ import {
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { chapterKeyParts } from "../../servers/tomato-novel/ports";
 import { assertLibraryKey } from "../../gateway/policy/library";
+import { mapStatus } from "../../servers/tomato-novel/storage/library-store";
 
 function fixture(name: string): any {
   return JSON.parse(readFileSync(`tests/fixtures/tomato/${name}.json`, "utf8"));
@@ -27,6 +28,18 @@ function toolByName(name: string) {
 }
 
 describe("tomato golden fixtures from live upstream shapes", () => {
+  it.each([
+    [0, "completed"],
+    ["0", "completed"],
+    [" 1 ", "ongoing"],
+    ["4", "hiatus"],
+  ])("maps upstream creation status %s", (value, expected) => {
+    expect(mapStatus(value)).toBe(expected);
+  });
+  it.each(["", "2", "unknown", null, undefined])(
+    "leaves unsupported creation status %s unknown",
+    (value) => expect(mapStatus(value)).toBeUndefined(),
+  );
   it("parses main comment card nesting with numeric author_user_id", () => {
     const p = parseComments(fixture("book_reviews_105"));
     expect(p.comments).toHaveLength(2);
