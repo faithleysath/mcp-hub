@@ -21,6 +21,7 @@ const versions = [
 ];
 const prefix = "io.modelcontextprotocol/";
 const current = versions[5];
+if (!current) throw Error("Missing version");
 const meta = {
   [prefix + "protocolVersion"]: current,
   [prefix + "clientCapabilities"]: {},

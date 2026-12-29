@@ -1,14 +1,14 @@
 import { readFile, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { services, type ServiceSlug } from "../shared/services";
-import { READ_ONLY, toToolSchema, type ServiceManifest } from "../shared/mcp";
+import { toToolSchema, type ServiceManifest } from "../shared/mcp";
 import { manifest as tomato } from "../servers/tomato-novel/manifest";
 import { manifest as bilibili } from "../servers/bilibili/manifest";
 import { manifest as music } from "../servers/netease-music/manifest";
 
 import { manifest as files } from "../servers/files/manifest";
 import { manifest as ai } from "../servers/ai/manifest";
-export const manifests: Record<ServiceSlug, ServiceManifest> = {
+export const manifests: { [S in ServiceSlug]: ServiceManifest<S> } = {
   "tomato-novel": tomato,
   bilibili,
   files,
@@ -108,9 +108,12 @@ export function buildCatalog(registry = manifests) {
           t.title?.trim() &&
           t.description?.trim() &&
           Object.keys(a).length === 4 &&
-          Object.keys(READ_ONLY).every(
-            (k) => typeof a[k as keyof typeof a] === "boolean",
-          ) &&
+          [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+          ].every((k) => typeof a[k as keyof typeof a] === "boolean") &&
           t.inputSchema.$schema ===
             "https://json-schema.org/draft/2020-12/schema" &&
           t.inputSchema.additionalProperties === false &&

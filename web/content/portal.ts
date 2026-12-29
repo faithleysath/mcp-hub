@@ -16,11 +16,19 @@ export type Tool = {
   inputSchema: object;
   outputSchema: object;
 };
+const echoMetrics = () => ["仅供测试", "原样回显", "不访问外部服务"];
 export const cards: Record<
   ServiceSlug,
-  { order: number; description: string; title?: string; height: number }
+  {
+    order: number;
+    description?: string;
+    metrics: (entry: Entry) => string[];
+    title?: string;
+    height: number;
+  }
 > = {
   files: {
+    metrics: () => ["单文件 ≤ 100 MiB", "容量 10 GiB", "最多 2000 个"],
     order: 3,
     height: 252,
     description: "暂存文件、预览内容，随时撤销下载短链。",
@@ -28,14 +36,19 @@ export const cards: Record<
   ai: {
     order: 4,
     height: 275,
-    description: "占位服务，目前仅提供 echo 连通性测试。",
+    metrics: echoMetrics,
   },
   bilibili: {
     order: 0,
     height: 350,
-    description: "占位服务，目前仅提供 echo 连通性测试。",
+    metrics: echoMetrics,
   },
   "tomato-novel": {
+    metrics: (entry) => [
+      entry.tools.length + " 个读写分离工具",
+      "双车道串行",
+      "整书慢速归档",
+    ],
     order: 1,
     height: 225,
     title: "番茄小说",
@@ -44,7 +57,7 @@ export const cards: Record<
   "netease-music": {
     order: 2,
     height: 262,
-    description: "占位服务，目前仅提供 echo 连通性测试。",
+    metrics: echoMetrics,
   },
 };
 export const entries = catalog.toSorted(
@@ -62,10 +75,3 @@ export const staticAssets = [
   "ink.png",
   ...entries.map((e) => posterFile(e.slug)),
 ];
-export const metrics: Record<ServiceSlug, string[]> = {
-  files: ["单文件 ≤ 100 MiB", "容量 10 GiB", "最多 2000 个"],
-  ai: ["仅供测试", "原样回显", "不访问外部服务"],
-  bilibili: ["仅供测试", "原样回显", "不访问外部服务"],
-  "tomato-novel": ["18 个读写分离工具", "双车道串行", "整书慢速归档"],
-  "netease-music": ["仅供测试", "原样回显", "不访问外部服务"],
-};

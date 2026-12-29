@@ -85,7 +85,7 @@ function scenery(garden: SVGSVGElement, small: boolean, guest: boolean) {
       tr(arch, `translate(0 ${-22 * (1 - bloom(p))})`);
       const q = phase(t, 80, 310);
       rails.forEach((pose) => pose(`translate(${39 * (1 - bloom(q))} 0)`));
-      rails.forEach((_, i) => opacity(railNodes[i], smooth(phase(t, 80, 145))));
+      railNodes.forEach((node) => opacity(node, smooth(phase(t, 80, 145))));
       const latch = phase(t, 332, 184);
       const turn = smooth(phase(t, 215, 140));
       opacity(bell, 1 - turn);

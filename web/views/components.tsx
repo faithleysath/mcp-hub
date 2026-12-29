@@ -17,6 +17,8 @@ export function Poster({
   priority?: boolean;
 }) {
   const image = cards[slug];
+  const entry = entries[image.order];
+  if (!entry) throw Error("Missing service card");
   return (
     <div class={"poster poster" + image.order}>
       <img
@@ -24,7 +26,7 @@ export function Poster({
         height={image.height}
         src={url("/" + posterFile(slug))}
         fetchpriority={priority ? "high" : undefined}
-        alt={title(entries[image.order])}
+        alt={title(entry)}
       />
     </div>
   );

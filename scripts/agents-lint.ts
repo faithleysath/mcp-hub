@@ -38,9 +38,9 @@ export function agentsContext() {
     const source = readFileSync(`gateway/${file}`, "utf8");
     if (file === "env.ts")
       for (const match of source.matchAll(/^\s*([A-Z][A-Z0-9_]+)\??:/gm))
-        envNames.add(match[1]);
+        if (match[1]) envNames.add(match[1]);
     for (const match of source.matchAll(/\benv\.([A-Z][A-Z0-9_]+)\b/g))
-      envNames.add(match[1]);
+      if (match[1]) envNames.add(match[1]);
   }
   const staleRules: StaleRule[] = [];
   for (const [path, ...terms] of [
@@ -48,7 +48,7 @@ export function agentsContext() {
     ["gateway/features/ai.ts", "ElevenLabs"],
     ["gateway/adapters/hk-media.ts", "香港源站"],
     ["gateway/policy/ai.ts", "AI.run"],
-  ])
+  ] as const)
     for (const term of [path, ...terms])
       staleRules.push({ term, whenMissing: path, reason: `缺少 ${path}` });
   if (localized)
@@ -82,7 +82,7 @@ function checkPath(token: string, ctx: AgentsLintContext) {
     return;
   if (path.split("/").includes("..") || ctx.isIgnored?.(path)) return path;
   if (
-    (ctx.roots?.has(path.split("/")[0]) ||
+    (ctx.roots?.has(path.split("/")[0] ?? "") ||
       /^.+\/.*\.(?:tsx?|m?js|jsonc?|sql|css|md|ya?ml|sh)$/.test(path) ||
       /^(?:AGENTS\.md|README\.md|package\.json|tsconfig\.json|LICENSE)$/.test(
         path,
@@ -115,7 +115,7 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
   for (const [i, line] of lines.entries()) {
     const fail = (rule: string, detail: string) =>
       errors.push(`agents-${rule}:${i + 1}: ${detail}`);
-    for (const [, name] of line.matchAll(/\bnpm\s+run\s+([\w:-]+)/g))
+    for (const [, name = ""] of line.matchAll(/\bnpm\s+run\s+([\w:-]+)/g))
       if (!ctx.npmScripts.has(name)) fail("npm-script", name);
     if (/(?:^|[\s`'"(（])(?:\/(?:Users|home)\/|[A-Za-z]:\\)/.test(line))
       fail("no-local-path", "禁止本机路径");
@@ -124,7 +124,11 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
       if (line.includes(r.term)) fail("stale-terms", `${r.term}：${r.reason}`);
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
-      if (marker && marker[1].startsWith(fence.marker) && !marker[2].trim()) {
+      if (
+        marker?.[1] &&
+        marker[1].startsWith(fence.marker) &&
+        !(marker[2] ?? "").trim()
+      ) {
         fence = undefined;
         continue;
       }
@@ -132,10 +136,10 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
     } else {
       if (/\t| $|^\s*[-*+]\s+[-*+]\s+/.test(line))
         fail("markdown", "检查 Tab、尾空格或重复列表符");
-      if (marker) {
+      if (marker?.[1]) {
         fence = {
           marker: marker[1],
-          shell: /^(?:bash|sh|shell)\b/.test(marker[2].trim()),
+          shell: /^(?:bash|sh|shell)\b/.test((marker[2] ?? "").trim()),
         };
         continue;
       }
@@ -143,14 +147,14 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
       if ([...line.replace(/\]\([^)]*\)/g, "]")].length > limit)
         fail("line-length", `超过 ${limit} 码点`);
       const heading = line.match(/^(#{1,6})\s+(.+)/);
-      if (heading) {
+      if (heading?.[1] && heading[2]) {
         if (heading[1].length > level + 1) fail("markdown", "标题跳级");
         level = heading[1].length;
         if (level === 1) titles++;
         if (level === 2) sections.push(heading[2]);
       }
     }
-    for (const [, token] of line.matchAll(/`([^`]+)`/g)) {
+    for (const [, token = ""] of line.matchAll(/`([^`]+)`/g)) {
       const missing = checkPath(token, ctx);
       if (missing) fail("path-exists", missing);
       if (

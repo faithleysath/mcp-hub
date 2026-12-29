@@ -207,7 +207,7 @@ it("restricts both reviewers to local HTTP(S) and rejects invalid responses", as
       await expect(requestReview(config, "system", {})).rejects.toThrow(
         message,
       );
-    expect(fetch.mock.calls[0][1].redirect).toBe("error");
+    expect(fetch.mock.calls[0]?.[1].redirect).toBe("error");
   } finally {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();

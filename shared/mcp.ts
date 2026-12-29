@@ -1,38 +1,91 @@
 import { z } from "zod";
 
-export const READ_ONLY = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: true,
-};
-type Definition<I extends z.ZodObject = z.ZodObject> = {
-  name: string;
+type Definition<
+  N extends string,
+  I extends z.ZodObject,
+  O extends z.ZodObject,
+> = {
+  name: N;
   title: string;
   description: string;
-  annotations?: typeof READ_ONLY;
   input: I;
-  output: z.ZodObject;
+  output: O;
+  openWorld: boolean;
 };
-export function defineGatewayTool<I extends z.ZodObject>({
-  input,
-  ...def
-}: Definition<I>) {
-  return { ...def, inputSchemaObj: input };
+type WriteOptions = {
+  destructive: boolean;
+  idempotent: boolean;
+  confirmation: "caller" | "caller_and_precondition";
+};
+function define<N extends string, I extends z.ZodObject, O extends z.ZodObject>(
+  { input, output, name, title, description, openWorld }: Definition<N, I, O>,
+  write?: WriteOptions,
+) {
+  const annotations = {
+    readOnlyHint: !write,
+    destructiveHint: write?.destructive ?? false,
+    idempotentHint: write?.idempotent ?? true,
+    openWorldHint: openWorld,
+  };
+  return {
+    name,
+    title,
+    description,
+    inputSchemaObj: input,
+    output,
+    annotations,
+    effect: {
+      openWorld,
+      write: write && {
+        destructive: write.destructive,
+        idempotent: write.idempotent,
+        confirmation: write.confirmation,
+      },
+    },
+  };
 }
-type Tool = ReturnType<typeof defineGatewayTool>;
-export type ServiceManifest = {
-  slug: string;
+export function readTool<
+  N extends string,
+  I extends z.ZodObject,
+  O extends z.ZodObject,
+>(def: Definition<N, I, O>) {
+  return define(def);
+}
+export function writeTool<
+  N extends string,
+  I extends z.ZodObject,
+  O extends z.ZodObject,
+>(def: Definition<N, I, O> & WriteOptions) {
+  return define(def, def);
+}
+
+export function toolPolicy(hints: { readOnlyHint: boolean }) {
+  // Business idempotence cannot prove that an earlier attempt had no effect.
+  return { bypassCache: !hints.readOnlyHint, allowReplay: hints.readOnlyHint };
+}
+export type ToolDef = ReturnType<typeof define>;
+export type Handlers<
+  T extends readonly ToolDef[],
+  C,
+  Injected extends string = never,
+> = {
+  [D in T[number] as D["name"]]: (
+    args: z.output<D["inputSchemaObj"]>,
+    ctx: C,
+  ) => Promise<Omit<z.input<D["output"]>, Injected>>;
+};
+export type ServiceManifest<S extends string = string> = {
+  slug: S;
   serverInfo: { name: string; version: string };
   instructions?: string;
-  tools: readonly Tool[];
+  tools: readonly ToolDef[];
 };
-export function toToolSchema(tool: Tool) {
+export function toToolSchema(tool: ToolDef) {
   return {
     name: tool.name,
     title: tool.title,
     description: tool.description,
-    annotations: tool.annotations ?? READ_ONLY,
+    annotations: tool.annotations,
     inputSchema: z.toJSONSchema(tool.inputSchemaObj, { io: "input" }),
     outputSchema: z.toJSONSchema(tool.output),
   };

@@ -10,14 +10,15 @@ export function connect(root: HTMLElement, url: string) {
   address.append(copy(el("button", "复制", "plain"), () => copyAddress(url)));
   cmd.append(copy(el("button", "复制命令", "primary"), () => code.textContent));
   const quoted = JSON.stringify(url);
-  const commands: Record<string, string> = {
+  const commands = {
     Claude: "claude mcp add --transport http " + slug + " " + quoted,
     Cursor: JSON.stringify({ mcpServers: { [slug]: { url } } }),
     Codex: "codex mcp add " + slug + " --url " + quoted,
   };
   segment($(".clients", root), Object.keys(commands), "Claude", (v) => {
     $(".action-error", root)?.remove();
-    wrap(code, commands[v]);
+    if (v === "Claude" || v === "Cursor" || v === "Codex")
+      wrap(code, commands[v]);
   });
   wrap(code, commands.Claude);
 }

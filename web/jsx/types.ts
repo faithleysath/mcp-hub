@@ -145,21 +145,22 @@ export const attributes = {
 } as const;
 type Keys<T extends readonly string[]> = T[number];
 type Tag = Keys<typeof htmlTags | typeof voidTags | typeof svgTags>;
-type Props<K extends Tag> = Partial<
+type OptionalAttrs<T> = { [K in keyof T]?: T[K] | undefined };
+type Props<K extends Tag> = OptionalAttrs<
   Record<Keys<typeof common>, string> &
     Record<Keys<typeof booleans>, boolean> &
     Record<`data-${string}`, string | number> &
     Record<Keys<typeof ariaText>, string>
 > & {
-  [A in keyof typeof ariaValues]?: Keys<(typeof ariaValues)[A]>;
+  [A in keyof typeof ariaValues]?: Keys<(typeof ariaValues)[A]> | undefined;
 } & (K extends Keys<typeof svgTags>
-    ? Partial<
+    ? OptionalAttrs<
         Record<Keys<typeof geometry>, string | number> &
           Record<Keys<typeof svgAttrs>, string>
       >
     : {}) &
   (K extends keyof typeof attributes
-    ? Partial<
+    ? OptionalAttrs<
         Record<
           Exclude<Keys<(typeof attributes)[K]>, "width" | "height">,
           string
@@ -174,7 +175,7 @@ type Props<K extends Tag> = Partial<
           alt: string;
           width?: string | number;
           height?: string | number;
-          fetchpriority?: "high" | "low" | "auto";
+          fetchpriority?: "high" | "low" | "auto" | undefined;
         }
       : K extends "a" | "link" | "use"
         ? { href: string }

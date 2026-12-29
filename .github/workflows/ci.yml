@@ -5,6 +5,8 @@ on:
     branches: [main]
 permissions:
   contents: read
+env:
+  MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -12,12 +14,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
+      - run: ./node_modules/.bin/tsx scripts/migrations.ts
       - run: npm run verify-mcp-hub
+        env:
+          VERIFY_REPORT: ${{ runner.temp }}/mcp-verify/report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: verification
+          path: |
+            ${{ runner.temp }}/mcp-verify/report.json
+            ${{ runner.temp }}/mcp-verify/report.md
+          if-no-files-found: error
   release:
     needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -33,24 +47,12 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts && npm run build
-      - name: Check for D1 migration changes
-        id: migrations
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          changes=$(git diff --name-only "$BEFORE" HEAD -- gateway/migrations gateway/migrations-tomato)
-          if [ -n "$changes" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
       - name: Apply D1 migrations
-        if: steps.migrations.outputs.changed == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
-        run: |
-          ./node_modules/.bin/wrangler d1 migrations apply DB --remote --config gateway/wrangler.jsonc
-          ./node_modules/.bin/wrangler d1 migrations apply TOMATO_DB --remote --config gateway/wrangler.jsonc
+        run: ./node_modules/.bin/tsx scripts/migrations.ts --apply
       - name: Deploy gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -58,6 +60,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: ./node_modules/.bin/wrangler deploy --config gateway/wrangler.jsonc >/dev/null 2>&1
       - name: Verify public pages, isolation and OAuth challenges
+        id: smoke
         run: |
           for attempt in {1..14}; do
             if node scripts/smoke.ts; then exit 0; fi
@@ -68,3 +71,6 @@ jobs:
             esac
           done
           exit 1
+      - name: Record release smoke
+        if: always()
+        run: echo '## 发布 · smoke ${{ steps.smoke.outcome }}' >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,7 @@
+import { services } from "../../shared/services";
+import { migrate } from "../migrations";
 import { it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { readFileSync } from "node:fs";
 import { compatibility } from "./harness";
 import gateway, { type Env } from "../../gateway/router";
 import { origin } from "../../gateway/account/identity";
@@ -31,13 +32,7 @@ beforeAll(async () => {
     }),
   );
   db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  for (const f of ["0001_init", "0002_phase3", "0003_garden_cleanup"])
-    await db.exec(
-      readFileSync("gateway/migrations/" + f + ".sql", "utf8").replaceAll(
-        "\n",
-        " ",
-      ),
-    );
+  await migrate(db, "DB");
   for (const id of ["a", "b"])
     await db
       .prepare("INSERT INTO web_sessions VALUES(?,?,?)")
@@ -161,7 +156,9 @@ async function consent(client_id: string, extra: Record<string, string> = {}) {
   );
   const html = await res.text();
   expect(html).not.toMatch(/<style|<script(?![^>]*src=)|\s(?:style|on\w+)=/i);
-  return html.match(/data-nonce="([\w-]+)"/)![1];
+  const value = html.match(/data-nonce="([\w-]+)"/)?.[1];
+  if (!value) throw Error("Missing consent nonce");
+  return value;
 }
 const decide = (nonce: string, decision = "allow", session = cookie) =>
   send("/authorize", {
@@ -299,7 +296,7 @@ it("resumes via a tamper-resistant cookie through GitHub and cannot forward retu
   const state = new URL(start.headers.get("Location")!).searchParams.get(
     "state",
   );
-  const loginCookie = start.headers.get("Set-Cookie")!.split(";")[0];
+  const loginCookie = start.headers.get("Set-Cookie")!.split(";")[0] ?? "";
   const cb = () =>
     send("/auth/github/callback?code=local&state=" + state, {
       headers: { cookie: loginCookie },
@@ -323,10 +320,11 @@ it("resumes via a tamper-resistant cookie through GitHub and cannot forward retu
         })
       ).status,
     ).toBe(403);
-    const session = done.headers
-      .getSetCookie()
-      .find((x) => x.startsWith("__Host-hub="))!
-      .split(";")[0];
+    const session =
+      done.headers
+        .getSetCookie()
+        .find((x) => x.startsWith("__Host-hub="))!
+        .split(";")[0] ?? "";
     const resumed = await send(path, { headers: { cookie: session } });
     expect(await resumed.text()).toContain("请求接入你的");
   } finally {
@@ -527,3 +525,18 @@ it("shows exact endpoint and duration without an account in consent", async () =
     expect(html).not.toContain("当前账号");
   }
 });
+
+it("confines each issued credential to exactly its requested MCP resource", async () => {
+  const id = await create(),
+    paths = ["/mcp", ...services.map((s) => "/mcp/" + s.slug)];
+  for (const path of paths) {
+    const t = await json(
+      await token(await issue(id, { resource: origin + path })),
+    );
+    for (const target of paths)
+      expect(
+        (await ping(t.access_token, target)).status,
+        path + " -> " + target,
+      ).toBe(path === target ? 200 : 401);
+  }
+}, 30000);

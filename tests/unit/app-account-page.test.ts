@@ -1,8 +1,9 @@
+import { services } from "../../shared/services";
 import { it, expect } from "vitest";
 import { assets, pages } from "../../scripts/build";
 import { artifact } from "../../scripts/lint";
 
-it("renders the account modal only on tomato detail with zero demo markup or inline code", async () => {
+it("renders the account modal according to service capabilities with zero demo markup or inline code", async () => {
   const build = await assets();
   const html = await pages(build);
   const tomato = html["servers/tomato-novel.html"]!;
@@ -20,11 +21,12 @@ it("renders the account modal only on tomato detail with zero demo markup or inl
   expect(tomato).not.toContain("demo_only");
   expect(artifact("dist/servers/tomato-novel.html", tomato)).toEqual([]);
 
-  for (const slug of ["bilibili", "netease-music", "ai", "files"]) {
+  for (const service of services) {
+    const { slug } = service;
     const page = html[`servers/${slug}.html`]!;
     expect(page).toContain('class="tag status" role="status"');
-    expect(page).not.toContain('id="manage"');
-    expect(page).not.toContain('id="open-account"');
+    for (const id of ["manage", "open-account"])
+      expect(page.includes('id="' + id + '"')).toBe("account" in service);
   }
 
   const cssPath = [...build.files.keys()].find((k) => k.endsWith(".css"))!;

@@ -81,7 +81,7 @@ async function route(r: Request, env: Env) {
       .run();
     return Response.json({ expires_at });
   }
-  if (!resource) return deny(405);
+  if (!resource?.[1]) return deny(405);
   return manage(db, resource[1], resource[2], method, body);
 }
 export async function platform(r: Request, env: Env) {

@@ -1,3 +1,4 @@
+import { selectByIds } from "../../../shared/d1";
 import { createHash } from "node:crypto";
 import { TomatoError, TomatoInputError } from "../errors";
 import { FRESHNESS_SECONDS } from "../freshness/matrix";
@@ -108,6 +109,11 @@ export async function handlePostCommunity(
   }
 
   const r = await ctx.api.usr.communityWrite(action, enriched);
+  if (r.data.ok !== true)
+    throw new TomatoError(
+      "INVALID_RESPONSE",
+      "Invalid community write response",
+    );
   if (enriched.book_id)
     await ctx.db
       .prepare("UPDATE tomato_snapshots SET stale_hint = 1 WHERE entity_id = ?")
@@ -116,6 +122,7 @@ export async function handlePostCommunity(
   return {
     action,
     ...r.data,
+    ok: true as const,
     ...writeMeta(ctx, "user"),
     _trace: r.trace,
   };
@@ -229,7 +236,9 @@ export async function handleListShelf(
               title,
               author: cleanText(x?.author, 100),
               ...(cleanText(x?.last_chapter_title, 200)
-                ? { current_chapter_title: cleanText(x.last_chapter_title, 200) }
+                ? {
+                    current_chapter_title: cleanText(x.last_chapter_title, 200),
+                  }
                 : {}),
             };
           });
@@ -250,14 +259,16 @@ export async function handleListShelf(
     const ids = page.map((x) => String(x.book_id));
     const archMap = new Map<string, number>();
     if (ids.length) {
-      const counts = await ctx.db
-        .prepare(
-          `SELECT book_id, COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL AND book_id IN (${ids.map(() => "?").join(",")}) GROUP BY book_id`,
-        )
-        .bind(...ids)
-        .all<{ book_id: string; n: number }>();
-      for (const c of counts.results)
-        archMap.set(String(c.book_id), Number(c.n));
+      const counts = await selectByIds<{ book_id: string; n: number }>(
+        ctx.db,
+        ids,
+        {
+          before:
+            "SELECT book_id, COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL AND book_id",
+          after: " GROUP BY book_id",
+        },
+      );
+      for (const c of counts) archMap.set(String(c.book_id), Number(c.n));
     }
     const hasMore = offset + page.length < all.length;
     return {
@@ -378,13 +389,12 @@ export async function handleListShelf(
         .map((x) => String(x.book_id))
         .filter((x) => /^\d+$/.test(x));
       if (ids.length) {
-        const titleRows = await ctx.db
-          .prepare(
-            `SELECT book_id, title FROM tomato_books WHERE book_id IN (${ids.map(() => "?").join(",")})`,
-          )
-          .bind(...ids)
-          .all<{ book_id: string; title: string }>();
-        for (const row of titleRows.results)
+        const titleRows = await selectByIds<{ book_id: string; title: string }>(
+          ctx.db,
+          ids,
+          { before: "SELECT book_id, title FROM tomato_books WHERE book_id" },
+        );
+        for (const row of titleRows)
           if (row.title?.trim())
             localTitles.set(String(row.book_id), row.title);
       }
@@ -393,14 +403,16 @@ export async function handleListShelf(
     const archMap = new Map<string, number>();
     if (page.length) {
       const ids = page.map((x) => String(x.book_id));
-      const counts = await ctx.db
-        .prepare(
-          `SELECT book_id, COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL AND book_id IN (${ids.map(() => "?").join(",")}) GROUP BY book_id`,
-        )
-        .bind(...ids)
-        .all<{ book_id: string; n: number }>();
-      for (const c of counts.results)
-        archMap.set(String(c.book_id), Number(c.n));
+      const counts = await selectByIds<{ book_id: string; n: number }>(
+        ctx.db,
+        ids,
+        {
+          before:
+            "SELECT book_id, COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL AND book_id",
+          after: " GROUP BY book_id",
+        },
+      );
+      for (const c of counts) archMap.set(String(c.book_id), Number(c.n));
     }
     return {
       view,
@@ -659,6 +671,7 @@ export async function handleListShelf(
           stale: true,
           degraded: true,
           fetchedAtMs: syncOutcome.completedAt,
+          refreshErrorCode: "UPSTREAM_EMPTY",
           message: "Upstream returned an empty shelf; preserved local mirror",
         }),
         _trace: syncOutcome.trace,
@@ -703,6 +716,7 @@ export async function handleListShelf(
           windowSec: FRESHNESS_SECONDS.twoMin,
           stale: true,
           degraded: true,
+          refreshErrorCode: "REQUEST_FAILED",
           fetchedAtMs: fetchedAt || ctx.now(),
           message: "Shelf refresh failed; serving local shelf mirror",
         }),
@@ -760,9 +774,9 @@ export async function handleUpdateShelf(
     stmts.push(
       ctx.db
         .prepare(
-          `UPDATE tomato_shelf SET in_shelf = 0, modify_time = ?, synced_at = ? WHERE book_id IN (${bookIds.map(() => "?").join(",")})`,
+          "UPDATE tomato_shelf SET in_shelf = 0, modify_time = ?, synced_at = ? WHERE book_id IN (SELECT value FROM json_each(?))",
         )
-        .bind(now, now, ...bookIds),
+        .bind(now, now, JSON.stringify(bookIds)),
     );
   else
     for (const bid of bookIds)
@@ -856,8 +870,7 @@ function mapProgressRow(r: any) {
     chapter_title: String(r.chapter_title || ""),
     paragraph_id: paragraphId,
     precision: (paragraphId !== null ? "paragraph" : "chapter") as
-      | "paragraph"
-      | "chapter",
+      "paragraph" | "chapter",
     paragraph_offset: Number(r.paragraph_offset) || 0,
     progress_rate: Number(r.progress_rate) || 0,
     read_timestamp_ms: Number(r.read_timestamp_ms) || 0,
@@ -894,9 +907,7 @@ async function backfillSingleBookProgress(
     String(chRow?.title ?? "");
   const btitle = cleanText(rec.book_name, 200);
   const rawRate = Number(rec.progress_rate);
-  const rate = Number.isFinite(rawRate)
-    ? Math.min(1, Math.max(0, rawRate))
-    : 0;
+  const rate = Number.isFinite(rawRate) ? Math.min(1, Math.max(0, rawRate)) : 0;
   const tsMs = progressTsMs(rec);
   await ctx.db.batch([
     ctx.db
@@ -930,8 +941,7 @@ export async function handleGetProgress(
   const limit = args.limit ?? 30;
   if (view === "read_chapters") {
     const bookId = args.book_id;
-    if (!bookId)
-      throw new TomatoError("INVALID_ARGUMENTS", "book_id is required");
+    if (!bookId) throw new TomatoInputError("book_id is required");
     const snap = await readWithSnapshot({
       db: ctx.db,
       lane: "user",
@@ -998,7 +1008,7 @@ export async function handleGetProgress(
 
   const filterBook = view === "book" ? args.book_id : undefined;
   if (view === "book" && !filterBook)
-    throw new TomatoError("INVALID_ARGUMENTS", "book_id is required");
+    throw new TomatoInputError("book_id is required");
   const progressMessage = (count: number) =>
     view === "book" && count === 0
       ? '近期列表与单书补查均未查到这本书的进度，不代表未读。可用 view="read_chapters" 查看已读章节。'
@@ -1062,24 +1072,26 @@ export async function handleGetProgress(
             "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
           )
           .bind(bid, btitle, now, now),
-        ctx.db.prepare(PROGRESS_UPSERT_SQL).bind(
-          bid,
-          String(x?.item_id ?? ""),
-          x?.real_chapter_order !== undefined
-            ? toInt(x.real_chapter_order)
-            : x?.chapter_index !== undefined
-              ? toInt(x.chapter_index)
-              : null,
-          cleanText(x?.chapter_title ?? x?.item_title, 200),
-          paraId !== null ? String(paraId) : "",
-          paraId !== null
-            ? toInt(x?.paragraph_offset, 0) ||
-                toInt(x?.progress_pos_info_v2?.start_element_offset, 0)
-            : 0,
-          Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
-          progressTsMs(x),
-          now,
-        ),
+        ctx.db
+          .prepare(PROGRESS_UPSERT_SQL)
+          .bind(
+            bid,
+            String(x?.item_id ?? ""),
+            x?.real_chapter_order !== undefined
+              ? toInt(x.real_chapter_order)
+              : x?.chapter_index !== undefined
+                ? toInt(x.chapter_index)
+                : null,
+            cleanText(x?.chapter_title ?? x?.item_title, 200),
+            paraId !== null ? String(paraId) : "",
+            paraId !== null
+              ? toInt(x?.paragraph_offset, 0) ||
+                  toInt(x?.progress_pos_info_v2?.start_element_offset, 0)
+              : 0,
+            Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
+            progressTsMs(x),
+            now,
+          ),
       );
     }
     if (cards.length)
@@ -1139,6 +1151,7 @@ export async function handleGetProgress(
           windowSec: FRESHNESS_SECONDS.twoMin,
           stale: true,
           degraded: true,
+          refreshErrorCode: "REQUEST_FAILED",
           fetchedAtMs: fetchedAt || ctx.now(),
           message: "Progress refresh failed; serving local progress mirror",
         }),
@@ -1247,7 +1260,9 @@ async function readMarkPages(
     if (view === "books") {
       const rows = d?.personal_bookmark_data;
       if (Number(r.json?.code ?? 0) !== 0 || !Array.isArray(rows))
-        throw new TomatoError("REQUEST_FAILED", "Invalid marks page", { trace });
+        throw new TomatoError("REQUEST_FAILED", "Invalid marks page", {
+          trace,
+        });
       list.push(...rows);
       const hasMore =
         d.has_more == null ? rows.length === 100 : Boolean(Number(d.has_more));
@@ -1268,7 +1283,8 @@ async function readMarkPages(
         (x: any) =>
           !isPositiveInt64Id(x?.bookmark_id) ||
           !/^\d{1,24}$/.test(String(x?.item_id ?? "")) ||
-          (book_id !== undefined && String(x?.book_id ?? "") !== String(book_id)),
+          (book_id !== undefined &&
+            String(x?.book_id ?? "") !== String(book_id)),
       )
     )
       throw new TomatoError("REQUEST_FAILED", "Invalid marks row identity", {
@@ -1555,7 +1571,9 @@ async function upsertRemoteMarks(
           : "highlight";
     const rawPara = x?.para_index ?? x?.line_pos?.start_para_index;
     const paraIdx =
-      rawPara !== undefined && rawPara !== null && Number.isFinite(Number(rawPara))
+      rawPara !== undefined &&
+      rawPara !== null &&
+      Number.isFinite(Number(rawPara))
         ? Number(rawPara)
         : null;
     stmts.push(
@@ -1649,9 +1667,7 @@ async function loadParagraphsForRemoteMark(
 }> {
   const ch = await getChapterRow(ctx.db, itemId);
   if (ch?.book_id && String(ch.book_id) !== bookId)
-    throw new TomatoInputError(
-      "章节不属于指定 book_id，请核对书籍与章节编号",
-    );
+    throw new TomatoInputError("章节不属于指定 book_id，请核对书籍与章节编号");
 
   let expectedVersion = ch?.upstream_version ? String(ch.upstream_version) : "";
   if (!ch) {
@@ -1666,8 +1682,8 @@ async function loadParagraphsForRemoteMark(
 
   const versionChanged = Boolean(
     ch?.active_r2_key &&
-      ch.upstream_version &&
-      ch.body_source_version !== ch.upstream_version,
+    ch.upstream_version &&
+    ch.body_source_version !== ch.upstream_version,
   );
   if (ch?.active_r2_key && !versionChanged) {
     const body = await loadChapterFromR2(ctx, ch);
@@ -1728,15 +1744,14 @@ export async function handleRemotePutMark(
 ) {
   const action = args.action;
   if (action === "delete") {
-    if (!args.mark_id)
-      throw new TomatoInputError("删除远端标注需填写 mark_id");
+    if (!args.mark_id) throw new TomatoInputError("删除远端标注需填写 mark_id");
     const local = await ctx.db
       .prepare("SELECT * FROM tomato_marks WHERE id = ?")
       .bind(args.mark_id)
       .first<Record<string, any>>();
     if (!local || local.origin !== "remote")
       throw new TomatoInputError(
-        "未找到该远端标注镜像，请先用 list_marks(view=\"items\", origin=\"remote\") 查询后再删除",
+        '未找到该远端标注镜像，请先用 list_marks(view="items", origin="remote") 查询后再删除',
       );
     const bookId = String(local.book_id);
     const now = ctx.now();
@@ -1751,7 +1766,7 @@ export async function handleRemotePutMark(
     });
     if (!match)
       throw new TomatoInputError(
-        "云端未找到与编号、书籍、章节完全匹配的远端标注，本地镜像已保留；请先用 list_marks(view=\"items\", origin=\"remote\", force_refresh=true) 强刷核对",
+        '云端未找到与编号、书籍、章节完全匹配的远端标注，本地镜像已保留；请先用 list_marks(view="items", origin="remote", force_refresh=true) 强刷核对',
       );
 
     const bookmarkId = String(match.bookmark_id);
@@ -1828,18 +1843,14 @@ export async function handleRemotePutMark(
   const loaded = await loadParagraphsForRemoteMark(ctx, bookId, itemId);
   let target: { idx: number; text: string } | undefined;
   if (args.para_index !== undefined) {
-    target = loaded.paragraphs.find(
-      (p) => p.idx === Number(args.para_index),
-    );
+    target = loaded.paragraphs.find((p) => p.idx === Number(args.para_index));
     if (!target)
       throw new TomatoInputError(
         "para_index 不在该章正文中，请先用 get_chapter 核对段落号",
       );
   } else if (quoteText) {
-    const hits = loaded.paragraphs.filter((p) =>
-      p.text.includes(quoteText),
-    );
-    if (!hits.length)
+    const hits = loaded.paragraphs.filter((p) => p.text.includes(quoteText));
+    if (!hits[0])
       throw new TomatoInputError("quote_text 未在该章正文中匹配到原文");
     if (hits.length > 1)
       throw new TomatoInputError(
@@ -1918,7 +1929,10 @@ export async function handleRemotePutMark(
   const echo = Array.isArray(addR.json?.data?.bookmark_data)
     ? addR.json.data.bookmark_data[0]
     : null;
-  const bookmarkId = echo?.bookmark_id !== undefined && echo?.bookmark_id !== null ? String(echo.bookmark_id) : "";
+  const bookmarkId =
+    echo?.bookmark_id !== undefined && echo?.bookmark_id !== null
+      ? String(echo.bookmark_id)
+      : "";
   if (
     !echo ||
     !isPositiveInt64Id(echo.bookmark_id) ||

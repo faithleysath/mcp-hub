@@ -1,18 +1,18 @@
+import { services } from "../../shared/services";
+import { migrations } from "../migrations";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 const tokens = new Map(
-  ["/mcp", "/mcp/bilibili", "/mcp/tomato-novel", "/mcp/netease-music"].map(
-    (path) => [path, "mcp_oat_" + randomBytes(32).toString("base64url")],
-  ),
+  ["/mcp", ...services.map((s) => "/mcp/" + s.slug)].map((path) => [
+    path,
+    "mcp_oat_" + randomBytes(32).toString("base64url"),
+  ]),
 );
 export const oauth = (path: string) => ({
   Authorization: "Bearer " + tokens.get(path)!,
 });
 export const auth = oauth("/mcp");
-const schema = ["0001_init", "0002_phase3", "0003_garden_cleanup"]
-  .map((name) => readFileSync("gateway/migrations/" + name + ".sql", "utf8"))
-  .join("\n");
+const schema = migrations("DB").join("\n");
 export function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(schema);

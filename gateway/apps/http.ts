@@ -2,12 +2,20 @@ import { z } from "zod";
 import type { Env } from "../env";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 import {
+  accountSchema,
+  statusSchema,
+  qrStartSchema,
+  qrPollSchema,
+  challengeSchema,
+  disconnectSchema,
+  smsSchema,
   appPollBodySchema,
   appStartBodySchema,
   appSubmitBodySchema,
 } from "../../shared/app-accounts";
 import {
   AppHttpError,
+  loginMethods,
   type AppAccountProvider,
   type ProviderContext,
 } from "./provider";
@@ -75,7 +83,7 @@ export async function appAccountHttp(
     const slug = m[1]!;
     const segment = m[2] ?? "";
     const provider = providers[slug];
-    if (!provider)
+    if (!provider || provider.slug !== slug)
       throw new AppHttpError(404, "UNKNOWN_PROVIDER", "App provider not found");
     const ctx: ProviderContext = {
       env,
@@ -83,9 +91,20 @@ export async function appAccountHttp(
       signal: AbortSignal.any([r.signal, AbortSignal.timeout(60_000)]),
     };
 
+    const methods = loginMethods(provider);
+    const status = async () =>
+      json(
+        statusSchema.parse({
+          ...(await provider.getStatus(ctx)),
+          methods,
+          slug,
+          app_name: provider.appName,
+          upstream_logout: !!provider.upstreamLogout,
+        }),
+      );
     const method = r.method;
     if (!segment) {
-      if (method === "GET") return json(await provider.getStatus(ctx));
+      if (method === "GET") return await status();
       if (method === "DELETE") {
         const v = url.searchParams.get("upstream_logout");
         if (v !== null && v !== "true" && v !== "false")
@@ -94,13 +113,21 @@ export async function appAccountHttp(
             "INVALID_INPUT",
             "upstream_logout must be true or false",
           );
-        return json(await provider.disconnect(ctx, v === "true"));
+        if (v === "true" && !provider.upstreamLogout)
+          throw new AppHttpError(
+            400,
+            "INVALID_INPUT",
+            "Upstream logout is unavailable",
+          );
+        return json(
+          disconnectSchema.parse(await provider.disconnect(ctx, v === "true")),
+        );
       }
       return allow(["GET", "DELETE"], 405);
     }
     if (segment === "status") {
       if (method !== "GET") return allow(["GET"], 405);
-      return json(await provider.getStatus(ctx));
+      return await status();
     }
     if (segment === "start") {
       if (method !== "POST") return allow(["POST"], 405);
@@ -108,7 +135,7 @@ export async function appAccountHttp(
       if (!parsed.success)
         throw new AppHttpError(400, "INVALID_INPUT", "Invalid start request");
       const { method: loginMethod } = parsed.data;
-      if (!provider.methods.includes(loginMethod))
+      if (!methods.includes(loginMethod))
         throw new AppHttpError(
           501,
           "LOGIN_METHOD_UNSUPPORTED",
@@ -121,7 +148,7 @@ export async function appAccountHttp(
             "LOGIN_METHOD_UNSUPPORTED",
             "QR login is not supported",
           );
-        return json(await provider.startQr(ctx));
+        return json(qrStartSchema.parse(await provider.startQr(ctx)));
       }
       if (loginMethod === "sms") {
         if (!provider.sendSms)
@@ -133,10 +160,12 @@ export async function appAccountHttp(
         if (!parsed.data.phone)
           throw new AppHttpError(400, "INVALID_INPUT", "phone is required");
         return json(
-          await provider.sendSms(ctx, {
-            phone: parsed.data.phone,
-            area_code: parsed.data.area_code,
-          }),
+          smsSchema.parse(
+            await provider.sendSms(ctx, {
+              phone: parsed.data.phone,
+              area_code: parsed.data.area_code,
+            }),
+          ),
         );
       }
       throw new AppHttpError(
@@ -146,11 +175,21 @@ export async function appAccountHttp(
       );
     }
     if (segment === "poll") {
+      if (!methods.includes("qr"))
+        throw new AppHttpError(
+          501,
+          "LOGIN_METHOD_UNSUPPORTED",
+          "QR login is not supported",
+        );
       if (method === "POST") {
         const parsed = appPollBodySchema.safeParse(await parseJsonBody(r));
         if (!parsed.success || !provider.pollQr)
           throw new AppHttpError(400, "INVALID_INPUT", "Invalid poll request");
-        return json(await provider.pollQr(ctx, parsed.data.attempt_id));
+        return json(
+          qrPollSchema.parse(
+            await provider.pollQr(ctx, parsed.data.attempt_id),
+          ),
+        );
       }
       if (method === "DELETE") {
         const attemptId = url.searchParams.get("attempt_id") ?? "";
@@ -172,17 +211,17 @@ export async function appAccountHttp(
       if (!parsed.success)
         throw new AppHttpError(400, "INVALID_INPUT", "Invalid submit request");
       const { method: loginMethod } = parsed.data;
-      if (!provider.methods.includes(loginMethod))
+      if (!methods.includes(loginMethod))
         throw new AppHttpError(
           501,
           "LOGIN_METHOD_UNSUPPORTED",
           "Login method is not enabled for this app",
         );
       if (loginMethod === "cookie") {
-        if (!parsed.data.cookie)
+        if (!provider.connectCookie || !parsed.data.cookie)
           throw new AppHttpError(400, "INVALID_INPUT", "cookie is required");
         const account = await provider.connectCookie(ctx, parsed.data.cookie);
-        return json({ status: "connected", account });
+        return json(challengeSchema.parse({ status: "connected", account }));
       }
       if (loginMethod === "password") {
         if (!provider.passwordLogin)
@@ -198,16 +237,18 @@ export async function appAccountHttp(
             "username and password are required",
           );
         return json(
-          await provider.passwordLogin(ctx, {
-            username: parsed.data.username,
-            password: parsed.data.password,
-            ...(parsed.data.challenge_id
-              ? { challenge_id: parsed.data.challenge_id }
-              : {}),
-            ...(parsed.data.captcha_text
-              ? { captcha_text: parsed.data.captcha_text }
-              : {}),
-          }),
+          challengeSchema.parse(
+            await provider.passwordLogin(ctx, {
+              username: parsed.data.username,
+              password: parsed.data.password,
+              ...(parsed.data.challenge_id
+                ? { challenge_id: parsed.data.challenge_id }
+                : {}),
+              ...(parsed.data.captcha_text
+                ? { captcha_text: parsed.data.captcha_text }
+                : {}),
+            }),
+          ),
         );
       }
       if (loginMethod === "sms") {
@@ -228,11 +269,13 @@ export async function appAccountHttp(
             "SMS challenge fields are required",
           );
         return json(
-          await provider.verifySms(ctx, {
-            challenge_id: parsed.data.challenge_id,
-            phone: parsed.data.phone,
-            code: parsed.data.code,
-          }),
+          challengeSchema.parse(
+            await provider.verifySms(ctx, {
+              challenge_id: parsed.data.challenge_id,
+              phone: parsed.data.phone,
+              code: parsed.data.code,
+            }),
+          ),
         );
       }
       throw new AppHttpError(400, "INVALID_INPUT", "Unsupported submit method");
@@ -240,7 +283,7 @@ export async function appAccountHttp(
     if (segment === "verify") {
       if (method !== "POST") return allow(["POST"], 405);
       await parseJsonBody(r);
-      return json({ account: await provider.verify(ctx) });
+      return json({ account: accountSchema.parse(await provider.verify(ctx)) });
     }
     throw new AppHttpError(404, "UNKNOWN_PROVIDER", "Unknown account route");
   } catch (e) {
@@ -251,7 +294,7 @@ export async function appAccountHttp(
       );
     if (e instanceof z.ZodError)
       return errorJson(
-        new AppHttpError(400, "INVALID_INPUT", "Invalid request body"),
+        new AppHttpError(502, "INVALID_RESPONSE", "Invalid account response"),
       );
     return errorJson(
       new AppHttpError(

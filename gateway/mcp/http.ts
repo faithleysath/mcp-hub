@@ -196,7 +196,7 @@ export async function rpc(
                 const child = invoke(
                   {
                     ...trusted,
-                    raw,
+                    raw: raw ?? false,
                     id: sub.call_id,
                     env: {
                       ...env,

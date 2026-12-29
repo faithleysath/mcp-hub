@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../../env";
 import { libraryStore } from "../../policy/library";
 import { encodeQrMatrix } from "../../apps/qr-matrix";
-import type { SafeAccountDto } from "../../apps/provider";
+import type { SafeAccountDto } from "../../../shared/app-account-types";
 import {
   TomatoError,
   toTomatoError,
@@ -257,7 +257,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
   private drainLane(lane: "public" | "user") {
     const s = this.lanes[lane];
     if (s.timer !== undefined) clearTimeout(s.timer);
-    s.timer = undefined;
+    delete s.timer;
     const head = s.queue[0];
     if (
       !head ||
@@ -756,9 +756,10 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
       session_status: String(
         r.session_status,
       ) as SafeAccountDto["session_status"],
-      auth_method: (r.auth_method
-        ? String(r.auth_method)
-        : null) as SafeAccountDto["auth_method"],
+      auth_method: (r.auth_method ? String(r.auth_method) : null) as Exclude<
+        SafeAccountDto["auth_method"],
+        undefined
+      >,
       display_name: r.display_name ? String(r.display_name).slice(0, 80) : null,
       account_id: r.account_id ? String(r.account_id) : null,
       connected_at: r.connected_at ? Number(r.connected_at) : null,
@@ -800,6 +801,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
       return {
         ok: false,
         code: te.code,
+        reason: te.opts.reason,
         safeMessage: te.safeMessage,
         retryable: te.retryable,
         ...(te.retryAfterSec !== undefined
@@ -823,9 +825,6 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     return {
       ok: true as const,
       value: {
-        slug: "tomato-novel",
-        app_name: "番茄小说",
-        methods: ["qr", "cookie"],
         account,
         qr_poll_interval_ms: 2000,
         qr_ttl_ms: 55000,
@@ -1686,7 +1685,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     };
   }
 
-  async alarm() {
+  override async alarm() {
     if (this.alarmRunning) return;
     this.alarmRunning = true;
     try {

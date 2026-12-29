@@ -23,7 +23,7 @@ export interface TransportRequest {
   url: string;
   method: "GET" | "POST";
   headers: Record<string, string>;
-  body?: Uint8Array;
+  body?: Uint8Array | undefined;
   timeoutMs?: number;
   signal: AbortSignal;
 }
@@ -83,9 +83,7 @@ export class DirectHttpTransport implements HttpTransport {
       res = await fetch(req.url, {
         method: req.method,
         headers,
-        body: req.body
-          ? (req.body.slice() as Uint8Array<ArrayBuffer>)
-          : undefined,
+        ...(req.body?{body:req.body.slice()}:{}),
         redirect: "manual",
         signal,
       });

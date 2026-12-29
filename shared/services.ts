@@ -1,5 +1,6 @@
 type Registration = {
   slug: string;
+  account?: { appName: string };
   icon: string;
   name: string;
   summary: string;
@@ -12,6 +13,7 @@ type Registration = {
 export const services = [
   {
     slug: "tomato-novel",
+    account: { appName: "番茄小说" },
     icon: "🍅",
     name: "番茄阅读",
     summary: "搜书找榜、追更读正文、管理书架进度与本地永久书库。",
@@ -54,6 +56,10 @@ export const services = [
 if (services.some(({ slug }: Registration) => slug === "oauth"))
   throw Error("Reserved MCP service: oauth");
 export type ServiceSlug = (typeof services)[number]["slug"];
+export type AccountSlug = Extract<
+  (typeof services)[number],
+  { account: unknown }
+>["slug"];
 export type Service = Registration & { slug: ServiceSlug };
 export const endpoint = (entry: Service) =>
   "https://mcp.isok.dev/mcp/" + entry.slug;

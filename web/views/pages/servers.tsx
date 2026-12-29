@@ -45,7 +45,7 @@ export function Servers({ groups, url }: { groups: Group[]; url: AssetUrl }) {
                     <StatusBadge />
                     <Icon id="up" n={24} />
                   </div>
-                  <p>{cards[e.slug].description}</p>
+                  <p>{cards[e.slug].description ?? e.summary}</p>
                   <strong>{tools.length} 个工具 </strong>
                 </div>
               </a>

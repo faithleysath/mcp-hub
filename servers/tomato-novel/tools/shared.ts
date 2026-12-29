@@ -10,6 +10,7 @@ export type MetaExtra = {
   trace?: string[];
 };
 
+export const refreshReason = Symbol("refreshReason");
 export function pickBase(m: {
   freshness: BaseMeta["freshness"];
   source: BaseMeta["source"];
@@ -17,8 +18,10 @@ export function pickBase(m: {
   stale: boolean;
   degraded: boolean;
   message: string | null;
-}): BaseMeta {
+  refreshErrorCode?: string | null;
+}) {
   return {
+    [refreshReason]: m.refreshErrorCode,
     freshness: m.freshness,
     source: m.source,
     lane: m.lane,
@@ -28,28 +31,30 @@ export function pickBase(m: {
   };
 }
 
-export function localMeta(
+export function localMeta<S extends BaseMeta["source"] = "local_d1">(
   ctx: TomatoToolContext,
   opts: {
     windowSec?: number;
-    source?: BaseMeta["source"];
+    source?: S;
     lane?: BaseMeta["lane"];
     cached?: boolean;
     stale?: boolean;
     degraded?: boolean;
     message?: string | null;
     fetchedAtMs?: number;
+    refreshErrorCode?: string;
   } = {},
-): BaseMeta {
+) {
   const now = ctx.now();
   return {
+    [refreshReason]: opts.refreshErrorCode,
     freshness: makeFreshness(
       opts.windowSec ?? 0,
       opts.cached ?? true,
       new Date(opts.fetchedAtMs ?? now).toISOString(),
       now,
     ),
-    source: opts.source ?? "local_d1",
+    source: opts.source ?? ("local_d1" as const),
     lane: opts.lane ?? "local",
     stale: opts.stale ?? false,
     degraded: opts.degraded ?? false,
@@ -64,7 +69,7 @@ export async function accountScope(ctx: TomatoToolContext): Promise<string> {
   return row?.account_id || "bound";
 }
 
-export function bookRowToCard(r: any): Record<string, any> {
+export function bookRowToCard(r: any) {
   return {
     book_id: String(r.book_id),
     title: String(r.title ?? ""),

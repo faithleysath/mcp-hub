@@ -1,6 +1,7 @@
+import { services } from "../shared/services";
 import { it, expect, vi } from "vitest";
 import { smoke } from "../scripts/smoke";
-it("checks six anonymous challenges, public HTML and download isolation", async ({
+it("checks all anonymous challenges, public HTML and download isolation", async ({
   onTestFinished,
 }) => {
   onTestFinished(() => {
@@ -8,7 +9,7 @@ it("checks six anonymous challenges, public HTML and download isolation", async 
   });
   const asset = "/assets/main.0123456789abcdef.js";
   const rejected: string[] = [];
-  let n = 0;
+  const challenged: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const { hostname, pathname } = new URL(url);
     if (pathname === "/health") return Response.json({ ok: true });
@@ -17,7 +18,7 @@ it("checks six anonymous challenges, public HTML and download isolation", async 
       return new Response(null, { status: 404 });
     }
     if (init?.method === "POST") {
-      n++;
+      challenged.push(pathname);
       expect(new Headers(init.headers).has("Authorization")).toBe(false);
       return new Response(null, {
         status: 401,
@@ -33,7 +34,9 @@ it("checks six anonymous challenges, public HTML and download isolation", async 
   });
   await smoke("https://hub.test", "https://dl.test");
   expect(rejected).toContain(asset);
-  expect(n).toBe(6);
+  expect(challenged.sort()).toEqual(
+    ["/mcp", ...services.map((s) => "/mcp/" + s.slug)].sort(),
+  );
   vi.stubGlobal("fetch", async () =>
     Response.json({ ok: true }, { status: 503 }),
   );

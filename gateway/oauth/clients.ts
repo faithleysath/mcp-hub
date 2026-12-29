@@ -100,7 +100,7 @@ SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM oauth_pairing WHERE
         )
         .bind(id),
     ]);
-    if (!result.meta.changes) return deny();
+    if (!result?.meta.changes) return deny();
   }
   return Response.json(
     {
@@ -136,7 +136,7 @@ export async function identify(
     try {
       const pair = atob(auth.slice(6)).split(":");
       if (pair.length !== 2 || (id !== null && id !== pair[0])) return null;
-      [id, secret] = pair;
+      [id = null, secret = null] = pair;
     } catch {
       return null;
     }

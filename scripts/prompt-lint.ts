@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { tools as hubTools } from "../shared/tools";
+import { hub as root, tools as hubTools } from "../shared/tools";
 import { hubTools as scopedTools, signature } from "../gateway/codemode";
 import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
@@ -246,9 +246,11 @@ function checkContract(label: string, tool: PromptTool, errors: string[]) {
   const output = tool.outputSchema?.properties ?? {};
   // Only business properties are governed here. MCP envelopes and OAuth are protocol-owned.
   if (PROMPT_HYGIENE_SERVICES.some((s) => label.startsWith(s + "."))) {
-    const check = (node: any) => {
+    const check = (node: unknown) => {
       if (!node || typeof node !== "object") return;
-      for (const k of Object.keys(node.properties ?? {}))
+      for (const k of Object.keys(
+        "properties" in node ? (node.properties ?? {}) : {},
+      ))
         if (
           !/^[a-z][a-z0-9_]*$/.test(k) ||
           ["alias_of", "promoted", "include_aliases"].includes(k)
@@ -276,7 +278,7 @@ export function lintPromptGroup(options: {
   tools: PromptTool[];
   limits: (typeof PROMPT_LIMITS)["hub"] | (typeof PROMPT_LIMITS)["service"];
   mounted?: Record<string, string[]>;
-  warnings?: string[];
+  warnings?: string[] | undefined;
 }): string[] {
   const { scope, instructions, tools, limits } = options;
   const errors: string[] = [];
@@ -348,7 +350,7 @@ export function lintPromptGroup(options: {
       checkForbidden(tLabel, desc, errors);
       checkRefs(tLabel, desc);
       const overlap = [...desc.matchAll(/(?=(\p{Script=Han}{8}))/gu)].find(
-        (m) => instructions.includes(m[1]),
+        (m) => m[1] && instructions.includes(m[1]),
       );
       if (overlap)
         warnings.push(
@@ -378,15 +380,8 @@ export function getHubPromptSnapshot(): {
   instructions: string;
   tools: PromptTool[];
 } {
-  const wire = protocol(
-    { kind: "hub", slug: "hub", tools: [] } as any,
-    "2025-11-25",
-  );
-  const init = wire.control("initialize", {
-    map: {},
-    allowed: new Set(),
-    notice: "",
-  } as any) as { instructions: string };
+  const wire = protocol(root, "2025-11-25");
+  const init = wire.control("initialize", scope()) as { instructions: string };
   return {
     instructions: init.instructions,
     tools: scopedTools(scope()).tools as unknown as PromptTool[],
@@ -398,7 +393,7 @@ export function lintAllPrompts(options: {
   catalogTools: PromptTool[];
   hub?: { instructions: string; tools: PromptTool[] };
   services?: readonly string[];
-  warnings?: string[];
+  warnings?: string[] | undefined;
 }): string[] {
   const hub = options.hub ?? getHubPromptSnapshot();
   const targetServices = options.services ?? PROMPT_HYGIENE_SERVICES;

@@ -1,6 +1,6 @@
+import { migrate } from "../migrations";
 import { it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { readFileSync } from "node:fs";
 import { compatibility } from "./harness";
 import {
   saveChapterBody,
@@ -63,14 +63,6 @@ function nowMs() {
   return baseNow;
 }
 
-async function sqlExecAll(db: D1Database, file: string) {
-  const sql = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => !l.trim().startsWith("--"))
-    .join(" ");
-  await db.exec(sql);
-}
-
 beforeAll(async () => {
   mf = new Miniflare(
     convertV4MiniflareOptions({
@@ -88,7 +80,7 @@ beforeAll(async () => {
     }),
   );
   tdb = (await mf.getD1Database("TOMATO_DB")) as unknown as D1Database;
-  await sqlExecAll(tdb, "gateway/migrations-tomato/0001_library.sql");
+  await migrate(tdb, "TOMATO_DB");
   store = {
     async put(key, body, opts) {
       if (opts?.onlyIfAbsent !== false && r2Mem.has(key)) return false;
@@ -139,7 +131,7 @@ function makeCtx(opts: {
     signal: AbortSignal.timeout(30_000),
     now: opts.now ?? (() => baseNow),
     wakeArchive: async () => {},
-    verifyAccount: opts.verifyAccount,
+    ...(opts.verifyAccount ? { verifyAccount: opts.verifyAccount } : {}),
   };
 }
 

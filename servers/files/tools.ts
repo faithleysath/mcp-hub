@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineGatewayTool } from "../../shared/mcp";
+import { readTool, writeTool } from "../../shared/mcp";
 import { freshnessSchema } from "../../shared/contracts";
 import {
   fileObject as fileSchema,
@@ -17,32 +17,9 @@ import {
   listing,
 } from "../../shared/files";
 
-function def(
-  name: string,
-  title: string,
-  description: string,
-  input: z.ZodObject,
-  shape: z.ZodRawShape,
-  flags = "0000",
-) {
-  const [readOnlyHint, destructiveHint, idempotentHint, openWorldHint] = [
-    ...flags,
-  ].map((x) => x === "1");
-  return defineGatewayTool({
-    name,
-    title,
-    description,
-    input,
-    output: z.strictObject({ ...shape, freshness: freshnessSchema }),
-    annotations: {
-      readOnlyHint,
-      destructiveHint,
-      idempotentHint,
-      openWorldHint,
-    },
-  });
+function output<S extends z.ZodRawShape>(shape: S) {
+  return z.strictObject({ ...shape, freshness: freshnessSchema });
 }
-
 const file = fileSchema.extend({
   mime_type: mime.describe("媒体类型。"),
   size_bytes: size.describe("文件字节数。"),
@@ -68,11 +45,12 @@ const issued = issuedSchema.extend({
 const saved = { file, link: issued.optional() };
 
 export const tools = [
-  def(
-    "fetch_file",
-    "抓取公开文件",
-    "仅从用户授权的公开 HTTPS 地址拉取文件到储物柜，单文件限 50 MiB，最多两路并发。返回文件编号，预览或分享需另行调用工具。不要在地址中拼入私有数据。",
-    z.strictObject({
+  writeTool({
+    name: "fetch_file",
+    title: "抓取公开文件",
+    description:
+      "仅从用户授权的公开 HTTPS 地址拉取文件到储物柜，单文件限 50 MiB，最多两路并发。返回文件编号，预览或分享需另行调用工具。不要在地址中拼入私有数据。",
+    input: z.strictObject({
       url: z
         .string()
         .min(1)
@@ -81,17 +59,23 @@ export const tools = [
       name: name.optional().describe("保存的文件名，省略时使用中性名称。"),
       mime_type: mime
         .optional()
-        .describe("小写媒体类型，不含 charset 等参数，须与已识别的文件特征一致。"),
+        .describe(
+          "小写媒体类型，不含 charset 等参数，须与已识别的文件特征一致。",
+        ),
       ttl_sec: ttl.optional().describe("保留时长，单位为秒。"),
     }),
-    { file },
-    "0001",
-  ),
-  def(
-    "put_file",
-    "直存小文件",
-    "直接保存文本或编码后的小型二进制文件，返回可用于跨工具传递的 file_id。未填媒体类型时按文件名或内容自动判断。",
-    z.strictObject({
+    output: output({ file }),
+    openWorld: true,
+    destructive: false,
+    idempotent: false,
+    confirmation: "caller",
+  }),
+  writeTool({
+    name: "put_file",
+    title: "直存小文件",
+    description:
+      "直接保存文本或编码后的小型二进制文件，返回可用于跨工具传递的 file_id。未填媒体类型时按文件名或内容自动判断。",
+    input: z.strictObject({
       name: name.describe("带扩展名的文件名，不含路径或首尾空白。"),
       mime_type: mime
         .optional()
@@ -111,14 +95,18 @@ export const tools = [
         .describe("入库时一并签发下载短链。"),
       link_ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
     }),
-    saved,
-    "0000",
-  ),
-  def(
-    "create_upload",
-    "申请大文件上传",
-    "文件超过直存体积时先预留空间并获取临时直传请求信息。请严格按 upload 中的方法、地址与全部请求头上传原文件，再调用 complete_upload 确认入库。",
-    z.strictObject({
+    output: output(saved),
+    openWorld: false,
+    destructive: false,
+    idempotent: false,
+    confirmation: "caller",
+  }),
+  writeTool({
+    name: "create_upload",
+    title: "申请大文件上传",
+    description:
+      "文件超过直存体积时先预留空间并获取临时直传请求信息。请严格按 upload 中的方法、地址与全部请求头上传原文件，再调用 complete_upload 确认入库。",
+    input: z.strictObject({
       name: name.describe("带扩展名的文件名，不含路径或首尾空白。"),
       mime_type: mime.describe(
         "无参数的小写媒体类型，须与 upload.headers 中的 Content-Type 一致。",
@@ -126,7 +114,7 @@ export const tools = [
       size_bytes: size.describe("原文件的精确字节数，入库时会严格核对。"),
       ttl_sec: ttl.optional().describe("文件保留时长，单位为秒。"),
     }),
-    {
+    output: output({
       file_id: fileId.describe("预留的文件编号。"),
       upload: z
         .strictObject({
@@ -143,14 +131,18 @@ export const tools = [
           expires_at: z.int().describe("上传地址失效的毫秒时间戳。"),
         })
         .describe("客户端发起直传所需的完整请求参数。"),
-    },
-    "0000",
-  ),
-  def(
-    "complete_upload",
-    "确认上传入库",
-    "直传完成后核验文件字节数并将其转为可读状态。对已入库文件重复调用会直接返回文件信息，不会重复签发短链。",
-    z.strictObject({
+    }),
+    openWorld: false,
+    destructive: false,
+    idempotent: false,
+    confirmation: "caller",
+  }),
+  writeTool({
+    name: "complete_upload",
+    title: "确认上传入库",
+    description:
+      "直传完成后核验文件字节数并将其转为可读状态。对已入库文件重复调用会直接返回文件信息，不会重复签发短链。",
+    input: z.strictObject({
       file_id: fileId.describe("预留上传取得的文件编号。"),
       create_link: z
         .boolean()
@@ -158,14 +150,18 @@ export const tools = [
         .describe("确认入库时顺带签发下载短链。"),
       link_ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
     }),
-    saved,
-    "0010",
-  ),
-  def(
-    "list_files",
-    "浏览储物柜文件",
-    "按创建时间从新到旧分页列出已入库且未过期的文件，支持按类别、来源服务和文件名关键字筛选。",
-    z.strictObject({
+    output: output(saved),
+    openWorld: false,
+    destructive: false,
+    idempotent: true,
+    confirmation: "caller",
+  }),
+  readTool({
+    name: "list_files",
+    title: "浏览储物柜文件",
+    description:
+      "按创建时间从新到旧分页列出已入库且未过期的文件，支持按类别、来源服务和文件名关键字筛选。",
+    input: z.strictObject({
       kind: fileKind
         .optional()
         .describe(
@@ -190,20 +186,21 @@ export const tools = [
         .default(20)
         .describe("本页返回的文件条数。"),
     }),
-    {
+    output: output({
       items: z.array(file),
       next_cursor: listing.shape.cursor
         .unwrap()
         .nullable()
         .describe("下一页的游标，末页为空。"),
-    },
-    "1010",
-  ),
-  def(
-    "get_file",
-    "查看与预览文件",
-    "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。",
-    z.strictObject({
+    }),
+    openWorld: false,
+  }),
+  readTool({
+    name: "get_file",
+    title: "查看与预览文件",
+    description:
+      "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。",
+    input: z.strictObject({
       file_id: fileId.describe("要查看的文件编号。"),
       mode: z
         .enum(["meta", "text", "image"])
@@ -221,7 +218,7 @@ export const tools = [
         .default(48000)
         .describe("目标字符数，实际长度受响应体积影响。"),
     }),
-    {
+    output: output({
       file,
       links: z.array(link).describe("当前有效的下载短链摘要列表。"),
       text: z.string().optional().describe("文本模式返回的当前分段正文。"),
@@ -230,15 +227,16 @@ export const tools = [
         .nullable()
         .optional()
         .describe("后续分段起始偏移，读完时为空。"),
-    },
-    "1010",
-  ),
-  def(
-    "get_status",
-    "查看储物柜容量",
-    "查看储物柜当前已用空间、文件槽位、按来源服务的占用分布、大文件直传是否就绪以及各项体积与期限限制。",
-    z.strictObject({}),
-    {
+    }),
+    openWorld: false,
+  }),
+  readTool({
+    name: "get_status",
+    title: "查看储物柜容量",
+    description:
+      "查看储物柜当前已用空间、文件槽位、按来源服务的占用分布、大文件直传是否就绪以及各项体积与期限限制。",
+    input: z.strictObject({}),
+    output: output({
       storage: z.strictObject({
         used_bytes: z.int().describe("当前已占用的总字节数。"),
         max_bytes: z.int().describe("储物柜总容量上限字节数。"),
@@ -275,14 +273,15 @@ export const tools = [
           }),
         )
         .describe("按来源服务汇总的有效文件统计。"),
-    },
-    "1010",
-  ),
-  def(
-    "update_file",
-    "更新文件与续期",
-    "修改文件名或媒体类型、延长保留期（最晚至创建后 30 天，不延长已有短链），或向 1 MiB 内的文本文件末尾追加内容。",
-    z
+    }),
+    openWorld: false,
+  }),
+  writeTool({
+    name: "update_file",
+    title: "更新文件与续期",
+    description:
+      "修改文件名或媒体类型、延长保留期（最晚至创建后 30 天，不延长已有短链），或向 1 MiB 内的文本文件末尾追加内容。",
+    input: z
       .strictObject({
         file_id: fileId.describe("要更新的文件编号。"),
         name: name.optional().describe("新的文件名，不含路径或首尾空白。"),
@@ -303,53 +302,68 @@ export const tools = [
           a.ttl_sec !== undefined ||
           a.append_text !== undefined,
       ),
-    { file },
-    "0000",
-  ),
-  def(
-    "delete_files",
-    "删除储物柜文件",
-    "永久删除一个或多个文件并使关联短链全部失效，调用前须确认用户意图。已过期或不存在的编号会自动跳过。",
-    z.strictObject({
+    output: output({ file }),
+    openWorld: false,
+    destructive: false,
+    idempotent: false,
+    confirmation: "caller",
+  }),
+  writeTool({
+    name: "delete_files",
+    title: "删除储物柜文件",
+    description:
+      "永久删除一个或多个文件并使关联短链全部失效，调用前须确认用户意图。已过期或不存在的编号会自动跳过。",
+    input: z.strictObject({
       file_ids: z
         .array(fileId.describe("待删除的文件编号。"))
         .min(1)
         .max(20)
         .describe("待删除的文件编号列表。"),
     }),
-    {
+    output: output({
       deleted_ids: z
         .array(fileId.describe("已删除的文件编号。"))
         .describe("本次实际完成删除的文件编号列表。"),
       deleted_count: z.int().describe("本次实际删除的文件总数。"),
-    },
-    "0110",
-  ),
-  def(
-    "create_link",
-    "签发下载短链",
-    "为已入库文件生成可随时撤销的下载短链，有效期不超过文件到期时间。完整地址只在此处返回一次，切勿记录日志。",
-    z.strictObject({
+    }),
+    openWorld: false,
+    destructive: true,
+    idempotent: true,
+    confirmation: "caller",
+  }),
+  writeTool({
+    name: "create_link",
+    title: "签发下载短链",
+    description:
+      "为已入库文件生成可随时撤销的下载短链，有效期不超过文件到期时间。完整地址只在此处返回一次，切勿记录日志。",
+    input: z.strictObject({
       file_id: fileId.describe("要分享的文件编号。"),
       ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
       filename: name
         .optional()
         .describe("下载时显示的文件名，省略则沿用原名。"),
     }),
-    { link: issued },
-    "0000",
-  ),
-  def(
-    "revoke_link",
-    "撤销下载短链",
-    "立即停用指定短链或某文件的全部短链，文件本身保留。link_id 与 file_id 须且仅填其一，执行前先确认撤销范围。",
-    z
+    output: output({ link: issued }),
+    openWorld: false,
+    destructive: false,
+    idempotent: false,
+    confirmation: "caller",
+  }),
+  writeTool({
+    name: "revoke_link",
+    title: "撤销下载短链",
+    description:
+      "立即停用指定短链或某文件的全部短链，文件本身保留。link_id 与 file_id 须且仅填其一，执行前先确认撤销范围。",
+    input: z
       .strictObject({
         file_id: fileId.optional().describe("要撤销全部短链的文件编号。"),
         link_id: linkId.optional().describe("要单独停用的短链编号。"),
       })
       .refine((a) => !!a.file_id !== !!a.link_id),
-    { revoked: z.int().describe("本次实际停用的短链条数。") },
-    "0110",
-  ),
-];
+    output: output({ revoked: z.int().describe("本次实际停用的短链条数。") }),
+    openWorld: false,
+    destructive: true,
+    idempotent: true,
+    confirmation: "caller",
+  }),
+] as const;

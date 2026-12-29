@@ -59,7 +59,7 @@ export function makeUserLaneFromSession(
     throw new TomatoError(
       "TOOL_NOT_ALLOWED",
       "Connect tomato-novel account at https://mcp.isok.dev/servers/tomato-novel",
-      { retryable: false },
+      { reason: "connect", retryable: false },
     );
   return {
     [userBrand]: true,
@@ -80,7 +80,7 @@ export type LaneCallSpec = {
   queryOrder?: "sorted" | "waylon" | "urlsearch";
   bodyObj?: unknown;
   bodyText?: string;
-  bodyB64?: string;
+  bodyB64?: string | undefined;
   sign?: "maicy" | "j3" | "none";
   deviceKind?: "maicy" | "j3";
   cookieMode?: PublicLane["deviceCookieMode"];
@@ -373,6 +373,7 @@ async function runOnLane(
         "TOOL_NOT_ALLOWED",
         "Tomato account session expired; reconnect the account",
         {
+          reason: "expired",
           retryable: false,
           httpStatus: r.status,
           upstreamCode: rCode ?? undefined,

@@ -44,7 +44,7 @@ export function market() {
     clear.hidden = !search.value;
     const q = search.value.trim().toLowerCase();
     const visible = nodes.filter((n, i) => {
-      n.hidden = !terms[i].includes(q);
+      n.hidden = !terms[i]?.includes(q);
       return !n.hidden;
     });
     empty.hidden = !!visible.length;

@@ -1,7 +1,120 @@
-{
-  "^gateway/(account|oauth|migrations)/": "npm test -- tests/integration",
-  "^gateway/(mcp|codemode|adapters)/|^servers/": "npm run catalog:check && npm test -- tests/unit tests/integration/workerd.test.ts",
-  "^gateway/((policy|features)/|logs|usage|download|router|worker)|^shared/": "npm test -- tests/unit tests/integration",
-  "^web/": "npm run typecheck && npm test -- tests/unit/jsx.test.tsx tests/lint.test.ts tests/unit/connect.test.ts tests/unit/assets.test.ts web/client tests/integration/oauth.test.ts && npm run build",
-  "^scripts/|^catalog/|^tests/|^gateway/wrangler|^package|^tsconfig|^\\.github": "npm run verify-mcp-hub"
-}
+[
+  {
+    "id": "discovery-execution",
+    "paths": [
+      "gateway/codemode/prompts.ts",
+      "catalog/",
+      "gateway/codemode/",
+      "gateway/mcp/",
+      "shared/tools.ts",
+      "shared/services.ts",
+      "shared/mcp.ts",
+      "shared/tool-keywords.ts",
+      "shared/search-budget.ts",
+      "servers/ai/",
+      "servers/bilibili/",
+      "servers/netease-music/",
+      "servers/tomato-novel/manifest.ts",
+      "servers/files/manifest.ts",
+      "tests/unit/codemode.test.ts",
+      "tests/unit/prompt-localization.test.ts",
+      "tests/integration/workerd.test.ts"
+    ],
+    "entry": "/mcp",
+    "drive": "列工具，逐页 search_tools，用 run_code 调 ai.echo，与 /mcp/ai 短名对照",
+    "expect": "根只列 search_tools 和 run_code，翻至末页无重漏，回显相同，停用项不可见",
+    "checks": [
+      "discovery",
+      "worker"
+    ]
+  },
+  {
+    "id": "auth-revocation",
+    "paths": [
+      "gateway/account/",
+      "gateway/oauth/",
+      "gateway/migrations/",
+      "shared/security.ts",
+      "tests/integration/oauth.test.ts",
+      "tests/integration/identity.test.ts",
+      "web/client/connect.ts"
+    ],
+    "entry": "/authorize → /account",
+    "drive": "模拟 GitHub 登录并同意目标资源，分别调用同资源与异资源，再在账号页撤销",
+    "expect": "同资源成功，异资源及撤销后均拒绝",
+    "checks": [
+      "auth",
+      "worker",
+      "business"
+    ]
+  },
+  {
+    "id": "app-account-connect",
+    "paths": [
+      "gateway/apps/provider.ts",
+      "gateway/apps/",
+      "gateway/adapters/app-accounts.ts",
+      "gateway/adapters/tomato-account.ts",
+      "shared/app-accounts.ts",
+      "shared/app-account-types.ts",
+      "web/client/app-account.ts",
+      "web/client/app-account.test.ts",
+      "web/views/pages/detail.tsx",
+      "tests/unit/app-provider.test.ts",
+      "tests/integration/tomato-accounts.test.ts"
+    ],
+    "entry": "/servers/tomato-novel",
+    "drive": "从 #open-account 打开 #manage，模拟扫码、验活后解绑",
+    "expect": "解绑后迟到响应不复活，另一服务仍可用",
+    "checks": [
+      "accounts",
+      "portal"
+    ]
+  },
+  {
+    "id": "business-persistence",
+    "paths": [
+      "gateway/migrations-tomato/",
+      "gateway/adapters/tomato/",
+      "gateway/adapters/tomato.ts",
+      "gateway/policy/library.ts",
+      "servers/tomato-novel/",
+      "shared/d1.ts",
+      "tests/unit/d1.test.ts",
+      "tests/integration/tomato-library.test.ts"
+    ],
+    "entry": "/mcp/tomato-novel",
+    "drive": "读取目录、跨批取章并归档，再查询书库和写入回执",
+    "expect": "结果有序，断连后核对写入，隔库哨兵不变",
+    "checks": [
+      "business",
+      "worker"
+    ]
+  },
+  {
+    "id": "files-public-surface",
+    "paths": [
+      "gateway/policy/files.ts",
+      "gateway/policy/fetch-file.ts",
+      "gateway/policy/sign.ts",
+      "gateway/download.ts",
+      "gateway/adapters/files.ts",
+      "servers/files/",
+      "shared/files.ts",
+      "shared/files-port.ts",
+      "web/",
+      "tests/unit/files.test.ts",
+      "tests/unit/fetch-file.test.ts",
+      "tests/smoke.test.ts"
+    ],
+    "entry": "/mcp/files · /servers · /account",
+    "drive": "上传、预览、显式创建链接，在下载域请求 Range 后撤销，打开门户与详情",
+    "expect": "内容匹配，范围请求返回 206，撤销后不可取，门户入口可达",
+    "checks": [
+      "files",
+      "portal",
+      "worker",
+      "accounts"
+    ]
+  }
+]

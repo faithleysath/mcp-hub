@@ -108,21 +108,23 @@ export function checkAssets(path: string, body: string, files: Set<string>) {
   const base = new URL(path, "https://local.invalid");
   const refs: string[] = [];
   if (path.endsWith(".css")) {
-    for (const [, url] of body.matchAll(
+    for (const [, url = ""] of body.matchAll(
       /(?:url\(\s*|@import\s+)(?!url\()['"]?([^'"\s)]+)['"]?/gi,
     ))
       refs.push(url);
   } else {
-    for (const [, url] of body.matchAll(/\sdata-contracts="([^"]+)"/g))
+    for (const [, url = ""] of body.matchAll(/\sdata-contracts="([^"]+)"/g))
       refs.push(url);
     for (const [tag] of body.matchAll(
       /<(?:script|img|link|source|video|audio|image)\b[^>]*>/gi,
     )) {
-      for (const [, attr, value] of tag.matchAll(
+      for (const [, attr = "", value = ""] of tag.matchAll(
         /\s(src|href|poster|srcset)\s*=\s*["']([^"']+)["']/gi,
       )) {
         if (attr.toLowerCase() === "srcset")
-          refs.push(...value.split(",").map((x) => x.trim().split(/\s+/)[0]));
+          refs.push(
+            ...value.split(",").map((x) => x.trim().split(/\s+/)[0] ?? ""),
+          );
         else refs.push(value);
       }
     }

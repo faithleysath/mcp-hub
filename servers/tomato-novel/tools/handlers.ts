@@ -1,3 +1,6 @@
+import { refreshReason } from "./shared";
+import type { Handlers } from "../../../shared/mcp";
+import type { tools, ToolName } from "../tools";
 import { TomatoError } from "../errors";
 import type { TomatoToolContext } from "../ports";
 import {
@@ -25,10 +28,7 @@ import {
   handleSearchLibrary,
 } from "./local-handlers";
 
-const HANDLERS: Record<
-  string,
-  (args: any, ctx: TomatoToolContext) => Promise<Record<string, any>>
-> = {
+const HANDLERS = {
   search_books: handleSearchBooks,
   discover_catalog: handleDiscoverCatalog,
   get_book: handleGetBook,
@@ -47,18 +47,30 @@ const HANDLERS: Record<
   search_library: handleSearchLibrary,
   get_library_status: handleGetLibraryStatus,
   manage_library: handleManageLibrary,
-};
+} satisfies Handlers<typeof tools, TomatoToolContext>;
 
 export async function executeTomatoTool(
-  name: string,
-  args: Record<string, any>,
+  name: ToolName,
+  args: Record<string, unknown>,
   ctx: TomatoToolContext,
-): Promise<{ data: Record<string, any>; trace: string[] }> {
-  const fn = HANDLERS[name];
+): Promise<{
+  data: Record<string, unknown>;
+  trace: string[];
+  refreshErrorCode?: string | null | undefined;
+}> {
+  const fn: (
+    a: Record<string, unknown>,
+    ctx: TomatoToolContext,
+  ) => Promise<Record<string, unknown>> = HANDLERS[name];
   if (!fn) throw new TomatoError("INVALID_ARGUMENTS", "Unknown tomato tool");
   const raw = await fn(args, ctx);
-  const { _trace, ...data } = raw as Record<string, any> & {
+  const {
+    _trace,
+    [refreshReason]: refreshErrorCode,
+    ...data
+  } = raw as Record<string, unknown> & {
+    [refreshReason]?: string | null;
     _trace?: string[];
   };
-  return { data, trace: Array.isArray(_trace) ? _trace : [] };
+  return { data, refreshErrorCode, trace: Array.isArray(_trace) ? _trace : [] };
 }

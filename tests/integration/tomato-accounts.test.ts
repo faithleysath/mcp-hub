@@ -1,3 +1,5 @@
+import { manifest } from "../../servers/tomato-novel/manifest";
+import { migrate } from "../migrations";
 import { it, expect, beforeAll, afterAll } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
@@ -40,14 +42,6 @@ const state = {
   chapter104Calls: 0,
   shelfCookies: [] as string[],
 };
-
-async function sqlExecAll(db: D1Database, file: string) {
-  const sql = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => !l.trim().startsWith("--"))
-    .join(" ");
-  await db.exec(sql);
-}
 
 let mf: Miniflare;
 let tdb: D1Database;
@@ -258,10 +252,9 @@ export default {
   );
 
   const db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  for (const m of ["0001_init", "0002_phase3", "0003_garden_cleanup"])
-    await sqlExecAll(db, `gateway/migrations/${m}.sql`);
+  await migrate(db, "DB");
   tdb = (await mf.getD1Database("TOMATO_DB")) as unknown as D1Database;
-  await sqlExecAll(tdb, "gateway/migrations-tomato/0001_library.sql");
+  await migrate(tdb, "TOMATO_DB");
 
   for (const sid of [sidA, sidB])
     await db
@@ -380,7 +373,9 @@ it("enforces session, CSRF, Origin, method and unsupported-method boundaries on 
   );
   expect(rCsrf.status).toBe(403);
 
-  expect((await apiReq("/api/me/apps/bilibili/status")).status).toBe(404);
+  expect((await apiReq("/api/me/apps/missing-provider/status")).status).toBe(
+    404,
+  );
   expect((await apiReq("/api/me/apps/unknown-app/status")).status).toBe(404);
 
   for (const method of ["password", "sms"] as const) {
@@ -573,7 +568,7 @@ it("serves 18 MCP tools with _meta, immutable R2 caching, FTS search and Code Mo
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   });
   const tl = (await toolsList.json()) as any;
-  expect(tl.result.tools).toHaveLength(18);
+  expect(tl.result.tools).toHaveLength(manifest.tools.length);
 
   // Archive a small whole book via manage_library step_archive (DO slice runner).
   const abid = "7422707296066604094";

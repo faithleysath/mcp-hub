@@ -1,3 +1,4 @@
+import { services } from "../../shared/services";
 import { afterEach, expect, it, vi } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 
@@ -33,26 +34,20 @@ it("keeps liveness local, status read-only and the download host isolated", asyn
   );
   expect(
     await (await request("/api/status", { DB: env.DB } as Env)).json(),
-  ).toEqual({
-    "netease-music": true,
-    files: false,
-    ai: true,
-    "tomato-novel": false,
-    bilibili: true,
-  });
+  ).toMatchObject({ files: false, "tomato-novel": false });
   expect(probe).not.toHaveBeenCalled();
 });
-it("reports all five services from local bindings without outbound probes", async () => {
+it("reports registered services from local bindings without outbound probes", async () => {
   const probe = vi.fn();
   vi.stubGlobal("fetch", probe);
   const res = await request();
   expect(res.headers.get("cache-control")).toBe("no-store");
-  expect(await res.json()).toEqual({
-    "tomato-novel": true,
-    files: true,
-    ai: true,
-    bilibili: true,
-    "netease-music": true,
-  });
+  const status = await res.json<Record<string, boolean>>();
+  expect(Object.keys(status).sort()).toEqual(
+    services.map((s) => s.slug).sort(),
+  );
+  expect(status).toMatchObject({ files: true, "tomato-novel": true });
+  for (const value of Object.values(status))
+    expect(typeof value).toBe("boolean");
   expect(probe).not.toHaveBeenCalled();
 });

@@ -1,56 +1,6 @@
 import { z } from "zod";
 
 export const appLoginMethodSchema = z.enum(["qr", "password", "sms", "cookie"]);
-export type AppLoginMethod = z.infer<typeof appLoginMethodSchema>;
-
-export type SafeAccountDto = {
-  connected: boolean;
-  auth_method?: AppLoginMethod | null;
-  session_status: "unbound" | "active" | "expired" | "unknown";
-  display_name: string | null;
-  account_id: string | null;
-  connected_at: number | null;
-  last_verified_at: number | null;
-  last_error_code: string | null;
-};
-
-export type AppStatusDto = {
-  slug: string;
-  app_name: string;
-  methods: AppLoginMethod[];
-  account: SafeAccountDto;
-  qr_poll_interval_ms: number;
-  qr_ttl_ms: number;
-  limits: { cookie_max_chars: number; password_max_chars: number };
-};
-
-export type QrStartDto = {
-  attempt_id: string;
-  method: "qr";
-  status: "new";
-  size: number;
-  matrix: boolean[][];
-  expires_at: number;
-};
-
-export type QrPollDto = {
-  attempt_id: string;
-  status: "new" | "scanned" | "confirmed" | "expired" | "failed";
-  expires_at: number;
-  account: SafeAccountDto | null;
-  error_code: string | null;
-};
-
-export type ChallengeResult =
-  | { status: "connected"; account: SafeAccountDto }
-  | {
-      status: "challenge_required";
-      challenge_id: string;
-      challenge_kind: "captcha" | "sms" | "confirm";
-      expires_at: number;
-      message: string;
-    };
-
 export const appStartBodySchema = z.strictObject({
   method: appLoginMethodSchema,
   phone: z
@@ -74,10 +24,65 @@ export const appSubmitBodySchema = z.strictObject({
   code: z.string().max(16).optional(),
 });
 
-export const appAccounts = {
-  "tomato-novel": { appName: "番茄小说" },
-} as const;
-
 export const appPollBodySchema = z.strictObject({
   attempt_id: z.string().min(1).max(64),
+});
+
+const nullableText = z.string().nullable();
+export const accountSchema = z.strictObject({
+  connected: z.boolean(),
+  auth_method: appLoginMethodSchema.nullish(),
+  session_status: z.enum(["unbound", "active", "expired", "unknown"]),
+  display_name: nullableText,
+  account_id: nullableText,
+  connected_at: z.number().nullable(),
+  last_verified_at: z.number().nullable(),
+  last_error_code: nullableText,
+});
+export const statusSchema = z.strictObject({
+  slug: z.string(),
+  app_name: z.string(),
+  methods: z.array(appLoginMethodSchema),
+  upstream_logout: z.boolean(),
+  account: accountSchema,
+  qr_poll_interval_ms: z.number(),
+  qr_ttl_ms: z.number(),
+  limits: z.strictObject({
+    cookie_max_chars: z.number(),
+    password_max_chars: z.number(),
+  }),
+});
+export const qrStartSchema = z.strictObject({
+  attempt_id: z.string(),
+  method: z.literal("qr"),
+  status: z.literal("new"),
+  size: z.int(),
+  matrix: z.array(z.array(z.boolean())),
+  expires_at: z.number(),
+});
+export const qrPollSchema = z.strictObject({
+  attempt_id: z.string(),
+  status: z.enum(["new", "scanned", "confirmed", "expired", "failed"]),
+  expires_at: z.number(),
+  account: accountSchema.nullable(),
+  error_code: nullableText,
+});
+export const challengeSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("connected"), account: accountSchema }),
+  z.strictObject({
+    status: z.literal("challenge_required"),
+    challenge_id: z.string(),
+    challenge_kind: z.enum(["captcha", "sms", "confirm"]),
+    expires_at: z.number(),
+    message: z.string(),
+  }),
+]);
+export const smsSchema = z.strictObject({
+  challenge_id: z.string(),
+  expires_at: z.number(),
+  resend_after_sec: z.number(),
+});
+export const disconnectSchema = z.strictObject({
+  disconnected: z.literal(true),
+  upstream_logout: z.enum(["confirmed", "not_requested", "unconfirmed"]),
 });

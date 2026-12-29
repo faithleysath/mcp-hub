@@ -13,7 +13,7 @@
     "test": "vitest run",
     "build": "tsx scripts/build.ts",
     "dry": "wrangler deploy --dry-run -c gateway/wrangler.jsonc",
-    "verify-mcp-hub": "npm run lint && npm run typecheck && npm run catalog:check && npm test && npm run build && npm run dry"
+    "verify-mcp-hub": "tsx scripts/verify.ts"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",

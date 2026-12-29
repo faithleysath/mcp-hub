@@ -34,6 +34,7 @@ it("encrypts credentials with HKDF + AES-256-GCM, random IVs and strict AAD", as
   });
 
   const [tag, iv, body] = c1.split(".");
+  if (!body) throw Error("Missing ciphertext");
   const tampered = `${tag}.${iv}.${body.slice(0, -2)}AA`;
   await expect(v1.decryptJson(tampered, aad)).rejects.toMatchObject({
     code: "MAINTENANCE",

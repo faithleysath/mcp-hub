@@ -15,7 +15,7 @@ it("rejects missing local resources in pages, consent and CSS", () => {
     ["/servers/x.html", '<img src="../missing.svg">'],
     ["/authorize", '<script src="/main.js"></script>'],
     ["/assets/style.css", "url('font.woff2?v=1')"],
-  ])
+  ] as const)
     expect(() => checkAssets(path, body, new Set())).toThrow("missing asset");
 });
 function cacheRules(url: string) {
@@ -67,7 +67,7 @@ it("serves only the current service contracts and preserves account actions", as
     const html = site["servers/" + entry.slug + ".html"];
     expect(html).not.toMatch(/需认证|tool-copy|id="hint"|class="addr"/);
     expect(html).toContain('id="instructions"');
-    expect(html.includes('id="manage"')).toBe(entry.slug === "tomato-novel");
+    expect(html?.includes('id="manage"')).toBe(!!entry.account);
     const url = build.url("/" + entry.slug + ".json");
     expect(html).toContain('data-contracts="' + url + '"');
     expect(JSON.parse(new TextDecoder().decode(build.files.get(url)))).toEqual(
@@ -136,26 +136,27 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(account).toContain(
     '<g id="scene"/><g id="waiting" transform="translate(550 432)"',
   );
-  expect(account.match(/class="cat"/g)).toHaveLength(1);
+  expect(account?.match(/class="cat"/g)).toHaveLength(1);
   expect(account).toMatch(/class="cat"[^>]*transform="translate\(550 432\)"/);
   expect(account).toContain('class="bell"');
   expect(account).toContain('id="lock"');
   expect(account).not.toContain('id="deck"');
   expect(account).not.toContain("正在读取花园");
   expect(market).not.toContain('fetchpriority="high"');
-  expect(html["index.html"].match(/fetchpriority="high"/g)).toHaveLength(1);
+  expect(html["index.html"]?.match(/fetchpriority="high"/g)).toHaveLength(1);
   expect(html["index.html"]).not.toMatch(/<a class="flower [^>]+ title=/);
-  expect(market.match(/class="column"/g)).toHaveLength(3);
+  expect(market?.match(/class="column"/g)).toHaveLength(3);
   expect(html["account.html"]).toContain('id="pair"');
-  expect(market.match(/class="tag status" role="status"/g)).toHaveLength(
+  expect(market?.match(/class="tag status" role="status"/g)).toHaveLength(
     catalog.length,
   );
   const detail = html["servers/bilibili.html"];
+  if (!detail) throw Error("Missing detail");
   for (const page of [market, detail])
     expect(page).toContain('<search class="search">');
   for (const entry of catalog)
     expect(
-      html[`servers/${entry.slug}.html`].match(/fetchpriority="high"/g),
+      html[`servers/${entry.slug}.html`]?.match(/fetchpriority="high"/g),
     ).toHaveLength(1);
   expect(detail).toContain('class="tag status" role="status"');
   expect(detail).toContain('id="connect">');
@@ -165,7 +166,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
   );
   for (const entry of catalog)
     expect(
-      html["servers/" + entry.slug + ".html"].match(/class="tool"/g),
+      html["servers/" + entry.slug + ".html"]?.match(/class="tool"/g),
     ).toHaveLength(entry.tools.length);
   for (const page of [...Object.values(html), consent])
     expect(page).not.toMatch(
@@ -177,9 +178,7 @@ it("keeps pricing off the market and preserves service titles", async () => {
   expect(Object.keys(toolTitles).sort()).toEqual(
     catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
   );
-  expect(market).toContain(
-    "tomato-novel.get_chapter 章节正文阅读 章节正文",
-  );
+  expect(market).toContain("tomato-novel.get_chapter 章节正文阅读 章节正文");
   expect(html["servers/tomato-novel.html"]).toContain(
     '<code>get_chapter</code><span class="zh">章节正文</span>',
   );
@@ -247,7 +246,7 @@ it("preloads the same display font before CSS on public and consent pages", asyn
     );
     expect(preload).toBeGreaterThan(0);
     expect(preload).toBeLessThan(html.indexOf('rel="stylesheet"'));
-    for (const [, url] of html.matchAll(
+    for (const [, url = ""] of html.matchAll(
       /(?:src|href)="(\/[^"]+\.(?:js|css|woff2|svg|png))"/g,
     ))
       expect(build.files.has(url), url).toBe(true);

@@ -36,7 +36,7 @@ export type RuntimeDevice = {
   install_id: string;
   cdid: string;
   openudid: string;
-  clientudid?: string;
+  clientudid?: string | undefined;
   channel: string;
   version_code: string;
   version_name: string;
@@ -46,8 +46,8 @@ export type RuntimeDevice = {
   os_version: string;
   resolution: string;
   dpi: string;
-  host_abi?: string;
-  rom_version?: string;
+  host_abi?: string | undefined;
+  rom_version?: string | undefined;
   keyBytes: Uint8Array;
   keyver: number | string;
   slot?: number;

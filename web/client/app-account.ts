@@ -1,47 +1,18 @@
 import { $, all, el, showDialog } from "./ui.js";
 import { renderQrSvg } from "./app-qr";
 
-type LoginMethod = "qr" | "password" | "sms" | "cookie";
+import type {
+  AppLoginMethod as LoginMethod,
+  SafeAccountDto as SafeAccount,
+  AppStatusDto as StatusDto,
+  QrStartDto,
+  QrPollDto,
+  SmsStartDto,
+  DisconnectDto,
+  ChallengeResult,
+} from "../../shared/app-account-types";
 type Mode = "loading" | "guest" | "disconnected" | "pending" | "connected";
 type Stage = "waiting" | "scanned" | "expired" | "failed" | "checking";
-
-type SafeAccount = {
-  connected: boolean;
-  auth_method?: LoginMethod | null;
-  session_status: "unbound" | "active" | "expired" | "unknown";
-  display_name: string | null;
-  account_id: string | null;
-  connected_at: number | null;
-  last_verified_at: number | null;
-  last_error_code: string | null;
-};
-
-type StatusDto = {
-  slug: string;
-  app_name: string;
-  methods: LoginMethod[];
-  account: SafeAccount;
-  qr_poll_interval_ms: number;
-  qr_ttl_ms: number;
-  limits: { cookie_max_chars: number; password_max_chars: number };
-};
-
-type QrStartDto = {
-  attempt_id: string;
-  method: "qr";
-  status: "new";
-  size: number;
-  matrix: boolean[][];
-  expires_at: number;
-};
-
-type QrPollDto = {
-  attempt_id: string;
-  status: "new" | "scanned" | "confirmed" | "expired" | "failed";
-  expires_at: number;
-  account: SafeAccount | null;
-  error_code: string | null;
-};
 
 class HttpError extends Error {
   constructor(
@@ -318,7 +289,7 @@ export function appAccount(slug: string) {
       res = await fetch(path, {
         method: methodVerb,
         headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         credentials: "same-origin",
         cache: "no-store",
         signal,
@@ -432,7 +403,7 @@ export function appAccount(slug: string) {
   }
 
   function appLabel(): string {
-    return statusDto?.app_name || String(appNameEl.textContent || "番茄小说");
+    return statusDto?.app_name || String(appNameEl.textContent || "应用");
   }
 
   async function load() {
@@ -492,9 +463,12 @@ export function appAccount(slug: string) {
 
   function disconnected(selected?: LoginMethod, notice = "") {
     reset("disconnected");
-    const methods = statusDto?.methods?.length
-      ? statusDto.methods
-      : (["qr", "cookie"] as LoginMethod[]);
+    const methods = statusDto?.methods ?? [];
+    if (!methods.length) {
+      view.append(statusNote(notice || "当前没有可用的登录方式"));
+      if (account) view.append(btn("返回账号", renderConnected, "plain back"));
+      return;
+    }
     const nextMethod =
       selected && methods.includes(selected)
         ? selected
@@ -622,10 +596,7 @@ export function appAccount(slug: string) {
           send.disabled = phone.disabled = true;
           update();
           try {
-            const data = await request<{
-              challenge_id: string;
-              resend_after_sec: number;
-            }>(
+            const data = await request<SmsStartDto>(
               `/api/me/apps/${encodeURIComponent(slug)}/start`,
               "POST",
               { method: "sms", phone: phone.value, area_code: "+86" },
@@ -722,7 +693,7 @@ export function appAccount(slug: string) {
         };
       }
       try {
-        const data = await request<{ account: SafeAccount }>(
+        const data = await request<ChallengeResult>(
           `/api/me/apps/${encodeURIComponent(slug)}/submit`,
           "POST",
           body,
@@ -730,6 +701,13 @@ export function appAccount(slug: string) {
         );
         if (!box.open || token !== flowToken) return;
         opAbort = null;
+        if (data.status === "challenge_required") {
+          disconnected(
+            capturedMethod,
+            "此登录方式需要额外验证，请选择其他方式",
+          );
+          return;
+        }
         account = data.account;
         renderConnected();
       } catch (e) {
@@ -1035,9 +1013,7 @@ export function appAccount(slug: string) {
           accept.textContent = "正在解绑…";
           const token = flowToken;
           try {
-            const result = await request<{
-              upstream_logout: "confirmed" | "unconfirmed" | "not_requested";
-            }>(
+            const result = await request<DisconnectDto>(
               `/api/me/apps/${encodeURIComponent(slug)}?upstream_logout=${toggle.checked}`,
               "DELETE",
             );
@@ -1073,7 +1049,7 @@ export function appAccount(slug: string) {
           : "仅断开 MCP Hub 的连接。";
         accept.textContent = toggle.checked ? "确认注销并解绑" : "确认解绑";
       }
-      if (slug === "tomato-novel") {
+      if (statusDto?.upstream_logout) {
         const label = el("label", "同时注销上游登录");
         label.prepend(toggle);
         question.append(label);

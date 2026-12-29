@@ -1,7 +1,10 @@
-export interface Env {
+export const databases = {
+  DB: ["mcp-hub-solo", "migrations"],
+  TOMATO_DB: ["mcp-hub-tomato", "migrations-tomato"],
+} as const;
+
+export interface Env extends Record<keyof typeof databases, D1Database> {
   trace?: { trace_id: string; call_id: string };
-  DB: D1Database;
-  TOMATO_DB: D1Database;
   ASSETS: Fetcher;
   FILES: R2Bucket;
   LIBRARY: R2Bucket;

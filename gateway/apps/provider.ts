@@ -3,37 +3,12 @@ import type {
   AppLoginMethod,
   ChallengeResult,
   SafeAccountDto,
-} from "../../shared/app-accounts";
-
-export type { AppLoginMethod, ChallengeResult, SafeAccountDto };
-
-export type AppStatusDto = {
-  slug: string;
-  app_name: string;
-  methods: AppLoginMethod[];
-  account: SafeAccountDto;
-  qr_poll_interval_ms: number;
-  qr_ttl_ms: number;
-  limits: { cookie_max_chars: number; password_max_chars: number };
-};
-
-export type QrStartDto = {
-  attempt_id: string;
-  method: "qr";
-  status: "new";
-  size: number;
-  matrix: boolean[][];
-  expires_at: number;
-};
-
-export type QrPollDto = {
-  attempt_id: string;
-  status: "new" | "scanned" | "confirmed" | "expired" | "failed";
-  expires_at: number;
-  account: SafeAccountDto | null;
-  error_code: string | null;
-};
-
+  ProviderStatus,
+  SmsStartDto,
+  DisconnectDto,
+  QrStartDto,
+  QrPollDto,
+} from "../../shared/app-account-types";
 export type ProviderContext = {
   env: Env;
   ownerHash: string;
@@ -43,8 +18,8 @@ export type ProviderContext = {
 export interface AppAccountProvider {
   readonly slug: string;
   readonly appName: string;
-  readonly methods: readonly AppLoginMethod[];
-  getStatus(ctx: ProviderContext): Promise<AppStatusDto>;
+  readonly upstreamLogout?: boolean;
+  getStatus(ctx: ProviderContext): Promise<ProviderStatus>;
   startQr?(ctx: ProviderContext): Promise<QrStartDto>;
   pollQr?(ctx: ProviderContext, attemptId: string): Promise<QrPollDto>;
   cancelQr?(ctx: ProviderContext, attemptId: string): Promise<void>;
@@ -60,16 +35,12 @@ export interface AppAccountProvider {
   sendSms?(
     ctx: ProviderContext,
     input: { phone: string; area_code: string },
-  ): Promise<{
-    challenge_id: string;
-    expires_at: number;
-    resend_after_sec: number;
-  }>;
+  ): Promise<SmsStartDto>;
   verifySms?(
     ctx: ProviderContext,
     input: { challenge_id: string; phone: string; code: string },
   ): Promise<ChallengeResult>;
-  connectCookie(
+  connectCookie?(
     ctx: ProviderContext,
     cookieHeader: string,
   ): Promise<SafeAccountDto>;
@@ -77,10 +48,7 @@ export interface AppAccountProvider {
   disconnect(
     ctx: ProviderContext,
     upstreamLogout: boolean,
-  ): Promise<{
-    disconnected: true;
-    upstream_logout: "confirmed" | "not_requested" | "unconfirmed";
-  }>;
+  ): Promise<DisconnectDto>;
 }
 
 export class AppHttpError extends Error {
@@ -93,4 +61,13 @@ export class AppHttpError extends Error {
   ) {
     super(message);
   }
+}
+
+export function loginMethods(p: AppAccountProvider) {
+  const methods: AppLoginMethod[] = [];
+  if (p.startQr && p.pollQr && p.cancelQr) methods.push("qr");
+  if (p.passwordLogin) methods.push("password");
+  if (p.sendSms && p.verifySms) methods.push("sms");
+  if (p.connectCookie) methods.push("cookie");
+  return methods;
 }

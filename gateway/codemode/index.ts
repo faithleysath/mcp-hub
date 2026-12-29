@@ -1,10 +1,12 @@
+import { accountHint, writeWarning } from "../adapters/failures";
+import { failureCode } from "../../shared/failure";
+import { toolPolicy } from "../../shared/mcp";
+import {
+  jsonBytes,
+  searchPageBudget as budget,
+} from "../../shared/search-budget";
 import { fileId, linkId } from "../../shared/files";
 import { keywords } from "../../shared/tool-keywords";
-import {
-  appAccountAuthMessage,
-  failureCode,
-  writeWarning,
-} from "../../shared/failure";
 import { MetaError, ToolError, type Call } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, meta, type Entry } from "../../catalog";
@@ -20,21 +22,14 @@ import {
 export { HUB_INSTRUCTIONS } from "./prompts";
 const all = scope();
 export { hub } from "../../shared/tools";
-const roles: Record<Entry["slug"], string> = {
-  "tomato-novel": "搜索和阅读番茄小说，管理书库",
-  bilibili: "占位服务，仅提供 echo 连通性测试",
-  "netease-music": "占位服务，仅提供 echo 连通性测试",
-  files: "暂存文件，分享下载短链",
-  ai: "占位服务，仅提供 echo 连通性测试",
-};
 function overview(access: Scope) {
   return catalog
     .filter((e) => access.map[e.slug])
     .map((e) => ({
       service: e.slug,
       name: e.name,
-      summary: roles[e.slug],
-      count: access.map[e.slug].length,
+      summary: e.summary,
+      count: access.map[e.slug]?.length ?? 0,
     }));
 }
 function serviceList(access: Scope) {
@@ -59,13 +54,30 @@ function serviceList(access: Scope) {
     .join("；");
 }
 
-function describeParams(schema: any, descriptions: Record<string, string>) {
+type SchemaNode = {
+  type?: string | string[];
+  description?: string;
+  const?: unknown;
+  enum?: unknown[];
+  anyOf?: SchemaNode[];
+  properties?: Record<string, SchemaNode>;
+  required?: string[];
+  items?: SchemaNode;
+  additionalProperties?: boolean | SchemaNode;
+};
+function describeParams(
+  schema: (typeof tools)[number]["inputSchema" | "outputSchema"],
+  descriptions: Record<string, string>,
+) {
   return {
     ...schema,
     properties: Object.fromEntries(
-      Object.entries(schema.properties ?? {}).map(([key, p]: [string, any]) => [
+      Object.entries(schema.properties ?? {}).map(([key, p]) => [
         key,
-        { ...p, description: descriptions[key] ?? p?.description },
+        {
+          ...(typeof p === "object" ? p : {}),
+          ...(descriptions[key] ? { description: descriptions[key] } : {}),
+        },
       ]),
     ),
   };
@@ -132,18 +144,18 @@ export function hubTools(access: Scope) {
 const normalize = (s: string) => s.replaceAll("-", "_");
 function resolve<T>(items: T[], name: string, key: (item: T) => string) {
   const matches = items.filter((x) => normalize(key(x)) === normalize(name));
-  if (matches.length !== 1)
+  if (matches.length !== 1 || matches[0] === undefined)
     throw new MetaError(
       matches.length ? "Ambiguous name" : "Unknown service or tool",
     );
   return matches[0];
 }
-export function signature(p: any, path = "", depth = 8): string {
+export function signature(p: SchemaNode, path = "", depth = 8): string {
   if (depth < 0) return "unknown";
   if (p.const !== undefined) return JSON.stringify(p.const);
   if (p.enum) return p.enum.map((v: unknown) => JSON.stringify(v)).join("|");
   if (p.anyOf) {
-    const branches = (x: any): string[] =>
+    const branches = (x: SchemaNode): string[] =>
       x.anyOf ? x.anyOf.flatMap(branches) : [signature(x, path, depth)];
     return [...new Set(branches(p))].join("|");
   }
@@ -158,7 +170,7 @@ export function signature(p: any, path = "", depth = 8): string {
   }
   if (p.type === "object") {
     if (p.additionalProperties && !Object.keys(p.properties ?? {}).length)
-      return `Record<string, ${signature(p.additionalProperties, path + ".*", depth - 1)}>`;
+      return `Record<string, ${signature(p.additionalProperties === true ? {} : p.additionalProperties, path + ".*", depth - 1)}>`;
     return (
       "{" +
       Object.entries(p.properties ?? {})
@@ -204,10 +216,8 @@ function detailSchema(t: object) {
   );
 }
 type DiscoveryTool = (typeof index)[number];
-const jsonBytes = (value: unknown) =>
-  encoder.encode(JSON.stringify(value)).length;
 
-function compactType(schema: any) {
+function compactType(schema: SchemaNode) {
   return signature(schema).replace(/"(?:\\.|[^"\\])*"|, /g, (token) =>
     token === ", " ? "," : token,
   );
@@ -216,14 +226,14 @@ function compactType(schema: any) {
 function compactSharedPlan(tools: DiscoveryTool[]) {
   const occurrences = new Map<string, number[]>();
   const nested = new Set<string>();
-  function visit(node: any) {
+  function visit(node: unknown) {
     if (!node || typeof node !== "object") return;
-    if (node.type === "object" && node.properties)
-      nested.add(compactType(node));
+    if ("type" in node && node.type === "object" && "properties" in node)
+      nested.add(compactType(node as SchemaNode));
     for (const child of Object.values(node)) visit(child);
   }
   const rows = tools.map((tool, i) => {
-    const schema = tool.outputSchema as any;
+    const schema: SchemaNode = tool.outputSchema;
     return Object.entries(schema.properties ?? {}).map(([key, prop]) => {
       visit(prop);
       const field =
@@ -261,8 +271,8 @@ function compactSharedPlan(tools: DiscoveryTool[]) {
         jsonBytes("\nshared " + name + "=" + shape) - 2
       )
         continue;
-      for (let i = 0; i < values.length; i++)
-        values[i] = values[i].replaceAll(shape, name);
+      for (const [i, value] of values.entries())
+        values[i] = value.replaceAll(shape, name);
       values.push(shape);
     }
     const types = [
@@ -272,7 +282,7 @@ function compactSharedPlan(tools: DiscoveryTool[]) {
     const outputs = rows.map((fields, i) => {
       const parts = [values[i]];
       mixins.forEach(([field], j) => {
-        if (fields.includes(field))
+        if (field !== undefined && fields.includes(field))
           parts.push("T" + (values.length - firstType + j + 1));
       });
       return parts.join("&");
@@ -288,6 +298,7 @@ function compactSharedPlan(tools: DiscoveryTool[]) {
   for (const fields of groups.values()) {
     if (
       fields.length === 1 &&
+      fields[0] !== undefined &&
       encoder.encode(fields[0].slice(fields[0].indexOf(":") + 1)).length < 32
     )
       continue;
@@ -308,7 +319,11 @@ function serviceGuide(slug: Entry["slug"]) {
     : base.slice(0, 500 - suffix.length).join("") + suffix;
 }
 
-export function search(input: unknown, access: Scope = all) {
+export function search(
+  input: unknown,
+  access: Scope = all,
+  definitions: readonly DiscoveryTool[] = index,
+) {
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
     throw new MetaError(
@@ -335,7 +350,7 @@ export function search(input: unknown, access: Scope = all) {
   type Match = { t: (typeof index)[number]; rank: number };
   const direct: Match[] = [],
     related: Match[] = [];
-  for (const t of index) {
+  for (const t of definitions) {
     if (
       !access.allowed.has(t.id) ||
       (a.service && fold(a.service) !== fold(t.service)) ||
@@ -435,13 +450,18 @@ export function search(input: unknown, access: Scope = all) {
       next_cursor: next < total ? String(next) : null,
     };
   }
-  const budget = 24 * 1024;
   let page = renderPage(candidates.length);
   if (jsonBytes(page) <= budget) return page;
   // Rebuild the guide for the selected prefix so later tools leave no unused types.
   let low = 2,
     high = candidates.length - 1;
-  page = renderPage(1);
+  page = renderPage(Math.min(1, candidates.length));
+  if (jsonBytes(page) > budget)
+    throw new MetaError(
+      "Search page exceeds 24 KiB. Reduce the tool definition or request compact results with detail=false.",
+      undefined,
+      "RESULT_TOO_LARGE",
+    );
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
     const trial = renderPage(mid);
@@ -469,14 +489,23 @@ function discover(input: unknown, access: Scope) {
 import { ImageExportCollector, type Image, type ToolResponse } from "./images";
 import type { StagedImage } from "../../shared/files-port";
 const encoder = new TextEncoder();
-export function strip(result: any, raw = false) {
-  const blocks = result.content.filter((b: any) => b.type !== "image");
+type ToolResult = {
+  content: { type: string; text?: string; data?: string }[];
+  structuredContent?: unknown;
+  isError?: boolean;
+};
+export function strip(result: ToolResult, raw = false) {
+  const blocks = result.content.filter((b) => b.type !== "image");
   let value = result.structuredContent;
   if (!raw && value === undefined) {
-    if (blocks.length === 1 && blocks[0].type === "text") {
+    if (
+      blocks.length === 1 &&
+      blocks[0]?.type === "text" &&
+      typeof blocks[0].text === "string"
+    ) {
       value = blocks[0].text;
       try {
-        value = JSON.parse(value);
+        value = JSON.parse(blocks[0].text);
       } catch {
         /* Plain text. */
       }
@@ -502,17 +531,17 @@ export function success(
     ],
   };
 }
+type FailureDetail = {
+  code?: unknown;
+  status?: number;
+  retryable?: boolean;
+  retry_after_seconds?: number;
+  message?: unknown;
+};
 function failure(
   status: number,
   text: string,
-  detail?: {
-    code?: unknown;
-    status?: number;
-    retryable?: boolean;
-    retry_after_seconds?: number;
-    message?: unknown;
-  },
-  toolId?: string,
+  detail?: FailureDetail,
   hint?: string,
 ): never {
   if (!detail)
@@ -529,10 +558,6 @@ function failure(
     Number(detail?.retry_after_seconds) >= 0
       ? detail?.retry_after_seconds
       : undefined;
-  const accountMessage =
-    code === "TOOL_NOT_ALLOWED"
-      ? appAccountAuthMessage(toolId, detail?.message)
-      : null;
   const messages = {
     BUSY: "service busy",
     RATE_LIMITED: "rate limited",
@@ -553,7 +578,7 @@ function failure(
     code +
     (code === "RATE_LIMITED" ? " (429)" : "") +
     ": " +
-    (hint ?? accountMessage ?? messages[code]);
+    (hint ?? messages[code]);
   if (
     [
       "BUSY",
@@ -631,19 +656,23 @@ export async function run(
           signal.throwIfAborted();
           if (!args || typeof args !== "object" || Array.isArray(args))
             failure(400, "");
-          if (!target.annotations.readOnlyHint) {
+          if (!toolPolicy(target.annotations).allowReplay) {
             readOnly = false;
             writes.add(call);
           }
           response = await invoke(e, target.name, args, signal, raw);
           if (response.inlineError?.noWrite) writes.delete(call);
-          if (response.inlineError?.hint || response.inlineError?.noWrite)
+          if (
+            response.inlineError?.reason ||
+            response.inlineError?.hint ||
+            response.inlineError?.noWrite
+          )
             failure(
               200,
               "",
               response.inlineError,
-              target.id,
-              response.inlineError.hint,
+              response.inlineError.hint ??
+                accountHint(response.inlineError.reason),
             );
           if (!response.ok) {
             const text = await response.text();
@@ -653,7 +682,7 @@ export async function run(
               )
             )
               throw new MetaError("Tool unavailable: " + response.status);
-            failure(response.status, text, undefined, target.id);
+            failure(response.status, text);
           }
           if (response.inline) {
             const { structuredContent, images } = response.inline;
@@ -684,13 +713,18 @@ export async function run(
             delete response.inline;
             return strip({ structuredContent, content }, raw);
           }
-          const msg = await response.json<any>().catch(() => {
-            throw new MetaError(
-              "Invalid tool response",
-              undefined,
-              "INVALID_RESPONSE",
-            );
-          });
+          const msg = await response
+            .json<{
+              result?: ToolResult & { structuredContent?: FailureDetail };
+              error?: FailureDetail & { data?: FailureDetail };
+            }>()
+            .catch(() => {
+              throw new MetaError(
+                "Invalid tool response",
+                undefined,
+                "INVALID_RESPONSE",
+              );
+            });
           if (msg.result?.isError || msg.error) {
             const blocks = msg.result?.content;
             const text = Array.isArray(blocks)
@@ -703,7 +737,6 @@ export async function run(
               200,
               text,
               msg.error?.data ?? msg.error ?? msg.result?.structuredContent,
-              target.id,
             );
           }
           if (!Array.isArray(msg.result?.content))

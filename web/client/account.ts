@@ -224,16 +224,17 @@ export async function account() {
   card.addEventListener(
     "touchstart",
     (e) => {
+      const touch = e.touches.item(0);
       touchY =
-        e.touches[0].clientY - card.getBoundingClientRect().top < 50
-          ? e.touches[0].clientY
+        touch && touch.clientY - card.getBoundingClientRect().top < 50
+          ? touch.clientY
           : null;
     },
     { passive: true },
   );
   card.addEventListener("touchend", (e) => {
-    if (touchY !== null && e.changedTouches[0].clientY - touchY > 65)
-      card.close();
+    const touch = e.changedTouches.item(0);
+    if (touch && touchY !== null && touch.clientY - touchY > 65) card.close();
   });
   $("#cut").addEventListener("click", () => {
     $("#info").hidden = true;

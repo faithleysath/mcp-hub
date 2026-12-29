@@ -50,7 +50,6 @@ import { manifest as tomatoManifest } from "../../servers/tomato-novel/manifest"
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { toToolSchema } from "../../shared/mcp";
 import { signature } from "../../gateway/codemode";
-import { toolCount } from "../../catalog";
 
 const GOLDEN = {
   url: "https://api5-normal-sinfonlinea.fqnovel.com/reading/reader/batch_full/v?aid=1967&item_ids=7422904810468295192%2C7422904810468295193&book_id=7422707296066604094",
@@ -146,7 +145,7 @@ function mockPorts(
     url: string;
     method: string;
     headers: Record<string, string>;
-    body?: Uint8Array;
+    body?: Uint8Array | undefined;
   }[] = [];
   const transport: HttpTransport = {
     async send(req) {
@@ -230,7 +229,7 @@ it("matches golden SM3, Maicy four-god and J3 8404 signatures byte-for-byte", ()
   );
   expect(j3.url).toBe(GOLDEN.j3.url);
   expect(j3.headers).toEqual(GOLDEN.j3.headers);
-  expect(j3.headers["x-gorgon"].startsWith("8404")).toBe(true);
+  expect(j3.headers["x-gorgon"]?.startsWith("8404")).toBe(true);
 });
 
 it("keeps the three query encoders distinct and non-interchangeable", () => {
@@ -819,7 +818,7 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
   expect(chPorts.calls.length).toBe(beforeCap);
 });
 
-it("closes exactly 75 upstream APIs (60+4+11) and 18 strict tools with safe contracts", () => {
+it("closes exactly 75 upstream APIs (60+4+11) and strict tools with safe contracts", () => {
   const names = tomatoTools.map((t) => t.name);
   expect(names).toEqual([
     "search_books",
@@ -876,8 +875,7 @@ it("closes exactly 75 upstream APIs (60+4+11) and 18 strict tools with safe cont
   expect(FALLBACK_CHAINS.directory).toEqual(["API-089", "API-157"]);
   expect(FALLBACK_CHAINS.search).toEqual(["API-070", "API-160"]);
 
-  expect(toolCount).toBe(32);
-  expect(tomatoManifest.tools).toHaveLength(18);
+  expect(tomatoManifest.tools.map((t) => t.name)).toEqual(names);
 
   const forbiddenFields = new Set([
     "cookie",

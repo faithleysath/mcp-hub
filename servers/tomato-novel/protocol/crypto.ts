@@ -1,3 +1,4 @@
+import {atIndex} from "../../../shared/indexed";
 import { Buffer } from "node:buffer";
 import {
   createCipheriv,
@@ -30,30 +31,30 @@ export function sm3(input: Uint8Array | string): Uint8Array {
   const dv = new DataView(msg.buffer);
   dv.setUint32(msg.length - 8, bitLenHi, false);
   dv.setUint32(msg.length - 4, bitLenLo, false);
-  let v = [
+  let v: [number,number,number,number,number,number,number,number] = [
     0x7380166f, 0x4914b2b9, 0x172442d7, 0xda8a0600, 0xa96f30bc, 0x163138aa,
     0xe38dee4d, 0xb0fb0e4e,
-  ].map((x) => x >>> 0);
+  ];
   const w = new Uint32Array(68);
   const w1 = new Uint32Array(64);
   for (let off = 0; off < msg.length; off += 64) {
     for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false) >>> 0;
     for (let i = 16; i < 68; i++)
       w[i] =
-        (P1((w[i - 16] ^ w[i - 9] ^ rol32(w[i - 3], 15)) >>> 0) ^
-          rol32(w[i - 13], 7) ^
-          w[i - 6]) >>>
+        (P1((atIndex(w,i - 16) ^ atIndex(w,i - 9) ^ rol32(atIndex(w,i - 3), 15)) >>> 0) ^
+          rol32(atIndex(w,i - 13), 7) ^
+          atIndex(w,i - 6)) >>>
         0;
-    for (let i = 0; i < 64; i++) w1[i] = (w[i] ^ w[i + 4]) >>> 0;
+    for (let i = 0; i < 64; i++) w1[i] = (atIndex(w,i) ^ atIndex(w,i + 4)) >>> 0;
     let [a, b, c, d, e, f, g, hh] = v;
     for (let j = 0; j < 64; j++) {
-      const ss1 = rol32((rol32(a, 12) + e + rol32(T[j], j % 32)) >>> 0, 7);
+      const ss1 = rol32((rol32(a, 12) + e + rol32(atIndex(T,j), j % 32)) >>> 0, 7);
       const ss2 = (ss1 ^ rol32(a, 12)) >>> 0;
       const ff =
         j < 16 ? (a ^ b ^ c) >>> 0 : ((a & b) | (a & c) | (b & c)) >>> 0;
       const gg = j < 16 ? (e ^ f ^ g) >>> 0 : ((e & f) | (~e & g)) >>> 0;
-      const tt1 = (ff + d + ss2 + w1[j]) >>> 0;
-      const tt2 = (gg + hh + ss1 + w[j]) >>> 0;
+      const tt1 = (ff + d + ss2 + atIndex(w1,j)) >>> 0;
+      const tt2 = (gg + hh + ss1 + atIndex(w,j)) >>> 0;
       d = c;
       c = rol32(b, 9);
       b = a;
@@ -64,15 +65,15 @@ export function sm3(input: Uint8Array | string): Uint8Array {
       e = P0(tt2);
     }
     v = [
-      a ^ v[0],
-      b ^ v[1],
-      c ^ v[2],
-      d ^ v[3],
-      e ^ v[4],
-      f ^ v[5],
-      g ^ v[6],
-      hh ^ v[7],
-    ].map((x) => x >>> 0);
+      (a ^ v[0]) >>> 0,
+      (b ^ v[1]) >>> 0,
+      (c ^ v[2]) >>> 0,
+      (d ^ v[3]) >>> 0,
+      (e ^ v[4]) >>> 0,
+      (f ^ v[5]) >>> 0,
+      (g ^ v[6]) >>> 0,
+      (hh ^ v[7]) >>> 0,
+    ];
   }
   const out = new Uint8Array(32);
   const odv = new DataView(out.buffer);
@@ -109,7 +110,7 @@ export function pkcs7Pad(data: Uint8Array, block = 16): Uint8Array {
 export function pkcs7Unpad(data: Uint8Array): Uint8Array {
   const u = new Uint8Array(data);
   if (!u.length) return u;
-  const pad = u[u.length - 1];
+  const pad = atIndex(u,u.length - 1);
   if (pad >= 1 && pad <= 16 && pad <= u.length) {
     for (let i = u.length - pad; i < u.length; i++) if (u[i] !== pad) return u;
     return u.slice(0, u.length - pad);

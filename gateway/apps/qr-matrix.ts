@@ -1,7 +1,8 @@
+import { atIndex } from "../../shared/indexed";
 // ISO/IEC 18004 QR Code Model 2 encoder (Byte mode, error correction level M).
 // Pure TypeScript, zero dependencies, with 4-module quiet zone and mask selection.
 
-const RS_GROUPS_M: number[][][] = [
+const RS_GROUPS_M: [number, number, number][][] = [
   [[1, 26, 16]],
   [[1, 44, 28]],
   [[1, 70, 44]],
@@ -139,11 +140,13 @@ const LOG = new Uint8Array(256);
     x <<= 1;
     if (x & 0x100) x ^= 0x11d;
   }
-  for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+  for (let i = 255; i < 512; i++) EXP[i] = atIndex(EXP, i - 255);
 }
 
 function gfMul(a: number, b: number): number {
-  return a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]];
+  return a === 0 || b === 0
+    ? 0
+    : atIndex(EXP, atIndex(LOG, a) + atIndex(LOG, b));
 }
 
 function rsGeneratorPoly(degree: number): number[] {
@@ -151,8 +154,9 @@ function rsGeneratorPoly(degree: number): number[] {
   for (let i = 0; i < degree; i++) {
     const next = new Array<number>(poly.length + 1).fill(0);
     for (let j = 0; j < poly.length; j++) {
-      next[j] ^= poly[j];
-      next[j + 1] ^= gfMul(poly[j], EXP[i]);
+      next[j] = atIndex(next, j) ^ atIndex(poly, j);
+      next[j + 1] =
+        atIndex(next, j + 1) ^ gfMul(atIndex(poly, j), atIndex(EXP, i));
     }
     poly = next;
   }
@@ -163,11 +167,12 @@ function rsRemainder(data: number[], degree: number): number[] {
   const gen = rsGeneratorPoly(degree);
   const res = new Array<number>(degree).fill(0);
   for (const b of data) {
-    const factor = b ^ res[0];
+    const factor = b ^ atIndex(res, 0);
     res.shift();
     res.push(0);
     if (factor !== 0) {
-      for (let i = 0; i < degree; i++) res[i] ^= gfMul(gen[i + 1], factor);
+      for (let i = 0; i < degree; i++)
+        res[i] = atIndex(res, i) ^ gfMul(atIndex(gen, i + 1), factor);
     }
   }
   return res;
@@ -194,7 +199,7 @@ export function encodeQrMatrix(
   let version = opts.version ?? 0;
   if (!version) {
     for (let v = 1; v <= 30; v++) {
-      const totalData = RS_GROUPS_M[v - 1].reduce(
+      const totalData = atIndex(RS_GROUPS_M, v - 1).reduce(
         (s, [count, , dat]) => s + count * dat,
         0,
       );
@@ -209,7 +214,7 @@ export function encodeQrMatrix(
   if (!Number.isInteger(version) || version < 1 || version > 30)
     throw new Error("QR payload too long for supported versions");
 
-  const groups = RS_GROUPS_M[version - 1];
+  const groups = atIndex(RS_GROUPS_M, version - 1);
   const totalDataCodewords = groups.reduce(
     (s, [count, , dat]) => s + count * dat,
     0,
@@ -229,14 +234,14 @@ export function encodeQrMatrix(
   const dataCodewords: number[] = [];
   for (let i = 0; i < bb.bits.length; i += 8) {
     let b = 0;
-    for (let j = 0; j < 8; j++) b = (b << 1) | bb.bits[i + j];
+    for (let j = 0; j < 8; j++) b = (b << 1) | atIndex(bb.bits, i + j);
     dataCodewords.push(b);
   }
   const pads = [0xec, 0x11];
   for (let i = 0; dataCodewords.length < totalDataCodewords; i++)
-    dataCodewords.push(pads[i & 1]);
+    dataCodewords.push(atIndex(pads, i & 1));
 
-  const ecDegree = groups[0][1] - groups[0][2];
+  const ecDegree = atIndex(groups, 0)[1] - atIndex(groups, 0)[2];
   const dataBlocks: number[][] = [];
   const ecBlocks: number[][] = [];
   let off = 0;
@@ -251,9 +256,10 @@ export function encodeQrMatrix(
   const interleaved: number[] = [];
   const maxDataLen = Math.max(...dataBlocks.map((b) => b.length));
   for (let i = 0; i < maxDataLen; i++)
-    for (const b of dataBlocks) if (i < b.length) interleaved.push(b[i]);
+    for (const b of dataBlocks)
+      if (i < b.length) interleaved.push(atIndex(b, i));
   for (let i = 0; i < ecDegree; i++)
-    for (const b of ecBlocks) interleaved.push(b[i]);
+    for (const b of ecBlocks) interleaved.push(atIndex(b, i));
 
   const size = 17 + 4 * version;
   const modules: boolean[][] = Array.from({ length: size }, () =>
@@ -263,8 +269,8 @@ export function encodeQrMatrix(
     new Array<boolean>(size).fill(false),
   );
   const setFunc = (x: number, y: number, dark: boolean) => {
-    modules[y][x] = dark;
-    isFunc[y][x] = true;
+    atIndex(modules, y)[x] = dark;
+    atIndex(isFunc, y)[x] = true;
   };
 
   for (let i = 0; i < size; i++) {
@@ -275,7 +281,7 @@ export function encodeQrMatrix(
   drawFinder(size - 4, 3);
   drawFinder(3, size - 4);
 
-  const pos = ALIGN_POS[version - 1];
+  const pos = atIndex(ALIGN_POS, version - 1);
   const last = pos.length - 1;
   for (let i = 0; i < pos.length; i++)
     for (let j = 0; j < pos.length; j++) {
@@ -285,7 +291,7 @@ export function encodeQrMatrix(
         (i === last && j === 0)
       )
         continue;
-      drawAlign(pos[i], pos[j]);
+      drawAlign(atIndex(pos, i), atIndex(pos, j));
     }
 
   drawFormat(0, true);
@@ -300,10 +306,12 @@ export function encodeQrMatrix(
       const y = upward ? size - 1 - vert : vert;
       for (let j = 0; j < 2; j++) {
         const x = right - j;
-        if (!isFunc[y][x]) {
-          modules[y][x] =
+        if (!atIndex(isFunc, y)[x]) {
+          atIndex(modules, y)[x] =
             bitIdx < totalBits
-              ? ((interleaved[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1) !== 0
+              ? ((atIndex(interleaved, bitIdx >>> 3) >>> (7 - (bitIdx & 7))) &
+                  1) !==
+                0
               : false;
           bitIdx++;
         }
@@ -335,8 +343,8 @@ export function encodeQrMatrix(
   function applyMask(mask: number) {
     for (let r = 0; r < size; r++)
       for (let c = 0; c < size; c++)
-        if (!isFunc[r][c] && maskBit(mask, r, c))
-          modules[r][c] = !modules[r][c];
+        if (!atIndex(isFunc, r)[c] && maskBit(mask, r, c))
+          atIndex(modules, r)[c] = !atIndex(modules, r)[c];
   }
 
   let bestMask = opts.mask ?? 0;
@@ -363,7 +371,7 @@ export function encodeQrMatrix(
       const mr = r - quiet,
         mc = c - quiet;
       if (mr < 0 || mc < 0 || mr >= size || mc >= size) return false;
-      return modules[mr][mc];
+      return atIndex(atIndex(modules, mr), mc);
     }),
   );
 
@@ -390,7 +398,7 @@ export function encodeQrMatrix(
     for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
     const bits = ((data << 10) | rem) ^ 0x5412;
     const put = (x: number, y: number, bit: boolean) => {
-      if (reserveOnly) isFunc[y][x] = true;
+      if (reserveOnly) atIndex(isFunc, y)[x] = true;
       else setFunc(x, y, bit);
     };
     for (let i = 0; i <= 5; i++) put(8, i, getBit(bits, i));
@@ -401,7 +409,7 @@ export function encodeQrMatrix(
     for (let i = 0; i < 8; i++) put(size - 1 - i, 8, getBit(bits, i));
     for (let i = 8; i < 15; i++) put(8, size - 15 + i, getBit(bits, i));
     if (!reserveOnly) setFunc(8, size - 8, true);
-    else isFunc[size - 8][8] = true;
+    else atIndex(isFunc, size - 8)[8] = true;
   }
 
   function drawVersion() {
@@ -423,7 +431,7 @@ export function encodeQrMatrix(
     for (let y = 0; y < size; y++) {
       let run = 1;
       for (let x = 1; x < size; x++) {
-        if (modules[y][x] === modules[y][x - 1]) {
+        if (atIndex(modules, y)[x] === atIndex(modules, y)[x - 1]) {
           run++;
           if (run === 5) score += 3;
           else if (run > 5) score++;
@@ -433,7 +441,7 @@ export function encodeQrMatrix(
     for (let x = 0; x < size; x++) {
       let run = 1;
       for (let y = 1; y < size; y++) {
-        if (modules[y][x] === modules[y - 1][x]) {
+        if (atIndex(modules, y)[x] === atIndex(modules, y - 1)[x]) {
           run++;
           if (run === 5) score += 3;
           else if (run > 5) score++;
@@ -442,11 +450,11 @@ export function encodeQrMatrix(
     }
     for (let y = 0; y < size - 1; y++)
       for (let x = 0; x < size - 1; x++) {
-        const v = modules[y][x];
+        const v = atIndex(modules, y)[x];
         if (
-          v === modules[y][x + 1] &&
-          v === modules[y + 1][x] &&
-          v === modules[y + 1][x + 1]
+          v === atIndex(modules, y)[x + 1] &&
+          v === atIndex(modules, y + 1)[x] &&
+          v === atIndex(modules, y + 1)[x + 1]
         )
           score += 3;
       }
@@ -481,12 +489,12 @@ export function encodeQrMatrix(
       return true;
     };
     for (let y = 0; y < size; y++) {
-      const row = modules[y];
+      const row = atIndex(modules, y);
       for (let x = 0; x <= size - 11; x++)
         if (eq(row, x, targetA) || eq(row, x, targetB)) score += 40;
     }
     for (let x = 0; x < size; x++) {
-      const col = modules.map((r) => r[x]);
+      const col = modules.map((r) => atIndex(r, x));
       for (let y = 0; y <= size - 11; y++)
         if (eq(col, y, targetA) || eq(col, y, targetB)) score += 40;
     }

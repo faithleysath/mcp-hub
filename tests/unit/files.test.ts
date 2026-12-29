@@ -1,3 +1,4 @@
+import { atIndex } from "../../shared/indexed";
 import { afterEach, it, expect, vi } from "vitest";
 import { strip } from "../../gateway/codemode";
 import { fixture } from "./db";
@@ -153,7 +154,7 @@ it("paginates UTF-8 and escaped previews within the raw run_code budget", async 
   const { call, objects } = setup();
   const { file } = await call("put_file", { name: "text.txt", content: "a" });
   const full = '汉😀"\\\n'.repeat(20000);
-  objects.set([...objects.keys()][0], new TextEncoder().encode(full));
+  objects.set(atIndex([...objects.keys()], 0), new TextEncoder().encode(full));
   let offset = 0,
     joined = "";
   do {
@@ -198,7 +199,7 @@ it("continues past a failed R2 delete across batches and retries the tombstone n
   await cleanFiles(env);
   expect(log).toHaveBeenCalledOnce();
   expect(remove).toHaveBeenCalledTimes(2);
-  expect(remove.mock.calls[0][0]).toHaveLength(100);
+  expect(remove.mock.calls[0]?.[0]).toHaveLength(100);
   expect(objects.size).toBe(100);
   expect(
     db.prepare("SELECT id FROM files WHERE state='deleting'").all(),
@@ -353,7 +354,7 @@ it("binds the source, checks kinds, and deduplicates GIF previews across both pa
   expect(blocks).toHaveLength(2);
   expect(pair.map((f) => f.content_index)).toEqual([1, 1]);
   const collector = new ImageExportCollector();
-  collector.add(staged[0]);
+  collector.add(atIndex(staged, 0));
   expect(await collector.export(pair)).toEqual(blocks.slice(1));
   expect((await call("get_file", { file_id: file.file_id })).file).toEqual(
     file,
@@ -385,7 +386,7 @@ it("rolls back failed direct puts and serializes competing appends with a new ke
   );
   expect(db.prepare("SELECT * FROM files").all()).toHaveLength(0);
   const { file } = await call("put_file", { name: "notes.md", content: "a" });
-  const first = [...objects.keys()][0];
+  const first = atIndex([...objects.keys()], 0);
   const results = await Promise.all(
     ["b", "c"].map((append_text) =>
       call("update_file", { file_id: file.file_id, append_text }),
@@ -473,17 +474,31 @@ it("binds the producer inside the adapter and never echoes a put preview", async
     tool: "put_file",
     data: { params: { arguments: args } },
   } as Parameters<typeof inline>[0];
-  const plain = await (await adapters.files(c)).json<any>();
+  const saved = await adapters.files(c);
+  expect(saved.headers.get("X-MCP-Cache")).toBe("bypass");
+  const plain = await saved.json<any>();
   expect(plain.result.content).toHaveLength(1);
   const { tools } = await import("../../servers/files/tools");
   const result = await (
-    await inline(c, "ai", tools, async (a, ctx) => ({
-      file: await ctx.files.saveImage({
-        ...a,
-        source_service: "files",
-        bytes: new TextEncoder().encode("GIF89a"),
-      }),
-    }))
+    await inline(
+      c,
+      "ai",
+      [tools.find((t) => t.name === "put_file")!] as const,
+      {
+        put_file: async (
+          _a: unknown,
+          ctx: import("../../gateway/adapters/files").FileContext,
+        ) => ({
+          file: await ctx.files.saveImage({
+            ...{
+              source_service: "files",
+              name: args.name,
+              bytes: new TextEncoder().encode("GIF89a"),
+            },
+          }),
+        }),
+      },
+    )
   ).json<any>();
   expect(result.result.structuredContent.file).toMatchObject({
     source_service: "ai",
@@ -507,14 +522,14 @@ it("reloads evicted images and caps the aggregate preview byte budget", async ()
     const bytes = new Uint8Array(1500000);
     bytes.set([255, 216, 255]);
     files.push(await port.saveImage({ name: "x.jpg", bytes }));
-    collector.add(staged[i]);
+    collector.add(atIndex(staged, i));
   }
   const reload = vi.fn(async (id: string) =>
     staged.find((i) => i.file_id === id),
   );
   expect(await collector.export(files, reload)).toHaveLength(1);
-  expect(reload).toHaveBeenCalledExactlyOnceWith(files[0].file_id);
-  expect(files[1].content_index).toBeUndefined();
+  expect(reload).toHaveBeenCalledExactlyOnceWith(atIndex(files, 0).file_id);
+  expect(atIndex(files, 1).content_index).toBeUndefined();
 });
 it("limits decoded bytes and returns larger text pages for non-raw calls", async () => {
   const { env, call } = setup();

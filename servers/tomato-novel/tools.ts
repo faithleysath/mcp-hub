@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineGatewayTool } from "../../shared/mcp";
+import { readTool, writeTool } from "../../shared/mcp";
 import { baseOutputShape } from "./freshness/matrix";
 
 const idStr = z.string().regex(/^\d{1,24}$/);
@@ -11,24 +11,6 @@ const forceInput = z
   .boolean()
   .default(false)
   .describe("是否跳过缓存重新查询。");
-
-const ro = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: true,
-};
-const roLocal = { ...ro, openWorldHint: false };
-const writeAnno = (
-  idempotent: boolean,
-  destructive: boolean,
-  openWorld: boolean,
-) => ({
-  readOnlyHint: false,
-  destructiveHint: destructive,
-  idempotentHint: idempotent,
-  openWorldHint: openWorld,
-});
 
 const bookCard = z.strictObject({
   book_id: z.string(),
@@ -131,11 +113,11 @@ const jobSummary = z.strictObject({
 });
 
 export const tools = [
-  defineGatewayTool({
+  readTool({
     name: "search_books",
     title: "搜索小说与热搜",
     description: "按书名、关键词或角色找小说，也可查看平台搜索趋势。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       mode: z
         .enum(["search", "suggest", "hot", "cue", "character"])
@@ -183,11 +165,11 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "discover_catalog",
     title: "分类、书城与排行榜",
     description: "从分类树或书城排行榜选书，也可浏览短篇故事。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       mode: z
         .enum(["categories", "category_books", "mall", "rank", "short_stories"])
@@ -267,12 +249,12 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "get_book",
     title: "书籍详情与链接解析",
     description:
       "从分享链接解析书号，或用书号查看作品详情、作者、相似书和催更人数。也可以生成分享链接或阅读短篇正文。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       view: z
         .enum([
@@ -362,12 +344,12 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "get_directory",
     title: "章节目录与摘要",
     description:
       "同步章节目录，查看版本和归档状态，或批量查章节信息与平台摘要。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       mode: z
         .enum(["toc", "item_info", "summaries"])
@@ -416,11 +398,11 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "get_chapter",
     title: "章节正文阅读",
     description: "按段阅读单章正文与插图，优先使用已归档版本。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       item_id: idStr.describe("待读章节号。"),
       book_id: idStr
@@ -459,12 +441,12 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "search_book_text",
     title: "书内全文搜索",
     description:
       "只查上游接口并缓存搜索结果快照，不查本地书库正文索引，按章节汇总原句片段，适合查找最新内容。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       book_id: idStr.describe("检索书号。"),
       query: z.string().min(1).max(80).describe("关键词或原句。"),
@@ -499,12 +481,12 @@ export const tools = [
         ),
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "list_community",
     title: "社区书评与段评",
     description:
       "浏览公开书评、段评和书圈讨论，查看单条评论详情、可回复目标或段落互动热度。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       kind: z
         .enum([
@@ -599,12 +581,12 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "list_messages",
     title: "消息中心与通知",
     description:
       "查询本人账号的未读汇总、系统通知、评论与提及、话题互动和点赞收藏消息。查看书籍公开书评或段评请用 list_community。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       view: z
         .enum(["summary", "notifications", "comments", "topics", "likes"])
@@ -616,8 +598,15 @@ export const tools = [
         .string()
         .max(512)
         .optional()
-        .describe("续页游标；汇总视图无需填写，其余视图填入上次返回的下一页游标。"),
-      limit: z.int().min(1).max(50).default(20).describe("每页返回的消息条数。"),
+        .describe(
+          "续页游标；汇总视图无需填写，其余视图填入上次返回的下一页游标。",
+        ),
+      limit: z
+        .int()
+        .min(1)
+        .max(50)
+        .default(20)
+        .describe("每页返回的消息条数。"),
       force_refresh: forceInput,
     }),
     output: z.strictObject({
@@ -638,12 +627,15 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  writeTool({
     name: "post_community",
     title: "发布评论与互动",
     description:
       "发表评论、回复、赞踩，或删除本人评论与回复。执行前向用户说明目标与影响并获确认，禁止自行批量删除或替用户决定，禁止自动重试。超时或结果未确认时严禁重试或换书；评论、回复及其删除可用 list_community 核实，赞踩结果未知请告知用户。",
-    annotations: writeAnno(false, true, true),
+    idempotent: false,
+    destructive: true,
+    openWorld: true,
+    confirmation: "caller",
     input: z.strictObject({
       action: z
         .enum([
@@ -654,9 +646,7 @@ export const tools = [
           "delete_comment",
           "delete_reply",
         ])
-        .describe(
-          "发布段评或书评、回复与赞踩外，也可删除本人评论或本人回复。",
-        ),
+        .describe("发布段评或书评、回复与赞踩外，也可删除本人评论或本人回复。"),
       book_id: idStr
         .optional()
         .describe(
@@ -681,9 +671,7 @@ export const tools = [
         .min(1)
         .max(2000)
         .optional()
-        .describe(
-          "发布书评、段评或回复时填写正文；表态与删除操作无需填写。",
-        ),
+        .describe("发布书评、段评或回复时填写正文；表态与删除操作无需填写。"),
       score: z
         .int()
         .min(0)
@@ -706,12 +694,8 @@ export const tools = [
         .enum(["like", "unlike", "dislike", "undislike"])
         .optional()
         .describe("unlike 取消点赞，dislike 点踩，undislike 取消点踩。"),
-      comment_id: idStr
-        .optional()
-        .describe("删除评论时填写待删评论的编号。"),
-      reply_id: idStr
-        .optional()
-        .describe("删除回复时填写待删回复的编号。"),
+      comment_id: idStr.optional().describe("删除评论时填写待删评论的编号。"),
+      reply_id: idStr.optional().describe("删除回复时填写待删回复的编号。"),
       parent_comment_id: idStr
         .optional()
         .describe("删除回复时填写待删回复所属父评论的编号。"),
@@ -728,11 +712,11 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "list_shelf",
     title: "书架与阅读历史",
     description: "查看个人书架分组、追更列表或阅读历史，了解作品归档情况。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       view: z
         .enum(["shelf", "history", "chase"])
@@ -759,12 +743,15 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  writeTool({
     name: "update_shelf",
     title: "管理个人书架",
     description:
       "调整线上书架、分组或追更状态，移出书架保留本地归档与笔记。执行前向用户说明目标与影响并获确认，禁止自行批量替用户决定，禁止自动重试。",
-    annotations: writeAnno(true, true, true),
+    idempotent: true,
+    destructive: true,
+    openWorld: true,
+    confirmation: "caller",
     input: z.strictObject({
       action: z
         .enum(["add", "remove", "move_group", "add_chase", "remove_chase"])
@@ -790,12 +777,12 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "get_progress",
     title: "查询阅读进度",
     description:
       '查询阅读进度。all 同步近期精确位置，book 未命中时自动按单书补查，结果中的 precision 区分段落级与章节级。查不到不代表未读，可用 view="read_chapters" 查已读章节。',
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       view: z
         .enum(["all", "book", "read_chapters"])
@@ -820,12 +807,15 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  writeTool({
     name: "put_progress",
     title: "同步阅读进度",
     description:
       "上传阅读位置到番茄，成功后更新本地进度副本。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
-    annotations: writeAnno(true, false, true),
+    idempotent: true,
+    destructive: false,
+    openWorld: true,
+    confirmation: "caller",
     input: z.strictObject({
       book_id: idStr.describe("章节所属书号。"),
       item_id: idStr.describe("读到的章节号。"),
@@ -865,11 +855,11 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "list_marks",
     title: "划线书签与笔记",
     description: "合并查看线上划线、书签和本地笔记，可按书统计。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       view: z
         .enum(["books", "items"])
@@ -913,12 +903,15 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  writeTool({
     name: "put_mark",
     title: "本地与云端标注",
     description:
       "编辑标注。scope 为 local 时仅写本地笔记，为 remote 时直接新增或删除番茄云端划线、书签或笔记。远端写入前须向用户说明目标并获确认，禁止自动重试；状态未确认先用 list_marks 核实。",
-    annotations: writeAnno(false, true, true),
+    idempotent: false,
+    destructive: true,
+    openWorld: true,
+    confirmation: "caller",
     input: z.strictObject({
       scope: z
         .enum(["local", "remote"])
@@ -969,11 +962,11 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "search_library",
     title: "本地书库离线检索",
     description: "离线搜索本地书目、章节标题和笔记，正文仅检索已建索引的部分。",
-    annotations: roLocal,
+    openWorld: false,
     input: z.strictObject({
       query: z
         .string()
@@ -1016,12 +1009,12 @@ export const tools = [
         .describe("查询来源。local_d1 表示纯本地书库检索。"),
     }),
   }),
-  defineGatewayTool({
+  readTool({
     name: "get_library_status",
     title: "账号与书库状态",
     description:
       "查看账号是否已连接，了解书库规模、索引覆盖情况和归档进度。若账号需要重新连接，请将 connect_url 发给用户。",
-    annotations: ro,
+    openWorld: true,
     input: z.strictObject({
       book_id: idStr.optional().describe("指定书号可查看该书详情。"),
       verify_account: z
@@ -1058,12 +1051,15 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-  defineGatewayTool({
+  writeTool({
     name: "manage_library",
     title: "整书归档与索引",
     description:
       "后台分批归档整本书，也可管理全文索引或清空单书正文。清空后无法恢复。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
-    annotations: writeAnno(false, true, true),
+    idempotent: false,
+    destructive: true,
+    openWorld: true,
+    confirmation: "caller_and_precondition",
     input: z.strictObject({
       action: z
         .enum([
@@ -1112,6 +1108,6 @@ export const tools = [
       ...baseOutputShape,
     }),
   }),
-];
+] as const;
 
 export type ToolName = (typeof tools)[number]["name"];

@@ -1,3 +1,4 @@
+import { atIndex } from "../../shared/indexed";
 import { fixture, oauth } from "./db";
 const auth = oauth("/mcp/tomato-novel");
 import { it, expect } from "vitest";
@@ -21,7 +22,7 @@ it("returns 404 for the retired endpoint", async () => {
 
 function post(body: string, e = env) {
   return gateway.fetch(
-    new Request(endpoint(catalog[0]), {
+    new Request(endpoint(atIndex(catalog, 0)), {
       method: "POST",
       body,
       headers: { ...auth, "X-Forwarded-For": "192.0.2.1" },
@@ -62,7 +63,7 @@ it("omits invalid ids only for modern errors, including before dispatch", async 
       ),
     ]) {
       const r = await gateway.fetch(
-        new Request(endpoint(catalog[0]), {
+        new Request(endpoint(atIndex(catalog, 0)), {
           method: "POST",
           headers: { ...auth, "MCP-Protocol-Version": version },
           body,
@@ -78,7 +79,7 @@ it("omits invalid ids only for modern errors, including before dispatch", async 
   }
 });
 it("handles browser origins and SDK probes", async () => {
-  const url = endpoint(catalog[0]);
+  const url = endpoint(atIndex(catalog, 0));
   const send = (method: string, origin?: string) =>
     gateway.fetch(
       new Request(url, {

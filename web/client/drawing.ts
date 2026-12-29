@@ -132,7 +132,9 @@ function flower(p: SVGElement, k: number) {
     ["#a9afe2", "#656aaa", 5, "#fff6da"],
     ["#f88a42", "#e24727", 9, white],
   ];
-  const [color, shade, num, center] = palette[k];
+  const colors = palette[k];
+  if (!colors) throw RangeError("Unknown flower");
+  const [color, shade, num, center] = colors;
   const d = [
     "M-8-12C-14-24-30-42-18-54Q-12-61-6-57Q4-65 12-57C30-55 24-29 8-12Z",
     "M-9-10C-28-22-39-42-22-54C-7-65 19-62 26-48C34-33 23-19 8-10Z",
@@ -141,6 +143,7 @@ function flower(p: SVGElement, k: number) {
     "M-10-6Q-44-29-22-52Q-12-62 0-52Q17-62 26-49Q40-29 10-6Z",
     "M-7-15C-24-33-24-53-9-58Q10-67 17-51Q23-32 7-15Z",
   ][k];
+  if (!d) throw RangeError("Missing petal");
   radial(p, num, 180 / num, (g, i) =>
     shape(group(g, `scale(.95 ${0.86 + 0.05 * (i % 3)})`), d, shade),
   );
@@ -148,6 +151,7 @@ function flower(p: SVGElement, k: number) {
     const petal = group(g, `scale(1 ${0.98 + 0.025 * Math.sin(i * 6.8)})`);
     shape(petal, d, color);
     const wide = [17, 23, 10, 7, 23, 13][k];
+    if (wide === undefined) throw RangeError("Missing petal width");
     repeat(9, (j) => {
       const x = ((j - 4) * wide) / 4,
         y = -36 - 11 * Math.cos(j * 1.7 + i);
@@ -471,7 +475,9 @@ const tall: Slot[] = [
   ],
 ];
 export function desktopCaption(index: number) {
-  const [x, top, r] = wide[index];
+  const slot = wide[index];
+  if (!slot) throw RangeError("Missing caption slot");
+  const [x, top, r] = slot;
   const y = top - r - 22;
   let left = Math.max(0, x - 102),
     right = Math.min(1100, x + 102);
@@ -626,7 +632,9 @@ export function draw(
           : rows.length === 4
             ? [0, 1, 3, 4][i]
             : i;
+    if (idx === undefined) throw RangeError("Missing slot index");
     const slot = (small ? tall : wide)[idx];
+    if (!slot) throw RangeError("Missing slot");
     const [x, top, r, root, u, v, m, n, leaves]: Slot =
       small && idx === 3 && (pair || rows.length === 6)
         ? [

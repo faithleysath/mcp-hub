@@ -10,8 +10,9 @@ export type Image = { type: "image"; mimeType: string; data: string };
 export type ToolResponse = Response & {
   inlineError?: {
     code: import("../../shared/failure").FailureCode;
-    hint?: string;
-    noWrite?: true;
+    reason?: import("../adapters/failures").AccountReason | undefined;
+    hint?: string | undefined;
+    noWrite?: true | undefined;
   };
   inline?: { structuredContent: object; images: StagedImage[] };
 };
@@ -36,7 +37,8 @@ export class ImageExportCollector {
     this.cache.set(id, image);
     this.size += bytes.length;
     while (this.cache.size > 16 || this.size > 4194304) {
-      const first = this.cache.values().next().value!;
+      const first = this.cache.values().next().value;
+      if (!first) break;
       this.size -= first.bytes.length;
       this.cache.delete(first.file_id);
     }
@@ -47,21 +49,22 @@ export class ImageExportCollector {
   ) {
     const selected = new Map<string, number>(),
       blocks: Image[] = [];
-    const pending: any[] = [value];
+    const pending: unknown[] = [value];
     let remaining = limits.image_preview_max_bytes;
     while (pending.length) {
-      const item = pending.pop();
-      if (!item || typeof item !== "object") continue;
+      const node = pending.pop();
+      if (!node || typeof node !== "object") continue;
+      const item = node as Record<string, unknown>;
       if (item.kind !== "image" || typeof item.file_id !== "string") {
         for (const child of Object.values(item).reverse()) pending.push(child);
         continue;
       }
       delete item.content_index;
       const id = item.file_id;
-      if (!this.eligible.has(id) || !fileObject.safeParse(item).success)
-        continue;
+      const size = this.eligible.get(id);
+      if (size === undefined || !fileObject.safeParse(item).success) continue;
       if (!selected.has(id)) {
-        if (blocks.length >= 8 || this.eligible.get(id)! > remaining) continue;
+        if (blocks.length >= 8 || size > remaining) continue;
         const image =
           this.cache.get(id) ?? (await reload?.(id).catch(() => undefined));
         if (!image || image.bytes.length > remaining) continue;

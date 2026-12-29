@@ -61,6 +61,7 @@ export async function github(r: Request, env: Env) {
     code = q.get("code");
   if (
     !code ||
+    !verifier ||
     !/^[a-f0-9]{64}$/.test(verifier) ||
     value.length > 3600 ||
     !(Number(expires) > Date.now()) ||

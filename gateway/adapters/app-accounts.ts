@@ -1,9 +1,12 @@
+import type { AccountSlug } from "../../shared/services";
 import type { Env } from "../env";
 import { appAccountHttp } from "../apps/http";
 import type { AppAccountProvider } from "../apps/provider";
 import { TomatoAccountProvider } from "./tomato-account";
 
-export const appAccountProviders: Record<string, AppAccountProvider> = {
+export const appAccountProviders: {
+  [S in AccountSlug]: AppAccountProvider & { slug: S };
+} = {
   "tomato-novel": new TomatoAccountProvider(),
 };
 

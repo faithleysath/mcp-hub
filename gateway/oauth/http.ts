@@ -22,7 +22,7 @@ async function route(r: Request, env: Env, url: URL) {
   const type = r.headers
     .get("Content-Type")
     ?.split(";")[0]
-    .trim()
+    ?.trim()
     .toLowerCase();
   if (path === "/register") {
     const until = await pairing(env.DB);

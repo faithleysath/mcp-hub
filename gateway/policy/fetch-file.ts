@@ -109,9 +109,9 @@ export async function publicBody(
 }
 export type FetchInput = {
   url: string;
-  name?: string;
-  mime_type?: string;
-  ttl_sec?: number;
+  name?: string | undefined;
+  mime_type?: string | undefined;
+  ttl_sec?: number | undefined;
 };
 const extensions: Record<string, string> = {
   "application/pdf": "pdf",
@@ -130,7 +130,7 @@ export function fileDetails(
   if (magic !== binary && input.mime_type && input.mime_type !== magic)
     throw new Fault();
   const header = mime.safeParse(
-    headers.get("content-type")?.split(";")[0].trim().toLowerCase(),
+    headers.get("content-type")?.split(";")[0]?.trim().toLowerCase(),
   );
   const type =
     magic !== binary

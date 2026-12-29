@@ -6,7 +6,7 @@ import { HUB_INSTRUCTIONS } from "../codemode/prompts";
 import type { Scope } from "./scope";
 
 export const modern = "2026-07-28";
-const legacy = [
+const legacy: [string, ...string[]] = [
   "2025-11-25",
   "2025-06-18",
   "2025-03-26",
@@ -16,7 +16,7 @@ const legacy = [
 const supported = [modern, ...legacy];
 const prefix = "io.modelcontextprotocol/";
 type Endpoint = Entry | typeof hub;
-type Rpc = { method: string; params?: Record<string, any> };
+type Rpc = { method: string; params?: Record<string, unknown> };
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -64,7 +64,7 @@ export function negotiate(
   id: string | number | null | undefined,
 ) {
   const header = headers.get("MCP-Protocol-Version");
-  const meta = params?._meta;
+  const meta = object(params?._meta) ? params._meta : undefined;
   const version = meta?.[prefix + "protocolVersion"];
   const capabilities = meta?.[prefix + "clientCapabilities"];
   const invalid = (code: number, message: string, data?: object) =>
@@ -136,12 +136,15 @@ export function protocol(e: Endpoint, version: string) {
   const capabilities = { tools: {} };
   const current = version === modern;
   const structured = version >= "2025-06-18";
-  function result(value: Record<string, any>, cacheable = false) {
+  function result(value: Record<string, unknown>, cacheable = false) {
     if (!current) return value;
     return {
       ...value,
       resultType: "complete",
-      _meta: { ...value._meta, [prefix + "serverInfo"]: serverInfo },
+      _meta: {
+        ...(object(value._meta) ? value._meta : {}),
+        [prefix + "serverInfo"]: serverInfo,
+      },
       ...(cacheable
         ? {
             ttlMs: 0,
@@ -199,7 +202,7 @@ export function protocol(e: Endpoint, version: string) {
       }
     }
   }
-  function call(value: Record<string, any>) {
+  function call(value: Record<string, unknown>) {
     const { resultType, ttlMs, cacheScope, structuredContent, ...rest } = value;
     return result(
       structured && !value.isError && structuredContent !== undefined

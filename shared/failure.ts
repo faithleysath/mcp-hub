@@ -20,18 +20,6 @@ export class Fault extends Error {
   }
 }
 export class LocalRejection extends Fault {}
-export function writeWarning(tool: string, confirmed = false) {
-  const check = tool.endsWith(".post_community")
-    ? "Check list_community first."
-    : tool.startsWith("files.")
-      ? "Check list_files or get_file first."
-      : "Verify state with a read tool first.";
-  return (
-    (confirmed ? "Write succeeded. " : "Write outcome unconfirmed. ") +
-    "Do not replay automatically. " +
-    check
-  );
-}
 export function rootMessage(message: string, retryable: boolean) {
   return retryable ? message + " Retry later." : message;
 }
@@ -45,26 +33,11 @@ export type ToolFailure = {
 const aliases: Record<string, FailureCode> = {
   "400": "INVALID_ARGUMENTS",
   "422": "INVALID_ARGUMENTS",
-  "-403": "INVALID_ARGUMENTS",
   "-32602": "INVALID_ARGUMENTS",
-  INVALID_REQUEST: "INVALID_ARGUMENTS",
-  INVALID_LINK: "INVALID_ARGUMENTS",
-  INVALID_ARGUMENT: "INVALID_ARGUMENTS",
-  TAB_UNAVAILABLE: "INVALID_ARGUMENTS",
   "404": "NOT_FOUND",
-  "-404": "NOT_FOUND",
-  BOOK_UNAVAILABLE: "NOT_FOUND",
-  AUTHOR_UNAVAILABLE: "NOT_FOUND",
-  RANK_UNAVAILABLE: "NOT_FOUND",
-  ITEM_UNAVAILABLE: "NOT_FOUND",
-  CHAPTER_UNAVAILABLE: "NOT_FOUND",
   "413": "LIMIT_EXCEEDED",
-  TOO_LARGE: "LIMIT_EXCEEDED",
-  TRUNCATED: "LIMIT_EXCEEDED",
   "429": "RATE_LIMITED",
   "412": "RATE_LIMITED",
-  "-352": "RATE_LIMITED",
-  COOLDOWN: "BUSY",
   "503": "MAINTENANCE",
   "504": "TIMEOUT",
   "401": "TOOL_NOT_ALLOWED",
@@ -76,24 +49,11 @@ export function failureCode(raw: unknown): FailureCode {
   const key = String(raw).toUpperCase();
   return (
     failureCodes.find((c) => c === key) ??
-    (Object.hasOwn(aliases, key) ? aliases[key] : "REQUEST_FAILED")
+    (Object.hasOwn(aliases, key)
+      ? (aliases[key] ?? "REQUEST_FAILED")
+      : "REQUEST_FAILED")
   );
 }
-export function appAccountAuthMessage(
-  toolId: string | undefined,
-  message: unknown,
-): string | null {
-  if (!toolId || !toolId.startsWith("tomato-novel.")) return null;
-  if (
-    message ===
-    "Connect tomato-novel account at https://mcp.isok.dev/servers/tomato-novel"
-  )
-    return message;
-  if (message === "Tomato account session expired; reconnect the account")
-    return message + " at https://mcp.isok.dev/servers/tomato-novel";
-  return null;
-}
-
 export function toolFailure(
   raw: unknown,
   message: string,

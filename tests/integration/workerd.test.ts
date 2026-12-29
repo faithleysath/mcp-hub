@@ -1,10 +1,12 @@
+import { migrate, bindings } from "../migrations";
+import { measureSearchPage } from "../../shared/search-budget";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { compatibility } from "../integration/harness";
 import { it, expect } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, createHash, createCipheriv } from "node:crypto";
 const REGKEY_B64 = (() => {
   const iv = Buffer.alloc(16, 7);
@@ -35,13 +37,15 @@ async function fixture() {
     bundle: true,
     write: false,
   });
+  const worker = bundle.outputFiles[0];
+  if (!worker) throw Error("Worker bundle missing");
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: [
         {
           type: "ESModule",
           path: "worker.mjs",
-          contents: bundle.outputFiles[0].text,
+          contents: worker.text,
         },
         {
           type: "CompiledWasm",
@@ -86,7 +90,7 @@ async function fixture() {
         }
         throw Error("Unexpected origin");
       },
-      d1Databases: ["DB", "TOMATO_DB"],
+      d1Databases: bindings,
       r2Buckets: ["FILES", "LIBRARY"],
       durableObjects: {
         TOMATO_RUNTIME: { className: "TomatoRuntimeDO", useSQLite: true },
@@ -100,35 +104,13 @@ async function fixture() {
   );
   try {
     const db = await mf.getD1Database("DB");
-    const migrate = (name: string) =>
-      db.exec(
-        readFileSync("gateway/migrations/" + name + ".sql", "utf8").replaceAll(
-          "\n",
-          " ",
-        ),
-      );
-    await migrate("0001_init");
-    await migrate("0002_phase3");
-    await migrate("0003_garden_cleanup");
-    const tdb = await mf.getD1Database("TOMATO_DB");
-    const tsql = readFileSync(
-      "gateway/migrations-tomato/0001_library.sql",
-      "utf8",
-    )
-      .split("\n")
-      .filter((l) => !l.trim().startsWith("--"))
-      .join(" ");
-    await tdb.exec(tsql);
+    for (const binding of bindings)
+      await migrate(await mf.getD1Database(binding), binding);
     await db.exec(
       "INSERT INTO oauth_clients VALUES('client',0,'test','[]','none',NULL,0)",
     );
     const tokens = new Map<string, string>();
-    for (const path of [
-      "/mcp",
-      ...["bilibili", "tomato-novel", "netease-music", "ai", "files"].map(
-        (s) => "/mcp/" + s,
-      ),
-    ]) {
+    for (const path of ["/mcp", ...catalog.map((e) => "/mcp/" + e.slug)]) {
       const token = "mcp_oat_" + randomBytes(32).toString("base64url");
       tokens.set(path, token);
       await db
@@ -174,7 +156,110 @@ async function fixture() {
     throw err;
   }
 }
-it.each(["ai", "bilibili", "netease-music"])(
+it("workerd: discovery-execution via 2025-11-25", async () => {
+  const { mf, rpc, oauth, db } = await fixture();
+  const pages = [];
+  const limit = 5;
+  const status = { resourceMismatch: 0, direct: 0, runCode: 0 };
+  try {
+    for (const path of ["/mcp", "/mcp/ai"]) {
+      expect(
+        await db
+          .prepare("SELECT resource FROM oauth_grants WHERE id=?")
+          .bind(path)
+          .first("resource"),
+      ).toBe(origin + path);
+      const response = await mf.dispatchFetch(origin + path, {
+        method: "POST",
+        headers: { ...oauth(path), "MCP-Protocol-Version": "2025-11-25" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      expect(response.status).toBe(200);
+      const tools = JSON.parse(await response.text()).result.tools;
+      expect(tools.map((t: { name: string }) => t.name)).toEqual(
+        path === "/mcp" ? ["search_tools", "run_code"] : ["echo"],
+      );
+    }
+    const mismatch = await rpc("/mcp/ai", oauth("/mcp"), "echo", {
+      message: "ping",
+    });
+    status.resourceMismatch = mismatch.status;
+    expect(mismatch.status).toBe(401);
+    const defaultWire = await (await rpc("/mcp")).arrayBuffer();
+    const defaultPage = JSON.parse(new TextDecoder().decode(defaultWire)).result
+      .structuredContent;
+    const initial = measureSearchPage(defaultPage, defaultWire);
+    expect(initial.wireBytes).toBeGreaterThan(initial.pageBytes);
+    expect(initial.remainingBytes).toBeGreaterThanOrEqual(0);
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const response = await rpc("/mcp", {}, "search_tools", {
+        limit,
+        ...(cursor ? { cursor } : {}),
+      });
+      expect(response.status).toBe(200);
+      const wire = await response.arrayBuffer();
+      const page = JSON.parse(new TextDecoder().decode(wire)).result
+        .structuredContent;
+      const size = measureSearchPage(page, wire);
+      expect(size.wireBytes).toBeGreaterThan(size.pageBytes);
+      expect(size.remainingBytes).toBeGreaterThanOrEqual(0);
+      pages.push(size);
+      expect(page.items.length).toBeGreaterThan(0);
+      ids.push(...page.items.map((item: { id: string }) => item.id));
+      cursor = page.next_cursor;
+      expect(cursor).toBe(ids.length < toolCount ? String(ids.length) : null);
+    } while (cursor);
+    expect(ids.sort()).toEqual(
+      catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
+    );
+    const direct = await rpc("/mcp/ai", {}, "echo", { message: "ping" });
+    const root = await rpc("/mcp", {}, "run_code", {
+      code: 'return await hub.ai.echo({message:"ping"})',
+    });
+    status.direct = direct.status;
+    status.runCode = root.status;
+    expect([direct.status, root.status]).toEqual([200, 200]);
+    const result = JSON.parse(await direct.text()).result.structuredContent;
+    expect(result).toMatchObject({ echo: "ping", service: "ai" });
+    const viaRoot = JSON.parse(await root.text()).result.structuredContent
+      .value;
+    for (const value of [result, viaRoot])
+      expect(new Date(value.freshness.fetched_at).toISOString()).toBe(
+        value.freshness.fetched_at,
+      );
+    expect(viaRoot).toEqual({
+      ...result,
+      freshness: {
+        ...result.freshness,
+        fetched_at: viaRoot.freshness.fetched_at,
+      },
+    });
+  } finally {
+    await mf.dispose();
+  }
+  if (process.env.VERIFY_CAPTURE)
+    writeFileSync(
+      process.env.VERIFY_CAPTURE,
+      JSON.stringify({
+        pages,
+        limit,
+        ...status,
+        disposed: true,
+        echoMatch: true,
+        cursor: "passed",
+      }),
+      {
+        flag: "wx",
+      },
+    );
+});
+import { catalog, meta, toolCount } from "../../catalog";
+const placeholders = catalog
+  .filter((e) => e.tools.map((t) => t.name).join() === "echo")
+  .map((e) => e.slug);
+it.each(placeholders)(
   "workerd: %s echoes exact text and rejects invalid arguments",
   async (service) => {
     const { mf, rpc } = await fixture();
@@ -205,27 +290,32 @@ const versions = [
   "2024-11-05",
   "2024-10-07",
 ];
-const modern = versions[0],
+const modern = "2026-07-28",
   prefix = "io.modelcontextprotocol/";
 const metadata = {
   [prefix + "protocolVersion"]: modern,
   [prefix + "clientCapabilities"]: {},
 };
-import { catalog, meta, toolCount } from "../../catalog";
-const routes = [
+
+const routes: [string, string, Record<string, unknown>][] = [
   ["/mcp", "search_tools", {}],
-  [
-    "/mcp/tomato-novel",
-    "get_book",
-    {
-      view: "resolve_link",
-      url: "https://fanqienovel.com/page/7663395604340411416",
-    },
-  ],
-  ["/mcp/bilibili", "echo", { message: "ping" }],
-  ["/mcp/netease-music", "echo", { message: "ping" }],
-  ["/mcp/ai", "echo", { message: "ping" }],
-] as const;
+];
+for (const e of catalog) {
+  const path = "/mcp/" + e.slug;
+  if (e.slug === "tomato-novel")
+    routes.push([
+      path,
+      "get_book",
+      {
+        view: "resolve_link",
+        url: "https://fanqienovel.com/page/7663395604340411416",
+      },
+    ]);
+  else if (e.slug === "files") routes.push([path, "list_files", {}]);
+  else if (placeholders.includes(e.slug))
+    routes.push([path, "echo", { message: "ping" }]);
+  else routes.push([path, "", {}]);
+}
 it.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
   async (path, name, args) => {
@@ -372,6 +462,7 @@ it.each(routes)(
         expect(!!tools.at(-1).title).toBe(structured);
         expect(!!tools.at(-1).annotations).toBe(v >= "2025-03-26");
         expect(!!tools.at(-1).outputSchema).toBe(structured);
+        if (!name) continue;
         const result = await call("tools/call", { name, arguments: args });
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
@@ -399,7 +490,7 @@ it.each(routes)(
               arguments: { service: "files", query: "临时储物柜" },
             });
             expect(miss.structuredContent.notice).toContain(
-              "files(11) 暂存文件",
+              `files(${catalog.find((e) => e.slug === "files")?.tools.length}) 暂存文件`,
             );
             const typo = await call("tools/call", {
               name: "run_code",
@@ -408,7 +499,11 @@ it.each(routes)(
             expect(typo.isError).toBe(true);
             expect(typo.content[0].text).toMatch(/UNKNOWN_TOOL.*create_link/);
           }
-          expect(value.next_cursor).toBe(String(value.items.length));
+          expect(value.next_cursor).toBe(
+            value.total > value.items.length
+              ? String(value.items.length)
+              : null,
+          );
           expect(value).not.toHaveProperty("limits");
         }
         if (structured) expect(result.structuredContent).toEqual(value);
@@ -438,9 +533,11 @@ it.each(routes)(
         );
         expect(client.getServerVersion()?.name).toBeTruthy();
         expect((await client.listTools()).tools).toHaveLength(count);
-        expect(
-          (await client.callTool({ name, arguments: args })).structuredContent,
-        ).toBeTruthy();
+        if (name)
+          expect(
+            (await client.callTool({ name, arguments: args }))
+              .structuredContent,
+          ).toBeTruthy();
       } finally {
         await client.close();
       }
@@ -607,13 +704,13 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
       expect.stringMatching(/search_books.*RESULT_TOO_LARGE.*128 KiB/),
     ]);
     const queued = await run(
-      "const f=hub.bilibili.echo;return (await Promise.all([f({message:'ping'}),f({message:'ping'}),f({message:'ping'}),f({message:'ping'})])).length",
+      "const f=hub.ai.echo;return (await Promise.all([f({message:'ping'}),f({message:'ping'}),f({message:'ping'}),f({message:'ping'})])).length",
     );
     expect(queued.structuredContent.value).toBe(4);
     for (const code of [
       "while(true){}",
-      "for(let i=0;i<17;i++)await hub.bilibili.echo({message:'ping'})",
-      "const f=hub.bilibili.echo;await Promise.allSettled(Array.from({length:17},()=>f({message:'ping'})))",
+      "for(let i=0;i<17;i++)await hub.ai.echo({message:'ping'})",
+      "const f=hub.ai.echo;await Promise.allSettled(Array.from({length:17},()=>f({message:'ping'})))",
     ]) {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
@@ -690,7 +787,7 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     ).toMatchObject({ text: "文笔", next_offset: 3 });
     const result = (await (
       await rpc("/mcp", {}, "run_code", {
-        code: "await hub.bilibili.echo({message:'ping'});return 1",
+        code: "await hub.ai.echo({message:'ping'});return 1",
       })
     ).json()) as any;
     expect(result.result.structuredContent.value).toBe(1);

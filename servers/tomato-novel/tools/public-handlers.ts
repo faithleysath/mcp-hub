@@ -1,4 +1,5 @@
-import { TomatoError } from "../errors";
+import { selectByIds } from "../../../shared/d1";
+import { TomatoError, TomatoInputError } from "../errors";
 import { bookWindowSec, FRESHNESS_SECONDS } from "../freshness/matrix";
 import { readWithSnapshot } from "../freshness/coordinator";
 import { parseChapterHtml } from "../protocol/device";
@@ -38,7 +39,7 @@ import {
 } from "./shared";
 
 function requireId(v: string | undefined, label: string): string {
-  if (!v) throw new TomatoError("INVALID_ARGUMENTS", `${label} is required`);
+  if (!v) throw new TomatoInputError(`${label} is required`);
   return v;
 }
 
@@ -48,10 +49,7 @@ export async function handleSearchBooks(
 ) {
   const mode = args.mode ?? "search";
   if (["search", "suggest", "character"].includes(mode) && !args.query)
-    throw new TomatoError(
-      "INVALID_ARGUMENTS",
-      "query is required for this mode",
-    );
+    throw new TomatoInputError("query is required for this mode");
   const windowSec =
     mode === "suggest" || mode === "cue"
       ? FRESHNESS_SECONDS.tenMin
@@ -126,11 +124,13 @@ export async function handleSearchBooks(
         count = cards.length;
       }
       const hasMore = count >= (args.limit ?? 15);
-      payload.returned = count;
-      payload.has_more = hasMore;
-      payload.next_offset = hasMore ? (args.offset ?? 0) + count : null;
       return {
-        value: payload,
+        value: {
+          ...payload,
+          returned: count,
+          has_more: hasMore,
+          next_offset: hasMore ? (args.offset ?? 0) + count : null,
+        },
         meaningful: count > 0,
         trace: r.trace,
       };
@@ -149,17 +149,13 @@ export async function handleDiscoverCatalog(
   ctx: TomatoToolContext,
 ) {
   const mode = args.mode;
-  if (!mode) throw new TomatoError("INVALID_ARGUMENTS", "mode is required");
+  if (!mode) throw new TomatoInputError("mode is required");
   if (mode === "rank" && !args.cell_id)
-    throw new TomatoError(
-      "INVALID_ARGUMENTS",
+    throw new TomatoInputError(
       'cell_id is required for rank mode; call discover_catalog(mode="mall") and pass a rank card cell_id from rank_cards',
     );
   if (mode === "category_books" && !args.selection?.category_id)
-    throw new TomatoError(
-      "INVALID_ARGUMENTS",
-      "selection.category_id is required",
-    );
+    throw new TomatoInputError("selection.category_id is required");
   const isCat = mode === "categories";
   const isUser = mode === "mall" && Boolean(args.personalized);
   const windowSec = isCat ? FRESHNESS_SECONDS.day : FRESHNESS_SECONDS.fiveMin;
@@ -253,11 +249,13 @@ export async function handleDiscoverCatalog(
         meaningful = count > 0;
       }
       const hasMore = count >= (args.limit ?? 15) && mode !== "categories";
-      payload.returned = count;
-      payload.has_more = hasMore;
-      payload.next_offset = hasMore ? (args.offset ?? 0) + count : null;
       return {
-        value: payload,
+        value: {
+          ...payload,
+          returned: count,
+          has_more: hasMore,
+          next_offset: hasMore ? (args.offset ?? 0) + count : null,
+        },
         meaningful,
         trace: r.trace,
         lane: r.lane,
@@ -278,8 +276,7 @@ export async function handleGetBook(
 ) {
   const view = args.view ?? "detail";
   if (view === "resolve_link") {
-    if (!args.url)
-      throw new TomatoError("INVALID_ARGUMENTS", "url is required");
+    if (!args.url) throw new TomatoInputError("url is required");
     const r = await ctx.api.pub.resolveLink(args.url);
     return {
       view,
@@ -369,6 +366,7 @@ export async function handleGetBook(
             windowSec,
             stale: true,
             degraded: true,
+            refreshErrorCode: "REQUEST_FAILED",
             fetchedAtMs: Number(local.detail_fetched_at) || ctx.now(),
             message: "Book detail refresh failed; serving stored metadata",
           }),
@@ -401,8 +399,7 @@ export async function handleGetBook(
   if (["related", "share", "urge"].includes(view))
     requireId(args.book_id, "book_id");
   if (view === "author" && !args.author_id && !args.book_id)
-    throw new TomatoError(
-      "INVALID_ARGUMENTS",
+    throw new TomatoInputError(
       "author_id or book_id is required for author view",
     );
   if (view === "short_story") requireId(args.post_id, "post_id");
@@ -443,8 +440,7 @@ export async function handleGetBook(
       .first<{ item_id: string }>();
     itemId = last?.item_id;
     if (!itemId)
-      throw new TomatoError(
-        "INVALID_ARGUMENTS",
+      throw new TomatoInputError(
         "item_id is required for urge view when no local chapters exist",
       );
   }
@@ -585,7 +581,7 @@ export async function handleGetDirectory(
       !args.force_refresh &&
       (book?.toc_fetched_at ?? 0) > 0 &&
       ctx.now() - Number(book!.toc_fetched_at) <= windowSec * 1000;
-    let refreshMeta = localMeta(ctx, {
+    let refreshMeta: ReturnType<typeof localMeta> = localMeta(ctx, {
       windowSec,
       fetchedAtMs: Number(book?.toc_fetched_at) || ctx.now(),
     });
@@ -608,6 +604,7 @@ export async function handleGetDirectory(
           windowSec,
           stale: true,
           degraded: true,
+          refreshErrorCode: "REQUEST_FAILED",
           fetchedAtMs: Number(book?.toc_fetched_at) || ctx.now(),
           message: "Directory refresh failed; serving local directory",
         });
@@ -657,19 +654,14 @@ export async function handleGetDirectory(
   }
 
   const ids = args.item_ids as string[] | undefined;
-  if (!ids?.length)
-    throw new TomatoError("INVALID_ARGUMENTS", "item_ids is required");
+  if (!ids?.length) throw new TomatoInputError("item_ids is required");
   if (mode === "item_info") {
     const r = await ctx.api.pub.itemInfo(ids, args.book_id);
-    const localRes = await ctx.db
-      .prepare(
-        `SELECT item_id, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id IN (${ids.map(() => "?").join(",")})`,
-      )
-      .bind(...ids)
-      .all<Record<string, any>>();
-    const localMap = new Map(
-      localRes.results.map((row) => [String(row.item_id), row]),
-    );
+    const localRes = await selectByIds<Record<string, any>>(ctx.db, ids, {
+      before:
+        "SELECT item_id, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id",
+    });
+    const localMap = new Map(localRes.map((row) => [String(row.item_id), row]));
     const items = r.data.map((it: any, i: number) => {
       const itemId = String(it?.item_id || ids[i] || "");
       const local = localMap.get(itemId);
@@ -870,6 +862,7 @@ export async function handleGetChapter(
             windowSec: FRESHNESS_SECONDS.year,
             stale: true,
             degraded: true,
+            refreshErrorCode: "REQUEST_FAILED",
             message:
               "Upstream refresh failed; serving archived chapter version",
           }),
@@ -999,6 +992,7 @@ export async function handleSearchBookText(
     has_more: snap.value.has_more ?? false,
     next_offset: snap.value.next_offset ?? null,
     ...pickBase(snap.meta),
+    source: snap.meta.source,
     _trace: snap.meta.trace,
   };
 }
@@ -1066,8 +1060,7 @@ export async function handleListCommunity(
     ].includes(kind)
   )
     requireId(bookId, "book_id");
-  if (kind === "comment_detail")
-    requireId(args.comment_id, "comment_id");
+  if (kind === "comment_detail") requireId(args.comment_id, "comment_id");
   if (
     [
       "chapter_comments",
@@ -1081,7 +1074,7 @@ export async function handleListCommunity(
   if (kind === "chapter_comments" || kind === "para_comments")
     requireId(bookId, "book_id");
   if (kind === "para_comments" && args.para_index === undefined)
-    throw new TomatoError("INVALID_ARGUMENTS", "para_index is required");
+    throw new TomatoInputError("para_index is required");
   if (kind === "replies") {
     requireId(args.comment_id, "comment_id");
     if (!bookId) bookId = String(args.comment_id);

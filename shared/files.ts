@@ -121,9 +121,9 @@ export function inferMime(name: string, body: unknown) {
     if (String.fromCharCode(...body.subarray(0, 5)) === "%PDF-")
       return "application/pdf";
   }
-  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
   return ext && Object.hasOwn(extensions, ext)
-    ? extensions[ext]
+    ? (extensions[ext] ?? "application/octet-stream")
     : typeof body === "string"
       ? "text/plain"
       : "application/octet-stream";

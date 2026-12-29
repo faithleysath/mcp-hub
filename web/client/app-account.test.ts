@@ -36,12 +36,12 @@ class ElementStub extends EventTarget {
 }
 
 it.each([
-  ["tomato-novel", true],
-  ["tomato-novel", false],
-  ["other", false],
+  ["tomato-novel", true, true],
+  ["tomato-novel", false, false],
+  ["other", true, false],
 ] as const)(
-  "keeps verification inside the ticket and confirms %s logout=%s",
-  async (slug, logout) => {
+  "keeps verification inside the ticket and confirms %s support=%s logout=%s",
+  async (slug, supported, logout) => {
     const nodes = new Map<string, ElementStub>();
     function querySelector(selector: string): ElementStub {
       if (!nodes.has(selector))
@@ -69,7 +69,9 @@ it.each([
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ csrf: "mock" }))
-      .mockResolvedValueOnce(Response.json({ account, methods: ["qr"] }))
+      .mockResolvedValueOnce(
+        Response.json({ account, methods: ["qr"], upstream_logout: supported }),
+      )
       .mockResolvedValueOnce(
         Response.json({
           account: { ...account, last_verified_at: Date.now() },
@@ -112,9 +114,7 @@ it.each([
     unlink!.click();
     const question = meta!.replaceWith.mock.calls[0]![0] as ElementStub;
     const label = question.children[2];
-    expect(label?.textContent).toBe(
-      slug === "tomato-novel" ? "同时注销上游登录" : undefined,
-    );
+    expect(label?.textContent).toBe(supported ? "同时注销上游登录" : undefined);
     const [cancel, accept] = actions!.children;
     expect(accept!.textContent).toBe("确认解绑");
     if (label) {

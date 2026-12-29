@@ -1,3 +1,4 @@
+import { atIndex } from "../../shared/indexed";
 import { catalog } from "../../catalog";
 import { MetaError, ToolError } from "./errors";
 import variant from "@jitl/quickjs-wasmfile-release-sync";
@@ -68,20 +69,21 @@ function nearest(tool: string, names: string[]) {
   for (const name of names) {
     const row = Array.from({ length: name.length + 1 }, (_, i) => i);
     for (let i = 0; i < tool.length; i++) {
-      let diagonal = row[0];
+      let diagonal = i;
       row[0] = i + 1;
       for (let j = 1; j <= name.length; j++) {
-        const previous = row[j];
+        const previous = atIndex(row, j);
         row[j] = Math.min(
-          row[j - 1] + 1,
+          atIndex(row, j - 1) + 1,
           previous + 1,
           diagonal + Number(tool[i] !== name[j - 1]),
         );
         diagonal = previous;
       }
     }
-    if (row[name.length] < distance) {
-      distance = row[name.length];
+    const score = atIndex(row, name.length);
+    if (score < distance) {
+      distance = score;
       best = name;
     }
   }
@@ -125,7 +127,7 @@ const prefix =
   '(async()=>{ "use strict"; const encode=JSON.stringify;\nconst value=await (async()=>{\n';
 const offset = prefix.split("\n").length - 1;
 function diagnostic(code: string, raw: string, compile: boolean) {
-  const [kind, message = "", stack = "", lineNumber] = raw.split("\u001f");
+  const [kind = "", message = "", stack = "", lineNumber] = raw.split("\u001f");
   const name = compile
     ? "SyntaxError"
     : Object.hasOwn(reasons, kind)
@@ -162,7 +164,11 @@ function diagnostic(code: string, raw: string, compile: boolean) {
         ].includes(message))
     )
       detail = message;
-    if (name === "ReferenceError" && ref && source.includes(ref[1] ?? ref[2]))
+    if (
+      name === "ReferenceError" &&
+      ref &&
+      ref.slice(1).some((key) => key && source.includes(key))
+    )
       detail = message;
     if (
       name === "RangeError" &&

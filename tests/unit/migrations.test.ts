@@ -1,11 +1,11 @@
+import { migrations } from "../migrations";
 import { it, expect } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
 it("upgrades history without counting completed events twice", () => {
   const db = new DatabaseSync(":memory:");
-  const migrate = (name: string) =>
-    db.exec(readFileSync("gateway/migrations/" + name + ".sql", "utf8"));
-  migrate("0001_init");
+  const [init, ...upgrades] = migrations("DB");
+  if (!init) throw Error("Missing initial migration");
+  db.exec(init);
   db.exec(
     "INSERT INTO usage_events VALUES('a','t','c','workers_ai','m',3,'tokens',1,'started',NULL,'{}',1); UPDATE usage_events SET status='ok'",
   );
@@ -14,8 +14,7 @@ it("upgrades history without counting completed events twice", () => {
       db.prepare("SELECT * FROM " + t).all(),
     );
   const before = rows();
-  migrate("0002_phase3");
-  migrate("0003_garden_cleanup");
+  for (const sql of upgrades) db.exec(sql);
   expect(rows()).toEqual(before);
   const ddl = String(
     db.prepare("SELECT sql FROM sqlite_master WHERE name='usage_events'").get()

@@ -1,3 +1,5 @@
+import { migrations } from "../migrations";
+import { limitedDb as withBindLimit } from "./limited-db";
 import { it, expect, vi, beforeEach } from "vitest";
 import {
   handleGetProgress,
@@ -8,7 +10,6 @@ import { readWithSnapshot } from "../../servers/tomato-novel/freshness/coordinat
 import { handleGetBook } from "../../servers/tomato-novel/tools/public-handlers";
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv } from "node:crypto";
-import { readFileSync } from "node:fs";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -264,10 +265,7 @@ function buildFakeTransport(state: {
 function makeHarness() {
   const doDb = new DatabaseSync(":memory:");
   const libDb = new DatabaseSync(":memory:");
-  const sqlText = readFileSync(
-    "gateway/migrations-tomato/0001_library.sql",
-    "utf8",
-  );
+  const sqlText = migrations("TOMATO_DB").join("\n");
   libDb.exec(sqlText);
 
   let alarm: number | null = null;
@@ -1272,25 +1270,7 @@ it("P1-4: caller cancellation never writes device cooldown and a later normal re
 it("chunks upsertBooks IN lookups under D1's 100-parameter limit for large history refreshes", async () => {
   const { env } = makeHarness();
   const baseDb = env.TOMATO_DB;
-  const limitedDb = {
-    prepare(sql: string) {
-      const stmt = baseDb.prepare(sql);
-      return {
-        bind(...args: unknown[]) {
-          if (args.length > 100)
-            throw new Error(
-              `D1_ERROR: too many SQL variables (${args.length})`,
-            );
-          return stmt.bind(...args);
-        },
-        all: () => stmt.all(),
-        first: () => stmt.first(),
-        run: () => stmt.run(),
-      };
-    },
-    batch: (stmts: unknown[]) => baseDb.batch(stmts as never[]),
-  } as unknown as D1Database;
-
+  const limitedDb = withBindLimit(baseDb);
   const total = 485;
   const allRows = Array.from({ length: total }, (_, i) => ({
     book_id: String(7000000000000000000n + BigInt(i)),
@@ -1585,9 +1565,7 @@ it("coalesces concurrent shelf refreshes, drops fake last_read_at, syncs status 
   expect(shelfCalls).toBe(1);
   expect(enrichCalls).toBe(1);
 
-  const byId = new Map<string, any>(
-    res.items.map((x: any) => [x.book_id, x]),
-  );
+  const byId = new Map<string, any>(res.items.map((x: any) => [x.book_id, x]));
   expect(byId.get(readBid)).toMatchObject({
     title: "原名保留",
     serial_count: 120,
@@ -1602,7 +1580,9 @@ it("coalesces concurrent shelf refreshes, drops fake last_read_at, syncs status 
 
   // Failed API-130 payload must not have written 24h negative-cache rows.
   const negRows = libDb
-    .prepare("SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'")
+    .prepare(
+      "SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'",
+    )
     .get() as { n: number };
   expect(negRows.n).toBe(0);
 
@@ -1624,7 +1604,9 @@ it("coalesces concurrent shelf refreshes, drops fake last_read_at, syncs status 
     author: "作者乙",
   });
   const negRowsAfter = libDb
-    .prepare("SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'")
+    .prepare(
+      "SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'",
+    )
     .get() as { n: number };
   expect(negRowsAfter.n).toBe(2);
 });
@@ -1785,10 +1767,14 @@ it("P1-2: isolates singleflight entries per D1Database instance", async () => {
   expect(r1.value).toEqual({ db: 1 });
   expect(r2.value).toEqual({ db: 2 });
   const c1 = h1.libDb
-    .prepare("SELECT payload_json FROM tomato_snapshots WHERE api_id = 'API-133'")
+    .prepare(
+      "SELECT payload_json FROM tomato_snapshots WHERE api_id = 'API-133'",
+    )
     .all() as { payload_json: string }[];
   const c2 = h2.libDb
-    .prepare("SELECT payload_json FROM tomato_snapshots WHERE api_id = 'API-133'")
+    .prepare(
+      "SELECT payload_json FROM tomato_snapshots WHERE api_id = 'API-133'",
+    )
     .all() as { payload_json: string }[];
   expect(c1.map((x) => JSON.parse(x.payload_json))).toEqual([{ db: 1 }]);
   expect(c2.map((x) => JSON.parse(x.payload_json))).toEqual([{ db: 2 }]);
@@ -1809,7 +1795,8 @@ it("P1-3: separates get_book(short_url) snapshot and singleflight keys by URL", 
         bookView: vi.fn(async (_view: string, opts: { url?: string }) => {
           calls++;
           await gate;
-          const short = opts.url === url1 ? "https://t.cn/101" : "https://t.cn/202";
+          const short =
+            opts.url === url1 ? "https://t.cn/101" : "https://t.cn/202";
           return { data: { short_url: short }, trace: ["API-099:0"] };
         }),
       },
@@ -1856,7 +1843,9 @@ it("P1-4 & enrich details: omits missing progress timestamp, rejects falsy code,
             trace: [],
           })
           .mockResolvedValueOnce({
-            list: [{ book_id: bidHasTs, item_id: "2", chapter_title: "第二章" }],
+            list: [
+              { book_id: bidHasTs, item_id: "2", chapter_title: "第二章" },
+            ],
             trace: [],
           }),
         shelfList: vi.fn(async (kind: string) => {
@@ -1911,7 +1900,9 @@ it("P1-4 & enrich details: omits missing progress timestamp, rejects falsy code,
   expect(
     (
       libDb
-        .prepare("SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'")
+        .prepare(
+          "SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'",
+        )
         .get() as { n: number }
     ).n,
   ).toBe(0);

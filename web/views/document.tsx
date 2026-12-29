@@ -10,7 +10,7 @@ export function Document({
 }: {
   title: string;
   url: AssetUrl;
-  bodyClass?: string;
+  bodyClass?: string | undefined;
   consent?: boolean;
   scriptless?: boolean;
   children: SafeHtml | SafeHtml[];

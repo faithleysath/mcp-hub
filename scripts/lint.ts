@@ -1,3 +1,8 @@
+import { diagnostic, type Diagnostic } from "./rules";
+import { coverage } from "./coverage";
+import { ownerViolation, staticRules } from "./static-rules";
+import { registered, migrationPlan, MigrationError } from "./migrations";
+import { databases } from "../gateway/env";
 import * as ast from "typescript/ast";
 import { check as formatted } from "prettier";
 import { API } from "typescript/sync";
@@ -24,10 +29,28 @@ export function artifact(path: string, src: string) {
     errors.push("inline");
   return errors;
 }
-export function configErrors(w: any) {
+export function configErrors(w: {
+  route?: unknown;
+  routes?: unknown;
+  services?: unknown;
+  ai?: unknown;
+  assets?: { binding: string; run_worker_first: boolean };
+  r2_buckets?: { binding: string; bucket_name: string }[];
+  d1_databases?: Parameters<typeof registered>[0];
+  durable_objects?: { bindings: { name: string; class_name: string }[] };
+  migrations?: { tag: string; new_sqlite_classes?: string[] }[];
+  workers_dev?: boolean;
+  preview_urls?: boolean;
+  triggers?: { crons: string[] };
+}) {
   const errors: string[] = [];
   const r2 = w.r2_buckets ?? [];
   const dbs = w.d1_databases ?? [];
+  try {
+    registered(dbs, databases);
+  } catch {
+    errors.push("d1/registration");
+  }
   const doBindings = w.durable_objects?.bindings ?? [];
   const v7 = (w.migrations ?? []).find((m: { tag: string }) => m.tag === "v7");
   if (
@@ -48,15 +71,6 @@ export function configErrors(w: any) {
     ) ||
     w.workers_dev !== false ||
     w.preview_urls !== false ||
-    dbs.length !== 2 ||
-    dbs.find((v: { binding: string }) => v.binding === "DB")?.migrations_dir !==
-      "migrations" ||
-    dbs.find((v: { binding: string }) => v.binding === "DB")?.database_name !==
-      "mcp-hub-solo" ||
-    dbs.find((v: { binding: string }) => v.binding === "TOMATO_DB")
-      ?.migrations_dir !== "migrations-tomato" ||
-    dbs.find((v: { binding: string }) => v.binding === "TOMATO_DB")
-      ?.database_name !== "mcp-hub-tomato" ||
     !doBindings.some(
       (b: { name: string; class_name: string }) =>
         b.name === "TOMATO_RUNTIME" && b.class_name === "TomatoRuntimeDO",
@@ -132,12 +146,42 @@ export function lint(
   path: string,
   src: string,
   graph?: Map<string, string[]>,
+  report?: (issue: Diagnostic) => void,
 ) {
   const edges: string[] = [];
   graph?.set(path, edges);
   using lease = api.createSourceFile(path, src);
   const file = lease.sourceFile,
-    errors = new Set<string>();
+    ids = new Set<string>();
+  let offset = 0;
+  const errors = {
+    add(rule: string) {
+      ids.add(rule);
+      if (report) {
+        const lines = src.slice(0, offset).split("\n");
+        report(
+          diagnostic(
+            rule,
+            path,
+            lines.length + ":" + ((lines.at(-1)?.length ?? 0) + 1),
+          ),
+        );
+      }
+    },
+  };
+  const vars = new Map<string, Node>();
+  const inspect = staticRules(path, (n) => n.getText(file), vars, errors.add);
+  if (path.startsWith("tests/")) {
+    function scan(n: Node) {
+      if (ast.isVariableDeclaration(n) && n.initializer)
+        vars.set(n.name.getText(file), n.initializer);
+      offset = n.getStart(file);
+      inspect(n);
+      n.forEachChild(scan);
+    }
+    scan(file);
+    return [...ids];
+  }
   if (
     path !== "gateway/policy/files.ts" &&
     /\{[^{}]*\bFILES\b[^{}]*\}\s*=/.test(src)
@@ -156,14 +200,7 @@ export function lint(
     /\.CREDENTIAL_ENC_KEY\b/.test(src)
   )
     errors.add("credential-vault");
-  if (
-    /^(gateway|servers|shared)\//.test(path) &&
-    /(?:\.test|\.exec)\(\s*(?:\w+\??\.)?(?:message|hint|error)\b|\.message\.(?:includes|match|startsWith)\(/.test(
-      src,
-    )
-  )
-    errors.add("classify failures by code, not message");
-  const [layer, sub] = path.split("/"),
+  const [layer = "", sub] = path.split("/"),
     client = path.startsWith("web/client/"),
     worker =
       layer === "gateway" ||
@@ -184,7 +221,7 @@ export function lint(
   )
     errors.add("import");
   const rawNames = new Set(["raw"]);
-  const vars = new Map<string, Node>();
+
   function dependency(id: string, runtime = true) {
     if (
       (["servers", "gateway", "shared", "catalog", "web"].includes(layer) ||
@@ -195,6 +232,7 @@ export function lint(
     if (layer === "web" && /^zod(?:\/|$)/.test(id)) errors.add("web-zod");
     const local = id.startsWith("."),
       target = local ? join(dirname(path), id) : id;
+    if (ownerViolation(path, target)) errors.add("imports/service-owner");
     const jsx = /^#jsx\/jsx-(dev-)?runtime$/.test(id);
     if (jsx && runtime) edges.push("web/jsx/jsx-runtime.ts");
     if (local && runtime) edges.push(target.replace(/\.jsx?$/, ""));
@@ -209,6 +247,10 @@ export function lint(
       const data = local && /^(shared|catalog)(\/|$)/.test(target);
       const allowed =
         own ||
+        (client &&
+          !runtime &&
+          local &&
+          target === "shared/app-account-types") ||
         (sub === "content" && data) ||
         (views &&
           (data || jsx || (local && /^web\/(jsx|content)\//.test(target)))) ||
@@ -221,7 +263,7 @@ export function lint(
       !/^web\/(views\/render(\.tsx)?$|content\/)/.test(target)
     )
       errors.add("import");
-    const [top, server] = target.split("/");
+    const [top = "", server] = target.split("/");
     if (
       (layer === "shared" && !((local && top === "shared") || id === "zod")) ||
       ["build", "dist", "scripts"].includes(top) ||
@@ -255,6 +297,8 @@ export function lint(
     );
   }
   function visit(n: Node) {
+    offset = n.getStart(file);
+    inspect(n);
     if (
       layer === "web" &&
       !client &&
@@ -363,7 +407,7 @@ export function lint(
       if (
         views &&
         (rawNames.has(fn) || fn.endsWith(".raw")) &&
-        (args.length !== 1 || !ast.isStringLiteralLikeNode(args[0]))
+        (args.length !== 1 || !args[0] || !ast.isStringLiteralLikeNode(args[0]))
       )
         errors.add("raw");
       if (fn === "import" || fn === "require") {
@@ -417,7 +461,7 @@ export function lint(
     n.forEachChild(visit);
   }
   visit(file);
-  return [...errors];
+  return [...ids];
 }
 export function styleLint(path: string, src: string) {
   const file = path.split("/").pop(),
@@ -437,7 +481,7 @@ export function styleLint(path: string, src: string) {
     })
     .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
   // Keep the enclosing selector and media context through nested CSS rules.
-  for (const [, raw, end] of css.matchAll(/([^{};]*)([{};])/g)) {
+  for (const [, raw = "", end] of css.matchAll(/([^{};]*)([{};])/g)) {
     const part = raw.trim();
     if (end === "{") {
       if (stack.length && /^@(?:-webkit-)?keyframes\b/i.test(part))
@@ -489,9 +533,30 @@ export function styleLint(path: string, src: string) {
 if (import.meta.main) {
   const api = new API();
   const graph = new Map<string, string[]>();
-  const failures: string[] = [];
+  const failures = new Map<string, Diagnostic>();
+  function report(d: Diagnostic) {
+    failures.set(JSON.stringify([d.rule, d.path, d.position]), d);
+  }
   const check = (p: string, e: string[]) =>
-    e.forEach((rule) => failures.push(p + ": " + rule));
+    e.forEach((rule) => report(diagnostic(rule, p)));
+  coverage().forEach(report);
+  try {
+    migrationPlan();
+  } catch (e) {
+    if (!(e instanceof MigrationError)) throw e;
+    const issue = diagnostic(
+      e.rule,
+      "gateway/wrangler.jsonc",
+      e.pointer,
+      e.message,
+    );
+    if (e.rule === "d1/registration") {
+      console.error(JSON.stringify(issue));
+      api.close();
+      process.exit(1);
+    }
+    report(issue);
+  }
   try {
     for (const name of readdirSync("web/styles")) {
       if (!name.endsWith(".css")) continue;
@@ -500,20 +565,26 @@ if (import.meta.main) {
     }
     for (const service of services)
       check("servers/" + service.slug, serverContract(service));
-    check(
+    lint(
+      api,
       "scripts/catalog.ts",
-      lint(
-        api,
-        "scripts/catalog.ts",
-        readFileSync("scripts/catalog.ts", "utf8"),
-      ),
+      readFileSync("scripts/catalog.ts", "utf8"),
+      undefined,
+      report,
     );
     const buildPath = "scripts/build.ts";
     const source = readFileSync(buildPath, "utf8");
-    check(buildPath, lint(api, buildPath, source, graph));
+    lint(api, buildPath, source, graph, report);
     if (!(await formatted(source, { filepath: buildPath })))
-      failures.push(buildPath + ": prettier");
-    for (const dir of ["gateway", "web", "servers", "shared", "catalog"])
+      report(diagnostic("prettier", buildPath));
+    for (const dir of [
+      "gateway",
+      "web",
+      "servers",
+      "shared",
+      "catalog",
+      "tests",
+    ])
       for (const file of readdirSync(dir, {
         recursive: true,
         encoding: "utf8",
@@ -526,29 +597,38 @@ if (import.meta.main) {
           continue;
         const p = join(dir, file),
           src = readFileSync(p, "utf8");
-        if (dir !== "servers" && !(await formatted(src, { filepath: p })))
-          failures.push(p + ": prettier");
-        check(p, lint(api, p, src, graph));
+        if (
+          dir !== "servers" &&
+          dir !== "tests" &&
+          !(await formatted(src, { filepath: p }))
+        )
+          report(diagnostic("prettier", p));
+        lint(api, p, src, graph, report);
         if (p === "shared/security.ts") check(p, artifact(p, src));
       }
   } finally {
     api.close();
-    failures.push(...cycles(graph));
+    for (const cycle of cycles(graph))
+      report(diagnostic("cycles", cycle.split(": ")[1] ?? "gateway"));
   }
   check(
     "gateway/wrangler.jsonc",
     configErrors(JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"))),
   );
-  failures.push(
-    ...lintAllPrompts({
-      meta,
-      catalogTools: tools as any,
-    }),
-  );
-  check(
-    "AGENTS.md",
-    lintAgentsDoc(readFileSync("AGENTS.md", "utf8"), agentsContext()),
-  );
+  for (const error of lintAllPrompts({ meta, catalogTools: tools })) {
+    const [, key = "prompt", reason = "提示词不符合规则"] =
+      error.match(/^([\w.:-]+): ([\w-]+)/) ?? [];
+    report(
+      diagnostic("lintAllPrompts", "catalog/tools.json", "#/" + key, reason),
+    );
+  }
+  for (const error of lintAgentsDoc(
+    readFileSync("AGENTS.md", "utf8"),
+    agentsContext(),
+  ))
+    report(
+      diagnostic("lintAgentsDoc", "AGENTS.md", error.match(/\d+/)?.[0] ?? "#"),
+    );
   const build = await assets();
   for (const [p, src] of Object.entries(await pages(build)))
     check(p, artifact("dist/" + p, src));
@@ -567,5 +647,8 @@ if (import.meta.main) {
       : []),
   ])
     if (existsSync(p)) check(p, artifact(p, readFileSync(p, "utf8")));
-  if (failures.length) throw Error(failures.join("\n"));
+  if (failures.size) {
+    for (const issue of failures.values()) console.error(JSON.stringify(issue));
+    process.exitCode = 1;
+  }
 }

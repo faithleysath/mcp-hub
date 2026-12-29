@@ -1,31 +1,46 @@
 ---
 name: verify-mcp-hub
-description: MCP Hub 单人 OAuth 网关的增量验证、终验与接线花园门户自检。
+description: 验证 MCP Hub 的 Worker、OAuth、单挂服务、存储与门户。改动选测、全量终验、发布前核对和用户旅程维护时使用。
 ---
 
-使用 Node 24，初装执行 `npm ci --ignore-scripts`。将 `git diff --name-only HEAD` 和 `git ls-files --others --exclude-standard` 的结果对照同目录 `feature-map.json`，合并受影响路径的命令。迭代只跑相关检查，多模块或未命中映射时执行完整终验。本地验证使用模拟 D1、会话、存储及上游，不读取 `.env`，不触碰生产数据。
+## Launch
 
-## 契约与提交门禁
+在仓库根用 Node 24。首次执行 `npm ci --ignore-scripts`，它跳过 prepare，须显式执行 `git config core.hooksPath .githooks`。检查 `node -v`、`git config --get core.hooksPath` 和 `test -x .githooks/pre-commit`。不要读取 .env 或连接生产。
 
-- 以 `shared/services.ts` 和 `gateway/adapters/index.ts` 核对服务与适配器。当前单 Worker 承载全部 `inline` 服务，无独立服务入口。仅含 `echo` 的服务按占位契约验证。业务工具总数读取 `catalog/index.ts` 的 `toolCount`。
-- 工具、服务或 `instructions` 变化后执行 `npm run catalog`，审查 `catalog/tools.json` 和 `catalog/meta.json`。暂存目录快照时，`.githooks/pre-commit` 依次执行 `scripts/prompt-lint.ts --staged` 和 `scripts/prompt-review.ts`。文案被阻断时修正源文件，重新生成并暂存。
-- 修改 `AGENTS.md` 时跑 `npm run lint` 和 `npm test -- tests/agents.test.ts`。离线规则随 lint 进入 CI。提交时保持工作区与暂存文档一致，钩子禁止删除文档，依次执行 `scripts/agents-lint.ts --staged` 和 `scripts/agents-review.ts`。两路语义审稿均由本机 magpie 完成，失败须修正后重提，禁止跳过钩子。
+运行 `proof=$(mktemp -d /tmp/mcp-verify-XXXXXX)`，然后执行 `npm run verify-mcp-hub -- --feature discovery-execution --report "$proof/report"`。这条命令包含下述 Doctor、Drive 和自动清理。每次 npm test 的 pretest 都生成授权页。`tests/integration/workerd.test.ts` 用 esbuild 打包当前 Worker 和 QuickJS，启动自有 Miniflare，经 `tests/migrations.ts` 给各空库按序迁移，注入模拟客户端和每资源授权。D1、R2、DO 只在该实例内使用。出站请求由模拟上游响应，未知地址报错。请求走 dispatchFetch，URL 中的域名仅用于 Worker 路由。无需共享端口。构建产物共用，勿在同一工作树并发构建。
 
-## 网关与存储
+## Doctor
 
-- 主库 `DB` 与番茄库 `TOMATO_DB` 分别按 `gateway/migrations/`、`gateway/migrations-tomato/` 的文件顺序在本地应用迁移，以迁移结果核对表结构。检查历史用量保留、父子调用共享 trace、参数脱敏、明细清理与日汇总。
-- 验证匿名 MCP 被拒、OAuth 令牌仅限对应入口、协议协商与未知工具拒绝。身份只匹配 GitHub 数字 ID，`/api/me` 限本人会话，写操作校验同源 Origin 和 CSRF 令牌。
-- 番茄验证 DO 凭证加密、账号绑定、整书归档、永久快照及 `LIBRARY` 私有桶的 `tomato/` 前缀隔离。
-- `files` 当前 11 个工具，含 `fetch_file`。运行 `npm test -- tests/unit/files.test.ts tests/unit/fetch-file.test.ts`，核对外链与重定向校验、上传与并发预留、取消清理、预览作用域、下载域隔离、Range、撤销、过期和 R2 记账。
+异常后先在新 fixture 运行 `npm test -- tests/integration/workerd.test.ts -t discovery-execution`。确认 `test -s build/auth-error.ts && test -s build/oauth-consent.ts`，Worker 有 bundle，Wasm 可载入。迁移后检查 oauth_clients、oauth_grants、oauth_tokens 可用。只读探针查模拟授权对应的完整 resource，分别 POST 根和单挂 tools/list，根按序仅有 search_tools、run_code，/mcp/ai 仅有 echo，根凭证错用返回 401。通过后同一实例才进入分页。/health 不能证明就绪。
 
-## 门户自检
+业务另查 `npm test -- tests/integration/tomato-library tests/unit/migrations` 的建表与隔库哨兵，应用账号确认模拟 owner、会话和扫码上游均就绪。缺前置时记录入口和原因，先修夹具或重启自建实例。
 
-- 改动 `web/jsx`、`web/content`、`web/views` 或构建链时先跑 `npm run typecheck`，再跑 `npm test -- tests/unit/jsx.test.tsx tests/lint.test.ts tests/unit/assets.test.ts`。检查 TSX 转义、目录导入、授权页占位符、字体预加载顺序、HTML 字节与浏览器入口依赖。`npx tsx scripts/build.ts --consent` 应能脱离 `dist` 单独运行。
-- `npm run build` 后核对 `dist` 的 HTML、CSS 和 `build/oauth-consent.ts`、`build/auth-error.ts` 的本地资源。回环预览 `/`、`/servers`、`/servers/:slug`、`/account`，未登录的 `/api/me` 模拟 401。
-- `/authorize` 按 `gateway/oauth/authorize.ts` 为 `#oauth-consent` 注入编码后的模拟值，覆盖无效、拒绝等待、超时和失败结束态。检查 GitHub 与授权 GET 异常页、未知路径 404、no-transform 和安全响应头，对照 `shared/security.ts` 的 `publicCsp` 与 `consentCsp`。
-- 用 ego-lite 在 1440×900 和 390×844 检查上述页面、目录数量、搜索、接入指引、字体、海报、动画播放、顶栏对齐与 CLS，确认无横溢、JS 错误或本站 CSP 违规。账户另加 3 档视口，检查零滚动及花签、抽屉与黑猫脸无重叠。花园交互变更另测空态、活跃与休眠、配对倒计时与关闭、注册后关闭、二次撤销、错误恢复与减少动效。证据仅放 `/tmp`。
+## Drive
 
-## 终验与发布
+按 [旅程索引](features/README.md) 选择入口。发现旅程以 2025-11-25 调用 search_tools，limit 为 5，按 next_cursor 翻到底，逐页检查预算与游标，对照目录全集。用 run_code 调 ai.echo 并与直连短名核对，独立检查两次返回的新鲜度时间。停用场景由 phase2 夹具验证。
 
-- 执行 `npm run verify-mcp-hub`、`git diff --check`、`gitleaks dir --redact .` 和 `gitleaks git --redact --log-opts=--all`。
-- 提交、推送和上线须明确授权。推送 `main` 会触发 `.github/workflows/ci.yml` 的 `verify` 和后续 `release`。仅迁移目录有变化时应用 D1 迁移，部署网关后用 `npx tsx scripts/smoke.ts` 核对健康检查、公开页面、下载域隔离和匿名 MCP 的 OAuth 挑战。
+门户改动另执行 `npm run build`，用 `python3 -m http.server 0 --bind 127.0.0.1 --directory dist` 在独立终端启动，只使用该进程打印的回环端口。静态预览检查 `/`、`/servers/`、`/servers/tomato-novel.html`、`/account.html`，生产路由见索引。核对 dist 实际文件名。桌面与窄屏检查布局、键盘焦点、控制台和资源加载。详情点 `#open-account`，等待 `#manage[open]` 和可见状态，关闭后等 open 消失。静态服务缺少 API 和无扩展名路由，需用隔离浏览器模拟本人接口或单独运行账号集成组，不能据静态页宣称登录成功。不用固定睡眠，不复用本人会话。
+
+## Evidence
+
+`--report "$proof/report"` 生成 report.md 和 report.json。记录命令、退出码、命中规则、未覆盖项，发现卡取真实 JSON-RPC 响应与结构化页分别计字节。无同口径对照写 unavailable。契约卡标出需审阅的字段组，发布卡只预演迁移。按旅程另存动作前后状态码、模拟写入和隔库比对结果、视口与脱敏截图。只留白名单，禁止请求体、Cookie、令牌、签名链接、个人资料和原始库内容。
+
+## Cleanup
+
+每次成功或失败都由 finally dispose 自建实例并丢弃临时模拟数据，CLI 删除自建测量目录。静态服务只在原终端 Ctrl-C，关闭自建浏览器上下文。确认服务已退出，并执行 `test -s "$proof/report.md" && test -s "$proof/report.json"`，核对发现卡 disposed 和验证状态。保留 /tmp 证据。
+
+## Helpers 与增量选择
+
+- `npm run verify-mcp-hub -- --plan --changed` 只列计划。`--changed` 合并暂存、工作树和未跟踪路径，改名按删加计。未知、空集、跨域、工具链或缺基线全验。`--feature auth-revocation,app-account-connect` 可重复，与差异取并集。
+- `feature-map.json` 的 paths 为精确路径或以斜线结尾的目录，checks 只引用 `scripts/verify-plan.ts` 的固定套件。`scripts/verify.ts` 以 argv 调用 npm。`--report` 接文件名前缀。CI 通过 VERIFY_REPORT 给无参全验指定前缀。
+- 工具、instructions 或服务契约变化执行 `npm run catalog`，审阅 catalog/tools.json 和 catalog/meta.json。新增服务核对清单、适配器、策略、关键词、门户、状态、账号能力、迁移和专测。提交获批后，钩子按暂存输入做离线检查和本机 magpie 独立审稿，CI 不替代审稿。
+
+## 终验与发布前核对
+
+依次执行 `npm run verify-mcp-hub`、`git diff --check`、`gitleaks dir --redact .` 和 `gitleaks git --redact --log-opts=--all`。全验依次跑 lint、typecheck、catalog:check、test、build、dry，遇失败即停。审阅代码、视觉证据、契约语义与未覆盖项。
+
+推送 main 自动发布，先核对明确授权、目标 SHA、可信基线、`node_modules/.bin/tsx scripts/migrations.ts` 的计划、绑定、认证配置、域名和关闭的预览开关。记录上一可回退 Worker 版本，确认兼容新表结构，回退代码不会撤销已应用迁移。CI 逐库处理待执行项，失败核对已生效范围。部署后由 release 执行 `node scripts/smoke.ts`，仅证明公开页面、下载隔离与匿名挑战。失败单列已部署未验收，不推断已回滚。普通本地验证禁止运行线上 smoke。
+
+## 维护
+
+服务转正、入口、迁移或能力变化时按 maintain-verification-skill 对照索引、同级文件、JSON 与套件，清除孤项、重复和失效链接。逐旅程核源码、前置、入口、动作与终态，补新服务专测和只读样例。变更时实驱受影响旅程，专门维护时逐条实驱，每次先 Doctor，失败后重做。文档漂移修索引，驱动缺口修夹具并重跑，产品回归留证上报。禁止降低断言换绿灯。记录 clean、changed 或 blocked，列出未达入口与原因，清理后复核证据。

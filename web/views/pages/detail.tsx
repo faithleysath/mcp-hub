@@ -1,13 +1,6 @@
-import {
-  cards,
-  metrics,
-  title,
-  type Tool,
-  type AssetUrl,
-} from "../../content/portal";
+import { cards, title, type Tool, type AssetUrl } from "../../content/portal";
 import { toolTitles } from "../../content/tool-titles.zh-CN";
 import { keywords } from "../../../shared/tool-keywords";
-import { appAccounts } from "../../../shared/app-accounts";
 import { meta, type Entry } from "../../../catalog";
 import { Icon, ToolIconDefs, ToolIconUse } from "../icons";
 import {
@@ -53,7 +46,7 @@ export function Detail({
   tools: Tool[];
   url: AssetUrl;
 }) {
-  const appMeta = appAccounts[e.slug as keyof typeof appAccounts];
+  const appMeta = e.account;
   return (
     <div class="wrap inner">
       <a class="crumb row" href="/servers">
@@ -71,7 +64,7 @@ export function Detail({
               <span>{tag}</span>
             ))}
           </div>
-          <p>{cards[e.slug].description}</p>
+          <p>{cards[e.slug].description ?? e.summary}</p>
           {appMeta ? (
             <div class="row entry">
               <button
@@ -123,7 +116,7 @@ export function Detail({
                 <Icon id="plus" n={18} />
               </summary>
               <ul>
-                {metrics[e.slug].map((item) => (
+                {cards[e.slug].metrics(e).map((item) => (
                   <li>{item}</li>
                 ))}
               </ul>

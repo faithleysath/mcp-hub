@@ -1,0 +1,176 @@
+import * as ast from "typescript/ast";
+import type { Node } from "typescript/ast";
+
+export function ownerViolation(path: string, target: string) {
+  if (!path.startsWith("gateway/adapters/") || !target.startsWith("servers/"))
+    return false;
+  if (path === "gateway/adapters/index.ts")
+    return !/^servers\/[^/]+\/(tools|manifest)(?:\.ts)?$/.test(target);
+  const entry = path.split("/")[2]?.replace(/\.ts$/, "");
+  const owner =
+    entry === "tomato" || entry === "tomato-account" ? "tomato-novel" : entry;
+  return owner !== target.split("/")[1];
+}
+export function staticRules(
+  path: string,
+  raw: (n: Node) => string,
+  vars: Map<string, Node>,
+  fail: (rule: string) => void,
+) {
+  function resolve(n: Node, depth = 0): Node {
+    const value = ast.isIdentifier(n) && vars.get(raw(n));
+    return value && depth < 5 ? resolve(value, depth + 1) : n;
+  }
+  function budget(n: ast.CallExpression) {
+    const callee = n.expression;
+    if (!ast.isPropertyAccessExpression(callee) || raw(callee.name) !== "bind")
+      return;
+    const stmt = resolve(callee.expression);
+    if (
+      !ast.isCallExpression(stmt) ||
+      !raw(stmt.expression).endsWith(".prepare")
+    )
+      return;
+    const sql = stmt.arguments[0];
+    if (!sql) return;
+    let count = 0,
+      dynamic = false;
+    for (const arg of n.arguments) {
+      if (!ast.isSpreadElement(arg)) {
+        count++;
+        continue;
+      }
+      let list = resolve(arg.expression);
+      if (ast.isAsExpression(list)) list = list.expression;
+      if (
+        ast.isArrayLiteralExpression(list) &&
+        !list.elements.some(ast.isSpreadElement)
+      )
+        count += list.elements.length;
+      else {
+        const slice = raw(list).match(/\.slice\((\w+),\s*\1\s*\+\s*(\d+)\)$/);
+        if (slice) count += Number(slice[2]);
+        else dynamic = true;
+      }
+    }
+    if (
+      count > 100 ||
+      (dynamic && /\bIN\s*\(\s*(?:\$\{|["'`]\s*\+)/i.test(raw(resolve(sql))))
+    )
+      fail("d1/bind-budget");
+  }
+  function brittle(n: Node) {
+    const id = "test/no-brittle-scale-assertions";
+    if (
+      ast.isCallExpression(n) &&
+      ast.isPropertyAccessExpression(n.expression) &&
+      /^to[A-Z]/.test(raw(n.expression.name))
+    ) {
+      const method = raw(n.expression.name),
+        subject = n.expression.expression;
+      if (
+        !ast.isCallExpression(subject) ||
+        raw(subject.expression) !== "expect" ||
+        !subject.arguments[0]
+      )
+        return;
+      const value = raw(subject.arguments[0]),
+        expected = n.arguments[0];
+      if (!expected) return;
+      const literal = raw(resolve(expected));
+      const size =
+        /^(toBe|toEqual|toStrictEqual|toHaveLength|toHaveBeenCalledTimes)$/.test(
+          method,
+        ) && /^\d+$/.test(literal);
+      const global =
+        (/\.result\.tools(?:\.length)?$/.test(value) &&
+          !/^fixture\./.test(value)) ||
+        /\b(?:toolCount|serviceCount|allTools|anonymous\w*|mcpPaths|serviceSlugs|toolIds|catalogTools)\b/i.test(
+          value,
+        ) ||
+        /^(?:Object\.(?:keys|values)\()?(?:services|catalog|meta|tools|challenges|paths|endpoints|routes|status|providers)\)?(?:\.(?:length|size))?$/.test(
+          value,
+        ) ||
+        /^(?:catalog|services)\.(?:map|flatMap|reduce)\(/.test(value) ||
+        /^(?:root|all|global)\w*\.total$/.test(value);
+      if (
+        size &&
+        (global ||
+          (path.endsWith("/smoke.test.ts") &&
+            /^(n|count|calls|fetch)$/.test(value)))
+      )
+        fail(id);
+      if (
+        /^(toEqual|toStrictEqual)$/.test(method) &&
+        /tomato-novel/.test(literal) &&
+        /files/.test(literal) &&
+        /bilibili/.test(literal) &&
+        /netease-music/.test(literal)
+      )
+        fail(id);
+      if (
+        /\.includes\(.*(?:manage|account)|\baccount\b|\.echo\b/.test(value) &&
+        /slug\s*===?\s*['"]tomato-novel/.test(literal)
+      )
+        fail(id);
+      if (/apps\/bilibili\/(?:status|poll)/.test(value) && literal === "404")
+        fail(id);
+    }
+    if (
+      ast.isIfStatement(n) ||
+      ast.isForOfStatement(n) ||
+      (ast.isCallExpression(n) &&
+        ast.isPropertyAccessExpression(n.expression) &&
+        ["forEach", "every", "filter", "map"].includes(raw(n.expression.name)))
+    ) {
+      const condition = ast.isCallExpression(n)
+        ? raw(n)
+        : raw(resolve(n.expression));
+      if (!/tomato-novel|bilibili/.test(condition)) return;
+      const block = raw(n);
+      const excluded =
+        /!==?|!.*includes/.test(condition) && /tomato-novel/.test(condition);
+      const fixed =
+        /bilibili/.test(condition) && /netease-music/.test(condition);
+      if (
+        (excluded || fixed) &&
+        /expect\(|\.every\(/.test(block) &&
+        /\becho\b|account|provider|["']manage["']/i.test(block)
+      )
+        fail(id);
+    }
+  }
+  return (n: Node) => {
+    if (path.startsWith("tests/")) return brittle(n);
+    if (ast.isCallExpression(n) && path !== "shared/d1.ts") budget(n);
+    if (!/^(gateway|servers|shared)\//.test(path)) return;
+    const message = (x: Node) =>
+      [raw(x), raw(resolve(x))].some((v) => /^(?:[\w?.]+\.)?message$/.test(v));
+    if (
+      (ast.isSwitchStatement(n) && message(n.expression)) ||
+      (ast.isBinaryExpression(n) &&
+        /^(===?|!==?)$/.test(raw(n.operatorToken)) &&
+        [n.left, n.right].some(message) &&
+        [n.left, n.right].some(
+          (x) => ast.isStringLiteralLikeNode(x) && x.text.length > 0,
+        )) ||
+      (ast.isCallExpression(n) &&
+        ast.isPropertyAccessExpression(n.expression) &&
+        ((/^(includes|match|startsWith|endsWith)$/.test(
+          raw(n.expression.name),
+        ) &&
+          message(n.expression.expression) &&
+          // QuickJS diagnostic renders a small allowlist after the code has already been chosen.
+          !(
+            path === "gateway/codemode/quickjs.ts" &&
+            raw(n.expression) === "message.match"
+          )) ||
+          (/^(test|exec)$/.test(raw(n.expression.name)) &&
+            n.arguments.some(
+              (arg) =>
+                message(arg) || /^(?:[\w?.]+\.)?(?:hint|error)$/.test(raw(arg)),
+            ))))
+    )
+      fail("failure/by-code");
+  };
+}

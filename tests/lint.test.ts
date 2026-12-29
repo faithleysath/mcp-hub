@@ -1,3 +1,4 @@
+import { echoTool } from "../shared/echo";
 import { it, expect, afterAll } from "vitest";
 import { passed, reviewSchema } from "../scripts/prompt-review";
 import { API } from "typescript/sync";
@@ -46,6 +47,18 @@ afterAll(() => {
 });
 it.each([
   ["shared/x.ts", "import 'node:fs'", "import 'zod'", "import"],
+  [
+    "web/client/x.ts",
+    "import {AppStatusDto} from '../../shared/app-account-types'",
+    "import type {AppStatusDto} from '../../shared/app-account-types'",
+    "import",
+  ],
+  [
+    "web/client/x.ts",
+    "import type {AppStatusDto} from '../../shared/app-accounts'",
+    "import type {AppStatusDto} from '../../shared/app-account-types'",
+    "import",
+  ],
   ["web/client/x.ts", "import 'zod'", "import './ui'", "web-zod"],
   [
     "web/content/x.ts",
@@ -108,8 +121,8 @@ it("allows only the intended exits", () => {
   expect(
     lint(
       api,
-      "gateway/adapters/x.ts",
-      "import '../../servers/a'; caches.default",
+      "gateway/adapters/files.ts",
+      "import '../../servers/files/tools'; caches.default",
     ),
   ).toEqual([]);
   expect(lint(api, "gateway/policy/ai.ts", "env.AI.run()")).toContain("ai");
@@ -254,10 +267,10 @@ it("limits URL inputs to the required bounded files.fetch_file field", () => {
     ).toThrow("catalog-schema");
 });
 it("catalog-schema rejects incomplete metadata, duplicate names and invalid contracts", () => {
-  const m = manifests.bilibili,
-    t = m.tools[0];
+  const m = manifests.ai,
+    t = echoTool("ai");
   const check = (patch: object) => () =>
-    buildCatalog({ ...manifests, bilibili: { ...m, ...patch } });
+    buildCatalog({ ...manifests, ai: { ...m, tools: [t], ...patch } });
   expect(check({})).not.toThrow();
   expect(check({ tools: [manifests["tomato-novel"].tools[0]] })).not.toThrow();
   for (const patch of [
@@ -308,7 +321,7 @@ it("limits distinct mentions above 40% only for larger localized services", () =
     "instructions-tool-mention-ratio",
   );
   expect(check("hub", 2, 2)).toEqual([]);
-  for (const slug of ["bilibili", "netease-music", "ai"])
+  for (const { slug } of services)
     expect(check(slug, 10, 10).join()).toContain(
       "instructions-tool-mention-ratio",
     );
@@ -381,7 +394,7 @@ it("recognizes required and default paraphrases", () => {
     ["必传", "省略时"],
     ["不可省略", "省略则"],
     ["必须传", "留空"],
-  ]) {
+  ] as const) {
     const errors = lintPromptGroup({
       scope: "files",
       instructions: "文件。",
@@ -537,7 +550,7 @@ it("prompt-lint passes the live hub and all registered services", () => {
       expect(p.description, t.id).toMatch(/\p{Script=Han}/u);
   }
 });
-it.each(["bilibili", "netease-music", "ai"])(
+it.each(services.map((s) => s.slug))(
   "requires Chinese instructions, description and message for %s",
   (slug) => {
     const errors = lintAllPrompts({

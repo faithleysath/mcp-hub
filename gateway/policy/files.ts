@@ -326,7 +326,7 @@ export async function prepareUpload(env: Env, input: z.output<typeof upload>) {
   return {
     file_id: row.id,
     upload: {
-      method: "PUT",
+      method: "PUT" as const,
       url,
       headers: [
         { name: "Content-Type", value: row.mime_type },
@@ -417,7 +417,10 @@ export async function put(
 }
 export function getObject(env: Env, row: Row, range?: R2Range) {
   return measured(env, "class_b", () =>
-    env.FILES.get(row.object_key, { range, onlyIf: { etagMatches: row.etag } }),
+    env.FILES.get(row.object_key, {
+      ...(range ? { range } : {}),
+      onlyIf: { etagMatches: row.etag },
+    }),
   );
 }
 export async function readBytes(env: Env, row: Row, max: number) {
@@ -448,7 +451,12 @@ export async function issue(
     "INSERT INTO file_links(id,file_id,token_hash,filename,created_at,expires_at) SELECT ?,id,?,coalesce(?,name),?,min(?,expires_at) FROM files WHERE id=? AND state='ready' AND expires_at>? RETURNING id link_id,filename,created_at,expires_at",
   )
     .bind(shortId("l_"), hash, name ?? null, now, now + ttl * 1000, id, now)
-    .first();
+    .first<{
+      link_id: string;
+      filename: string;
+      created_at: number;
+      expires_at: number;
+    }>();
   if (!row) throw new Fault("NOT_FOUND");
   return { ...row, url: downloadOrigin(env) + "/d/" + token };
 }
@@ -510,7 +518,7 @@ export function createFilesPort(
         name: a.name,
         mime_type: mime,
         body: a.bytes,
-        ttl_sec: a.ttl_sec,
+        ttl_sec: a.ttl_sec ?? policy.file_ttl_sec,
       });
       if (
         a.preview !== false &&
@@ -558,17 +566,29 @@ export async function fileStatus(env: Env) {
  (SELECT count(*) FROM file_links l JOIN files f ON f.id=l.file_id WHERE l.revoked_at IS NULL AND l.expires_at>? AND f.expires_at>? AND f.state='ready') active_links FROM files`,
   )
     .bind(now, now, now)
-    .first<{ used_bytes: number }>();
+    .first<{
+      used_bytes: number;
+      total_slots_used: number;
+      ready_files: number;
+      pending_files: number;
+      deleting_files: number;
+      active_links: number;
+    }>();
+  if (!storage) throw new Fault("INVALID_RESPONSE");
   const { results } = await env.DB.prepare(
     "SELECT source_service,count(*) file_count,sum(size_bytes) total_bytes FROM files WHERE state='ready' AND expires_at>? GROUP BY source_service",
   )
     .bind(now)
-    .all();
+    .all<{
+      source_service: ServiceSlug;
+      file_count: number;
+      total_bytes: number;
+    }>();
   return {
     storage: {
       ...storage,
       max_bytes: maxBytes,
-      available_bytes: maxBytes - storage!.used_bytes,
+      available_bytes: maxBytes - storage.used_bytes,
       max_files: maxFiles,
     },
     limits: { ...limits, default_ttl_sec: policy.file_ttl_sec },
@@ -580,10 +600,10 @@ export async function updateFile(
   env: Env,
   a: {
     file_id: string;
-    name?: string;
-    mime_type?: string;
-    ttl_sec?: number;
-    append_text?: string;
+    name?: string | undefined;
+    mime_type?: string | undefined;
+    ttl_sec?: number | undefined;
+    append_text?: string | undefined;
   },
   signal: AbortSignal,
 ) {
@@ -674,7 +694,7 @@ async function purge(env: Env, rows: Row[], now: number) {
   if (!rows.length) return;
   const keys = rows.flatMap((r) =>
     r.upload_until && r.object_key.includes(".")
-      ? [r.object_key, r.object_key.split(".")[0]]
+      ? [r.object_key, r.object_key.slice(0, r.object_key.indexOf("."))]
       : [r.object_key],
   );
   for (let i = 0; i < keys.length; i += 100) {

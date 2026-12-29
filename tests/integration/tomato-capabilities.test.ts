@@ -1,3 +1,4 @@
+import { migrate } from "../migrations";
 import {
   it,
   expect,
@@ -7,7 +8,6 @@ import {
   beforeEach,
 } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { readFileSync } from "node:fs";
 import { compatibility } from "./harness";
 import { parseChapterHtml } from "../../servers/tomato-novel/protocol/device";
 import { saveChapterBody } from "../../servers/tomato-novel/storage/library-store";
@@ -83,11 +83,7 @@ beforeAll(async () => {
     }),
   );
   tdb = (await mf.getD1Database("TOMATO_DB")) as unknown as D1Database;
-  const sql = readFileSync("gateway/migrations-tomato/0001_library.sql", "utf8")
-    .split("\n")
-    .filter((l) => !l.trim().startsWith("--"))
-    .join(" ");
-  await tdb.exec(sql);
+  await migrate(tdb, "TOMATO_DB");
   store = {
     async put(key, body, opts) {
       if (opts?.onlyIfAbsent !== false && r2Mem.has(key)) return false;

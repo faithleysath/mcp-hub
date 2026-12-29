@@ -118,7 +118,7 @@ it("ignores a sibling 401 after 503 and unlocks the retried garden once", async 
   expect(node("#retry").hidden).toBe(true);
   expect(node("#auth").textContent).toBe("退出");
   expect(node("flower").setAttribute).toHaveBeenCalledWith("tabindex", "0");
-  expect(draw.mock.calls[0][2][0].id).toBe("a");
+  expect(draw.mock.calls[0]?.[2][0]?.id).toBe("a");
   const flower = Object.assign(node("flower"), {
     parentElement: { dataset: { client: "a" } },
     classList: { add: vi.fn() },
@@ -209,7 +209,7 @@ it.each([
       ["video", "1 / 2"],
       ["unknown", "0 / 2"],
       ["", "2"],
-    ]) {
+    ] as const) {
       input.value = q;
       input.dispatchEvent(new Event("input"));
       expect(count.textContent).toBe(hits);

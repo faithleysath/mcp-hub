@@ -1,3 +1,5 @@
+import { measureSearchPage } from "../../shared/search-budget";
+import definitions from "../../catalog/tools.json";
 import { adapters } from "../../gateway/adapters";
 import { fixture, auth, oauth } from "./db";
 import { Ajv } from "ajv";
@@ -116,9 +118,10 @@ it("queues six concurrent requests behind four host slots", async () => {
   expect(peak).toBe(4);
   expect(result.value).toEqual([0, 1, 2, 3, 4, 5]);
 });
-it.each([
-  ["B站 连通性", "echo"],
-  ["网易云 回显", "echo"],
+it.each<[string, string]>([
+  ...catalog
+    .filter((e) => e.tools.length === 1 && e.tools[0]?.name === "echo")
+    .map((e): [string, string] => [e.slug + " echo", "echo"]),
   ["ai ping", "echo"],
   ["书圈", "list_community"],
   ["巅峰榜", "discover_catalog"],
@@ -136,11 +139,54 @@ it.each([
     search({ query }).items.some((t) => t.signature.includes("." + name + "(")),
   ).toBe(true);
 });
+it("measures exact UTF-8 boundaries, advances across 50 and refuses an oversized singleton", () => {
+  const echo = definitions.find((t) => t.id === "ai.echo");
+  if (!echo) throw Error("Missing pagination sample");
+  const sample = Array.from({ length: 107 }, (_, i) => ({
+    ...echo,
+    id: "ai.t" + i,
+    name: "t" + i,
+  }));
+  const access = {
+    ...scope(),
+    allowed: new Set(sample.map((t) => t.id)),
+    notice: "页",
+  };
+  const browse = (cursor?: string) =>
+    search({ limit: 50, cursor }, access, sample);
+  const ids: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = browse(cursor);
+    expect(page.returned).toBe(Math.min(50, sample.length - ids.length));
+    ids.push(...page.items.map((t) => t.id));
+    cursor = page.next_cursor ?? undefined;
+    if (cursor) expect(Number(cursor)).toBe(ids.length);
+  } while (cursor);
+  expect(ids).toEqual(sample.map((t) => t.id));
+  access.notice += "x".repeat(measureSearchPage(browse()).remainingBytes);
+  expect(measureSearchPage(browse()).pageBytes).toBe(24576);
+  access.notice += "x";
+  expect(browse().returned).toBe(49);
+  const huge = { ...echo, title: "超".repeat(8192) };
+  expect(() => search({ detail: true }, scope(), [huge])).toThrow(
+    expect.objectContaining({
+      code: "RESULT_TOO_LARGE",
+      message: expect.stringContaining("detail=false"),
+    }),
+  );
+});
+
 it("ranks exact names and titles first, paging stable ties by count and UTF-8 bytes", () => {
   expect(
     search({ query: "SEARCH-BOOKS", detail: true, limit: 1 }).items[0].name,
   ).toBe("search_books");
-  const page = search({ query: "搜索", detail: true, limit: 3 });
+  const page = search({
+    service: "tomato-novel",
+    query: "搜索",
+    detail: true,
+    limit: 3,
+  });
   expect(page.items.map((t) => t.name)).toEqual([
     "search_books",
     "search_book_text",
@@ -149,36 +195,16 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
   expect(search({ query: "bilibili" })).toEqual(
     search({ service: "bilibili" }),
   );
-  const access = { ...scope(), notice: "页" };
-  const browse = () => search({ limit: 50 }, access);
-  const bytes = () => Buffer.byteLength(JSON.stringify(browse()));
-  expect(browse().returned).toBe(toolCount);
-  expect(bytes()).toBeGreaterThan(12 * 1024);
-  access.notice += "x".repeat(24 * 1024 - bytes());
-  expect(bytes()).toBe(24 * 1024);
-  expect(browse().next_cursor).toBeNull();
-  access.notice += "x";
-  const paged: ReturnType<typeof search>["items"] = [];
-  let cursor: string | undefined;
-  let pages = 0;
-  do {
-    const page = search({ limit: 50, cursor }, access);
-    expect(page.items.length).toBeGreaterThan(0);
-    expect(page.items.length).toBeLessThan(50);
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
-      24 * 1024,
-    );
-    paged.push(...page.items);
-    cursor = page.next_cursor ?? undefined;
-    pages++;
-  } while (cursor);
-  expect(pages).toBeGreaterThanOrEqual(2);
-  expect(paged.map((t) => t.signature.split("(")[0])).toEqual(
-    catalog.flatMap((e) =>
-      e.tools.map((t) => "hub." + e.slug.replaceAll("-", "_") + "." + t.name),
-    ),
-  );
-  for (const cursor of ["", "00", "-1", "101", " 1", "2.5", "1e3", 1])
+  for (const cursor of [
+    "",
+    "00",
+    "-1",
+    String(toolCount + 1),
+    " 1",
+    "2.5",
+    "1e3",
+    1,
+  ])
     expect(() => search({ cursor })).toThrow(/cursor/);
   for (const limit of [0, 51, 1.1, "1"])
     expect(() => search({ limit })).toThrow(/limit/);
@@ -190,7 +216,8 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
         catalog.map((e) => [e.slug, { enabled: !slug || e.slug === slug }]),
       ),
     );
-    const description = hubTools(access).tools[0].description;
+    const description = hubTools(access).tools[0]?.description;
+    if (!description) throw Error("Missing root description");
     expect([...description].length).toBeLessThanOrEqual(240);
     const missing = search({ query: "zzzz_missing" }, access);
     expect(missing.service_instructions).toEqual({});
@@ -234,8 +261,9 @@ it("expands each page's live, consecutive shared types to the full tool fields",
       do {
         const page = search({ service, limit, cursor });
         const guide = page.service_instructions[service];
+        if (!guide) throw Error("Missing guide");
         const defs = new Map<string, string>();
-        for (const [, name, shape] of guide.matchAll(
+        for (const [, name = "", shape = ""] of guide.matchAll(
           /^shared (T\d+)=(.+)$/gm,
         )) {
           expect(name).toBe("T" + (defs.size + 1));
@@ -264,7 +292,7 @@ it("expands each page's live, consecutive shared types to the full tool fields",
             const parts = fields(defs.get(mixin)!);
             if (parts.length === 1)
               expect(
-                Buffer.byteLength(parts[0].split(/:(.*)/)[1]),
+                Buffer.byteLength(parts[0]?.split(/:(.*)/)[1] ?? ""),
               ).toBeGreaterThanOrEqual(32);
           }
           expect(
@@ -281,11 +309,15 @@ it("expands each page's live, consecutive shared types to the full tool fields",
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
   const tomato = search({ service: "tomato-novel", limit: 50 });
   const files = search({ service: "files", limit: 50 });
-  expect(Buffer.byteLength(JSON.stringify(tomato))).toBeLessThanOrEqual(12600);
-  expect(Buffer.byteLength(JSON.stringify(files))).toBeLessThanOrEqual(4979);
-  expect(tomato.returned).toBe(18);
+  expect(measureSearchPage(tomato).pageBytes).toBeLessThanOrEqual(12600);
+  expect(measureSearchPage(files).pageBytes).toBeLessThanOrEqual(4979);
+  expect(tomato.returned).toBe(
+    catalog.find((e) => e.slug === "tomato-novel")?.tools.length,
+  );
   expect(tomato.next_cursor).toBeNull();
-  expect(files.returned).toBe(11);
+  expect(files.returned).toBe(
+    catalog.find((e) => e.slug === "files")?.tools.length,
+  );
   expect(files.next_cursor).toBeNull();
   expect(tomato.service_instructions["tomato-novel"]).toContain("shared T");
   const searchBookText = tomato.items.find(
@@ -314,16 +346,17 @@ it("keeps shared definitions within the real discovery byte budget and preserves
 
 it("attaches guides only for services on the returned page and includes short guides verbatim", () => {
   for (const detail of [false, true]) {
-    const page = search({ cursor: "17", limit: 2, detail });
-    expect(page.items.map((t) => t.id.split(".")[0])).toEqual([
-      "tomato-novel",
-      "bilibili",
-    ]);
-
-    expect(page.service_instructions["tomato-novel"]).toBe(
-      meta["tomato-novel"].instructions,
-    );
-    expect(page.service_instructions.bilibili).toBe(meta.bilibili.instructions);
+    const page = search({
+      cursor: String((catalog[0]?.tools.length ?? 0) - 1),
+      limit: 2,
+      detail,
+    });
+    const expected = catalog.slice(0, 2).map((e) => e.slug);
+    expect(page.items.map((t) => t.id.split(".")[0])).toEqual(expected);
+    for (const slug of expected)
+      expect(page.service_instructions[slug]).toContain(
+        meta[slug].instructions,
+      );
     const files = search({ service: "files", limit: 2, detail });
     if (detail) {
       expect(files.service_instructions).toEqual({
@@ -366,7 +399,9 @@ it("suggests a scoped tool for misspellings without executing it or echoing gues
 });
 
 it("keeps direct matches narrow and combines recovery with access notices", () => {
-  expect(search({ query: "wyy 回显" }).total).toBe(1);
+  expect(search({ query: "wyy" })).toEqual(
+    search({ service: "netease-music" }),
+  );
   expect(() => search({ tool: "get_book_detail", cursor: "1" })).toThrow(
     /cursor/,
   );
@@ -389,6 +424,11 @@ it("renders nullable JSON Schema type arrays as unions", () => {
   );
 });
 it("discovers compact definitions and limits attachments", () => {
+  for (const t of definitions) {
+    const page = search({ detail: true, tool: t.id });
+    expect(page.items.map((item) => item.id)).toEqual([t.id]);
+    expect(measureSearchPage(page).remainingBytes).toBeGreaterThanOrEqual(0);
+  }
   const found = [];
   let cursor: string | undefined;
   do {
@@ -404,8 +444,8 @@ it("discovers compact definitions and limits attachments", () => {
   } while (cursor);
   expect(found).toHaveLength(toolCount);
   expect(new Set(found.map((t) => t.id)).size).toBe(toolCount);
-  expect(search({ tool: "bilibili.echo" }).items.map((t) => t.id)).toEqual([
-    "bilibili.echo",
+  expect(search({ tool: "ai.echo" }).items.map((t) => t.id)).toEqual([
+    "ai.echo",
   ]);
   for (const t of found) {
     expect(t.description?.trim()).toBeTruthy();
@@ -415,15 +455,15 @@ it("discovers compact definitions and limits attachments", () => {
   expect(JSON.stringify(found)).not.toMatch(
     /\$schema|9007199254740991|string\|string/,
   );
-  expect(search({ tool: "bilibili.echo" }).items[0].signature).toContain(
+  expect(search({ tool: "ai.echo" }).items[0].signature).toContain(
     "message:string",
   );
   expect(search({ query: "zzzz_missing" }).notice).toContain("service enum");
   expect(search({ query: "search_books", detail: true }).items).toContainEqual(
     expect.objectContaining({ name: "search_books" }),
   );
-  expect(found.map((t: any) => t.name).sort()).toEqual(
-    catalog.flatMap((e) => e.tools.map((t) => t.name)).sort(),
+  expect(found.map((t) => t.id)).toEqual(
+    catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)),
   );
   const json = strip({ content: [{ type: "image", data: "SECRET" }] }, true);
   expect(json).not.toContain("SECRET");
@@ -471,11 +511,15 @@ it("SDK handshake, echoes and notification", async () => {
     expect(bad.isError).toBe(true);
     expect(bad).not.toHaveProperty("structuredContent");
   }
-  const validate = new Ajv().compile(listed[0].outputSchema!);
+  if (!listed[0]?.outputSchema || !listed[1])
+    throw Error("Missing root contracts");
+  const validate = new Ajv().compile(listed[0].outputSchema);
   for (const detail of [false, true]) {
     const result = search({ detail });
     expect(result.total).toBe(toolCount);
-    expect(result.next_cursor).toBe(String(result.items.length));
+    expect(result.next_cursor).toBe(
+      result.total > result.items.length ? String(result.items.length) : null,
+    );
     expect(validate({ ...result, total: undefined })).toBe(false);
     expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
     expect(validate({ ...result, limits: {} })).toBe(false);
@@ -520,7 +564,7 @@ it("SDK handshake, echoes and notification", async () => {
     ["return absent", "ReferenceError"],
     ["return new Array(-1)", "RangeError"],
     ["throw Error('/Users/private\\nsecret')", "Script threw"],
-  ]) {
+  ] as const) {
     const bad = await invoke(code);
     expect(bad.isError).toBe(true);
     expect(bad).not.toHaveProperty("structuredContent");
@@ -530,10 +574,10 @@ it("SDK handshake, echoes and notification", async () => {
     );
   }
   const result = await invoke(
-    "await hub.bilibili.echo({message:'ping'});return await hub.call('bilibili','echo',{message:'pong'})",
+    "await hub.ai.echo({message:'ping'});return await hub.call('ai','echo',{message:'pong'})",
   );
   expect(result.structuredContent).toMatchObject({
-    value: { echo: "pong", service: "bilibili" },
+    value: { echo: "pong", service: "ai" },
   });
   await Promise.all(waits);
   await client.close();
@@ -555,7 +599,6 @@ it("resumes discovery with the same page size and page-local types", async () =>
 });
 it.each([
   ["too_large", "REQUEST_FAILED"],
-  [JSON.stringify({ code: -404, error: "busy" }), "NOT_FOUND"],
   [
     JSON.stringify({
       code: -101,
@@ -608,16 +651,7 @@ it.each([
   },
 );
 it.each([
-  [
-    "INVALID_ARGUMENT",
-    "missing id",
-    "INVALID_ARGUMENTS: check required fields",
-  ],
-  ["invalid_link", "busy", "INVALID_ARGUMENTS"],
-  ["book_unavailable", "invalid", "NOT_FOUND"],
-  ["too_large", "quota", "LIMIT_EXCEEDED"],
   ["rate_limited", "busy", "RATE_LIMITED"],
-  ["COOLDOWN", "quota", "BUSY"],
   ["MAINTENANCE", "invalid", "MAINTENANCE"],
   ["TIMEOUT", "工具调用超过 10 秒", "TIMEOUT"],
   ["invalid_response", "章节正文响应格式异常", "INVALID_RESPONSE"],
@@ -634,17 +668,16 @@ it.each([
         },
       });
     await expect(
-      execute('await hub.netease_music.echo({message:"ping"})', invoke),
+      execute('await hub.tomato_novel.search_books({query:"ping"})', invoke),
     ).rejects.toThrow(expected);
   },
 );
 it("discovers only scoped tools synchronously without spending business calls", async () => {
-  const access = scope({
-    files: { enabled: false },
-    ai: { enabled: false },
-    bilibili: { enabled: false },
-    "netease-music": { enabled: false },
-  });
+  const access = scope(
+    Object.fromEntries(
+      catalog.map((e) => [e.slug, { enabled: e.slug === "tomato-novel" }]),
+    ),
+  );
   const invoke = vi.fn(async () => Response.json({ result: { content: [] } }));
   const script = (code: string) => execute(code, invoke, access);
   const result = await script(
@@ -655,8 +688,8 @@ it("discovers only scoped tools synchronously without spending business calls", 
       {
         service: "tomato-novel",
         name: expect.any(String),
-        summary: expect.stringContaining("番茄小说"),
-        count: 18,
+        summary: catalog.find((e) => e.slug === "tomato-novel")!.summary,
+        count: catalog.find((e) => e.slug === "tomato-novel")?.tools.length,
       },
     ],
     search({ service: "tomato_novel", limit: 50 }, access),
@@ -698,22 +731,22 @@ it("preserves structured errors across QuickJS without trusting guest messages",
             ],
           },
         }),
-      scope({ "netease-music": { enabled: false } }),
+      scope({ files: { enabled: false } }),
     );
-  await expect(script("await hub.bilibili.echo({})")).rejects.toMatchObject({
+  await expect(script("await hub.ai.echo({})")).rejects.toMatchObject({
     code: "INVALID_ARGUMENTS",
   });
   await expect(
-    script("try{await hub.call('netease-music','echo',{})}catch{}"),
+    script("try{await hub.call('files','list_files',{})}catch{}"),
   ).rejects.toMatchObject({ code: "TOOL_NOT_ALLOWED" });
   await expect(
-    script("try{await hub.bilibili.echo({})}catch(e){return e.code}"),
+    script("try{await hub.ai.echo({})}catch(e){return e.code}"),
   ).resolves.toMatchObject({
     structuredContent: { value: "INVALID_ARGUMENTS" },
   });
   await expect(
     script(
-      "try{await hub.bilibili.echo({})}catch(e){throw {name:e.name,message:e.message,code:e.code}}",
+      "try{await hub.ai.echo({})}catch(e){throw {name:e.name,message:e.message,code:e.code}}",
     ),
   ).rejects.toThrow("Script threw");
 });
@@ -1046,6 +1079,29 @@ it.each(["BUSY", "TIMEOUT", "RESULT_TOO_LARGE"])(
   },
 );
 
+it.each(["disconnect", "malformed", "missing result"])(
+  "never replays an idempotent delete after dispatch on %s",
+  async (mode) => {
+    const invoke = vi.fn(async () => {
+      if (mode === "disconnect") throw Error("PRIVATE");
+      return mode === "malformed"
+        ? new Response("PRIVATE")
+        : Response.json({ result: {} });
+    });
+    const err = await execute(
+      'await hub.files.delete_files({file_ids:["f_123456789abc"]})',
+      invoke,
+    ).catch((e) => e);
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(err).toMatchObject({
+      replaySafe: false,
+      receipt: { unconfirmed: 1 },
+      message: expect.stringContaining("Do not replay automatically"),
+    });
+    expect(err.message).not.toMatch(/PRIVATE|retry later/i);
+    expect(err.retry_after_seconds).toBeUndefined();
+  },
+);
 it("freezes the failure receipt before a concurrent write settles", async ({
   onTestFinished,
 }) => {

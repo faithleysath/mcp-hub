@@ -86,6 +86,7 @@ export function git(...args: string[]) {
 const paths = ["catalog/tools.json", "catalog/meta.json"];
 function catalog(ref: string) {
   const raw = paths.map((path) => git("show", `${ref}:${path}`));
+  if (!raw[0] || !raw[1]) throw Error("Missing catalog snapshots");
   const tools: PromptTool[] = JSON.parse(raw[0]);
   const meta: PromptMeta = JSON.parse(raw[1]);
   const group = (slug: string) => ({

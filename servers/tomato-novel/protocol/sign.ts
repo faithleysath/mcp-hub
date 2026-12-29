@@ -1,3 +1,4 @@
+import {atIndex} from "../../../shared/indexed";
 import { Buffer } from "node:buffer";
 import {
   aesEncrypt,
@@ -42,7 +43,7 @@ const rol64 = (v: bigint, n: bigint): bigint =>
   ror64(v, (64n - BigInt(n)) & 63n);
 const le64FromBytes = (b: Uint8Array, off = 0): bigint => {
   let v = 0n;
-  for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(b[off + i]);
+  for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(atIndex(b,off+i));
   return v;
 };
 const u64ToLeBytes = (v: bigint): Uint8Array => {
@@ -59,10 +60,10 @@ function simonKeyExpansion(key32: Uint8Array): bigint[] {
   const key = new Array<bigint>(73).fill(0n);
   for (let i = 1; i <= 4; i++) key[i] = le64FromBytes(key32, (i - 1) * 8);
   for (let i = 5; i <= 72; i++) {
-    let tmp = ror64(key[i - 1], 3n) ^ key[i - 3];
+    let tmp = ror64(atIndex(key,i - 1), 3n) ^ atIndex(key,i - 3);
     tmp = (tmp ^ ror64(tmp, 1n)) & MASK64;
     const bitI = (SIMON_Z >> BigInt((i - 5) % 62)) & 1n;
-    key[i] = ((~key[i - 4] & MASK64) ^ tmp ^ bitI ^ 3n) & MASK64;
+    key[i] = ((~atIndex(key,i - 4) & MASK64) ^ tmp ^ bitI ^ 3n) & MASK64;
   }
   return key;
 }
@@ -74,7 +75,7 @@ function simonEncrypt(data: Uint8Array, key32: Uint8Array): Uint8Array {
     let x = le64FromBytes(data, off);
     let y = le64FromBytes(data, off + 8);
     for (let i = 1; i <= 72; i++) {
-      const rk = rks[i];
+      const rk = atIndex(rks,i);
       const f = rol64(y, 1n) & rol64(y, 8n) & MASK64;
       const ny = (x ^ f ^ rol64(y, 2n) ^ rk) & MASK64;
       x = y;
@@ -90,9 +91,9 @@ function ladonExpandHashTable(md5HexStr: string): Uint8Array {
   const ht = new Uint8Array(288);
   for (let i = 0; i < 32; i++) ht[i] = md5HexStr.charCodeAt(i);
   const tempInit = [0, 1, 2, 3].map((i) => le64FromBytes(ht, i * 8));
-  let bufB0 = tempInit[0],
-    bufB8 = tempInit[1];
-  const queue = [tempInit[2], tempInit[3]];
+  let bufB0 = atIndex(tempInit,0),
+    bufB8 = atIndex(tempInit,1);
+  const queue = [atIndex(tempInit,2), atIndex(tempInit,3)];
   for (let i = 0; i < 34; i++) {
     const x9 = bufB0;
     let x8 = (ror64(bufB8, 8n) + x9) & MASK64;
@@ -235,7 +236,7 @@ export function argusEncrypt(
 
   const prefix = hexDecode("f2f7fcfff2f7fcff");
   const d = concatBytes(prefix, encPb);
-  for (let i = 8; i < d.length; i++) d[i] ^= d[i % 8];
+  for (let i = 8; i < d.length; i++) d[i] = atIndex(d,i) ^ atIndex(d,i%8);
   const rev = d.reverse();
   const head = hexDecode("a66ead9f7701d00c18");
   const plain = concatBytes(head, rev, new Uint8Array([0x61, 0x6f]));
@@ -326,7 +327,7 @@ export function signNewGen(
     nowMillis?: number;
     entropy?: J3Entropy;
     entropyBytes?: Uint8Array;
-    versionName?: string;
+    versionName?: string | undefined;
   } = {},
 ): { url: string; headers: Record<string, string> } {
   const u = new URL(url);

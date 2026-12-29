@@ -78,7 +78,9 @@ export function libraryStore(env: Env): LibraryBlobStore {
           httpMetadata: {
             contentType: opts.contentType ?? "application/gzip",
           },
-          customMetadata: opts.customMetadata,
+          ...(opts.customMetadata
+            ? { customMetadata: opts.customMetadata }
+            : {}),
           ...(opts.onlyIfAbsent !== false
             ? { onlyIf: { etagDoesNotMatch: "*" } }
             : {}),
@@ -95,7 +97,11 @@ export function libraryStore(env: Env): LibraryBlobStore {
       const obj = await measured(env, "class_b", () => env.LIBRARY.get(key));
       if (!obj || !("body" in obj)) return null;
       const bytes = new Uint8Array(await obj.arrayBuffer());
-      return { key: obj.key, bytes, customMetadata: obj.customMetadata };
+      return {
+        key: obj.key,
+        bytes,
+        ...(obj.customMetadata ? { customMetadata: obj.customMetadata } : {}),
+      };
     },
     async delete(keys) {
       const list = (Array.isArray(keys) ? keys : [keys]).map(assertLibraryKey);
@@ -107,13 +113,13 @@ export function libraryStore(env: Env): LibraryBlobStore {
       const res = await measured(env, "class_a", () =>
         env.LIBRARY.list({
           prefix,
-          cursor,
+          ...(cursor !== undefined ? { cursor } : {}),
           limit: Math.min(1000, Math.max(1, limit)),
         }),
       );
       return {
         keys: res.objects.map((o) => o.key),
-        cursor: res.truncated ? res.cursor : undefined,
+        ...(res.truncated ? { cursor: res.cursor } : {}),
         truncated: res.truncated,
       };
     },

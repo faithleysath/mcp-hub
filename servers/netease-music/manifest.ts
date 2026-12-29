@@ -5,4 +5,4 @@ export const manifest = {
   instructions:
     "网易云音乐目前是占位服务，仅提供 echo 工具测试连通性。音乐查询等功能将在服务重写后接入。",
   tools,
-};
+} as const;

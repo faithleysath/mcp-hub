@@ -5,6 +5,7 @@ import type { BaseMeta, FreshnessTier } from "./matrix";
 import { judgeFreshness } from "./matrix";
 
 export type SnapshotMeta = BaseMeta & {
+  source: "local_d1" | "upstream";
   refreshAttempted: boolean;
   refreshErrorCode: string | null;
   trace: string[];

@@ -1,3 +1,4 @@
+import { migrations } from "../migrations";
 import { it, expect, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
@@ -95,7 +96,7 @@ function sqliteD1(db: DatabaseSync): D1Database {
 
 function makeAdapterEnv() {
   const raw = new DatabaseSync(":memory:");
-  raw.exec(readFileSync("gateway/migrations-tomato/0001_library.sql", "utf8"));
+  raw.exec(migrations("TOMATO_DB").join("\n"));
   const tdb = sqliteD1(raw);
   const now = Date.now();
   raw
@@ -104,8 +105,8 @@ function makeAdapterEnv() {
   const invokeMethod = vi.fn(async () => ({
     ok: false,
     code: "TOOL_NOT_ALLOWED",
-    safeMessage:
-      "Connect tomato-novel account at https://mcp.isok.dev/servers/tomato-novel",
+    reason: "connect",
+    safeMessage: "PRIVATE",
     retryable: false,
   }));
   const env = {
@@ -140,9 +141,22 @@ async function callAdapter(
     data: { params: { arguments: args } },
     body: new TextEncoder().encode(JSON.stringify(args)),
   } as any);
-  return res as Response;
+  return res;
 }
 
+it("rejects an unconfirmed purge before any library operation", async () => {
+  const { env, invokeMethod } = makeAdapterEnv();
+  const res = await callAdapter(env, "manage_library", {
+    action: "purge_book_bodies",
+    book_id: "123",
+  });
+  expect(res.inlineError).toMatchObject({
+    code: "INVALID_ARGUMENTS",
+    noWrite: true,
+    hint: expect.stringContaining("confirm_purge"),
+  });
+  expect(invokeMethod).not.toHaveBeenCalled();
+});
 it("Code Mode run_code surfaces safe tomato account connection guidance without leaking arbitrary errors", async () => {
   const { env } = makeAdapterEnv();
   const invoke = async (
@@ -189,7 +203,7 @@ it("Code Mode run_code surfaces safe tomato account connection guidance without 
       },
     });
   await expect(
-    runCode("await hub.bilibili.echo({})", evilInvoke as any),
+    runCode("await hub.ai.echo({})", evilInvoke),
   ).rejects.toMatchObject({
     code: "TOOL_NOT_ALLOWED",
     message: "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint",

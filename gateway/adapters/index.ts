@@ -1,3 +1,7 @@
+import { vaultConfigured } from "./tomato/vault-crypto";
+import { hasLibrary } from "../policy/library";
+import { hasBucket } from "../policy/files";
+import { policy } from "../../shared/policy";
 import { formatZodIssues } from "../../shared/issues";
 import type { ServiceSlug } from "../../shared/services";
 import type { Env } from "../env";
@@ -6,14 +10,15 @@ import { tools as fileTools } from "../../servers/files/tools";
 import { tools as aiTools } from "../../servers/ai/tools";
 import { tools as musicTools } from "../../servers/netease-music/tools";
 import { tools as biliTools } from "../../servers/bilibili/tools";
-import { files } from "../features/files";
+import { fileHandlers, type FileContext } from "./files";
+import { guardFiles } from "../policy/files";
 import { Fault } from "../policy/dependencies";
 import { makeFreshness } from "../../shared/contracts";
 import { toolFailure, LocalRejection } from "../../shared/failure";
-import { type ServiceManifest } from "../../shared/mcp";
+import { type ToolDef, type Handlers, toolPolicy } from "../../shared/mcp";
 import { z } from "zod";
 import { attachImageBlocks, type ToolResponse } from "../codemode/images";
-import type { StagedImage, FilesPort } from "../../shared/files-port";
+import type { StagedImage } from "../../shared/files-port";
 import { createFilesPort } from "../policy/files";
 type Call = {
   internal?: boolean;
@@ -29,11 +34,11 @@ type Call = {
   body: Uint8Array;
 };
 
-export async function inline(
+export async function inline<T extends readonly ToolDef[]>(
   call: Call,
   source: ServiceSlug,
-  tools: ServiceManifest["tools"],
-  run: (a: any, ctx: { files: FilesPort }) => Promise<any>,
+  tools: T,
+  handlers: Handlers<T, FileContext, "freshness">,
 ) {
   const { id, tool, data } = call;
   const images: StagedImage[] = [];
@@ -46,18 +51,28 @@ export async function inline(
       hint = formatZodIssues(def.inputSchemaObj, parsed.error);
       throw new LocalRejection();
     }
-    const args = parsed.data;
-    const value = await run(args, {
+    call.signal.throwIfAborted();
+    if (source === "files") guardFiles(call.env);
+    // The matched definition owns both the parser and the handler key.
+    const run = handlers[def.name as T[number]["name"]] as (
+      args: unknown,
+      ctx: FileContext,
+    ) => Promise<object>;
+    const value = await run(parsed.data, {
+      env: call.env,
+      signal: call.signal,
+      raw: !call.internal || !!call.raw,
       files: createFilesPort(call.env, source, images, call.signal),
     });
-    if (value instanceof Response) return value;
     const structuredContent = def.output.parse({
       freshness: makeFreshness(0),
       ...value,
     });
     const headers = {
       "X-MCP-Outcome": "ok",
-      "X-MCP-Cache": value.freshness?.cached ? "hit" : "miss",
+      "X-MCP-Cache": toolPolicy(def.annotations).bypassCache
+        ? "bypass"
+        : "miss",
     };
     if (call.internal)
       return Object.assign(new Response(null, { headers }), {
@@ -106,20 +121,47 @@ export async function inline(
   }
 }
 type Adapter = (c: Call) => Promise<ToolResponse>;
-function echo(service: ServiceSlug, tools: ServiceManifest["tools"]): Adapter {
-  return (c) =>
-    inline(c, service, tools, async ({ message }) => ({
-      echo: message,
-      service,
-    }));
+function echo(service: ServiceSlug, tools: typeof aiTools) {
+  return adapter(
+    (c) =>
+      inline(c, service, tools, {
+        echo: async ({ message }: { message: string }) => ({
+          echo: message,
+          service,
+        }),
+      }),
+    () => true,
+    service,
+  );
 }
-export const adapters: Record<ServiceSlug, Adapter> = {
-  files: (c) =>
-    inline(c, "files", fileTools, (a, ctx) =>
-      files(c.env, c.tool, a, ctx.files, c.signal, !c.internal || !!c.raw),
-    ),
+function adapter(
+  invoke: Adapter,
+  ready: (env: Env) => boolean,
+  placeholder?: ServiceSlug,
+) {
+  return Object.assign(invoke, { ready, placeholder });
+}
+export const adapters: Record<ServiceSlug, ReturnType<typeof adapter>> = {
+  files: adapter(
+    (c) => inline(c, "files", fileTools, fileHandlers),
+    (env) => policy.upstreams.r2 !== false && hasBucket(env),
+  ),
+  "tomato-novel": adapter(
+    tomato,
+    (env) =>
+      !!env.TOMATO_DB &&
+      !!env.TOMATO_RUNTIME &&
+      vaultConfigured(env) &&
+      hasLibrary(env),
+  ),
   ai: echo("ai", aiTools),
-  "tomato-novel": (c) => tomato(c),
   bilibili: echo("bilibili", biliTools),
   "netease-music": echo("netease-music", musicTools),
 };
+export function ready(slug: ServiceSlug, env: Env) {
+  return (
+    !!env.DB &&
+    policy.services[slug]?.enabled !== false &&
+    adapters[slug].ready(env)
+  );
+}

@@ -37,7 +37,7 @@ export function tokenizeForIndex(text: string): string {
     else if (run.chars.length === 1) tokens.push(run.chars[0]!);
     else
       for (let i = 0; i < run.chars.length - 1; i++)
-        tokens.push(run.chars[i] + run.chars[i + 1]);
+        tokens.push(run.chars.slice(i,i+2).join(""));
   }
   return tokens.join(" ");
 }
@@ -80,7 +80,7 @@ export function buildFtsQuery(
     } else {
       const bis: string[] = [];
       for (let i = 0; i < run.chars.length - 1; i++)
-        bis.push(run.chars[i] + run.chars[i + 1]);
+        bis.push(run.chars.slice(i,i+2).join(""));
       clauses.push(`"${bis.join(" ")}"`);
       terms.push(s);
     }

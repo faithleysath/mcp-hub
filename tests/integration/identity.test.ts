@@ -1,7 +1,7 @@
+import { migrations } from "../migrations";
 import { consentCsp, pageHeaders, publicCsp } from "../../shared/security";
 import { TooLarge } from "../../shared/crypto";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
 import { it, expect, vi, afterEach } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 import { sha256Hex as digest } from "../../shared/crypto";
@@ -12,13 +12,7 @@ afterEach(() => {
 const origin = "https://mcp.isok.dev";
 function setup(owner = "88") {
   const db = new DatabaseSync(":memory:");
-  db.exec(
-    ["0001_init", "0002_phase3", "0003_garden_cleanup"]
-      .map((name) =>
-        readFileSync("gateway/migrations/" + name + ".sql", "utf8"),
-      )
-      .join("\n"),
-  );
+  db.exec(migrations("DB").join("\n"));
   const ok = { limit: async () => ({ success: true }) };
   const env = {
     DB: {
@@ -148,7 +142,7 @@ it.each(["", "89", "088", "88.0", "88 ", "88"])(
     const state = new URL(start.headers.get("Location")!).searchParams.get(
       "state",
     );
-    const cookie = start.headers.get("Set-Cookie")!.split(";")[0];
+    const cookie = start.headers.get("Set-Cookie")!.split(";")[0] ?? "";
     const done = await send("/auth/github/callback?code=x&state=" + state, {
       headers: { cookie },
     });
@@ -171,7 +165,7 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
   const state = new URL(start.headers.get("Location")!).searchParams.get(
     "state",
   );
-  const cookie = start.headers.get("Set-Cookie")!.split(";")[0];
+  const cookie = start.headers.get("Set-Cookie")!.split(";")[0] ?? "";
   const cb = (s: string) =>
     send(
       "/auth/github/callback?code=x&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth&state=" +
@@ -194,9 +188,9 @@ it("binds GitHub callback to browser; keeps only hash and stable numeric identit
     .find((x) => x.startsWith("__Host-hub="))!;
   expect(sid).toMatch(/Secure; HttpOnly; SameSite=Lax; Path=\//);
   expect(db.prepare("SELECT * FROM web_sessions").get()?.session_hash).toBe(
-    await digest(sid.split(";")[0].split("=")[1]),
+    await digest(sid.split(";")[0]?.split("=")[1] ?? ""),
   );
-  const headers = { cookie: sid.split(";")[0], origin };
+  const headers = { cookie: sid.split(";")[0] ?? "", origin };
   const me = await send("/api/me", { headers });
   const { login, csrf } = await me.json<{ login: string; csrf: string }>();
   expect(login).toBe("me");

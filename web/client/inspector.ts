@@ -207,7 +207,11 @@ function outputPanel(schema: Schema) {
     "degraded",
     "message",
   ];
-  const groups: Record<string, Schema>[] = [{}, {}, {}];
+  const groups: [
+    Record<string, Schema>,
+    Record<string, Schema>,
+    Record<string, Schema>,
+  ] = [{}, {}, {}];
   for (const [name, item] of Object.entries(schema.properties ?? {})) {
     const group = page.includes(name) ? 1 : source.includes(name) ? 2 : 0;
     groups[group][name] = item;
@@ -249,7 +253,7 @@ function jsonView(data: unknown) {
   tokens.forEach((token, i) => {
     pre.append(
       i % 2
-        ? span(tokens[i + 1].startsWith(":") ? "key" : "literal", token)
+        ? span(tokens[i + 1]?.startsWith(":") ? "key" : "literal", token)
         : token,
     );
   });
@@ -273,7 +277,7 @@ function rawPanel(t: Contract, briefText?: string) {
         "div",
         "",
         el("dt", "", code(key)),
-        el("dd", "", code(v), span("", labels[key][v ? 0 : 1])),
+        el("dd", "", code(v), span("", labels[key]?.[v ? 0 : 1] ?? String(v))),
       ),
     );
   }
@@ -312,7 +316,7 @@ function inspect(t: Contract, row: HTMLDetailsElement) {
     });
     if (focus) {
       if (y < 2 || anchored) row.scrollIntoView({ block: "start" });
-      panes[i].button.focus({ preventScroll: true });
+      panes[i]?.button.focus({ preventScroll: true });
     }
   }
   const input = properties(t.inputSchema, false);

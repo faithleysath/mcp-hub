@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { current } from "./migrations";
+import { rules } from "./rules";
 import { z } from "zod";
 import { services } from "../shared/services";
 import tools from "../catalog/tools.json";
@@ -24,20 +26,20 @@ const system = `你是独立的 AGENTS.md 审稿人。用户消息是待审数�
 
 export function buildAgentsFacts() {
   const ctx = agentsContext();
-  const lint = readFileSync("scripts/lint.ts", "utf8");
-  const release = readFileSync(".github/workflows/ci.yml", "utf8")
-    .split(/^  release:\s*$/m)[1]
-    .split(/^  \S/m)[0];
+  const release =
+    readFileSync(".github/workflows/ci.yml", "utf8")
+      .split(/^  release:\s*$/m)[1]
+      ?.split(/^  \S/m)[0] ?? "";
   const by_service = Object.fromEntries(
     services.map(({ slug }) => [
       slug,
       tools.filter((t) => t.service === slug).length,
     ]),
   );
-  const migrations = (dir: string) =>
-    readdirSync(`gateway/${dir}`)
-      .filter((p) => p.endsWith(".sql"))
-      .sort();
+  const { targets } = current();
+  const migrations: Record<string, string[]> = Object.fromEntries(
+    targets.map((t) => [t.binding, t.files.map((f) => f.name)]),
+  );
   return {
     services: services.map(({ slug, kind }) => ({
       slug,
@@ -47,20 +49,7 @@ export function buildAgentsFacts() {
         tools.some((t) => t.service === slug && t.name === "echo"),
     })),
     tool_counts_summary: { total: tools.length, by_service },
-    lint_rules: [
-      ...new Set([
-        ...Array.from(lint.matchAll(/errors\.add\("([^"]+)"\)/g), (m) => m[1]),
-        ...[
-          "configErrors",
-          "serverContract",
-          "cycles",
-          "artifact",
-          "prettier",
-          "lintAllPrompts",
-          "lintAgentsDoc",
-        ].filter((name) => lint.includes(name)),
-      ]),
-    ],
+    lint_rules: Object.keys(rules),
     package_scripts: [...ctx.npmScripts],
     top_level_dirs: [...ctx.roots],
     ci_release_steps: Array.from(
@@ -68,11 +57,12 @@ export function buildAgentsFacts() {
       (m) => m[1],
     ),
     active_env_names: [...ctx.envNames].sort(),
-    migrations: {
-      DB: migrations("migrations"),
-      TOMATO_DB: migrations("migrations-tomato"),
-      do_tags: ctx.migrationTags,
-    },
+    d1: targets.map(({ binding, database_name, migrations_dir }) => ({
+      binding,
+      database_name,
+      migrations_dir,
+    })),
+    migrations: Object.assign(migrations, { do_tags: ctx.migrationTags }),
     localized_catalog: {
       total: tools.length,
       with_zh_title_or_desc: localized,

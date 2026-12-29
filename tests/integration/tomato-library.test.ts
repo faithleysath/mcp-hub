@@ -1,6 +1,6 @@
+import { migrate } from "../migrations";
 import { it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { readFileSync } from "node:fs";
 import { compatibility } from "./harness";
 import { libraryStore } from "../../gateway/policy/library";
 import type { Env } from "../../gateway/env";
@@ -50,18 +50,22 @@ const it30 = (name: string, fn: () => Promise<unknown>, timeout = 60_000) =>
 
 let mf: Miniflare;
 let tdb: D1Database;
+let mainDb: D1Database, otherDb: D1Database;
+async function sentinels() {
+  return Promise.all(
+    [mainDb, otherDb].map((db) =>
+      db
+        .prepare("SELECT * FROM isolation_probe ORDER BY owner")
+        .all()
+        .then((r) => r.results),
+    ),
+  );
+}
+let baseline: Awaited<ReturnType<typeof sentinels>>;
 let store: LibraryBlobStore;
 
 const NOW0 = Date.UTC(2026, 11, 28, 12, 0, 0); // Monday after 03:00 UTC
 const B1 = "7422707296066604094";
-
-async function sqlExecAll(db: D1Database, file: string) {
-  const sql = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => !l.trim().startsWith("--"))
-    .join(" ");
-  await db.exec(sql);
-}
 
 beforeAll(async () => {
   mf = new Miniflare(
@@ -75,16 +79,28 @@ beforeAll(async () => {
             "export default { async fetch() { return new Response('ok'); } }",
         },
       ],
-      d1Databases: ["DB", "TOMATO_DB"],
+      d1Databases: ["DB", "TOMATO_DB", "OTHER_DB"],
       r2Buckets: ["LIBRARY"],
     }),
   );
-  const mainDb = (await mf.getD1Database("DB")) as unknown as D1Database;
-  await sqlExecAll(mainDb, "gateway/migrations/0001_init.sql");
-  await sqlExecAll(mainDb, "gateway/migrations/0002_phase3.sql");
-  await sqlExecAll(mainDb, "gateway/migrations/0003_garden_cleanup.sql");
+  mainDb = (await mf.getD1Database("DB")) as unknown as D1Database;
+  await migrate(mainDb, "DB");
+  otherDb = (await mf.getD1Database("OTHER_DB")) as unknown as D1Database;
+  for (const [db, owner] of [
+    [mainDb, "gateway"],
+    [otherDb, "other-service"],
+  ] as const) {
+    await db.exec(
+      "CREATE TABLE isolation_probe(owner TEXT PRIMARY KEY, value INTEGER)",
+    );
+    await db
+      .prepare("INSERT INTO isolation_probe VALUES(?,41)")
+      .bind(owner)
+      .run();
+  }
+  baseline = await sentinels();
   tdb = (await mf.getD1Database("TOMATO_DB")) as unknown as D1Database;
-  await sqlExecAll(tdb, "gateway/migrations-tomato/0001_library.sql");
+  await migrate(tdb, "TOMATO_DB");
   const r2 = await mf.getR2Bucket("LIBRARY");
   const mem = new Map<string, Uint8Array>();
   store = {
@@ -998,6 +1014,12 @@ it30(
 it30(
   "stores zero credentials in TOMATO_DB schema and leaves main DB untouched",
   async () => {
+    await syncDirectoryRows(tdb, "7422707296066604095", [], "isolation", NOW0);
+    expect(await sentinels()).toEqual(baseline);
+    expect(baseline).toEqual([
+      [{ owner: "gateway", value: 41 }],
+      [{ owner: "other-service", value: 41 }],
+    ]);
     const schema = await tdb
       .prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")
       .all<{ name: string; sql: string }>();

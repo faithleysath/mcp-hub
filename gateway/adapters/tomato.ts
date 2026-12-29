@@ -1,9 +1,7 @@
+import { accountHint } from "./failures";
+import { toolPolicy } from "../../shared/mcp";
 import { z } from "zod";
-import {
-  toolFailure,
-  failureCode,
-  appAccountAuthMessage,
-} from "../../shared/failure";
+import { toolFailure, failureCode } from "../../shared/failure";
 import { Fault } from "../../shared/failure";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { executeTomatoTool } from "../../servers/tomato-novel/tools/handlers";
@@ -35,13 +33,6 @@ type AdapterCall = {
   body: Uint8Array;
 };
 
-const WRITE_TOOLS = new Set([
-  "post_community",
-  "update_shelf",
-  "put_progress",
-  "put_mark",
-  "manage_library",
-]);
 const LOCAL_ONLY_TOOLS = new Set(["search_library", "put_mark"]);
 
 function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
@@ -59,6 +50,7 @@ function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
             });
             if (res.ok) return res.value;
             throw new TomatoError(res.code, res.safeMessage, {
+              reason: res.reason,
               retryable: res.retryable,
               retryAfterSec: res.retryAfterSec,
               httpStatus: res.httpStatus,
@@ -73,30 +65,6 @@ function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
     pub: makeProxy("pub") as unknown as TomatoApi["pub"],
     usr: makeProxy("usr") as unknown as TomatoApi["usr"],
   };
-}
-
-function refreshErrorFromMeta(sc?: Record<string, any>): string | null {
-  if (!sc?.degraded) return null;
-  switch (sc.message) {
-    case "Upstream rate limited the refresh; serving stored snapshot":
-      return "RATE_LIMITED";
-    case "Upstream refresh timed out; serving stored snapshot":
-      return "TIMEOUT";
-    case "Account session needs reconnect; serving local snapshot":
-      return "TOOL_NOT_ALLOWED";
-    case "Upstream returned an empty payload; preserved last valid snapshot":
-    case "Upstream returned an empty result":
-      return "UPSTREAM_EMPTY";
-    case "Upstream refresh failed; serving stored snapshot":
-    case "Book detail refresh failed; serving stored metadata":
-    case "Directory refresh failed; serving local directory":
-    case "Shelf refresh failed; serving local shelf mirror":
-    case "Progress refresh failed; serving local progress mirror":
-    case "Upstream refresh failed; serving archived chapter version":
-      return "REQUEST_FAILED";
-    default:
-      return null;
-  }
 }
 
 function sanitizeTrace(trace: string[]): string[] {
@@ -126,8 +94,11 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
   const parsed = def?.inputSchemaObj.safeParse(c.data.params.arguments ?? {});
 
   const metaBase = (
-    sc?: Record<string, any>,
+    sc?: import("../../servers/tomato-novel/freshness/matrix").BaseMeta & {
+      account?: { verified_at?: string | undefined };
+    },
     lastVerifiedAt: string | null = null,
+    refreshErrorCode: string | null = null,
   ) => ({
     "dev.isok/tomato": {
       source: sc?.source ?? "upstream",
@@ -140,15 +111,15 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       refresh_attempted:
         !sc ||
         sc.source === "upstream" ||
-        Boolean(sc.stale && sc.degraded && refreshErrorFromMeta(sc)),
+        Boolean(sc.stale && sc.degraded && refreshErrorCode),
       refreshed: sc?.source === "upstream" && sc?.freshness?.cached === false,
       force_refresh: Boolean(
-        parsed?.success
-          ? (parsed.data as Record<string, any>).force_refresh
+        parsed?.success && "force_refresh" in parsed.data
+          ? parsed.data.force_refresh
           : false,
       ),
       local_only: LOCAL_ONLY_TOOLS.has(tool),
-      refresh_error_code: refreshErrorFromMeta(sc),
+      refresh_error_code: refreshErrorCode,
       upstream_trace: [] as string[],
       upstream_api_ids: TOOL_API_IDS[tool] ?? [],
       extra: {},
@@ -197,12 +168,12 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
         };
       },
     };
-    const { data, trace } = await executeTomatoTool(
-      tool,
-      parsed.data as Record<string, any>,
+    const { data, trace, refreshErrorCode } = await executeTomatoTool(
+      def.name,
+      parsed.data,
       ctx,
     );
-    const structuredContent = def.output.parse(data) as Record<string, any>;
+    const structuredContent = def.output.parse(data);
     let lastVerifiedAt: string | null = null;
     try {
       const st = await env.TOMATO_DB.prepare(
@@ -211,11 +182,11 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       if (st?.last_verified_at)
         lastVerifiedAt = new Date(Number(st.last_verified_at)).toISOString();
     } catch {}
-    const meta = metaBase({ ...data, ...structuredContent }, lastVerifiedAt);
+    const meta = metaBase(structuredContent, lastVerifiedAt, refreshErrorCode);
     meta["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
     const headers = {
       "X-MCP-Outcome": "ok",
-      "X-MCP-Cache": WRITE_TOOLS.has(tool)
+      "X-MCP-Cache": toolPolicy(def.annotations).bypassCache
         ? "bypass"
         : structuredContent.freshness.cached
           ? "hit"
@@ -245,7 +216,12 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
 function failure(
   c: AdapterCall,
   e: unknown,
-  meta?: Record<string, any>,
+  meta?: {
+    "dev.isok/tomato": {
+      upstream_trace: string[];
+      refresh_error_code: string | null;
+    };
+  },
   noWrite?: true,
 ): ToolResponse {
   let code = "REQUEST_FAILED";
@@ -255,7 +231,7 @@ function failure(
   let trace: string[] = [];
   if (e instanceof TomatoError) {
     code = e.code;
-    message = e.safeMessage;
+    message = accountHint(e.opts.reason) ?? code;
     retryable = e.retryable;
     retryAfter = e.retryAfterSec;
     trace = e.opts.trace ?? [];
@@ -267,46 +243,19 @@ function failure(
     code = "INVALID_RESPONSE";
     message = "Tool output failed schema validation";
   }
-  const hint =
-    e instanceof TomatoInputError
-      ? e.safeMessage
-      : code === "INVALID_ARGUMENTS"
-        ? [
-            "book_id",
-            "item_id",
-            "post_id",
-            "comment_id",
-            "url",
-            "mode",
-            "para_index",
-            "item_ids",
-            "selection.category_id",
-          ]
-            .map((field) => field + " is required")
-            .concat([
-              'cell_id is required for rank mode; call discover_catalog(mode="mall") and pass a rank card cell_id from rank_cards',
-              "query is required for this mode",
-              "author_id or book_id is required for author view",
-              "item_id is required for urge view when no local chapters exist",
-            ])
-            .find((x) => x === message)
-        : undefined;
+  const hint = e instanceof TomatoInputError ? e.safeMessage : undefined;
   if (e instanceof TomatoInputError) noWrite = true;
   if (code === "INVALID_ARGUMENTS")
     message = hint ?? "Check required fields and types";
-  if (
-    tomatoTools.find((t) => t.name === c.tool)?.annotations?.readOnlyHint ===
-    false
-  ) {
+  const def = tomatoTools.find((t) => t.name === c.tool);
+  if (def && !toolPolicy(def.annotations).allowReplay) {
     retryable = false;
     retryAfter = undefined;
-    message =
-      hint ?? appAccountAuthMessage("tomato-novel." + c.tool, message) ?? code;
   }
   const headers = { "X-MCP-Outcome": "tool_error", "X-MCP-Cache": "bypass" };
-  if (meta && trace.length && (meta as any)["dev.isok/tomato"])
-    (meta as any)["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
-  const result: Record<string, any> = {
+  if (meta && trace.length)
+    meta["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
+  const result = {
     isError: true,
     content: [
       {
@@ -334,12 +283,16 @@ function failure(
       },
     },
   };
-  if (meta && (meta as any)["dev.isok/tomato"])
-    (meta as any)["dev.isok/tomato"].refresh_error_code = code;
+  if (meta) meta["dev.isok/tomato"].refresh_error_code = code;
   const response: ToolResponse = Response.json(
     { jsonrpc: "2.0", id: c.id, result },
     { headers },
   );
-  response.inlineError = { code: failureCode(code), hint, noWrite };
+  response.inlineError = {
+    code: failureCode(code),
+    reason: e instanceof TomatoError ? e.opts.reason : undefined,
+    hint,
+    noWrite,
+  };
   return response;
 }

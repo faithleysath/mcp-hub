@@ -5,12 +5,13 @@ export class TomatoError extends Error {
     readonly code: FailureCode,
     readonly safeMessage: string,
     readonly opts: {
+      reason?: "connect" | "expired" | undefined;
       retryable?: boolean;
-      retryAfterSec?: number;
-      httpStatus?: number;
-      upstreamCode?: number | string;
+      retryAfterSec?: number | undefined;
+      httpStatus?: number | undefined;
+      upstreamCode?: number | string | undefined;
       topCode?: number;
-      trace?: string[];
+      trace?: string[] | undefined;
     } = {},
   ) {
     super(safeMessage);

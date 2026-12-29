@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { freshnessSchema } from "./contracts";
-import { defineGatewayTool, READ_ONLY } from "./mcp";
+import { readTool } from "./mcp";
 import type { ServiceSlug } from "./services";
 
 export function echoTool(service: ServiceSlug) {
-  return defineGatewayTool({
+  return readTool({
     name: "echo",
     title: "测试连通性",
     description:
@@ -17,6 +17,6 @@ export function echoTool(service: ServiceSlug) {
       service: z.literal(service).describe("收到请求的服务标识。"),
       freshness: freshnessSchema,
     }),
-    annotations: { ...READ_ONLY, openWorldHint: false },
+    openWorld: false,
   });
 }
