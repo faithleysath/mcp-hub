@@ -14,7 +14,7 @@ export const ttl = z
   .int()
   .min(60)
   .max(limits.max_ttl_sec)
-  .describe("File retention in seconds, normally 72 hours");
+  .describe("文件保留时长，单位为秒。");
 export const name = z
   .string()
   .min(1)
@@ -26,19 +26,19 @@ export const name = z
       s !== "." &&
       s !== "..",
   )
-  .describe("Filename without paths, up to 180 UTF-8 bytes");
+  .describe("文件名，不含路径或首尾空白，按 UTF-8 编码不超过 180 字节。");
 export const mime = z
   .string()
   .max(120)
   .regex(/^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/)
-  .describe("Lowercase media type without parameters");
+  .describe("无参数的小写媒体类型。");
 export const fileKind = z.enum(["image", "audio", "video", "text", "binary"]);
-export const id = z.uuid().describe("Private resource identifier");
+export const id = z.uuid().describe("文件或短链的编号。");
 export const size = z
   .int()
   .min(1)
   .max(limits.max_file_bytes)
-  .describe("Exact byte length");
+  .describe("文件的精确字节数。");
 export const fileObject = z.strictObject({
   file_id: id,
   name,
@@ -131,18 +131,18 @@ export const linkTTL = z
   .min(60)
   .max(limits.max_link_ttl_sec)
   .default(900)
-  .describe("Link lifetime in seconds");
+  .describe("短链有效时长，单位为秒。");
 export const listing = z.strictObject({
-  kind: fileKind.optional().describe("Filter by media kind"),
+  kind: fileKind.optional().describe("按文件类别筛选。"),
   source_service: z
     .enum(serviceSlugs)
     .optional()
-    .describe("Service that saved the file"),
-  query: z.string().max(180).optional().describe("Filename substring"),
+    .describe("保存文件的服务标识。"),
+  query: z.string().max(180).optional().describe("文件名中包含的文字。"),
   cursor: z
     .string()
     .regex(/^\d{13}:[a-f0-9-]{36}$/)
-    .describe("Cursor returned by the previous page")
+    .describe("上一页返回的翻页游标。")
     .optional(),
-  limit: z.int().min(1).max(50).default(20).describe("Page size"),
+  limit: z.int().min(1).max(50).default(20).describe("每页显示的文件数。"),
 });

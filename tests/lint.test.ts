@@ -457,6 +457,47 @@ it("requires strict PASS and zero blocks from magpie", () => {
     expect(reviewSchema.safeParse(bad).success).toBe(false);
 });
 
+it("checks Chinese input descriptions inside array items and schema branches only for localized scopes", () => {
+  const check = (scope: string) =>
+    lintPromptGroup({
+      scope,
+      limits: PROMPT_LIMITS.service,
+      instructions: "管理临时文件。",
+      tools: [
+        {
+          name: "delete_files",
+          description: "删除选中的文件。",
+          inputSchema: {
+            properties: {
+              file_ids: {
+                description: "待删除的文件编号列表。",
+                items: { description: "Private resource identifier" },
+              },
+              options: {
+                description: "筛选条件。",
+                anyOf: [
+                  {
+                    oneOf: [
+                      {
+                        allOf: [
+                          { properties: { name: { description: "Filename" } } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    }).filter((error) => error.endsWith("expected-chinese"));
+  expect(check("files")).toEqual([
+    "files.delete_files.file_ids[]: expected-chinese",
+    "files.delete_files.options[][][].name: expected-chinese",
+  ]);
+  expect(check("unregistered")).toEqual([]);
+});
 it("prompt-lint passes the live hub and all registered services", () => {
   expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
   for (const entry of Object.values(catalogMeta))
@@ -639,14 +680,14 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
       type: "object",
       required: ["book_id"],
       properties: {
-        book_id: { type: "string", description: "Book ID" },
-        offset: { type: "integer", description: "Start position" },
+        book_id: { type: "string", description: "书籍编号。" },
+        offset: { type: "integer", description: "起始位置。" },
         limit: {
           type: "integer",
           default: 10,
           minimum: 1,
           maximum: 50,
-          description: "Items per page",
+          description: "每页条数。",
         },
       },
     },

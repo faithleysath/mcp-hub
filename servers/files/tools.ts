@@ -100,7 +100,9 @@ export const tools = [
     "文件超过直存体积时先预留空间并获取临时直传请求信息。请严格按 upload 中的方法、地址与全部请求头上传原文件，再调用 complete_upload 确认入库。",
     z.strictObject({
       name: name.describe("带扩展名的文件名，不含路径或首尾空白。"),
-      mime_type: mime.describe("无参数的小写媒体类型，须与上传请求头一致。"),
+      mime_type: mime.describe(
+        "无参数的小写媒体类型，须与 upload.headers 中的 Content-Type 一致。",
+      ),
       size_bytes: size.describe("原文件的精确字节数，入库时会严格核对。"),
       ttl_sec: ttl.optional().describe("文件保留时长，单位为秒。"),
     }),
@@ -146,7 +148,9 @@ export const tools = [
     z.strictObject({
       kind: fileKind
         .optional()
-        .describe("按媒体类别筛选，常见结构化文本归入文本类。"),
+        .describe(
+          "按文件类别筛选。JSON、XML、YAML 等结构化文本归入 text，SVG 归入 image，无法归类的文件归入 binary。",
+        ),
       source_service: z
         .enum(serviceSlugs)
         .optional()
@@ -280,7 +284,11 @@ export const tools = [
     "删除储物柜文件",
     "永久删除一个或多个文件并使关联短链全部失效，调用前须确认用户意图。已过期或不存在的编号会自动跳过。",
     z.strictObject({
-      file_ids: z.array(id).min(1).max(20).describe("待删除的文件编号列表。"),
+      file_ids: z
+        .array(id.describe("待删除的文件编号。"))
+        .min(1)
+        .max(20)
+        .describe("待删除的文件编号列表。"),
     }),
     {
       deleted_ids: z

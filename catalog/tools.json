@@ -4810,7 +4810,7 @@
           "type": "string",
           "maxLength": 120,
           "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
-          "description": "无参数的小写媒体类型，须与上传请求头一致。"
+          "description": "无参数的小写媒体类型，须与 upload.headers 中的 Content-Type 一致。"
         },
         "size_bytes": {
           "type": "integer",
@@ -5140,7 +5140,7 @@
       "type": "object",
       "properties": {
         "kind": {
-          "description": "按媒体类别筛选，常见结构化文本归入文本类。",
+          "description": "按文件类别筛选。JSON、XML、YAML 等结构化文本归入 text，SVG 归入 image，无法归类的文件归入 binary。",
           "type": "string",
           "enum": [
             "image",
@@ -5958,7 +5958,7 @@
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-            "description": "Private resource identifier"
+            "description": "待删除的文件编号。"
           },
           "description": "待删除的文件编号列表。"
         }

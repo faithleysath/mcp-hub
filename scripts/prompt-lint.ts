@@ -132,12 +132,20 @@ function checkSchemaParams(
     copies: Map<string, number>;
     warnings: string[];
     output?: boolean;
+    chineseInput: boolean;
   },
 ) {
   if (!schema || typeof schema !== "object") return;
   const text = schema.description;
   if (typeof text === "string") {
     strict.refs(label, text);
+    if (
+      !strict.output &&
+      strict.chineseInput &&
+      text &&
+      !/\p{Script=Han}/u.test(text)
+    )
+      errors.push(label + ": expected-chinese");
     if (strict.output) {
       checkForbidden(label, text, errors);
       if (!text.trim()) errors.push(label + ": param-empty");
@@ -277,6 +285,10 @@ export function lintPromptGroup(options: {
   const warnings = options.warnings ?? [];
   const strict = {
     refs: checkRefs,
+    chineseInput:
+      scope === "hub" ||
+      scope.startsWith("hub:") ||
+      PROMPT_HYGIENE_SERVICES.some((slug) => slug === scope),
     copies: new Map<string, number>(),
     warnings,
   };
@@ -455,10 +467,6 @@ export function lintAllPrompts(options: {
     for (const t of svcTools) {
       const id = slug + "." + t.name;
       chinese(id, t.description);
-      for (const [name, field] of Object.entries(
-        t.inputSchema?.properties ?? {},
-      ))
-        chinese(id + "." + name, field.description);
     }
     errors.push(
       ...lintPromptGroup({
