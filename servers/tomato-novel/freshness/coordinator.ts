@@ -16,16 +16,30 @@ type FlightEntry<T> = {
   controller: AbortController;
 };
 
-const inFlight = new Map<string, FlightEntry<unknown>>();
+const inFlightByDb = new WeakMap<
+  D1Database,
+  Map<string, FlightEntry<unknown>>
+>();
 
-// Coalesce concurrent identical read-only refreshes inside one isolate with per-waiter cancellation isolation.
+function flightMap(db: D1Database): Map<string, FlightEntry<unknown>> {
+  let map = inFlightByDb.get(db);
+  if (!map) {
+    map = new Map();
+    inFlightByDb.set(db, map);
+  }
+  return map;
+}
+
+// Coalesce concurrent identical read-only refreshes per db instance with per-waiter cancellation isolation.
 export function runSingleflight<T>(
+  db: D1Database,
   key: string,
   fn: (signal: AbortSignal) => Promise<T>,
   waiterSignal?: AbortSignal,
 ): Promise<T> {
   if (waiterSignal?.aborted)
     return Promise.reject(new TomatoError("INTERRUPTED", "Cancelled"));
+  const inFlight = flightMap(db);
   let flight = inFlight.get(key) as FlightEntry<T> | undefined;
   if (!flight) {
     const controller = new AbortController();
@@ -34,13 +48,11 @@ export function runSingleflight<T>(
       waiters: 0,
       controller,
     };
-    const promise = (async () => {
-      try {
-        return await fn(controller.signal);
-      } finally {
+    const promise = Promise.resolve()
+      .then(() => fn(controller.signal))
+      .finally(() => {
         if (inFlight.get(key) === created) inFlight.delete(key);
-      }
-    })();
+      });
     // Prevent unhandledRejection if every waiter cancels before settlement.
     promise.catch(() => {});
     created.promise = promise;
@@ -186,14 +198,21 @@ export async function readWithSnapshot<T>(opts: {
 
   try {
     const outcome = await runSingleflight(
+      opts.db,
       cacheKey,
-      async () => {
+      async (flightSignal) => {
+        if (flightSignal.aborted)
+          throw new TomatoError("INTERRUPTED", "Cancelled");
         const freshResult = await opts.fetcher();
+        if (flightSignal.aborted)
+          throw new TomatoError("INTERRUPTED", "Cancelled");
         const fetchedAtMs = opts.nowFn ? opts.nowFn() : opts.now;
         const meaningful =
           freshResult.meaningful &&
           (opts.isMeaningful ? opts.isMeaningful(freshResult.value) : true);
         if (meaningful) {
+          if (flightSignal.aborted)
+            throw new TomatoError("INTERRUPTED", "Cancelled");
           await opts.db
             .prepare(
               "INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, stale_hint, fetched_at) VALUES (?,?,?,?,?,?,?,0,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json, stale_hint=0, fetched_at=excluded.fetched_at",

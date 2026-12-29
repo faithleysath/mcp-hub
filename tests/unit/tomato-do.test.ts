@@ -5,6 +5,7 @@ import {
   handleListMarks,
 } from "../../servers/tomato-novel/tools/user-handlers";
 import { readWithSnapshot } from "../../servers/tomato-novel/freshness/coordinator";
+import { handleGetBook } from "../../servers/tomato-novel/tools/public-handlers";
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1597,4 +1598,332 @@ it("coalesces concurrent shelf refreshes, drops fake last_read_at, syncs status 
     .prepare("SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'")
     .get() as { n: number };
   expect(negRowsAfter.n).toBe(2);
+});
+
+it("P1-1: cancelled shelf and snapshot refreshes never overwrite newer data", async () => {
+  // 1) Shelf refresh: A hangs on [1], A cancels, B writes [2], then A resolves [1].
+  const { libDb, env } = makeHarness();
+  let releaseA!: () => void;
+  const gateA = new Promise<void>((r) => (releaseA = r));
+  let calls = 0;
+  const makeCtx = (signal?: AbortSignal) =>
+    ({
+      db: env.TOMATO_DB,
+      now: () => 1_700_001_000_000,
+      signal,
+      api: {
+        usr: {
+          shelfList: vi.fn(async (kind: string) => {
+            if (kind === "shelf") {
+              calls++;
+              const n = calls;
+              if (n === 1) {
+                await gateA;
+                return {
+                  json: {
+                    code: 0,
+                    data: {
+                      book_shelf_info_all: [
+                        { book_id: "7200000000000000001", modify_time: 100 },
+                      ],
+                    },
+                  },
+                  trace: ["API-123:0"],
+                };
+              }
+              return {
+                json: {
+                  code: 0,
+                  data: {
+                    book_shelf_info_all: [
+                      { book_id: "7200000000000000002", modify_time: 200 },
+                    ],
+                  },
+                },
+                trace: ["API-123:0"],
+              };
+            }
+            return { json: { code: 0, data: { detail_list: [] } }, trace: [] };
+          }),
+        },
+      },
+    }) as any;
+
+  const acA = new AbortController();
+  const shelfA = handleListShelf(
+    { view: "shelf", force_refresh: true, enrich: false },
+    makeCtx(acA.signal),
+  );
+  await waitFor(() => calls === 1);
+  acA.abort();
+  await expect(shelfA).rejects.toMatchObject({ code: "INTERRUPTED" });
+
+  const shelfB = await handleListShelf(
+    { view: "shelf", force_refresh: true, enrich: false },
+    makeCtx(),
+  );
+  expect(shelfB.items.map((x: any) => x.book_id)).toEqual([
+    "7200000000000000002",
+  ]);
+  releaseA();
+  await new Promise((r) => setTimeout(r, 30));
+  const shelfRows = libDb
+    .prepare("SELECT book_id FROM tomato_shelf WHERE in_shelf = 1")
+    .all() as { book_id: string }[];
+  expect(shelfRows.map((x) => x.book_id)).toEqual(["7200000000000000002"]);
+
+  // 2) Snapshot refresh: A hangs on [1], A cancels, B writes [2], then A resolves [1].
+  let releaseSnapA!: () => void;
+  const snapGateA = new Promise<void>((r) => (releaseSnapA = r));
+  const acSnapA = new AbortController();
+  let snapStarted = false;
+  const snapA = readWithSnapshot({
+    db: env.TOMATO_DB,
+    lane: "user",
+    accountScope: "race-acct",
+    apiId: "API-133",
+    tier: "F5",
+    windowSec: 120,
+    params: { view: "history" },
+    forceRefresh: true,
+    now: 1_700_001_000_000,
+    signal: acSnapA.signal,
+    fetcher: async () => {
+      snapStarted = true;
+      await snapGateA;
+      return { value: { v: 1 }, meaningful: true, trace: ["API-133:0"] };
+    },
+  });
+  await waitFor(() => snapStarted);
+  acSnapA.abort();
+  await expect(snapA).rejects.toMatchObject({ code: "INTERRUPTED" });
+
+  const snapB = await readWithSnapshot({
+    db: env.TOMATO_DB,
+    lane: "user",
+    accountScope: "race-acct",
+    apiId: "API-133",
+    tier: "F5",
+    windowSec: 120,
+    params: { view: "history" },
+    forceRefresh: true,
+    now: 1_700_001_001_000,
+    fetcher: async () => ({
+      value: { v: 2 },
+      meaningful: true,
+      trace: ["API-133:0"],
+    }),
+  });
+  expect(snapB.value).toEqual({ v: 2 });
+  releaseSnapA();
+  await new Promise((r) => setTimeout(r, 30));
+  const savedSnap = libDb
+    .prepare(
+      "SELECT payload_json FROM tomato_snapshots WHERE account_scope = 'race-acct'",
+    )
+    .get() as { payload_json: string };
+  expect(JSON.parse(savedSnap.payload_json)).toEqual({ v: 2 });
+});
+
+it("P1-2: isolates singleflight entries per D1Database instance", async () => {
+  const h1 = makeHarness();
+  const h2 = makeHarness();
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const run = (db: D1Database, id: number) =>
+    readWithSnapshot({
+      db,
+      lane: "user",
+      accountScope: "same-scope",
+      apiId: "API-133",
+      tier: "F5",
+      windowSec: 120,
+      params: { view: "history" },
+      forceRefresh: true,
+      now: 1_700_002_000_000,
+      fetcher: async () => {
+        calls++;
+        await gate;
+        return { value: { db: id }, meaningful: true, trace: [] };
+      },
+    });
+  const p1 = run(h1.env.TOMATO_DB, 1);
+  const p2 = run(h2.env.TOMATO_DB, 2);
+  await waitFor(() => calls === 2);
+  release();
+  const [r1, r2] = (await Promise.all([p1, p2])) as any[];
+  expect(r1.value).toEqual({ db: 1 });
+  expect(r2.value).toEqual({ db: 2 });
+  const c1 = h1.libDb
+    .prepare("SELECT payload_json FROM tomato_snapshots WHERE api_id = 'API-133'")
+    .all() as { payload_json: string }[];
+  const c2 = h2.libDb
+    .prepare("SELECT payload_json FROM tomato_snapshots WHERE api_id = 'API-133'")
+    .all() as { payload_json: string }[];
+  expect(c1.map((x) => JSON.parse(x.payload_json))).toEqual([{ db: 1 }]);
+  expect(c2.map((x) => JSON.parse(x.payload_json))).toEqual([{ db: 2 }]);
+});
+
+it("P1-3: separates get_book(short_url) snapshot and singleflight keys by URL", async () => {
+  const { env } = makeHarness();
+  const url1 = "https://changdunovel.com/wap/share-v2.html?book_id=101";
+  const url2 = "https://changdunovel.com/wap/share-v2.html?book_id=202";
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const ctx = {
+    db: env.TOMATO_DB,
+    now: () => 1_700_003_000_000,
+    api: {
+      pub: {
+        bookView: vi.fn(async (_view: string, opts: { url?: string }) => {
+          calls++;
+          await gate;
+          const short = opts.url === url1 ? "https://t.cn/101" : "https://t.cn/202";
+          return { data: { short_url: short }, trace: ["API-099:0"] };
+        }),
+      },
+    },
+  } as any;
+  const p1 = handleGetBook(
+    { view: "short_url", url: url1, force_refresh: true },
+    ctx,
+  );
+  const p2 = handleGetBook(
+    { view: "short_url", url: url2, force_refresh: true },
+    ctx,
+  );
+  await waitFor(() => calls === 2);
+  release();
+  const [r1, r2] = (await Promise.all([p1, p2])) as any[];
+  expect(calls).toBe(2);
+  expect(r1.short_url).toBe("https://t.cn/101");
+  expect(r2.short_url).toBe("https://t.cn/202");
+});
+
+it("P1-4 & enrich details: omits missing progress timestamp, rejects falsy code, and keeps valid chapter count", async () => {
+  const { libDb, env } = makeHarness();
+  const bidNoTs = "7300000000000000001";
+  const bidHasTs = "7300000000000000002";
+  const existingTs = 1_700_000_555_000;
+  const ctx = {
+    db: env.TOMATO_DB,
+    now: () => 1_700_004_000_000,
+    api: {
+      usr: {
+        progressList: vi
+          .fn()
+          .mockResolvedValueOnce({
+            list: [
+              { book_id: bidNoTs, item_id: "1", chapter_title: "第一章" },
+              {
+                book_id: bidHasTs,
+                item_id: "2",
+                chapter_title: "第二章",
+                read_timestamp_ms: existingTs,
+              },
+            ],
+            trace: [],
+          })
+          .mockResolvedValueOnce({
+            list: [{ book_id: bidHasTs, item_id: "2", chapter_title: "第二章" }],
+            trace: [],
+          }),
+        shelfList: vi.fn(async (kind: string) => {
+          if (kind === "shelf") {
+            return {
+              json: {
+                code: 0,
+                data: {
+                  book_shelf_info_all: [
+                    {
+                      book_id: bidNoTs,
+                      modify_time: 1_700_009_000_000,
+                      serial_count: 88,
+                      creation_status: 0,
+                    },
+                    {
+                      book_id: bidHasTs,
+                      modify_time: 1_700_009_000_000,
+                    },
+                  ],
+                },
+              },
+              trace: ["API-123:0"],
+            };
+          }
+          return {
+            json: {
+              code: null,
+              data: { detail_list: [] },
+            },
+            trace: [],
+          };
+        }),
+      },
+    },
+  } as any;
+
+  await handleGetProgress({ view: "all", force_refresh: true }, ctx);
+  // Missing read_timestamp_ms must not overwrite an existing positive timestamp.
+  await handleGetProgress({ view: "all", force_refresh: true }, ctx);
+
+  const shelf1 = await handleListShelf(
+    { view: "shelf", force_refresh: true },
+    ctx,
+  );
+  const m1 = new Map<string, any>(shelf1.items.map((x: any) => [x.book_id, x]));
+  expect("last_read_at" in m1.get(bidNoTs)).toBe(false);
+  expect(m1.get(bidHasTs).last_read_at).toBe(
+    new Date(existingTs).toISOString(),
+  );
+  // code: null must not write 24h negative-cache rows.
+  expect(
+    (
+      libDb
+        .prepare("SELECT COUNT(*) AS n FROM tomato_snapshots WHERE api_id = 'API-130'")
+        .get() as { n: number }
+    ).n,
+  ).toBe(0);
+
+  // API-130 returning serial_count: null or 0 must preserve API-123's 88.
+  ctx.api.usr.shelfList = vi.fn(async (kind: string) => {
+    if (kind === "shelf")
+      return {
+        json: {
+          code: 0,
+          data: {
+            book_shelf_info_all: [{ book_id: bidNoTs, modify_time: 1 }],
+          },
+        },
+        trace: ["API-123:0"],
+      };
+    return {
+      json: {
+        code: "0",
+        data: {
+          detail_list: [
+            {
+              book_id: bidNoTs,
+              book_name: "好书",
+              author_name: "好作者",
+              serial_count: null,
+            },
+          ],
+        },
+      },
+      trace: ["API-130:0"],
+    };
+  });
+  const shelf2 = await handleListShelf(
+    { view: "shelf", force_refresh: true },
+    ctx,
+  );
+  expect(shelf2.items[0]).toMatchObject({
+    book_id: bidNoTs,
+    title: "好书",
+    author: "好作者",
+    serial_count: 88,
+  });
 });

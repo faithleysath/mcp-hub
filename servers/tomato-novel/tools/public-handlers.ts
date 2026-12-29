@@ -398,9 +398,12 @@ export async function handleGetBook(
       "author_id or book_id is required for author view",
     );
   if (view === "short_story") requireId(args.post_id, "post_id");
+  let shortUrlTarget: string | undefined;
   if (view === "short_url") {
-    if (args.url) assertWapShareUrl(String(args.url));
-    else requireId(args.book_id, "book_id");
+    if (args.url) {
+      shortUrlTarget = String(args.url);
+      assertWapShareUrl(shortUrlTarget);
+    } else requireId(args.book_id, "book_id");
   }
 
   const preTrace: string[] = [];
@@ -449,6 +452,9 @@ export async function handleGetBook(
       author_id: authorId,
       post_id: args.post_id,
       item_id: itemId,
+      ...(view === "short_url" && shortUrlTarget
+        ? { url: shortUrlTarget }
+        : {}),
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
       pv: 2,

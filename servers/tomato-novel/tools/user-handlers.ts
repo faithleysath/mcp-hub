@@ -348,9 +348,16 @@ export async function handleListShelf(
     const shouldEnrich = args.enrich !== false;
     const flightKey = `shelf:${scope}:${shouldEnrich ? "enrich" : "bare"}:${args.force_refresh ? "force" : "auto"}`;
     const syncOutcome = await runSingleflight(
+      ctx.db,
       flightKey,
-      async () => {
+      async (flightSignal) => {
+        const checkAborted = () => {
+          if (flightSignal.aborted)
+            throw new TomatoError("INTERRUPTED", "Cancelled");
+        };
+        checkAborted();
         const r = await ctx.api.usr.shelfList("shelf", {});
+        checkAborted();
         const shelfArr = r.json?.data?.book_shelf_info_all;
         if (Number(r.json?.code) !== 0 || !Array.isArray(shelfArr))
           throw new TomatoError(
@@ -362,6 +369,7 @@ export async function handleListShelf(
             },
           );
         const existingLocal = await readLocalShelf(ctx, undefined, 0, 1);
+        checkAborted();
         if (
           shelfArr.length === 0 &&
           existingLocal.total > 0 &&
@@ -379,6 +387,7 @@ export async function handleListShelf(
         const currentRows = await ctx.db
           .prepare("SELECT book_id FROM tomato_shelf WHERE in_shelf = 1")
           .all<{ book_id: string }>();
+        checkAborted();
         const incomingIds = new Set<string>();
         for (const x of shelfArr) {
           const bid = String(x?.book_id ?? "");
@@ -416,8 +425,10 @@ export async function handleListShelf(
               ),
           );
         }
-        for (let i = 0; i < stmts.length; i += 400)
+        for (let i = 0; i < stmts.length; i += 400) {
+          checkAborted();
           await ctx.db.batch(stmts.slice(i, i + 400));
+        }
         // Mark removals only after every upsert succeeded so a mid-sync failure cannot hide half the shelf.
         const removedIds = currentRows.results
           .map((row) => String(row.book_id))
@@ -433,9 +444,13 @@ export async function handleListShelf(
               .bind(now, now, ...part),
           );
         }
-        if (removalStmts.length) await ctx.db.batch(removalStmts);
+        if (removalStmts.length) {
+          checkAborted();
+          await ctx.db.batch(removalStmts);
+        }
 
         if (shouldEnrich) {
+          checkAborted();
           const missing = await ctx.db
             .prepare(
               "SELECT book_id FROM tomato_books WHERE (title = '' OR author = '') AND book_id IN (SELECT book_id FROM tomato_shelf WHERE in_shelf = 1) AND NOT EXISTS (SELECT 1 FROM tomato_snapshots s WHERE s.api_id = 'API-130' AND s.entity_id = tomato_books.book_id AND s.fetched_at > ? ) LIMIT 60",
@@ -444,6 +459,7 @@ export async function handleListShelf(
             .all<{ book_id: string }>();
           const ids = missing.results.map((x) => x.book_id);
           for (let i = 0; i < ids.length; i += 20) {
+            checkAborted();
             const batchIds = ids
               .slice(i, i + 20)
               .map((book_id) => ({ book_id, item_id: "0" }));
@@ -451,30 +467,45 @@ export async function handleListShelf(
               const enr = await ctx.api.usr.shelfList("enrich", {
                 books: batchIds,
               });
+              checkAborted();
               const details = enr.json?.data?.detail_list;
-              if (Number(enr.json?.code) !== 0 || !Array.isArray(details))
+              if (
+                (enr.json?.code !== 0 && enr.json?.code !== "0") ||
+                !Array.isArray(details)
+              )
                 continue;
               const cards: BookCardRow[] = details
-                .map((d: any) => ({
-                  book_id: String(d?.book_id ?? ""),
-                  title: cleanText(d?.book_name, 200),
-                  author: cleanText(d?.author_name ?? d?.author, 100),
-                  cover_url: cleanText(d?.thumb_url, 800),
-                  abstract: cleanText(d?.abstract, 1500),
-                  category: "",
-                  ...(d?.serial_count !== undefined
-                    ? { chapter_count: toInt(d.serial_count) }
-                    : {}),
-                }))
+                .map((d: any) => {
+                  const enrSc =
+                    typeof d?.serial_count === "number" ||
+                    (typeof d?.serial_count === "string" &&
+                      d.serial_count.trim() !== "")
+                      ? Number(d.serial_count)
+                      : NaN;
+                  return {
+                    book_id: String(d?.book_id ?? ""),
+                    title: cleanText(d?.book_name, 200),
+                    author: cleanText(d?.author_name ?? d?.author, 100),
+                    cover_url: cleanText(d?.thumb_url, 800),
+                    abstract: cleanText(d?.abstract, 1500),
+                    category: "",
+                    ...(Number.isSafeInteger(enrSc) && enrSc > 0
+                      ? { chapter_count: enrSc }
+                      : {}),
+                  };
+                })
                 .filter(
                   (c) =>
                     /^\d+$/.test(c.book_id) &&
                     Boolean(c.title || c.author || c.abstract),
                 );
-              if (cards.length)
+              if (cards.length) {
+                checkAborted();
                 await upsertBooks(ctx.db, cards, now, {
                   preserveExistingTitle: true,
                 });
+              }
+              checkAborted();
               await ctx.db.batch(
                 batchIds.map(({ book_id }) =>
                   ctx.db
@@ -484,12 +515,19 @@ export async function handleListShelf(
                     .bind(`enrich:${book_id}`, scope, book_id, now),
                 ),
               );
-            } catch {
+            } catch (e) {
+              if (
+                e instanceof TomatoError &&
+                e.code === "INTERRUPTED" &&
+                flightSignal.aborted
+              )
+                throw e;
               // Enrichment is optional. Failed requests are not negatively cached.
             }
           }
         }
 
+        checkAborted();
         const completedAt = ctx.now();
         await ctx.db
           .prepare(
@@ -813,7 +851,7 @@ export async function handleGetProgress(
           .prepare(
             `INSERT INTO tomato_progress (book_id, item_id, chapter_order, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
              VALUES (?,?,?,?,?,?,?,?, 'upstream', ?)
-             ON CONFLICT(book_id) DO UPDATE SET item_id=excluded.item_id, chapter_order=excluded.chapter_order, chapter_title=excluded.chapter_title, paragraph_id=excluded.paragraph_id, paragraph_offset=excluded.paragraph_offset, progress_rate=excluded.progress_rate, read_timestamp_ms=excluded.read_timestamp_ms, source='upstream', synced_at=excluded.synced_at`,
+             ON CONFLICT(book_id) DO UPDATE SET item_id=excluded.item_id, chapter_order=excluded.chapter_order, chapter_title=excluded.chapter_title, paragraph_id=excluded.paragraph_id, paragraph_offset=excluded.paragraph_offset, progress_rate=excluded.progress_rate, read_timestamp_ms=CASE WHEN excluded.read_timestamp_ms > 0 THEN excluded.read_timestamp_ms ELSE tomato_progress.read_timestamp_ms END, source='upstream', synced_at=excluded.synced_at`,
           )
           .bind(
             bid,
@@ -828,7 +866,7 @@ export async function handleGetProgress(
             toInt(x?.paragraph_offset, 0) ||
               toInt(x?.progress_pos_info_v2?.start_element_offset, 0),
             Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
-            toInt(x?.read_timestamp_ms, now),
+            toInt(x?.read_timestamp_ms, 0),
             now,
           ),
       );
