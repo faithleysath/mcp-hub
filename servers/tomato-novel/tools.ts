@@ -448,7 +448,7 @@ export const tools = [
     name: "search_book_text",
     title: "书内全文搜索",
     description:
-      "在单本小说中实时查找原句，按章节汇总匹配片段，适合追查刚更新的内容。",
+      "只查上游接口并缓存搜索结果快照，不查本地书库正文索引，按章节汇总原句片段，适合查找最新内容。",
     annotations: ro,
     input: z.strictObject({
       book_id: idStr.describe("检索书号。"),
@@ -461,7 +461,11 @@ export const tools = [
       book_id: z.string(),
       query: z.string(),
       total: z.int(),
-      local_fulltext_available: z.boolean(),
+      local_fulltext_available: z
+        .boolean()
+        .describe(
+          "表示该书是否已开启本地正文索引，不表示本次查询使用本地索引；离线检索正文请使用 search_library。",
+        ),
       items: z.array(
         z.strictObject({
           item_id: z.string(),
@@ -473,6 +477,11 @@ export const tools = [
       has_more: z.boolean(),
       next_offset: z.int().nullable(),
       ...baseOutputShape,
+      source: z
+        .enum(["local_d1", "upstream"])
+        .describe(
+          "查询来源。upstream 表示实时上游查询，local_d1 表示本地结果快照缓存。",
+        ),
     }),
   }),
   defineGatewayTool({
@@ -914,6 +923,9 @@ export const tools = [
       has_more: z.boolean(),
       next_offset: z.int().nullable(),
       ...baseOutputShape,
+      source: z
+        .enum(["local_d1"])
+        .describe("查询来源。local_d1 表示纯本地书库检索。"),
     }),
   }),
   defineGatewayTool({

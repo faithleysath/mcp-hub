@@ -671,6 +671,7 @@ describe("search, short_story, related and item_info contracts", () => {
       },
       ctx,
     );
+    expect(p1.source).toBe("upstream");
     expect(p1.returned).toBe(4);
     expect(p1.items.every((x: any) => x.snippet.includes("昆仑山脉"))).toBe(
       true,
@@ -697,6 +698,7 @@ describe("search, short_story, related and item_info contracts", () => {
       ctx,
     );
     expect(cached.freshness.cached).toBe(true);
+    expect(cached.source).toBe("local_d1");
     expect(cached.items[0].snippet.length).toBeGreaterThan(0);
   });
 

@@ -807,5 +807,25 @@ it("closes exactly 64 upstream APIs (49+4+11) and 17 strict tools with safe cont
     visit(t.outputSchema);
     expect(t.outputSchema.properties.freshness).toBeTruthy();
     expect(t.outputSchema.properties.source).toBeTruthy();
+    if (t.name === "search_book_text") {
+      expect(t.outputSchema.properties.source.enum).toEqual([
+        "local_d1",
+        "upstream",
+      ]);
+      expect(t.outputSchema.properties.source.description).toContain(
+        "实时上游查询",
+      );
+      expect(t.outputSchema.properties.local_fulltext_available.description).toContain(
+        "不表示本次查询使用本地索引",
+      );
+      expect(t.description).toContain("只查上游接口");
+      expect(t.description).toContain("不查本地书库正文索引");
+    }
+    if (t.name === "search_library") {
+      expect(t.outputSchema.properties.source.enum).toEqual(["local_d1"]);
+      expect(t.outputSchema.properties.source.description).toContain(
+        "纯本地书库检索",
+      );
+    }
   }
 });
