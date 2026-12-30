@@ -11,7 +11,7 @@ import { accountScope, bookRowToCard, getChapterRow, loadChapterFromR2, localMet
 import type { ToolInput } from "../../tools";
 
 function requireId(v: string | undefined, label: string): string {
-  if (!v) throw new TomatoInputError(`${label} is required`);
+  if (!v) throw new TomatoInputError(`${label} 不能为空`);
   return v;
 }
 
@@ -21,7 +21,7 @@ export async function handleSearchBooks(
 ) {
   const mode = args.mode ?? "search";
   if (["search", "suggest", "character"].includes(mode) && !args.query)
-    throw new TomatoInputError("query is required for this mode");
+    throw new TomatoInputError("该模式需提供 query");
   const windowSec =
     mode === "suggest" || mode === "cue"
       ? FRESHNESS_SECONDS.tenMin
@@ -120,13 +120,13 @@ export async function handleDiscoverCatalog(
   ctx: TomatoToolContext,
 ) {
   const mode = args.mode;
-  if (!mode) throw new TomatoInputError("mode is required");
+  if (!mode) throw new TomatoInputError("mode 不能为空");
   if (mode === "rank" && !args.cell_id)
     throw new TomatoInputError(
-      'cell_id is required for rank mode; call discover_catalog(mode="mall") and pass a rank card cell_id from rank_cards',
+      '榜单需提供 cell_id，请从 discover_catalog(mode="mall") 的 rank_cards 中选择',
     );
   if (mode === "category_books" && !args.selection?.category_id)
-    throw new TomatoInputError("selection.category_id is required");
+    throw new TomatoInputError("selection.category_id 不能为空");
   const isCat = mode === "categories";
   const isUser = mode === "mall" && Boolean(args.personalized);
   const windowSec = isCat ? FRESHNESS_SECONDS.day : FRESHNESS_SECONDS.fiveMin;
@@ -244,4 +244,3 @@ export async function handleDiscoverCatalog(
     _trace: snap.meta.trace,
   };
 }
-

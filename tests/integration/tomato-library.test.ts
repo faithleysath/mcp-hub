@@ -437,7 +437,7 @@ it30(
       ctx,
     );
     expect(fallbackRate.stale).toBe(true);
-    expect(fallbackRate.message).toContain("rate limited");
+    expect(fallbackRate.message).toContain("上游限流");
     const afterRows = await tdb
       .prepare(
         "SELECT fetched_at FROM tomato_snapshots WHERE api_id = 'API-070' AND cache_key = (SELECT cache_key FROM tomato_snapshots WHERE api_id='API-070' LIMIT 1)",

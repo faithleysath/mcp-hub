@@ -22,7 +22,7 @@ type BookRow = {
 };
 
 function requireId(v: string | undefined, label: string): string {
-  if (!v) throw new TomatoInputError(`${label} is required`);
+  if (!v) throw new TomatoInputError(`${label} 不能为空`);
   return v;
 }
 
@@ -32,7 +32,7 @@ export async function handleGetBook(
 ) {
   const view = args.view ?? "detail";
   if (view === "resolve_link") {
-    if (!args.url) throw new TomatoInputError("url is required");
+    if (!args.url) throw new TomatoInputError("url 不能为空");
     const r = await ctx.api.pub.resolveLink(args.url);
     return {
       view,
@@ -125,7 +125,7 @@ export async function handleGetBook(
             degraded: true,
             refreshErrorCode: "REQUEST_FAILED",
             fetchedAtMs: Number(local.detail_fetched_at) || ctx.now(),
-            message: "Book detail refresh failed; serving stored metadata",
+            message: "书籍详情刷新失败，已返回本地资料。",
           }),
           _trace: (e as { opts?: { trace?: string[] } })?.opts?.trace ?? [],
         };
@@ -157,7 +157,7 @@ export async function handleGetBook(
     requireId(args.book_id, "book_id");
   if (view === "author" && !args.author_id && !args.book_id)
     throw new TomatoInputError(
-      "author_id or book_id is required for author view",
+      "作者视图需提供 author_id 或 book_id",
     );
   if (view === "short_story") requireId(args.post_id, "post_id");
   let shortUrlTarget: string | undefined;
@@ -198,7 +198,7 @@ export async function handleGetBook(
     itemId = last?.item_id;
     if (!itemId)
       throw new TomatoInputError(
-        "item_id is required for urge view when no local chapters exist",
+        "本地无章节时，催更视图需提供 item_id",
       );
   }
 
@@ -364,7 +364,7 @@ export async function handleGetDirectory(
           degraded: true,
           refreshErrorCode: "REQUEST_FAILED",
           fetchedAtMs: Number(book?.toc_fetched_at) || ctx.now(),
-          message: "Directory refresh failed; serving local directory",
+          message: "目录刷新失败，已返回本地目录。",
         });
       }
     }
@@ -412,7 +412,7 @@ export async function handleGetDirectory(
   }
 
   const ids = args.item_ids as string[] | undefined;
-  if (!ids?.length) throw new TomatoInputError("item_ids is required");
+  if (!ids?.length) throw new TomatoInputError("item_ids 不能为空");
   if (mode === "item_info") {
     const r = await ctx.api.pub.itemInfo(ids, args.book_id);
     const data = asArray(r.data);
@@ -632,7 +632,7 @@ export async function handleGetChapter(
             degraded: true,
             refreshErrorCode: "REQUEST_FAILED",
             message:
-              "Upstream refresh failed; serving archived chapter version",
+              "刷新失败，已返回归档章节。",
           }),
           _trace: trace,
         };
@@ -765,4 +765,3 @@ export async function handleSearchBookText(
     _trace: snap.meta.trace,
   };
 }
-

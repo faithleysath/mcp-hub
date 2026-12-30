@@ -378,6 +378,23 @@ it("binds the source, checks kinds, and deduplicates GIF previews across both pa
     limits: { image_preview_max_bytes: 2097152 },
   });
 });
+it("update_file replaces metadata and repeats appended text", async () => {
+  const { call } = setup();
+  const {
+    file: { file_id },
+  } = await call("put_file", { name: "a.txt", content: "a" });
+  await call("update_file", {
+    file_id,
+    name: "b.md",
+    mime_type: "text/markdown",
+  });
+  for (let i = 0; i < 2; i++)
+    await call("update_file", { file_id, append_text: "b" });
+  expect(await call("get_file", { file_id, mode: "text" })).toMatchObject({
+    file: { name: "b.md", mime_type: "text/markdown" },
+    text: "abb",
+  });
+});
 it("rolls back failed direct puts and serializes competing appends with a new key", async () => {
   const { env, call, objects, db } = setup();
   vi.spyOn(env.FILES, "put").mockRejectedValueOnce(Error("offline"));

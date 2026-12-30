@@ -156,7 +156,7 @@ export async function handleGetProgress(
   const limit = args.limit ?? 30;
   if (view === "read_chapters") {
     const bookId = args.book_id;
-    if (!bookId) throw new TomatoInputError("book_id is required");
+    if (!bookId) throw new TomatoInputError("book_id 不能为空");
     const snap = await readWithSnapshot({
       db: ctx.db,
       lane: "user",
@@ -223,7 +223,7 @@ export async function handleGetProgress(
 
   const filterBook = view === "book" ? args.book_id : undefined;
   if (view === "book" && !filterBook)
-    throw new TomatoInputError("book_id is required");
+    throw new TomatoInputError("book_id 不能为空");
   const progressMessage = (count: number) =>
     view === "book" && count === 0
       ? '近期列表与单书补查均未查到这本书的进度，不代表未读。可用 view="read_chapters" 查看已读章节。'
@@ -368,7 +368,7 @@ export async function handleGetProgress(
           degraded: true,
           refreshErrorCode: "REQUEST_FAILED",
           fetchedAtMs: fetchedAt || ctx.now(),
-          message: "Progress refresh failed; serving local progress mirror",
+          message: "阅读进度刷新失败，已返回本地副本。",
         }),
         _trace: e instanceof TomatoError ? e.opts.trace ?? [] : [],
       };

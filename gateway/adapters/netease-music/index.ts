@@ -4,7 +4,7 @@ import { Fault } from "../../policy/dependencies";
 import { MusicError } from "../../../servers/netease-music/errors";
 import type { Call } from "../index";
 import type { ToolResponse } from "../../codemode/images";
-import { failureCode, toolFailure } from "../../../shared/failure";
+import { reasons, failureCode, toolFailure } from "../../../shared/failure";
 import { neteasePlaybackEnabled } from "../../../shared/policy";
 import { accountHint } from "../failures";
 import { createLeasePort, type Lease } from "../../policy/leases";
@@ -219,7 +219,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
     const hint = sent
       ? undefined
       : (accountHint("netease-music", reason) ??
-        (hints.get(name) ?? code) + status);
+        (hints.get(name) ?? reasons[code]) + status);
     const response: ToolResponse = Response.json(
       {
         jsonrpc: "2.0",
@@ -229,7 +229,9 @@ export async function netease(call: Call): Promise<ToolResponse> {
           content: [
             {
               type: "text",
-              text: JSON.stringify(toolFailure(code, hint ?? code, false)),
+              text: JSON.stringify(
+                toolFailure(code, hint ?? reasons[code], false),
+              ),
             },
           ],
         },

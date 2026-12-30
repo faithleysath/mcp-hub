@@ -11,7 +11,7 @@ import { accountScope, bookRowToCard, getChapterRow, loadChapterFromR2, localMet
 import type { ToolInput } from "../../tools";
 
 function requireId(v: string | undefined, label: string): string {
-  if (!v) throw new TomatoInputError(`${label} is required`);
+  if (!v) throw new TomatoInputError(`${label} 不能为空`);
   return v;
 }
 
@@ -92,7 +92,7 @@ export async function handleListCommunity(
   if (kind === "chapter_comments" || kind === "para_comments")
     requireId(bookId, "book_id");
   if (kind === "para_comments" && args.para_index === undefined)
-    throw new TomatoInputError("para_index is required");
+    throw new TomatoInputError("para_index 不能为空");
   if (kind === "replies") {
     requireId(args.comment_id, "comment_id");
     if (!bookId) bookId = String(args.comment_id);

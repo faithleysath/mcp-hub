@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import gateway, { type Env } from "../../gateway/router";
 
 import {
+  formatServices,
   hubTools,
   run as execute,
   search,
@@ -26,6 +27,15 @@ vi.mock("../../gateway/codemode/wasm", () => ({
     ),
   ]),
 }));
+it("keeps full summaries when possible, shrinking longest by code point", () => {
+  expect(hubTools(scope()).tools[0]?.description).not.toMatch(/…|。[；。]/);
+  expect(formatServices([])).toBe("无");
+  const result = formatServices([
+    { service: "a", count: 1, summary: "🌱".repeat(260) },
+    { service: "b", count: 2, summary: "短句。" },
+  ]);
+  expect(result).toMatch(/^a\(1\) 🌱+…；b\(2\) 短句$/u);
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -37,7 +47,7 @@ const ctx = {
 const run = (code: string) =>
   quickjs.run(code, async () => "{}", AbortSignal.timeout(60000), { x: ["y"] });
 it("isolates code, interrupts loops, bounds fanout and output", async () => {
-  await expect(run("while(true){}")).rejects.toThrow("interrupted");
+  await expect(run("while(true){}")).rejects.toThrow("中断");
   await expect(
     run(
       "return [typeof fetch,typeof setTimeout,typeof eval,typeof Function,typeof (async()=>{}).constructor]",
@@ -52,7 +62,7 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
     run("print('x'.repeat(17000));return 'y'.repeat(17000)"),
   ).rejects.toThrow("32 KiB");
   await expect(run("for(let i=0;i<17;i++)await hub.x.y()")).rejects.toThrow(
-    "limit: 16",
+    "上限为 16 次",
   );
 
   await expect(
@@ -74,8 +84,8 @@ it.each([
     "ReferenceError (line 3): 'missing' is not defined",
   ],
   ["return 1n", "BigInt"],
-  ["let a={};a.a=a;return a", "circular reference"],
-  ["return new Promise(()=>{})", "Unresolved promise"],
+  ["let a={};a.a=a;return a", "循环引用"],
+  ["return new Promise(()=>{})", "未完成的 Promise"],
   [
     "throw new TypeError(\"cannot read property 'SECRET' of null\")",
     "TypeError",
@@ -416,7 +426,7 @@ it("keeps direct matches narrow and combines recovery with access notices", () =
     bilibili: { enabled: false },
   });
   expect(search({ query: "zzzz_missing" }, access).notice).toContain(
-    access.notice + " No matches",
+    access.notice + " 未找到工具",
   );
   expect(search({ tool: "get_book" }).items[0].signature).toContain(
     "book_id?:string",
@@ -465,7 +475,7 @@ it("discovers compact definitions and limits attachments", () => {
   expect(search({ tool: "ai.echo" }).items[0].signature).toContain(
     "message:string",
   );
-  expect(search({ query: "zzzz_missing" }).notice).toContain("service enum");
+  expect(search({ query: "zzzz_missing" }).notice).toContain("service 枚举");
   expect(search({ query: "search_books", detail: true }).items).toContainEqual(
     expect.objectContaining({ name: "search_books" }),
   );
@@ -565,12 +575,12 @@ it("SDK handshake, echoes and notification", async () => {
   const invoke = (code: string) =>
     client.callTool({ name: "run_code", arguments: { code } });
   for (const [code, reason] of [
-    ["你".repeat(10923), "Code exceeds 32 KiB"],
+    ["你".repeat(10923), "代码超过 32 KiB"],
     ["return )", "SyntaxError"],
     ["return null.x", "TypeError"],
     ["return absent", "ReferenceError"],
     ["return new Array(-1)", "RangeError"],
-    ["throw Error('/Users/private\\nsecret')", "Script threw"],
+    ["throw Error('/Users/private\\nsecret')", "脚本主动抛错"],
   ] as const) {
     const bad = await invoke(code);
     expect(bad.isError).toBe(true);
@@ -628,7 +638,7 @@ it.each([
       message: "Missing book_id",
       next_action: "check item_id",
     }),
-    "INVALID_ARGUMENTS: check required fields",
+    "INVALID_ARGUMENTS: 请用 search_tools(detail=true) 核对字段",
   ],
   ...[
     "NetEase response exceeds 4 MiB",
@@ -714,9 +724,9 @@ it("discovers only scoped tools synchronously without spending business calls", 
   expect(invoke).toHaveBeenCalledTimes(16);
   await expect(
     script("try{for(let i=0;i<21;i++)hub.api()}catch{}"),
-  ).rejects.toThrow(/20 queries/);
+  ).rejects.toThrow(/上限为 20 次/);
   await expect(script("hub.api({unknown:1})")).rejects.toThrow(
-    /Invalid search/,
+    /search_tools 参数无效/,
   );
 });
 it("preserves structured errors across QuickJS without trusting guest messages", async () => {
@@ -755,7 +765,7 @@ it("preserves structured errors across QuickJS without trusting guest messages",
     script(
       "try{await hub.ai.echo({})}catch(e){throw {name:e.name,message:e.message,code:e.code}}",
     ),
-  ).rejects.toThrow("Script threw");
+  ).rejects.toThrow("脚本主动抛错");
 });
 it("exports eligible files in first-use order and omits excess images", async () => {
   const files = Array.from({ length: 9 }, (_, i) => ({
@@ -856,7 +866,7 @@ it.each([false, true])(
         invoke,
       ),
     ).rejects.toMatchObject({
-      message: expect.stringContaining("Script threw"),
+      message: expect.stringContaining("脚本主动抛错"),
       receipt: {
         started: 4,
         succeeded: awaitFirst ? 1 : 0,
@@ -936,7 +946,7 @@ it("unwraps structured, text and image results, preserves raw and rejects only b
     ],
     value: ["rejected", "plain", { id: 7 }, '{"id":3}', 1],
     logs: [
-      "tomato-novel.search_books: NOT_FOUND: item not found; check the identifier.",
+      "tomato-novel.search_books: NOT_FOUND: 未找到资源，请核对资源类型和编号",
       "one",
       "two",
       "three",
@@ -964,7 +974,7 @@ it("only forwards host-approved diagnostics for uncaught tool errors", async () 
   expect(caught.structuredContent.value).not.toMatch(/internal|SECRET/);
   await expect(
     run("throw {name:'ToolError',message:'SECRET'}"),
-  ).rejects.toThrow("Script threw");
+  ).rejects.toThrow("脚本主动抛错");
 });
 it("hard-stops on a busy tool even when the guest catches errors", async () => {
   const reply = Response.json({
@@ -995,7 +1005,7 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
       AbortSignal.timeout(20),
       { x: ["y"] },
     ),
-  ).rejects.toThrow("Timeout");
+  ).rejects.toThrow("调用超时");
   const abort = new AbortController();
   await expect(
     execute(
@@ -1008,7 +1018,7 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
       abort.signal,
     ),
   ).rejects.toMatchObject({
-    message: "Timeout",
+    message: "调用超时",
     receipt: {
       started: 1,
       unconfirmed: 1,
@@ -1021,7 +1031,7 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
     "await Promise.allSettled(Array.from({length:17},()=>hub.x.y()))",
   ]) {
     await expect(run("try{" + js + "}catch{}return 1")).rejects.toThrow(
-      /limit|interrupted/,
+      /上限|中断/,
     );
   }
 });
@@ -1103,9 +1113,9 @@ it.each(["disconnect", "malformed", "missing result"])(
     expect(err).toMatchObject({
       replaySafe: false,
       receipt: { unconfirmed: 1 },
-      message: expect.stringContaining("Do not replay automatically"),
+      message: expect.stringContaining("不自动重发"),
     });
-    expect(err.message).not.toMatch(/PRIVATE|retry later/i);
+    expect(err.message).not.toMatch(/PRIVATE|稍后重试|retry later/i);
     expect(err.retry_after_seconds).toBeUndefined();
   },
 );
@@ -1167,7 +1177,7 @@ it("freezes the failure receipt before a concurrent write settles", async ({
   });
   expect(failure).not.toHaveProperty("retry_after_seconds");
   expect(JSON.stringify(failure)).not.toMatch(
-    /retry later|retry_after_seconds/i,
+    /稍后重试|retry later|retry_after_seconds/i,
   );
   expect(spy).toHaveBeenCalledTimes(2);
 });
@@ -1266,7 +1276,7 @@ it.each(["business", "disconnect", "malformed", "http"])(
       message: expect.stringContaining("list_community"),
     });
     expect(JSON.stringify(result)).not.toMatch(
-      /PRIVATE|retry later|retry_after_seconds/i,
+      /PRIVATE|稍后重试|retry later|retry_after_seconds/i,
     );
     expect(response.headers.has("Retry-After")).toBe(false);
     expect(spy).toHaveBeenCalledOnce();

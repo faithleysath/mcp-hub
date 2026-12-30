@@ -9,8 +9,8 @@
 <h3 align="center">一个入口，接通日常。</h3>
 
 <p align="center">
-  让 AI 读小说、管书架、分享文件的开源 MCP 聚合网关。<br />
-  兼容主流 AI 客户端，仅供部署者本人授权使用，支持私有文件和小说书库管理。
+  让 AI 读番茄小说、整理网易云音乐歌单、暂存和分享文件。<br />
+  兼容主流 AI 客户端，仅供部署者本人授权使用，支持个人账号和私有文件管理。
 </p>
 
 <p align="center">
@@ -32,16 +32,17 @@
 
 ## 这是什么
 
-**MCP Hub** 把日常高频的中文公开内容能力整合成符合 [Model Context Protocol](https://modelcontextprotocol.io/) 标准的在线工具集。只需接入一个地址，就能让 Claude、Cursor、Codex 等 AI 客户端直接：
+**MCP Hub** 把日常高频的阅读、音乐和文件服务整合成符合 [Model Context Protocol](https://modelcontextprotocol.io/) 标准的在线工具集。只需接入一个地址，就能让 Claude、Cursor、Codex 等 AI 客户端直接：
 
-- 检索和阅读番茄小说，管理书架和阅读进度
-- 暂存私人文件、生成可撤销的下载短链，预览文本和图片
+- [番茄小说](servers/tomato-novel/README.md) 检索和阅读小说，管理书架和阅读进度
+- [网易云音乐](servers/netease-music/README.md) 搜歌、查歌词，管理歌单、收藏和云盘
+- [临时储物柜](servers/files/README.md) 暂存私人文件、生成可撤销的下载短链，预览文本和图片
 
 ### 核心特点
 
 - **单点聚合**：一个地址接入全部服务与工具，按需检索和组合调用，不撑爆客户端工具列表。
 - **单人使用**：仅部署时指定的 GitHub 数字 ID 可登录。公开页面用于查阅目录，不提供匿名调用。
-- **权限**：聚合入口包含文件写入、删除和分享权限。只连接可信应用；只需某项服务时使用单服务地址。
+- **权限**：聚合入口包含文件写入、删除和分享权限。只连接可信应用；只需某项服务时使用单服务地址。网易云音乐直连也可暂存、预览文件和按需签发短链，读音乐无需签链。列出或删除文件、撤销短链请接入储物柜。
 - **标准兼容**：支持 Streamable HTTP（新版 `2026-07-28` 及 `2025-11-25` 至 `2024-10-07`）与 OAuth 2.0 授权接入。
 
 ---
@@ -103,22 +104,14 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 
 ## 聚合入口使用方式
 
-聚合入口只暴露 2 个精简工具，帮助 AI 用更少的上下文完成跨服务查询：
+聚合入口支持按需查找工具并组合调用。
 
 - **`search_tools`**：按关键词或服务查找可用工具与参数签名，支持分页和完整定义查询。
 - **`run_code`**：在受限的异步脚本环境中串联多次调用（例如 `return await hub.bilibili.echo({ message: "ping" })`），并可通过 `hub.api()` 查阅工具目录、在返回值中保留需要预览的图片文件对象。单次最多调用 16 次、并发 4 次、运行 60 秒。用 `file_id` 跨工具引用文件。本次生成或显式预览的图片按编号去重，最多附带 8 张、共 2 MiB。
 
 ---
 
-## 本地开发与开源说明
-
-环境要求：**Node.js 24**。
-
-```sh
-npm ci --ignore-scripts
-npm run verify-mcp-hub
-npm run build
-```
+## 使用与数据保留
 
 - 公开服务中的作品与媒体版权归原作者及源平台所有，请遵守相应服务条款。
 - 网关在后台按 UTC 汇总实际用量和参考估算，不提供查账接口。
@@ -130,5 +123,5 @@ npm run build
 
 本项目主仓库采用 [AGPL-3.0-or-later](LICENSE) 开源许可，第三方组件保留各自原始许可：
 
-- `servers/tomato-novel`：部分代码改编自 `fq-mcp`（[MIT](servers/tomato-novel/LICENSE)）；分类组件来自 [novel-sound PR #648](https://github.com/ch6vip/novel-sound/pull/648)（[GPL-3.0](servers/tomato-novel/wasm/LICENSE-GPL-3.0.txt)），对应源码说明见 [番茄阅读文档](servers/tomato-novel/README.md)。
+- `servers/tomato-novel`：部分代码改编自 `fq-mcp`（[MIT](https://opensource.org/license/mit)）；分类组件来自 [novel-sound PR #648](https://github.com/ch6vip/novel-sound/pull/648)（[GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)），使用说明见 [番茄阅读文档](servers/tomato-novel/README.md)。
 - 站点字体：[Bricolage Grotesque](web/assets/files/LICENSE)、[IBM Plex Mono](web/assets/files/IBM-Plex-Mono-LICENSE)（SIL OFL 1.1）。

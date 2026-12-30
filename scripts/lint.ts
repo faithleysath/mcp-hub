@@ -16,6 +16,7 @@ import { renderConsentPage, renderErrorPages } from "../web/views/render";
 import { validTag, validAttribute } from "../web/jsx/types";
 import { localScript } from "#jsx/jsx-runtime";
 import { assets, pages } from "./build";
+import { lintReadmes, readDocs } from "./readme-lint";
 import { agentsContext, lintAgentsDoc } from "./agents-lint";
 import { lintAllPrompts } from "./prompt-lint";
 import meta from "../catalog/meta.json";
@@ -644,15 +645,22 @@ if (import.meta.main) {
   );
   for (const error of lintAllPrompts({ meta, catalogTools: tools })) {
     const [, key = "prompt", reason = "提示词不符合规则"] =
-      error.match(/^([\w.:-]+): ([\w-]+)/) ?? [];
+      error.match(/^([\w.\[\]:-]+): (.+)/) ?? [];
     report(
       diagnostic("lintAllPrompts", "catalog/tools.json", "#/" + key, reason),
     );
   }
-  for (const error of lintAgentsDoc(
-    readFileSync("AGENTS.md", "utf8"),
-    agentsContext(),
-  ))
+  const context = agentsContext();
+  for (const error of lintReadmes(
+    readDocs(),
+    services,
+    tools,
+    context.envNames,
+  )) {
+    const [, path, line, reason] = error.match(/^(.+?):(\d+) (.+)$/)!;
+    report(diagnostic("lintReadmes", path!, line, reason));
+  }
+  for (const error of lintAgentsDoc(readFileSync("AGENTS.md", "utf8"), context))
     report(
       diagnostic("lintAgentsDoc", "AGENTS.md", error.match(/\d+/)?.[0] ?? "#"),
     );

@@ -1,3 +1,4 @@
+import { contractErrors, dialect } from "../shared/tool-contract";
 import { readFile, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { services, type ServiceSlug } from "../shared/services";
@@ -19,6 +20,8 @@ export const manifests: { [S in ServiceSlug]: ServiceManifest<S> } = {
 function checkBusinessSchema(node: unknown, label: string, output: boolean) {
   if (!node || typeof node !== "object") return;
   const schema = node as Record<string, unknown>;
+  if ("$schema" in schema)
+    assert.equal(schema.$schema, dialect, "catalog-schema: 2020-12");
   if (
     schema.type === "object" ||
     (Array.isArray(schema.type) && schema.type.includes("object"))
@@ -60,6 +63,12 @@ export function buildCatalog(registry = manifests) {
   const tools = services.flatMap(({ slug }) =>
     registry[slug].tools.map((tool) => {
       const t = toToolSchema(tool);
+      assert.ok(tool.effect, "catalog-schema: 缺少 effect");
+      const errors = contractErrors(t, tool.effect);
+      assert.ok(
+        !errors.length,
+        "catalog-schema: " + slug + " " + errors.join(", "),
+      );
       const a = t.annotations;
       const fetchFile = slug === "files" && t.name === "fetch_file";
       if (slug === "files") {
@@ -93,29 +102,14 @@ export function buildCatalog(registry = manifests) {
           "catalog-schema: URL input",
         );
       }
-      if (
-        /^(put|create|complete|extend|delete|revoke|post|update|manage)_/.test(
-          t.name,
-        )
-      )
-        assert.ok(!a.readOnlyHint, "catalog-schema: writable tool");
       assert.ok(
         (fetchFile ||
           /^(echo|get|list|search|discover|put|create|complete|extend|delete|revoke|post|update|manage)(_[a-z0-9]+)*$/.test(
             t.name,
           )) &&
           !names.has(slug + "." + t.name) &&
-          t.title?.trim() &&
-          t.description?.trim() &&
-          Object.keys(a).length === 4 &&
-          [
-            "readOnlyHint",
-            "destructiveHint",
-            "idempotentHint",
-            "openWorldHint",
-          ].every((k) => typeof a[k as keyof typeof a] === "boolean") &&
-          t.inputSchema.$schema ===
-            "https://json-schema.org/draft/2020-12/schema" &&
+          t.inputSchema.$schema === dialect &&
+          t.outputSchema.$schema === dialect &&
           t.inputSchema.additionalProperties === false &&
           t.outputSchema.type === "object",
         "catalog-schema: " + slug + "/" + t.name,

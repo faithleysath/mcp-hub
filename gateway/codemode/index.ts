@@ -1,5 +1,5 @@
 import { accountHint, writeWarning } from "../adapters/failures";
-import { failureCode } from "../../shared/failure";
+import { failureCode, reasons } from "../../shared/failure";
 import { toolPolicy } from "../../shared/mcp";
 import {
   jsonBytes,
@@ -33,23 +33,36 @@ function overview(access: Scope) {
     }));
 }
 function serviceList(access: Scope) {
-  const entries = overview(access);
+  return formatServices(overview(access));
+}
+
+export function formatServices(
+  entries: { service: string; count: number; summary: string }[],
+) {
   if (!entries.length) return "无";
   const labels = entries.map((e) => e.service + "(" + e.count + ")");
   const fixed =
     SEARCH_TOOLS_DESCRIPTION + " 当前可用服务：。" + labels.join("；");
-  const budget = Math.max(
-    0,
-    Math.floor((240 - [...fixed].length) / entries.length) - 1,
-  );
-  return entries
-    .map(({ summary }, i) => {
-      const chars = [...summary];
+  const parts = entries.map((e) => [...e.summary.replace(/。+$/, "")]);
+  const sizes = parts.map((p) => p.length);
+  let excess =
+    [...fixed].length +
+    sizes.reduce((n, size) => n + (size ? size + 1 : 0), 0) -
+    240;
+  while (excess > 0) {
+    const longest = Math.max(...sizes);
+    if (!longest) break;
+    sizes[sizes.indexOf(longest)] = longest - 1;
+    excess -= longest === 1 ? 2 : 1;
+  }
+  return parts
+    .map((part, i) => {
+      const size = sizes[i]!;
       const role =
-        chars.length > budget
-          ? chars.slice(0, budget - 1).join("") + "…"
-          : summary;
-      return labels[i] + (budget ? " " + role : "");
+        size === part.length
+          ? part.join("")
+          : part.slice(0, size - 1).join("") + "…";
+      return labels[i] + (size ? " " + role : "");
     })
     .join("；");
 }
@@ -146,7 +159,9 @@ function resolve<T>(items: T[], name: string, key: (item: T) => string) {
   const matches = items.filter((x) => normalize(key(x)) === normalize(name));
   if (matches.length !== 1 || matches[0] === undefined)
     throw new MetaError(
-      matches.length ? "Ambiguous name" : "Unknown service or tool",
+      matches.length
+        ? "名称有歧义，请指定服务和工具名"
+        : "未知服务或工具，请核对名称",
     );
   return matches[0];
 }
@@ -193,7 +208,10 @@ const aliases: Record<string, string> = {
   bilibili: "b站",
   "netease-music": "网易云 cloudmusic wyy",
 };
-const services = new Map<string, { names: string; metadata: string }>(
+export const searchServices = new Map<
+  string,
+  { names: string; metadata: string }
+>(
   catalog.map((e) => [
     e.slug,
     {
@@ -328,21 +346,21 @@ export function search(
   if (!parsed.success)
     throw new MetaError(
       parsed.error.issues.some((i) => i.path[0] === "cursor")
-        ? "Invalid cursor: use next_cursor from the previous page"
-        : "Invalid search_tools arguments: check types, limit (1–50) and unknown fields",
+        ? "cursor 无效，请沿用上页 next_cursor 和筛选条件"
+        : "search_tools 参数无效，请核对类型、limit（1–50）和未知字段",
       undefined,
       "INVALID_ARGUMENTS",
     );
   const a = parsed.data;
   const fold = (s: string) => normalize(s.toLowerCase());
+  const stem = (term: string) =>
+    /^[a-z]{3,}s$/.test(term) && !term.endsWith("ss")
+      ? term.slice(0, -1)
+      : term;
   const terms = fold(a.query ?? "")
     .split(/\s+/)
     .filter(Boolean)
-    .map((term) =>
-      /^[a-z]{3,}s$/.test(term) && !term.endsWith("ss")
-        ? term.slice(0, -1)
-        : term,
-    );
+    .map(stem);
   // A redundant service prefix may accompany a tool query, but cannot match a whole service.
   if (a.service && terms.length > 1 && terms[0] === fold(a.service))
     terms.shift();
@@ -357,7 +375,7 @@ export function search(
       (a.tool && fold(a.tool) !== fold(t.id) && fold(a.tool) !== fold(t.name))
     )
       continue;
-    const service = services.get(t.service)!;
+    const service = searchServices.get(t.service)!;
     const haystack = fold(
       [
         ...(a.service ? [] : [t.service, t.id, service.names]),
@@ -376,13 +394,15 @@ export function search(
     const name = fold(t.name),
       slug = fold(t.service),
       title = fold(t.title);
-    const rank = terms.includes(name)
-      ? 3
-      : terms.includes(slug)
-        ? 2
-        : terms.some((term) => name.includes(term) || title.includes(term))
-          ? 1
-          : 0;
+    const rank =
+      terms.includes(name) ||
+      name.split("_").every((part) => terms.includes(stem(part)))
+        ? 3
+        : terms.includes(slug)
+          ? 2
+          : terms.some((term) => name.includes(term) || title.includes(term))
+            ? 1
+            : 0;
     (extra.length ? related : direct).push({ t, rank });
   }
   const found = (direct.length ? direct : related).sort(
@@ -392,16 +412,16 @@ export function search(
     offset = Number(a.cursor ?? 0);
   if (offset > total || (total > 0 && offset === total))
     throw new MetaError(
-      "Invalid cursor: offset out of range",
+      "cursor 超出范围，请沿用上页 next_cursor 和筛选条件",
       undefined,
       "INVALID_ARGUMENTS",
     );
   const notice = [
     access.notice,
     !found.length && access.allowed.size
-      ? `No matches. Choose a service from the service enum and omit query to browse its tools. 当前可用服务：${serviceList(access)}。`
+      ? `未找到工具，请选择 service 枚举中的服务并省略 query 浏览。 当前可用服务：${serviceList(access)}。`
       : !access.allowed.size && (a.query || a.tool || a.service)
-        ? "No matches. Check endpoint access or try again later. 当前可用服务：无。"
+        ? "未找到工具，请核对入口授权。 当前可用服务：无。"
         : "",
   ]
     .filter(Boolean)
@@ -458,7 +478,7 @@ export function search(
   page = renderPage(Math.min(1, candidates.length));
   if (jsonBytes(page) > budget)
     throw new MetaError(
-      "Search page exceeds 24 KiB. Reduce the tool definition or request compact results with detail=false.",
+      "发现页超过 24 KiB，请精简工具定义或用 detail=false 浏览。",
       undefined,
       "RESULT_TOO_LARGE",
     );
@@ -478,7 +498,7 @@ function discover(input: unknown, access: Scope) {
   const [service, tool, ...rest] = input.split(".");
   if (!service || tool === "" || rest.length)
     throw new MetaError(
-      "Use service or service.tool",
+      "请使用 service 或 service.tool",
       undefined,
       "INVALID_ARGUMENTS",
     );
@@ -515,7 +535,7 @@ export function strip(result: ToolResult, raw = false) {
   if (encoder.encode(json).length <= 131072) return json;
 
   throw new ToolError(
-    "RESULT_TOO_LARGE: response exceeds 128 KiB; narrow the query or paginate.",
+    "RESULT_TOO_LARGE: 响应超过 128 KiB，请缩小查询范围或分页。",
     "RESULT_TOO_LARGE",
   );
 }
@@ -559,20 +579,8 @@ function failure(
       ? detail?.retry_after_seconds
       : undefined;
   const messages = {
-    BUSY: "service busy",
-    RATE_LIMITED: "rate limited",
-    MAINTENANCE: "service unavailable",
-    TOOL_NOT_ALLOWED: "Tool not allowed in this endpoint",
-    TOOL_UNAVAILABLE: "Tool unavailable",
-    INTERRUPTED: "Execution interrupted",
-    TIMEOUT: "tool timed out.",
-    INVALID_RESPONSE: "tool returned an invalid response.",
-    NOT_FOUND: "item not found; check the identifier.",
-    LIMIT_EXCEEDED: "request fewer items or paginate.",
-    INVALID_ARGUMENTS:
-      "check required fields and types with search_tools detail=true.",
-    REQUEST_FAILED: "request failed.",
-    RESULT_TOO_LARGE: "narrow the query or paginate.",
+    ...reasons,
+    INVALID_ARGUMENTS: "请用 search_tools(detail=true) 核对字段和分支条件",
   };
   const message =
     code +
@@ -621,12 +629,14 @@ export async function run(
   ]);
   try {
     if (typeof code === "string" && encoder.encode(code).length > 32768)
-      throw new MetaError("Code exceeds 32 KiB", undefined, "LIMIT_EXCEEDED");
-    if (!access.allowed.size)
-      throw new MetaError("No tools available in this endpoint");
-    if (typeof code !== "string")
-      throw new MetaError("Invalid code or configuration");
-    if (signal.aborted) throw new MetaError("Timeout");
+      throw new MetaError(
+        "代码超过 32 KiB，请缩短脚本",
+        undefined,
+        "LIMIT_EXCEEDED",
+      );
+    if (!access.allowed.size) throw new MetaError("此入口暂无可用工具");
+    if (typeof code !== "string") throw new MetaError("代码或配置无效");
+    if (signal.aborted) throw new MetaError("调用超时");
     const collector = new ImageExportCollector();
     const { quickjs } = await import("./quickjs");
     const output = await quickjs.run(
@@ -640,7 +650,7 @@ export async function run(
         );
         if (!access.allowed.has(target.id))
           throw new MetaError(
-            "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint",
+            "TOOL_NOT_ALLOWED: 请核对入口授权或账号连接",
             undefined,
             "TOOL_NOT_ALLOWED",
           );
@@ -681,7 +691,7 @@ export async function run(
                 response.status,
               )
             )
-              throw new MetaError("Tool unavailable: " + response.status);
+              throw new MetaError("工具暂不可用，状态码 " + response.status);
             failure(response.status, text);
           }
           if (response.inline) {
@@ -720,7 +730,7 @@ export async function run(
             }>()
             .catch(() => {
               throw new MetaError(
-                "Invalid tool response",
+                "工具响应无效，请核对目标状态",
                 undefined,
                 "INVALID_RESPONSE",
               );
@@ -741,7 +751,7 @@ export async function run(
           }
           if (!Array.isArray(msg.result?.content))
             throw new MetaError(
-              "Invalid tool response",
+              "工具响应无效，请核对目标状态",
               undefined,
               "INVALID_RESPONSE",
             );
@@ -757,7 +767,7 @@ export async function run(
               known?.code ?? (signal.aborted ? "TIMEOUT" : "TOOL_UNAVAILABLE");
             call.status = "unconfirmed";
             throw new MetaError(
-              known?.message ?? "Write failed",
+              known?.message ?? "写入响应异常",
               undefined,
               call.code,
             );
@@ -783,7 +793,7 @@ export async function run(
     );
     if (encoder.encode(JSON.stringify(result)).length > 32768)
       throw new MetaError(
-        "Output exceeds 32 KiB",
+        "输出超过 32 KiB，请减少返回字段或日志",
         undefined,
         "RESULT_TOO_LARGE",
       );
@@ -792,8 +802,8 @@ export async function run(
     const known =
       err instanceof MetaError || err instanceof ToolError ? err : undefined;
     const error = signal.aborted
-      ? "Timeout"
-      : (known?.message ?? "Execution failed");
+      ? "调用超时"
+      : (known?.message ?? "脚本执行失败，请核对调用记录与返回值");
     const receipt = {
       started: calls.length,
       succeeded: 0,

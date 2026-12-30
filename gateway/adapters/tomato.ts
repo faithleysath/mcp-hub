@@ -1,7 +1,7 @@
 import { accountHint } from "./failures";
 import { toolPolicy } from "../../shared/mcp";
 import { z } from "zod";
-import { toolFailure, failureCode } from "../../shared/failure";
+import { reasons, toolFailure, failureCode } from "../../shared/failure";
 import { Fault } from "../../shared/failure";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { executeTomatoTool } from "../../servers/tomato-novel/tools/handlers";
@@ -32,8 +32,6 @@ type AdapterCall = {
   data: { params: { arguments: unknown } };
   body: Uint8Array;
 };
-
-const LOCAL_ONLY_TOOLS = new Set(["search_library", "put_mark"]);
 
 function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
   const makeProxy = (target: "pub" | "usr") =>
@@ -81,7 +79,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
   if (!ns)
     return failure(
       c,
-      new TomatoError("MAINTENANCE", "Tomato runtime unavailable", {
+      new TomatoError("MAINTENANCE", "番茄小说暂不可用", {
         retryable: true,
       }),
       undefined,
@@ -116,7 +114,14 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
           ? parsed.data.force_refresh
           : false,
       ),
-      local_only: LOCAL_ONLY_TOOLS.has(tool),
+      local_only:
+        tool === "search_library" ||
+        Boolean(
+          tool === "put_mark" &&
+          parsed?.success &&
+          "scope" in parsed.data &&
+          parsed.data.scope === "local",
+        ),
       refresh_error_code: refreshErrorCode,
       upstream_trace: [] as string[],
       upstream_api_ids: TOOL_API_IDS[tool] ?? [],
@@ -130,7 +135,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       new TomatoInputError(
         def && parsed && !parsed.success
           ? formatZodIssues(def.inputSchemaObj, parsed.error)
-          : "Invalid tool or arguments",
+          : "工具或参数无效",
       ),
       undefined,
       true,
@@ -223,28 +228,28 @@ function failure(
   noWrite?: true,
 ): ToolResponse {
   let code = "REQUEST_FAILED";
-  let message = "Tool execution failed";
+  let message = "响应无法确认，请先核对目标状态";
   let retryable = false;
   let retryAfter: number | undefined;
   let trace: string[] = [];
   if (e instanceof TomatoError) {
     code = e.code;
-    message = accountHint("tomato-novel", e.opts.reason) ?? code;
+    message =
+      accountHint("tomato-novel", e.opts.reason) ?? reasons[failureCode(code)];
     retryable = e.retryable;
     retryAfter = e.retryAfterSec;
     trace = e.opts.trace ?? [];
   } else if (e instanceof Fault) {
     code = e.code;
-    message = e.code;
+    message = reasons[e.code];
     retryable = false;
   } else if (e instanceof z.ZodError) {
     code = "INVALID_RESPONSE";
-    message = "Tool output failed schema validation";
+    message = "工具响应不符合约定，请核对目标状态";
   }
   const hint = e instanceof TomatoInputError ? e.safeMessage : undefined;
   if (e instanceof TomatoInputError) noWrite = true;
-  if (code === "INVALID_ARGUMENTS")
-    message = hint ?? "Check required fields and types";
+  if (code === "INVALID_ARGUMENTS") message = hint ?? "请核对必填字段和类型";
   const def = tomatoTools.find((t) => t.name === c.tool);
   if (def && !toolPolicy(def.annotations).allowReplay) {
     retryable = false;
@@ -273,7 +278,7 @@ function failure(
         refresh_attempted: true,
         refreshed: false,
         force_refresh: false,
-        local_only: LOCAL_ONLY_TOOLS.has(c.tool),
+        local_only: c.tool === "search_library",
         refresh_error_code: code,
         upstream_trace: sanitizeTrace(trace),
         upstream_api_ids: TOOL_API_IDS[c.tool] ?? [],

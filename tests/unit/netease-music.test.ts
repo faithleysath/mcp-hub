@@ -56,7 +56,9 @@ it("matches handler annotations, rejects branch mismatches, preserves large ids"
     const write = writes.includes(t.name);
     expect(t.annotations).toEqual({
       readOnlyHint: !write,
-      openWorldHint: true,
+      openWorldHint: !["get_account_status", "get_listening_history"].includes(
+        t.name,
+      ),
       destructiveHint: write,
       idempotentHint: !write,
     });

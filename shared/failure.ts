@@ -20,8 +20,33 @@ export class Fault extends Error {
   }
 }
 export class LocalRejection extends Fault {}
-export function rootMessage(message: string, retryable: boolean) {
-  return retryable ? message + " Retry later." : message;
+export const reasons: Record<FailureCode, string> = {
+  BUSY: "服务繁忙",
+  RATE_LIMITED: "请求已限流",
+  MAINTENANCE: "服务维护中",
+  TOOL_NOT_ALLOWED: "请核对入口授权或账号连接",
+  TOOL_UNAVAILABLE: "工具暂不可用",
+  INTERRUPTED: "执行已中断",
+  TIMEOUT: "调用超时",
+  INVALID_RESPONSE: "响应无效，请先核对目标状态",
+  NOT_FOUND: "未找到资源，请核对资源类型和编号",
+  LIMIT_EXCEEDED: "超过限制，请缩小 limit 或分页",
+  INVALID_ARGUMENTS: "请核对字段类型和分支条件",
+  REQUEST_FAILED: "响应无法确认，请先核对目标状态",
+  RESULT_TOO_LARGE: "结果过大，请缩小 limit 或只返回所需字段",
+};
+export function rootMessage(
+  message: string,
+  retryable: boolean,
+  retry?: number,
+) {
+  if (!retryable) return message;
+  return (
+    message +
+    (retry !== undefined && Number.isSafeInteger(retry) && retry >= 0
+      ? "，请等待 " + retry + " 秒后重试。"
+      : "，请稍后重试。")
+  );
 }
 export type ToolFailure = {
   trace_id?: string;

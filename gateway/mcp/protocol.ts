@@ -101,9 +101,9 @@ export function negotiate(
       },
       { status: 400 },
     );
-  const mismatch = () => invalid(-32020, "Header mismatch");
+  const mismatch = () => invalid(-32020, "请求头与调用不一致");
   const unsupported = (requested: string) =>
-    invalid(-32022, "Unsupported protocol version", { supported, requested });
+    invalid(-32022, "不支持该协议版本", { supported, requested });
   const modernRequest =
     header === modern ||
     version !== undefined ||
@@ -124,7 +124,7 @@ export function negotiate(
   )
     return mismatch();
   if (typeof version !== "string" || !validCapabilities(capabilities))
-    return invalid(-32602, "Required protocol metadata missing or invalid");
+    return invalid(-32602, "协议元数据缺失或无效");
   if (version !== header) return mismatch();
   if (!supported.includes(version)) return unsupported(version);
   if (version !== modern) return mismatch();
@@ -146,7 +146,7 @@ export function negotiate(
     params?.arguments !== undefined &&
     !object(params.arguments)
   )
-    return invalid(-32602, "Tool arguments must be an object");
+    return invalid(-32602, "工具参数必须是对象");
   return modern;
 }
 

@@ -14,6 +14,9 @@ export const promptInputs = [
   "gateway/mcp/protocol.ts",
   "gateway/mcp/scope.ts",
   "scripts/prompt-lint.ts",
+  "shared/tool-keywords.ts",
+  "scripts/prompt-review.ts",
+  "shared/tool-contract.ts",
 ];
 export function reviews(staged: string[], deleted: string[], dirty: string[]) {
   if (deleted.includes("AGENTS.md")) throw Error("禁止删除 AGENTS.md");

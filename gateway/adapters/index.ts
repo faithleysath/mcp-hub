@@ -14,7 +14,7 @@ import { fileHandlers, type FileContext } from "./files";
 import { guardFiles } from "../policy/files";
 import { Fault } from "../policy/dependencies";
 import { makeFreshness } from "../../shared/contracts";
-import { toolFailure, LocalRejection } from "../../shared/failure";
+import { reasons, toolFailure, LocalRejection } from "../../shared/failure";
 import { type ToolDef, type Handlers, toolPolicy } from "../../shared/mcp";
 import { z } from "zod";
 import { attachImageBlocks, type ToolResponse } from "../codemode/images";
@@ -105,7 +105,9 @@ export async function inline<T extends readonly ToolDef[]>(
           content: [
             {
               type: "text",
-              text: JSON.stringify(toolFailure(code, hint ?? code, false)),
+              text: JSON.stringify(
+                toolFailure(code, hint ?? reasons[code], false),
+              ),
             },
           ],
         },

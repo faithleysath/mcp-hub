@@ -5,7 +5,7 @@ export const SEARCH_TOOLS_DESCRIPTION =
   "用中英文关键词查找工具，或按服务浏览目录。结果会附上本页涉及的服务说明。";
 
 export const RUN_CODE_DESCRIPTION =
-  "用 hub.api(服务名) 查用法，执行 await hub.<service>.<tool>(args)。限 16 次工具调用、60 秒。写入前请用户确认。有已确认失败的调用时，结果附 failed_calls，seq 为从 1 开始的原调用序号。按 err.code 处理 ToolError。MetaError 不可捕获，终止执行并附调用记录。";
+  "用 hub.api(服务名) 查用法，以 await hub.<service>.<tool>(args) 调用，服务名中的连字符可写成下划线。每次运行限 16 次工具调用、60 秒，写前确认。按 err.code 处理 ToolError，failed_calls.seq 从 1 计。MetaError 终止执行并附调用回执。";
 
 export const SEARCH_PARAM_DESCRIPTIONS: Record<string, string> = {
   query:
@@ -18,7 +18,7 @@ export const SEARCH_PARAM_DESCRIPTIONS: Record<string, string> = {
 };
 
 export const RUN_CODE_CODE_DESCRIPTION =
-  "写异步 JS 函数体，用 return 返回结果（限 32 KiB）。返回本次生成或预览的图片文件对象，按文件编号去重附图（8 张、共 2 MiB）。";
+  "异步 JS 函数体。返回值、日志和失败记录合计 32 KiB。返回本次图片文件对象可附图，最多 8 张、共 2 MiB。";
 
 export const RUN_CODE_VALUE_DESCRIPTION =
   "脚本返回的结果。没有返回值或结果为 undefined 时为 null。";

@@ -49,6 +49,7 @@ export const rules: Record<string, string> = {
   cycles: "拆除运行时依赖环。",
   prettier: "运行 prettier --write 修复对应文件。",
   lintAllPrompts: "运行 tsx scripts/prompt-lint.ts 检查工具提示。",
+  lintReadmes: "按服务清单核对 README 地址、能力和链接。",
   lintAgentsDoc: "运行 tsx scripts/agents-lint.ts 检查文档。",
   unsafe: "移除不安全 CSP 指令。",
   inline: "将内联脚本和样式提取为外部文件。",

@@ -18,7 +18,7 @@
 - 保持 MCP、HTTP、OAuth 标准兼容。内部改名一次迁完，不留别名、双注册、双读缓存或废弃资产。其他兼容须举证外部消费者、不可接受的损失与退出条件。上游异常参数只在适配层处理。
 - 改变持久化表示须证明旧缓存安全失效、永久数据可恢复。
 - 根与服务 README 只写用户功能与接入，不写本机路径、个人运维仓、VPS、内部绑定名或缓存版本。
-- 文件接入已在仓内实现并通过本地 workerd 隔离测试，线上状态以发布验收为准。业务服务在 `shared/services.ts` 声明 `fileIO` 后，单挂须自动且仅伴随 `put_file`、`fetch_file`、`create_upload`、`complete_upload`、`get_file`、`create_link`，根入口禁止重复挂载。
+- 业务服务在 `shared/services.ts` 声明 `fileIO` 后，单挂须自动且仅伴随 `put_file`、`fetch_file`、`create_upload`、`complete_upload`、`get_file`、`create_link`，根入口禁止重复挂载。
 - 业务工具的文件输入输出只传 `file_id`，禁止自动签发公网链接。须复用 files 实现、配额与安全检查，并验证未声明服务和跨资源令牌隔离。
 
 ## 4. 验证

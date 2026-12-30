@@ -54,21 +54,26 @@ export const keywords: Record<string, string> = {
     "创建短链 分享链接 下载链接 签发短链 share download link url",
   "files.revoke_link": "撤销分享 撤销短链 吊销链接 撤销链接 revoke link",
   "bilibili.echo": "哔哩哔哩 B站 占位 回显 连通性 测试 ping",
-  "netease-music.search_music": "搜歌 热搜 歌词 批量 联想",
+  "netease-music.search_music": "搜歌 热搜 歌词 批量 联想 song",
   "netease-music.discover_music": "排行榜 新歌 精选 曲风 标签",
-  "netease-music.get_track": "播放 试听 歌词 百科 翻唱 音质",
-  "netease-music.get_playlist": "歌单 过滤 心动 加入时间",
-  "netease-music.get_catalog_entity": "链接 短链 歌手 专辑 播客 节目",
+  "netease-music.get_track": "播放 试听 歌词 百科 翻唱 音质 lyrics",
+  "netease-music.get_playlist": "歌单 过滤 心动 加入时间 playlist tracks",
+  "netease-music.get_catalog_entity":
+    "链接 短链 歌手 专辑 播客 节目 album 分享链接 解析链接",
   "netease-music.list_comments": "评论 回复 楼层",
   "netease-music.get_account_status": "账号 登录 撤回 快照 会员",
-  "netease-music.list_library": "红心 喜欢 收藏 云盘 关注",
+  "netease-music.list_library":
+    "红心 喜欢 收藏 云盘 关注 check liked 云盘列表 查看云盘",
   "netease-music.get_recommendations": "私人漫游 每日推荐 日推",
-  "netease-music.get_listening_history": "听歌历史 最近播放 周榜 画像",
-  "netease-music.list_messages": "消息 私信 会话 通知 评论回复 @我 好友动态",
-  "netease-music.manage_cloud": "云盘 歌曲 上传 MP3 匹配 纠正 取消匹配 删除",
+  "netease-music.get_listening_history": "听歌历史 最近播放 周榜 画像 听歌记录",
+  "netease-music.list_messages":
+    "消息 私信 会话 通知 评论回复 @我 好友动态 private messages",
+  "netease-music.manage_cloud":
+    "云盘 歌曲 上传 MP3 匹配 纠正 取消匹配 删除 upload",
   "netease-music.manage_playlist":
-    "创建 删除 恢复 歌单 封面 排序 标签 公开 私密",
-  "netease-music.update_playlist_tracks": "加歌 移除 调序 撤回",
+    "创建 删除 恢复 歌单 封面 排序 标签 公开 私密 create playlist cover",
+  "netease-music.update_playlist_tracks":
+    "加歌 移除 调序 撤回 add remove reorder",
   "netease-music.update_library": "喜欢 取消 收藏 红心 订阅 更换 头像",
   "netease-music.post_feedback": "反馈 不喜欢 垃圾桶 点赞 取消赞 播客 单集",
   "ai.echo": "模型与算法 占位 回显 连通性 测试 ping",

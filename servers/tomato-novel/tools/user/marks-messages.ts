@@ -227,13 +227,13 @@ export async function handleListMarks(
         throw e;
       if (e instanceof TomatoError && e.code === "TOOL_NOT_ALLOWED") {
         if (origin === "remote") throw e;
-        message = "Account not connected; showing local marks only";
+        message = "未连接账号，仅展示本地标注。";
       } else if (origin === "remote") {
         degraded = true;
-        message = "Remote marks refresh failed; serving stored mirror";
+        message = "云端标注刷新失败，已返回本地副本。";
       } else {
         degraded = true;
-        message = "Remote marks refresh failed; serving merged local data";
+        message = "云端标注刷新失败，已合并展示本地数据。";
       }
       syncTrace = e instanceof TomatoError ? e.opts.trace ?? [] : [];
     }
@@ -841,5 +841,5 @@ export async function handleListMessages(
       _trace: r.trace,
     };
   }
-  throw new TomatoInputError("Unsupported view for list_messages");
+  throw new TomatoInputError("list_messages 不支持该视图");
 }

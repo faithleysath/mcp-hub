@@ -37,31 +37,31 @@ export function formatZodIssues(schema: z.ZodObject, error: z.ZodError) {
           break;
         }
       }
-      let reason = "constraint failed";
+      let reason = "不符合参数约束";
       switch (issue.code) {
         case "unrecognized_keys":
-          reason = "unknown fields: " + issue.keys.length;
+          reason = "未知字段数: " + issue.keys.length;
           break;
         case "invalid_type":
-          reason = "expected " + (field.type ?? "valid value");
+          reason = "应为 " + (field.type ?? "有效值");
           break;
         case "invalid_value":
           reason =
             field.enum && field.enum.length <= 6
-              ? "expected " + field.enum.join("|")
-              : "invalid choice";
+              ? "应为 " + field.enum.join("|")
+              : "选项无效";
           break;
         case "too_small":
-          reason = "below minimum";
+          reason = "低于最小值";
           break;
         case "too_big":
-          reason = "above maximum";
+          reason = "超过最大值";
           break;
         case "invalid_format":
-          reason = "invalid format";
+          reason = "格式无效";
           break;
       }
-      return (path.join(".") || "(root)") + ": " + reason;
+      return (path.join(".") || "(根参数)") + ": " + reason;
     })
     .join("; ")
     .slice(0, 150);

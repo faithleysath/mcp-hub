@@ -1,3 +1,4 @@
+import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { parseTopics, parseHighlights, parseParaCounts, rawCommunityListLength } from "../../servers/tomato-novel/tools/parsers";
 import { migrate } from "../migrations";
 import { it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
@@ -716,6 +717,83 @@ it("reads direct topic and highlight arrays", () => {
 
 it("reads nonzero paragraph counts from an indexed array", () => {
   expect(parseParaCounts({ code: 0, data: { data: [0, 3] } })).toEqual([{ para_index: 1, count: 3 }]);
+});
+
+it("progress and shelf writes refresh business time even for identical arguments", async () => {
+  let now = nowMs();
+  const progressUpload = vi.fn(async () => ({ trace: [] }));
+  const shelfWrite = vi.fn(async () => ({ trace: [] }));
+  const ctx = makeCtx({ now: () => now, usr: { progressUpload, shelfWrite } });
+  const book_id = bookId();
+  const args = { book_id, item_id: nextId(), paragraph_id: 1 };
+  const newer = { ...args, item_id: nextId() };
+  await handlePutProgress(newer, ctx);
+  for (let i = 0; i < 2; i++) {
+    now += 1000;
+    await handlePutProgress(args, ctx);
+    expect(progressUpload).toHaveBeenLastCalledWith(
+      expect.objectContaining({ read_timestamp_ms: now }),
+    );
+    await handleUpdateShelf({ action: "add", book_ids: [book_id] }, ctx);
+    expect(shelfWrite).toHaveBeenLastCalledWith("add", [book_id], { now });
+    expect(
+      await tdb
+        .prepare("SELECT modify_time FROM tomato_shelf WHERE book_id=?")
+        .bind(book_id)
+        .first("modify_time"),
+    ).toBe(now);
+  }
+  await handlePutProgress({ ...newer, read_timestamp_ms: now - 1 }, ctx);
+  expect(
+    await tdb
+      .prepare(
+        "SELECT item_id, read_timestamp_ms FROM tomato_progress WHERE book_id=?",
+      )
+      .bind(book_id)
+      .first(),
+  ).toEqual({ item_id: args.item_id, read_timestamp_ms: now });
+  await expect(
+    handleUpdateShelf(
+      {
+        action: "add_chase",
+        book_ids: Array.from({ length: 6 }, () => bookId()),
+      },
+      ctx,
+    ),
+  ).rejects.toThrow(/5 本/);
+  expect(shelfWrite).toHaveBeenCalledTimes(2);
+});
+
+it("put_mark schema preserves existing kinds and only defaults new records", async () => {
+  const tool = tomatoTools.find((t) => t.name === "put_mark")!;
+  const ctx = makeCtx({});
+  const book_id = bookId();
+  const put = (args: object) =>
+    handlePutMark(
+      tool.inputSchemaObj.parse({ action: "upsert", ...args }),
+      ctx,
+    );
+  for (const kind of ["bookmark", "highlight", undefined] as const) {
+    const { mark_id } = await put({ book_id, kind });
+    const check = async (expected: "bookmark" | "highlight" | "note") => {
+      const result = await handleListMarks(
+        { view: "items", origin: "local", book_id, kind: expected },
+        ctx,
+      );
+      expect(result).toMatchObject({
+        items: expect.arrayContaining([
+          expect.objectContaining({ id: mark_id, kind: expected }),
+        ]),
+      });
+    };
+    await put({ mark_id, tags: ["山"] });
+    await check(kind ?? "note");
+    await put({ mark_id, kind: "highlight" });
+    await check("highlight");
+    await expect(put({ scope: "remote", mark_id })).rejects.toThrow(
+      /不支持按编号覆盖/,
+    );
+  }
 });
 
 it("Additional real D1 handlers: get_directory item_info/summaries, search_book_text, put_progress, update_shelf", async () => {

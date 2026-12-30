@@ -342,7 +342,13 @@ it("workerd: netease-music companion files share storage, quota and resource bou
       .first<string>("object_key");
     const bucket = await mf.getR2Bucket("FILES");
     await bucket.put(key!, "ab");
-    expect((await call("complete_upload", { file_id })).isError).toBe(true);
+    const mismatch = await rpc(path, {}, "complete_upload", { file_id });
+    expect(mismatch.headers.has("Retry-After")).toBe(false);
+    const failed = ((await mismatch.json()) as any).result;
+    expect(failed.isError).toBe(true);
+    const detail = JSON.parse(failed.content[0].text);
+    expect(detail.retryable).toBe(false);
+    expect(detail.message).not.toContain("list_files");
     await bucket.put(key!, "abc");
     expect(
       (await call("complete_upload", { file_id })).structuredContent.file
@@ -729,7 +735,7 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
         JSON.parse(await failed.text()).result.content[0].text,
       );
       expect(failure.retryable).toBe(false);
-      expect(JSON.stringify(failure)).toContain("unconfirmed");
+      expect(JSON.stringify(failure)).toContain("写入结果未确认");
       expect(JSON.stringify(failure)).not.toContain(marker);
     }
     expect(plays).toBe(2);
@@ -1059,6 +1065,17 @@ it.each(routes)(
       }
       const h = { "MCP-Protocol-Version": modern, "Mcp-Method": "tools/list" };
       const p = { _meta: metadata };
+      for (const method of ["tools/list", "resources/list", "prompts/list"]) {
+        const headers = { ...h, "Mcp-Method": method };
+        expect((await send(method, headers, p)).result.resultType).toBe(
+          "complete",
+        );
+        for (const cursor of ["", "unknown", null, 0]) {
+          expect(
+            (await send(method, headers, { ...p, cursor })).error.code,
+          ).toBe(-32602);
+        }
+      }
       expect((await send("tools/list", h, p)).result.cacheScope).toBe(
         "private",
       );
@@ -1166,6 +1183,26 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     const run = async (code: string) =>
       ((await (await rpc("/mcp", {}, "run_code", { code })).json()) as any)
         .result;
+    for (const size of [128, 256]) {
+      const response = await rpc("/mcp/files", {}, "put_file", {
+        name: "size.txt",
+        content: "x".repeat(size * 1024),
+      });
+      expect(response.status).toBe(413);
+      expect(((await response.json()) as any).error.message).toContain(
+        size + " KiB",
+      );
+    }
+    const invalidPage = (
+      (await (
+        await rpc("/mcp", {}, "search_tools", { cursor: "" })
+      ).json()) as any
+    ).result;
+    expect(invalidPage.isError).toBe(true);
+    expect(invalidPage.structuredContent).toBeUndefined();
+    expect(JSON.parse(invalidPage.content[0].text).code).toBe(
+      "INVALID_ARGUMENTS",
+    );
     const input = { encoding: "SECRET", SECRET: "PRIVATE" };
     const direct = await rpc("/mcp/files", {}, "put_file", input);
     const failure = JSON.parse(
@@ -1179,7 +1216,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     const detail = JSON.parse(badInput.content[0].text);
     expect(detail.message).toContain(failure.message);
     expect(detail.message).toMatch(
-      /name: expected string.*encoding: expected utf8\|base64.*unknown fields: 1/,
+      /name: 应为 string.*encoding: 应为 utf8\|base64.*未知字段数: 1/,
     );
     expect(detail.receipt.calls).toEqual([
       {
@@ -1202,7 +1239,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     const caught = await run(
       "try{await hub.tomato_novel.post_community({action:'add_book_review'})}catch(e){return e.message}",
     );
-    expect(caught.structuredContent.value).toContain("book_id and text");
+    expect(caught.structuredContent.value).toContain("请提供 book_id 和 text");
     expect(caught.structuredContent.failed_calls).toEqual([
       {
         seq: 1,
@@ -1230,7 +1267,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     ]) {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
-      expect(bad.content[0].text).toMatch(/interrupted|limit/);
+      expect(bad.content[0].text).toMatch(/中断|上限/);
       const { receipt } = JSON.parse(bad.content[0].text);
       if (code.startsWith("for"))
         expect(receipt).toMatchObject({

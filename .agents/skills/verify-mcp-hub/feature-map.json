@@ -18,6 +18,7 @@
       "servers/tomato-novel/manifest.ts",
       "servers/files/manifest.ts",
       "tests/unit/codemode.test.ts",
+      "tests/unit/codemode-eval.test.ts",
       "tests/unit/prompt-localization.test.ts",
       "tests/integration/workerd.test.ts"
     ],

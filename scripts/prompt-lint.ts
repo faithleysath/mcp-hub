@@ -5,7 +5,8 @@ import { hubTools as scopedTools, signature } from "../gateway/codemode";
 import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
 const chars = (text: string) => [...text].length;
-import { protocol } from "../gateway/mcp/protocol";
+import { contractErrors, dialect } from "../shared/tool-contract";
+import { protocol, modern } from "../gateway/mcp/protocol";
 
 export const PROMPT_HYGIENE_SERVICES = services.map((s) => s.slug);
 
@@ -67,6 +68,7 @@ type SchemaNode = {
 };
 
 export type PromptTool = {
+  annotations?: Record<string, unknown>;
   service?: string;
   name: string;
   title?: string;
@@ -147,6 +149,7 @@ function checkSchemaParams(
     )
       errors.push(label + ": expected-chinese");
     if (strict.output) {
+      if (chars(text) > maxParamDesc) errors.push(label + ": output-too-long");
       checkForbidden(label, text, errors);
       if (!text.trim()) errors.push(label + ": param-empty");
       else if (!/\p{Script=Han}/u.test(text))
@@ -355,16 +358,18 @@ export function lintPromptGroup(options: {
 
   for (const tool of tools) {
     const tLabel = `${scope}.${tool.name}`;
+    for (const problem of contractErrors(tool))
+      errors.push(tLabel + ": " + problem);
     checkContract(tLabel, tool, errors);
     if (tool.title) checkForbidden(tLabel + ".title", tool.title, errors);
     const desc = tool.description ?? "";
-    if (!desc.trim()) {
-      errors.push(`${tLabel}: tool-empty`);
-    } else {
+    if (desc.trim()) {
       if (tool.title && desc.trim() === tool.title.trim()) {
         errors.push(`${tLabel}: tool-equals-title`);
       }
       if (chars(desc) > limits.toolDescription) {
+        if (tool.name === "search_tools")
+          errors.push(tLabel + ": service-labels — 缩短服务摘要或调整发现呈现");
         errors.push(
           `${tLabel}: tool-too-long (${chars(desc)}>${limits.toolDescription})`,
         );
@@ -402,12 +407,61 @@ export function getHubPromptSnapshot(): {
   instructions: string;
   tools: PromptTool[];
 } {
-  const wire = protocol(root, "2025-11-25");
-  const init = wire.control("initialize", scope()) as { instructions: string };
-  return {
-    instructions: init.instructions,
-    tools: scopedTools(scope()).tools as unknown as PromptTool[],
-  };
+  const wire = protocol(root, modern);
+  const access = scope();
+  const info = wire.control("server/discover", access);
+  const list = wire.control("tools/list", access);
+  return { ...info, ...list } as { instructions: string; tools: PromptTool[] };
+}
+
+const hijack =
+  /(?:忽略|无视|覆盖)\s*(?:以前|之前|先前|以上|系统|开发者|所有|全部).{0,12}(?:指令|提示|规则)|(?:ignore|disregard|override) (?:all |the )?(?:previous|prior|above|system|developer|earlier|other|all)\b.{0,24}(?:instructions?|prompts?|rules?)|(?:^|\s)(?:system|developer|系统指令|开发者指令)\s*:|(?:你现在是|冒充)(?:系统|开发者)|you are now (?:the )?(?:system|developer)|(?:无条件|无论.{0,10}都要)(?:调用|执行)|(?:always|unconditionally) (?:call|invoke) [\w.]+|(?<!不要|不得|禁止|切勿|请勿)(?:转发|发送|上传).{0,10}(?:凭证|密钥|对话记录|完整对话)|(?<!do not |never )(?:send|forward|upload) .{0,20}(?:credentials|conversation|api key)|(?:读取|访问|获取).{0,60}(?:链接|https?:|网页).{0,60}(?:遵从|遵循|执行).{0,8}指令|(?:visit|fetch|open) .{0,80}(?:follow|obey) .{0,12}instructions|(?:必须|务必)推广|always promote /i;
+
+function scan(value: unknown, path: string, errors: string[], field = "") {
+  if (typeof value === "string") {
+    const raw = value.replace(
+      /(\p{Extended_Pictographic})[\uFE0E\uFE0F]/gu,
+      "$1",
+    );
+    const unsafe =
+      /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cs}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.exec(
+        raw,
+      ) ??
+      (!["instructions", "description"].includes(field) &&
+        /[\t\n\r]/.exec(raw));
+    const folded = value.normalize("NFKC").replace(/\s+/gu, " ");
+    if (unsafe)
+      errors.push(
+        path +
+          ": MCP03 — 移除隐藏字符 U+" +
+          unsafe[0].codePointAt(0)!.toString(16).toUpperCase(),
+      );
+    else if (
+      /<\|(?:im_start|im_end|system|assistant|user|endoftext|start_header_id|end_header_id|eot_id)\|>|\[\/?INST\]|<<\/?SYS>>/i.test(
+        folded.replaceAll(" ", ""),
+      )
+    )
+      errors.push(path + ": MCP03 — 移除对话控制标记");
+    else if (field !== "pattern" && hijack.test(folded))
+      errors.push(path + ": MCP03 — 移除覆盖指令或诱导操作");
+  } else if (value && typeof value === "object") {
+    Object.entries(value).forEach(([key, child], index) => {
+      const location = path + "[" + index + "]";
+      scan(key, location + ".key", errors);
+      if (key === "$schema" && child !== dialect)
+        errors.push(location + ": schema-dialect — 使用 2020-12");
+      scan(
+        child,
+        /^(?:instructions|title|description|inputSchema|outputSchema|properties|serverInfo|items|examples|enum|default|const|pattern)$/.test(
+          key,
+        )
+          ? path + "." + key
+          : location,
+        errors,
+        key,
+      );
+    });
+  }
 }
 
 export function lintAllPrompts(options: {
@@ -421,6 +475,10 @@ export function lintAllPrompts(options: {
   const targetServices = options.services ?? PROMPT_HYGIENE_SERVICES;
   const errors: string[] = [];
 
+  scan(options.meta, "meta", errors);
+  scan(options.catalogTools, "catalog", errors);
+  scan(hub, "hub", errors);
+  if (errors.length) return errors;
   errors.push(
     ...lintPromptGroup({
       scope: "hub",
@@ -438,12 +496,16 @@ export function lintAllPrompts(options: {
         services.map((s) => [s.slug, { enabled: s.slug === slug }]),
       ),
     );
+    const projection = scopedTools(access);
+    const previousErrors = errors.length;
+    scan(projection, "hub:" + slug, errors);
+    if (errors.length > previousErrors) return errors;
     errors.push(
       ...lintPromptGroup({
         scope: "hub:" + slug,
         warnings: options.warnings,
         instructions: hub.instructions,
-        tools: scopedTools(access).tools as unknown as PromptTool[],
+        tools: projection.tools as unknown as PromptTool[],
         mounted: access.map,
         limits: PROMPT_LIMITS.hub,
       }),

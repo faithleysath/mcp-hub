@@ -570,7 +570,7 @@ export async function handleListShelf(
           degraded: true,
           fetchedAtMs: syncOutcome.completedAt,
           refreshErrorCode: "UPSTREAM_EMPTY",
-          message: "Upstream returned an empty shelf; preserved local mirror",
+          message: "上游书架为空，已保留本地副本。",
         }),
         _trace: syncOutcome.trace,
       };
@@ -616,7 +616,7 @@ export async function handleListShelf(
           degraded: true,
           refreshErrorCode: "REQUEST_FAILED",
           fetchedAtMs: fetchedAt || ctx.now(),
-          message: "Shelf refresh failed; serving local shelf mirror",
+          message: "书架刷新失败，已返回本地副本。",
         }),
         _trace: e instanceof TomatoError ? e.opts.trace ?? [] : [],
       };
@@ -631,7 +631,7 @@ export async function handleUpdateShelf(
 ) {
   const action = args.action;
   if (action === "move_group" && !args.group_name)
-    throw new TomatoInputError("group_name is required for move_group");
+    throw new TomatoInputError("移组需提供 group_name");
   const bookIds: string[] = args.book_ids;
   const now = ctx.now();
   if (action === "add_chase" || action === "remove_chase") {

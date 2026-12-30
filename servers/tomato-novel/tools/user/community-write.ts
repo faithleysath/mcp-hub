@@ -12,9 +12,9 @@ export async function handlePostCommunity(
   const action = args.action;
   if (action === "add_book_review") {
     if (!args.book_id || !args.text)
-      throw new TomatoInputError("book_id and text are required");
+      throw new TomatoInputError("请提供 book_id 和 text");
     if (args.score !== undefined && args.score % 2 !== 0)
-      throw new TomatoInputError("score must be an even number");
+      throw new TomatoInputError("score 必须为偶数");
   } else if (action === "add_para_comment") {
     if (
       !args.book_id ||
@@ -23,7 +23,7 @@ export async function handlePostCommunity(
       !args.text
     )
       throw new TomatoInputError(
-        "book_id, item_id, para_index and text are required",
+        "请提供 book_id、item_id、para_index 和 text",
       );
   } else if (action === "add_reply") {
     if (
@@ -32,10 +32,10 @@ export async function handlePostCommunity(
       !args.reply_to_user_id ||
       !args.text
     )
-      throw new TomatoInputError("reply target fields and text are required");
+      throw new TomatoInputError("请提供回复目标和 text");
   } else if (action === "react") {
     if (!args.object_id || !args.reaction)
-      throw new TomatoInputError("object_id and reaction are required");
+      throw new TomatoInputError("请提供 object_id 和 reaction");
   } else if (action === "delete_comment") {
     if (!args.book_id || !args.comment_id)
       throw new TomatoInputError("删除评论需同时提供 book_id 与 comment_id");
@@ -44,7 +44,7 @@ export async function handlePostCommunity(
       throw new TomatoInputError(
         "删除回复需同时提供 book_id、parent_comment_id 与 reply_id",
       );
-  } else throw new TomatoInputError("Unsupported action");
+  } else throw new TomatoInputError("不支持该操作");
 
   let enriched: ToolInput<"post_community"> & { item_version?: string } = { ...args };
   if (
@@ -72,7 +72,7 @@ export async function handlePostCommunity(
     };
     if (action === "add_reply" && !bookId)
       throw new TomatoInputError(
-        "book_id is required and could not be resolved from item_id",
+        "无法从 item_id 解析书号，请提供 book_id",
       );
   }
 

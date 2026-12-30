@@ -22,13 +22,13 @@ export async function handlePutMark(
   const now = ctx.now();
   const action = args.action;
   if (action === "delete") {
-    if (!args.mark_id) throw new TomatoInputError("mark_id is required");
+    if (!args.mark_id) throw new TomatoInputError("mark_id 不能为空");
     const existing = await ctx.db
       .prepare("SELECT origin FROM tomato_marks WHERE id = ?")
       .bind(args.mark_id)
       .first<{ origin: string }>();
     if (existing && existing.origin !== "local")
-      throw new TomatoInputError("Only local marks can be deleted here");
+      throw new TomatoInputError("此处只能删除本地标注");
     await ctx.db.batch([
       ctx.db
         .prepare(
@@ -56,11 +56,11 @@ export async function handlePutMark(
         .first<Record<string, unknown>>()
     : null;
   if (existing && existing.origin !== "local")
-    throw new TomatoInputError("Cannot overwrite a remote mark");
+    throw new TomatoInputError("无法覆盖云端标注");
 
   const bookId =
     args.book_id ?? (existing?.book_id ? String(existing.book_id) : undefined);
-  if (!bookId) throw new TomatoInputError("book_id is required for upsert");
+  if (!bookId) throw new TomatoInputError("新建标注需提供 book_id");
   const markId = args.mark_id ?? "l:" + crypto.randomUUID().replaceAll("-", "");
   const itemId = args.item_id ?? String(existing?.item_id ?? "");
   const kind = args.kind ?? existing?.kind ?? "note";
@@ -466,7 +466,7 @@ export async function handleManageLibrary(
     }
   } else if (action === "purge_book_bodies") {
     if (args.confirm_purge !== true)
-      throw new TomatoInputError("confirm_purge must be true");
+      throw new TomatoInputError("清空前请确认并将 confirm_purge 设为 true");
     let cursor: string | undefined;
     const allKeys: string[] = [];
     do {
@@ -507,7 +507,7 @@ export async function handleManageLibrary(
       purged_objects: allKeys.length,
       ...localMeta(ctx, { cached: false }),
     };
-  } else throw new TomatoInputError("Unsupported action");
+  } else throw new TomatoInputError("不支持该操作");
 
   const j = await getJob(ctx.db, bookId);
   return {

@@ -5,6 +5,7 @@ import {
   failureCode,
   toolFailure,
   type FailureCode,
+  reasons,
   rootMessage,
 } from "../../shared/failure";
 import { type Entry } from "../../catalog";
@@ -31,7 +32,7 @@ export function error(
   if (write) {
     message = writeWarning(write);
     retry = undefined;
-  } else message = rootMessage(message, retryable);
+  } else message = rootMessage(message, retryable, retry);
   return Response.json(
     {
       jsonrpc: "2.0",
@@ -52,7 +53,7 @@ export function unavailable(
 ) {
   return error(
     status,
-    "Service unavailable",
+    "服务暂不可用",
     id,
     undefined,
     undefined,
@@ -86,7 +87,7 @@ export async function invoke(
     };
     const body = new TextEncoder().encode(JSON.stringify(data));
     if (body.length > 131072)
-      return Object.assign(error(413, "128 KiB maximum", id), {
+      return Object.assign(error(413, "工具请求超过 128 KiB", id), {
         inlineError: { code: "LIMIT_EXCEEDED", noWrite: true },
       });
     const response = await adapters[e.slug]({
@@ -124,7 +125,7 @@ export async function invoke(
           const code = response.inlineError?.code ?? failureCode(detail.code);
           const account = accountHint(e.slug, response.inlineError?.reason);
           const message = response.inlineError?.noWrite
-            ? (response.inlineError.hint ?? code)
+            ? (response.inlineError.hint ?? account ?? reasons[code])
             : [account, writeWarning(write)].filter(Boolean).join(" ");
           msg.result.content = [
             {

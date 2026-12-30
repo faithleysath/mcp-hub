@@ -76,7 +76,7 @@ export async function rpc(
     const principal =
       url.origin === issuer && (await bearer(env.DB, r.headers, url.pathname));
     if (!principal) {
-      const response = error(401, "Authentication required", id);
+      const response = error(401, "请先授权", id);
       const path = url.pathname;
       response.headers.set(
         "WWW-Authenticate",
@@ -92,14 +92,7 @@ export async function rpc(
     const state = e.kind === "hub" ? undefined : config.services[e.slug];
     if (state?.enabled === false)
       return finish(
-        error(
-          503,
-          "Service under maintenance",
-          id,
-          undefined,
-          undefined,
-          "MAINTENANCE",
-        ),
+        error(503, "服务维护中", id, undefined, undefined, "MAINTENANCE"),
       );
     const access = scope(config.services);
     const body = await boundedBody(r, 262144);
@@ -107,7 +100,7 @@ export async function rpc(
     try {
       data = JSON.parse(new TextDecoder().decode(body));
     } catch {
-      return finish(error(400, "Parse error", id, undefined, -32700));
+      return finish(error(400, "无法解析 JSON", id, undefined, -32700));
     }
     if (typeof data?.id === "string" || Number.isInteger(data?.id))
       id = data.id;
@@ -123,7 +116,7 @@ export async function rpc(
       typeof data.method !== "string" ||
       data.jsonrpc !== "2.0"
     )
-      return finish(error(400, "Single JSON-RPC request required", id));
+      return finish(error(400, "请发送单个 JSON-RPC 请求", id));
     const method = data.method;
     const target =
       e.kind === "hub"
@@ -139,23 +132,38 @@ export async function rpc(
     if (method !== "tools/call") {
       if (version !== modern && id == null)
         return finish(new Response(null, { status: 202 }));
+      if (
+        ["tools/list", "resources/list", "prompts/list"].includes(method) &&
+        Object.hasOwn(data.params ?? {}, "cursor")
+      )
+        return finish(
+          error(
+            400,
+            "此列表不接受 cursor，请省略该字段",
+            id,
+            undefined,
+            -32602,
+          ),
+        );
       const result = wire.control(method, access);
       if (!result)
         return finish(
           error(
             version === modern ? 404 : 200,
-            "Method not found",
+            "未找到方法",
             id,
             undefined,
             -32601,
           ),
         );
-      if (id == null) return finish(error(400, "Request id required", id));
+      if (id == null) return finish(error(400, "请提供请求 id", id));
       return finish(Response.json({ jsonrpc: "2.0", id, result }));
     }
-    if (id == null) return finish(error(400, "Request id required", id));
+    if (id == null) return finish(error(400, "请提供请求 id", id));
     if (version === modern && tool === "other")
-      return finish(error(400, "Unknown tool", id, undefined, -32602));
+      return finish(
+        error(400, "未知工具，请核对工具名", id, undefined, -32602),
+      );
     const auth = {
       label: principal.label,
       kind: "oauth",
@@ -190,7 +198,7 @@ export async function rpc(
           const parsed = runArgs.safeParse(args);
           if (!parsed.success)
             throw new MetaError(
-              "Invalid run_code arguments: provide only code as a non-empty string",
+              "run_code 参数无效，请仅提供非空字符串 code",
               undefined,
               "INVALID_ARGUMENTS",
             );
@@ -241,10 +249,12 @@ export async function rpc(
           } finally {
             await Promise.allSettled(running);
           }
-        } else throw new MetaError("Unknown tool");
+        } else throw new MetaError("未知工具，请核对工具名");
       } catch (err) {
         const message =
-          err instanceof MetaError ? err.message : "Execution failed";
+          err instanceof MetaError
+            ? err.message
+            : "脚本执行失败，请核对调用记录与返回值";
         const retryable =
           err instanceof MetaError &&
           err.replaySafe &&
@@ -256,7 +266,13 @@ export async function rpc(
               type: "text",
               text: JSON.stringify({
                 code: err instanceof MetaError ? err.code : "TOOL_UNAVAILABLE",
-                message: rootMessage(message, retryable),
+                message: rootMessage(
+                  message,
+                  retryable,
+                  err instanceof MetaError
+                    ? err.retry_after_seconds
+                    : undefined,
+                ),
                 retryable,
                 retry_after_seconds:
                   err instanceof MetaError && retryable
@@ -281,7 +297,9 @@ export async function rpc(
       );
     }
     if (!target)
-      return finish(error(200, "Unknown tool", id, undefined, -32602));
+      return finish(
+        error(200, "未知工具，请核对工具名", id, undefined, -32602),
+      );
     write = writeTool(target.owner, tool);
     return await finish(
       await invoke(
@@ -296,7 +314,7 @@ export async function rpc(
   } catch (err) {
     return finish(
       err instanceof TooLarge
-        ? error(413, "128 KiB maximum", id)
+        ? error(413, "请求体超过 256 KiB", id)
         : unavailable(id, write),
     );
   }

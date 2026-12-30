@@ -18,7 +18,7 @@ export function scope(states: Config["services"] = {}) {
   return {
     allowed,
     map,
-    notice: maintenance ? "Some tools are under maintenance" : "",
+    notice: maintenance ? "部分工具维护中" : "",
   };
 }
 export type Scope = ReturnType<typeof scope>;

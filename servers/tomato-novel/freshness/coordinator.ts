@@ -101,13 +101,13 @@ export function snapshotKey(parts: unknown): string {
 function messageForError(code: string): string {
   switch (code) {
     case "RATE_LIMITED":
-      return "Upstream rate limited the refresh; serving stored snapshot";
+      return "刷新受上游限流，已返回本地快照。";
     case "TIMEOUT":
-      return "Upstream refresh timed out; serving stored snapshot";
+      return "刷新超时，已返回本地快照。";
     case "TOOL_NOT_ALLOWED":
-      return "Account session needs reconnect; serving local snapshot";
+      return "请重新连接账号，当前返回本地快照。";
     default:
-      return "Upstream refresh failed; serving stored snapshot";
+      return "刷新失败，已返回本地快照。";
   }
 }
 
@@ -251,7 +251,7 @@ export async function readWithSnapshot<T>(opts: {
           degraded: false,
           message:
             freshResult.lane && freshResult.lane !== opts.lane
-              ? "Served from a fallback upstream channel"
+              ? "已通过备用渠道获取数据。"
               : null,
           refreshAttempted: true,
           refreshErrorCode: null,
@@ -265,7 +265,7 @@ export async function readWithSnapshot<T>(opts: {
         meta: localMeta(
           true,
           true,
-          "Upstream returned an empty payload; preserved last valid snapshot",
+          "上游返回空数据，已保留最近有效快照。",
           true,
           "UPSTREAM_EMPTY",
           freshResult.trace ?? [],
@@ -284,7 +284,7 @@ export async function readWithSnapshot<T>(opts: {
         lane: opts.lane,
         stale: false,
         degraded: true,
-        message: "Upstream returned an empty result",
+        message: "上游返回空结果。",
         refreshAttempted: true,
         refreshErrorCode: "UPSTREAM_EMPTY",
         trace: freshResult.trace ?? [],

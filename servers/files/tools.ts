@@ -49,7 +49,7 @@ export const tools = [
     name: "fetch_file",
     title: "抓取公开文件",
     description:
-      "仅从用户授权的公开 HTTPS 地址拉取文件到储物柜，单文件限 50 MiB，最多两路并发。返回文件编号，预览或分享需另行调用工具。不要在地址中拼入私有数据。",
+      "从用户授权且不含私有数据的公开 HTTPS 地址拉取文件到储物柜，单文件限 50 MiB，最多两路并发。返回文件编号，预览或分享需另行调用工具。",
     input: z.strictObject({
       url: z
         .string()
@@ -74,7 +74,7 @@ export const tools = [
     name: "put_file",
     title: "直存小文件",
     description:
-      "直接保存文本或编码后的小型二进制文件，返回可用于跨工具传递的 file_id。未填媒体类型时按文件名或内容自动判断。",
+      "保存小文本或编码内容，返回 file_id，未填媒体类型时自动判断。已有公开 HTTPS 地址用 fetch_file，较大文件用 create_upload。仅明确要求时签链，持链即可下载。",
     input: z.strictObject({
       name: name.describe("带扩展名的文件名，不含路径或首尾空白。"),
       mime_type: mime
@@ -93,7 +93,7 @@ export const tools = [
         .boolean()
         .default(false)
         .describe("入库时一并签发下载短链。"),
-      link_ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
+      link_ttl_sec: linkTTL.describe("短链有效秒数，仅在 create_link 为 true 时生效。"),
     }),
     output: output(saved),
     openWorld: false,
@@ -105,7 +105,7 @@ export const tools = [
     name: "create_upload",
     title: "申请大文件上传",
     description:
-      "文件超过直存体积时先预留空间并获取临时直传请求信息。请严格按 upload 中的方法、地址与全部请求头上传原文件，再调用 complete_upload 确认入库。",
+      "为大文件预留空间并获取临时直传请求。原样使用 upload 中的方法、地址与全部请求头上传原文件后，用 complete_upload 入库。",
     input: z.strictObject({
       name: name.describe("带扩展名的文件名，不含路径或首尾空白。"),
       mime_type: mime.describe(
@@ -141,14 +141,14 @@ export const tools = [
     name: "complete_upload",
     title: "确认上传入库",
     description:
-      "直传完成后核验文件字节数并将其转为可读状态。对已入库文件重复调用会直接返回文件信息，不会重复签发短链。",
+      "直传完成后核验字节数并入库。仅明确要求时签链，持链即可下载。已入库文件重复确认只返回文件信息，不重复签链。",
     input: z.strictObject({
       file_id: fileId.describe("预留上传取得的文件编号。"),
       create_link: z
         .boolean()
         .default(false)
         .describe("确认入库时顺带签发下载短链。"),
-      link_ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),
+      link_ttl_sec: linkTTL.describe("短链有效秒数，仅在 create_link 为 true 时生效。"),
     }),
     output: output(saved),
     openWorld: false,
@@ -199,7 +199,7 @@ export const tools = [
     name: "get_file",
     title: "查看与预览文件",
     description:
-      "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。",
+      "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。签发新地址用 create_link。",
     input: z.strictObject({
       file_id: fileId.describe("要查看的文件编号。"),
       mode: z
@@ -288,7 +288,7 @@ export const tools = [
         mime_type: mime
           .optional()
           .describe("新的小写无参数媒体类型，会同步刷新文件类别。"),
-        ttl_sec: ttl.optional().describe("从当前时刻起算的新保留秒数。"),
+        ttl_sec: ttl.optional().describe("从当前时刻起算的保留秒数。较短值不缩短期限，超过创建后 30 天会被拒绝。"),
         append_text: z
           .string()
           .min(1)
@@ -304,7 +304,7 @@ export const tools = [
       ),
     output: output({ file }),
     openWorld: false,
-    destructive: false,
+    destructive: true,
     idempotent: false,
     confirmation: "caller",
   }),
@@ -312,7 +312,7 @@ export const tools = [
     name: "delete_files",
     title: "删除储物柜文件",
     description:
-      "永久删除一个或多个文件并使关联短链全部失效，调用前须确认用户意图。已过期或不存在的编号会自动跳过。",
+      "确认范围后永久删除文件，关联短链全部失效，无法撤回。跳过已过期或不存在的编号。仅停止分享用 revoke_link。",
     input: z.strictObject({
       file_ids: z
         .array(fileId.describe("待删除的文件编号。"))
@@ -335,7 +335,7 @@ export const tools = [
     name: "create_link",
     title: "签发下载短链",
     description:
-      "为已入库文件生成可随时撤销的下载短链，有效期不超过文件到期时间。完整地址只在此处返回一次，切勿记录日志。",
+      "为已入库文件签发可撤销的短链，持链即可下载，有效期不超过文件到期时间。完整地址仅显示一次，不记日志。",
     input: z.strictObject({
       file_id: fileId.describe("要分享的文件编号。"),
       ttl_sec: linkTTL.describe("短链有效时长，单位为秒。"),

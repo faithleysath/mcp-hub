@@ -1,3 +1,4 @@
+import { remoteMarkLocalId } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { migrations } from "../migrations";
 import { it, expect, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
@@ -206,12 +207,51 @@ it("Code Mode run_code surfaces safe tomato account connection guidance without 
     runCode("await hub.ai.echo({})", evilInvoke),
   ).rejects.toMatchObject({
     code: "TOOL_NOT_ALLOWED",
-    message: "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint",
+    message: "TOOL_NOT_ALLOWED: 请核对入口授权或账号连接",
   });
 });
 
+it("reports remote mark deletion as nonlocal after successful verification", async () => {
+  const { raw, invokeMethod, env } = makeAdapterEnv();
+  const mark_id = remoteMarkLocalId("12", "34");
+  raw
+    .prepare(
+      "INSERT INTO tomato_marks(id,origin,kind,book_id,item_id,created_at,updated_at) VALUES(?,'remote','bookmark','12','56',1,1)",
+    )
+    .run(mark_id);
+  for (const data of [
+    {
+      bookmark_data: [{ book_id: "12", bookmark_id: "34", item_id: "56" }],
+      has_more: false,
+    },
+    { del_count: 1 },
+  ])
+    invokeMethod.mockResolvedValueOnce({
+      ok: true,
+      value: { json: { code: 0, data }, trace: [] },
+    } as any);
+  const response = (await (
+    await callAdapter(env, "put_mark", {
+      scope: "remote",
+      action: "delete",
+      mark_id,
+    })
+  ).json()) as any;
+  expect(response.result.structuredContent.deleted).toBe(true);
+  expect(response.result._meta["dev.isok/tomato"].local_only).toBe(false);
+});
 it("adapter _meta reports local_only, last_verified_at, and real refresh_error_code", async () => {
   const { tdb, env, invokeMethod, expectedVerifiedIso } = makeAdapterEnv();
+
+  for (const scope of ["remote", "invalid", "local"]) {
+    const failed = (await (
+      await callAdapter(env, "put_mark", { scope, action: "upsert" })
+    ).json()) as any;
+    expect(failed.result.isError).toBe(true);
+    expect(failed.result._meta["dev.isok/tomato"].local_only).toBe(
+      scope === "local",
+    );
+  }
 
   const markRes = (await (
     await callAdapter(env, "put_mark", {

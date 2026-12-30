@@ -10,6 +10,22 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { readFileSync } from "node:fs";
 import { Ajv } from "ajv";
+it("compiles modern wire schemas and matches the structured legacy projection", () => {
+  const validator = new Ajv2020({ strict: false });
+  const access = scope();
+  for (const endpoint of [hub, ...catalog]) {
+    const current = protocol(endpoint, "2026-07-28");
+    const legacy = protocol(endpoint, "2025-11-25");
+    const list = (current.control("tools/list", access) as any).tools;
+    expect(list).toEqual((legacy.control("tools/list", access) as any).tools);
+    expect(
+      (current.control("server/discover", access) as any).instructions,
+    ).toBe((legacy.control("initialize", access) as any).instructions);
+    for (const t of list)
+      for (const schema of [t.inputSchema, t.outputSchema])
+        expect(validator.compile(schema)).toBeTypeOf("function");
+  }
+});
 import { Ajv2020 } from "ajv/dist/2020.js";
 it("omits companion files when storage service is disabled", () => {
   const entry = catalog.find((e) => e.slug === "netease-music")!;

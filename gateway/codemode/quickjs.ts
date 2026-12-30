@@ -105,23 +105,23 @@ function denied(
   return entry &&
     (!service || entry.tools.some((t) => norm(t.name) === norm(tool)))
     ? new MetaError(
-        "TOOL_NOT_ALLOWED: Tool not allowed in this endpoint",
+        "TOOL_NOT_ALLOWED: 请核对入口授权或账号连接",
         undefined,
         "TOOL_NOT_ALLOWED",
       )
     : new MetaError(
-        "UNKNOWN_TOOL: check the service and tool name with search_tools" +
-          (suggestion ? ". Did you mean " + suggestion + "?" : ""),
+        "UNKNOWN_TOOL: 请核对服务和工具名，使用 search_tools" +
+          (suggestion ? "。是否要用 " + suggestion + "？" : ""),
         undefined,
         "INVALID_ARGUMENTS",
       );
 }
 const reasons: Record<string, string> = {
-  SyntaxError: "SyntaxError: check JavaScript syntax",
-  TypeError: "TypeError: check value types and property access",
-  ReferenceError: "ReferenceError: check variable names and scope",
-  RangeError: "RangeError: check lengths and numeric ranges",
-  Error: "Script threw an error: check explicit throw statements",
+  SyntaxError: "SyntaxError: 请核对 JavaScript 语法",
+  TypeError: "TypeError: 请核对类型和属性访问",
+  ReferenceError: "ReferenceError: 请核对变量名和作用域",
+  RangeError: "RangeError: 请核对长度和数值范围",
+  Error: "脚本主动抛错，请检查 throw",
 };
 const prefix =
   '(async()=>{ "use strict"; const encode=JSON.stringify;\nconst value=await (async()=>{\n';
@@ -190,7 +190,11 @@ function diagnostic(code: string, raw: string, compile: boolean) {
 export const quickjs: CodeSandbox = {
   async run(code, call, signal, allowedMap, local) {
     if (bytes(code) > 32768)
-      throw new MetaError("Code exceeds 32 KiB", undefined, "LIMIT_EXCEEDED");
+      throw new MetaError(
+        "代码超过 32 KiB，请缩短脚本",
+        undefined,
+        "LIMIT_EXCEEDED",
+      );
     const q = await (engine ??= newQuickJSWASMModuleFromVariant(
       newVariant(variant, { wasmModule }),
     ));
@@ -215,23 +219,27 @@ export const quickjs: CodeSandbox = {
     const queue: Array<{ d: QuickJSDeferredPromise; start: () => void }> = [];
     const diagnostics = new Map<QuickJSHandle, ToolError>();
     function check() {
-      if (signal.aborted) throw new MetaError("Timeout");
+      if (signal.aborted) throw new MetaError("调用超时");
       if (fatal) throw fatal;
     }
     function append(s: string) {
       size += bytes(JSON.stringify(s)) + 1;
       if (size > 32768)
         fatal ??= new MetaError(
-          "Output exceeds 32 KiB",
+          "输出超过 32 KiB，请减少返回字段或日志",
           undefined,
           "RESULT_TOO_LARGE",
         );
       else logs.push(s);
     }
     const timeout = new Promise<never>((_, reject) =>
-      signal.addEventListener("abort", () => reject(new MetaError("Timeout")), {
-        once: true,
-      }),
+      signal.addEventListener(
+        "abort",
+        () => reject(new MetaError("调用超时")),
+        {
+          once: true,
+        },
+      ),
     );
     // A synchronous result may never need to race an upstream call.
     void timeout.catch(() => {});
@@ -240,7 +248,7 @@ export const quickjs: CodeSandbox = {
       rt.setMaxStackSize(256 * 1024);
       rt.setInterruptHandler(() => {
         if (++ticks >= 10000 || signal.aborted)
-          fatal ??= new MetaError("interrupted", undefined, "INTERRUPTED");
+          fatal ??= new MetaError("执行已中断", undefined, "INTERRUPTED");
         return !!fatal;
       });
       c.newFunction("log", (h) => {
@@ -253,7 +261,7 @@ export const quickjs: CodeSandbox = {
       c.newFunction("local", (input) => {
         if (++queries > 20)
           fatal ??= new MetaError(
-            "hub.api limit: 20 queries",
+            "hub.api 查询上限为 20 次",
             undefined,
             "LIMIT_EXCEEDED",
           );
@@ -263,7 +271,7 @@ export const quickjs: CodeSandbox = {
             c.typeof(input) === "string" ? c.getString(input) : undefined;
           if (raw && bytes(raw) > 8192)
             throw new MetaError(
-              "Local arguments exceed 8 KiB",
+              "本地参数超过 8 KiB",
               undefined,
               "LIMIT_EXCEEDED",
             );
@@ -272,7 +280,7 @@ export const quickjs: CodeSandbox = {
           );
           if (bytes(result) > 32768)
             throw new MetaError(
-              "hub.api result exceeds 32 KiB",
+              "hub.api 结果超过 32 KiB",
               undefined,
               "RESULT_TOO_LARGE",
             );
@@ -281,11 +289,7 @@ export const quickjs: CodeSandbox = {
           fatal =
             err instanceof MetaError
               ? err
-              : new MetaError(
-                  "Invalid local arguments",
-                  undefined,
-                  "INVALID_ARGUMENTS",
-                );
+              : new MetaError("本地参数无效", undefined, "INVALID_ARGUMENTS");
           return c.undefined;
         }
       }).consume((h) => c.setProp(c.global, "local", h));
@@ -293,17 +297,13 @@ export const quickjs: CodeSandbox = {
         if (diagnosing) return c.undefined;
         if (++calls > codeMode.calls)
           fatal ??= new MetaError(
-            `Tool call limit: ${codeMode.calls}`,
+            `工具调用上限为 ${codeMode.calls} 次`,
             undefined,
             "LIMIT_EXCEEDED",
           );
         if (fatal) return c.undefined;
         if (c.typeof(service) !== "string" || c.typeof(tool) !== "string") {
-          fatal = new MetaError(
-            "Invalid tool arguments",
-            undefined,
-            "INVALID_ARGUMENTS",
-          );
+          fatal = new MetaError("工具参数无效", undefined, "INVALID_ARGUMENTS");
           return c.undefined;
         }
         const s = c.getString(service),
@@ -314,11 +314,7 @@ export const quickjs: CodeSandbox = {
         }
         const raw = c.typeof(input) === "string" ? c.getString(input) : "null";
         if (bytes(raw) > 131072 || bytes(s) + bytes(t) > 4096) {
-          fatal = new MetaError(
-            "Invalid tool arguments",
-            undefined,
-            "LIMIT_EXCEEDED",
-          );
+          fatal = new MetaError("工具参数无效", undefined, "LIMIT_EXCEEDED");
           return c.undefined;
         }
         const a = JSON.parse(raw);
@@ -340,7 +336,7 @@ export const quickjs: CodeSandbox = {
                 fatal ??=
                   err instanceof MetaError
                     ? err
-                    : new MetaError("Execution failed");
+                    : new MetaError("脚本执行失败，请核对调用记录与返回值");
                 return { d, value: "null" };
               },
             ),
@@ -408,7 +404,7 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
                 job.error.dispose();
                 check();
                 throw new MetaError(
-                  "Job failed",
+                  "异步任务失败",
                   undefined,
                   "INVALID_ARGUMENTS",
                 );
@@ -453,7 +449,7 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
             }
             if (state.type === "pending")
               throw new MetaError(
-                "Unresolved promise",
+                "有未完成的 Promise，请核对 await",
                 undefined,
                 "INVALID_ARGUMENTS",
               );
@@ -462,20 +458,20 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
             );
             if (json === undefined)
               throw new MetaError(
-                "TypeError: return value is not JSON-serializable (circular reference or BigInt)",
+                "TypeError: 返回值无法序列化为 JSON（循环引用或 BigInt）",
                 undefined,
                 "INVALID_ARGUMENTS",
               );
             check();
             if (size + bytes(json) + 20 > 32768)
               throw new MetaError(
-                "Output exceeds 32 KiB",
+                "输出超过 32 KiB，请减少返回字段或日志",
                 undefined,
                 "RESULT_TOO_LARGE",
               );
             return { value: JSON.parse(json), logs };
           }
-          throw new MetaError("interrupted", undefined, "INTERRUPTED");
+          throw new MetaError("执行已中断", undefined, "INTERRUPTED");
         } finally {
           p.dispose();
         }

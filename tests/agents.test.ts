@@ -1,3 +1,4 @@
+import { lintReadmes, readDocs } from "../scripts/readme-lint";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import tools from "../catalog/tools.json";
@@ -122,6 +123,61 @@ it("retires stale terms when their source returns", () => {
   );
 });
 
+it("checks service tables, capabilities, local references and volatile counts in README files", () => {
+  const docs = readDocs(),
+    root = docs["README.md"]!;
+  const check = (r: string) =>
+    lintReadmes(
+      { ...docs, "README.md": r },
+      services,
+      tools,
+      ctx.envNames,
+    ).join();
+  expect(
+    check(
+      root +
+        "\n16 次调用、20 个文件、72 小时、~/.cursor/mcp.json、[许可](LICENSE)",
+    ),
+  ).toBe("");
+  for (const r of [
+    root.replace(/^\|.*mcp\/netease-music.*$/m, ""),
+    root.replace(/^\|.*mcp\/files.*$/m, "$&\n$&"),
+    root.replace("详情文档](servers/files", "详情文档](servers/ai"),
+    root.replace("占位服务", "视频下载"),
+    root.replace(/^- \[网易云音乐\].*$/m, ""),
+    root.replace(
+      "### 核心特点",
+      "- [视频](servers/bilibili/README.md)\n### 核心特点",
+    ),
+  ])
+    expect(check(r)).toMatch(/service-table|capability/);
+  for (const extra of [
+    "<!-- /Users/test/a -->",
+    "C:\\Users\\test",
+    "file:///tmp/test",
+    "<pre>TOMATO_DB</pre>",
+    "OWNER_GITHUB_ID",
+    "共 **18 个工具**",
+    "13 只读 + 5 写",
+    "2 个精简工具",
+    "[链接](missing.md)",
+  ])
+    expect(check(root + "\n" + extra)).toMatch(
+      /local-path|binding|volatile-count|link/,
+    );
+  const path = "servers/files/README.md";
+  expect(
+    lintReadmes({ ...docs, [path]: "" }, services, tools, ctx.envNames).join(),
+  ).toContain("missing-doc");
+  expect(
+    lintReadmes(
+      { ...docs, [path]: "接入其他服务" },
+      services,
+      tools,
+      ctx.envNames,
+    ).join(),
+  ).toContain("direct");
+});
 const config = { model: "test", base: new URL("http://127.0.0.1:3425") };
 it("derives review anchors from the live repository", () => {
   const facts = buildAgentsFacts();

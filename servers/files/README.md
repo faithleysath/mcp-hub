@@ -2,6 +2,8 @@
 
 通过 OAuth 接入 `https://mcp.isok.dev/mcp/files`。文件默认保留 72 小时，可设置 60 秒至 30 天。单文件最多 100 MiB，总计 10 GiB、2000 个槽位。使用 `file_id` 在工具和对话之间传递文件。文件编号以 `f_` 开头，短链编号以 `l_` 开头，后面均为 12 位小写字母或数字。
 
+待传文件在入库前不会出现在 `list_files`，请保留确认所需的 `file_id`。`put_file` 和 `complete_upload` 仅在明确要求时一并签链，持链即可下载。
+
 ## 保存与上传
 
 - `fetch_file` 仅从用户授权的公开 HTTPS 地址拉取文件，最多 50 MiB、两路并发，最多跟随三次跳转。仅需 `url`，可指定 `name`、`mime_type` 和 `ttl_sec`。省略文件名时使用中性名称。返回文件对象和新鲜度信息，预览用 `get_file`，分享用 `create_link`。写入结果未确认时先查 `list_files`，避免重复入库。

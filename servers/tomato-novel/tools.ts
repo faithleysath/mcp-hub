@@ -13,7 +13,7 @@ const forceInput = z
   .describe("是否跳过缓存重新查询。");
 
 const bookCard = z.strictObject({
-  book_id: z.string(),
+  book_id: z.string().describe("书号可能超出安全整数精度，保留数字字符串。"),
   title: z.string(),
   author: z.string(),
   author_id: z.string().optional(),
@@ -66,7 +66,10 @@ const progressItem = z.strictObject({
   chapter_order: z.int().optional(),
   chapter_title: z.string().optional(),
   paragraph_id: z.int().nullable(),
-  precision: z.enum(["paragraph", "chapter"]).optional(),
+  precision: z
+    .enum(["paragraph", "chapter"])
+    .optional()
+    .describe("chapter 仅定位到章，段落号可能为空。"),
   paragraph_offset: z.int(),
   progress_rate: z.number(),
   read_timestamp_ms: z.int(),
@@ -85,7 +88,7 @@ const messageItem = z.strictObject({
 });
 
 const markItem = z.strictObject({
-  id: z.string(),
+  id: z.string().describe("云端条目显示本地镜像编号。"),
   origin: z.enum(["remote", "local"]),
   kind: z.enum(["highlight", "bookmark", "note"]),
   book_id: z.string(),
@@ -116,7 +119,8 @@ export const tools = [
   readTool({
     name: "search_books",
     title: "搜索小说与热搜",
-    description: "按书名、关键词或角色找小说，也可查看平台搜索趋势。",
+    description:
+      "按书名、关键词或角色找小说，也可查看平台搜索趋势。按分类或榜单选书用 discover_catalog。",
     openWorld: true,
     input: z.strictObject({
       mode: z
@@ -253,7 +257,7 @@ export const tools = [
     name: "get_book",
     title: "书籍详情与链接解析",
     description:
-      "从分享链接解析书号，或用书号查看作品详情、作者、相似书和催更人数。也可以生成分享链接或阅读短篇正文。",
+      "从分享链接解析书号，或用书号查详情、作者、相似书和催更人数。可生成分享链接或读短篇正文，长篇章节列表用 get_directory。",
     openWorld: true,
     input: z.strictObject({
       view: z
@@ -348,7 +352,7 @@ export const tools = [
     name: "get_directory",
     title: "章节目录与摘要",
     description:
-      "同步章节目录，查看版本和归档状态，或批量查章节信息与平台摘要。",
+      "同步目录，查看版本和归档状态，批量查章节信息与平台摘要。逐段正文用 get_chapter。",
     openWorld: true,
     input: z.strictObject({
       mode: z
@@ -381,7 +385,7 @@ export const tools = [
       chapters: z
         .array(
           z.strictObject({
-            item_id: z.string(),
+            item_id: z.string().describe("章节编号，区别于目录序号。"),
             order: z.int(),
             title: z.string(),
             volume_name: z.string(),
@@ -401,7 +405,8 @@ export const tools = [
   readTool({
     name: "get_chapter",
     title: "章节正文阅读",
-    description: "按段阅读单章正文与插图，优先使用已归档版本。",
+    description:
+      "按段阅读单章正文与插图，优先使用归档版本，在线读取的正文会在本地归档。",
     openWorld: true,
     input: z.strictObject({
       item_id: idStr.describe("待读章节号。"),
@@ -432,7 +437,16 @@ export const tools = [
       returned: z.int(),
       has_more: z.boolean(),
       next_offset: z.int().nullable(),
-      paragraphs: z.array(z.strictObject({ idx: z.int(), text: z.string() })),
+      paragraphs: z.array(
+        z.strictObject({
+          idx: z
+            .int()
+            .describe(
+              "章内段落号，对应段评和标注的 para_index、进度的 paragraph_id。",
+            ),
+          text: z.string(),
+        }),
+      ),
       images: z.array(
         z.strictObject({ url: z.string(), alt: z.string().optional() }),
       ),
@@ -445,19 +459,24 @@ export const tools = [
     name: "search_book_text",
     title: "书内全文搜索",
     description:
-      "只查上游接口并缓存搜索结果快照，不查本地书库正文索引，按章节汇总原句片段，适合查找最新内容。",
+      "书内搜索只查上游接口，不查本地书库正文索引。按章汇总命中片段并缓存快照。离线查已建索引的正文或笔记用 search_library。",
     openWorld: true,
     input: z.strictObject({
       book_id: idStr.describe("检索书号。"),
       query: z.string().min(1).max(80).describe("关键词或原句。"),
-      offset: z.int().min(0).max(10000).default(0).describe("跳过的命中数。"),
-      limit: z.int().min(1).max(30).default(10).describe("每页命中数。"),
+      offset: z
+        .int()
+        .min(0)
+        .max(10000)
+        .default(0)
+        .describe("跳过的命中章节数。"),
+      limit: z.int().min(1).max(30).default(10).describe("每页按章合并后的命中项数。"),
       force_refresh: forceInput,
     }),
     output: z.strictObject({
       book_id: z.string(),
       query: z.string(),
-      total: z.int(),
+      total: z.int().describe("平台报告的命中量，按章合并后条数可能更少。"),
       local_fulltext_available: z
         .boolean()
         .describe(
@@ -471,7 +490,7 @@ export const tools = [
         }),
       ),
       returned: z.int(),
-      has_more: z.boolean(),
+      has_more: z.boolean().describe("仅表示本次聚合窗口内是否还有章节。"),
       next_offset: z.int().nullable(),
       ...baseOutputShape,
       source: z
@@ -483,9 +502,9 @@ export const tools = [
   }),
   readTool({
     name: "list_community",
-    title: "社区书评与段评",
+    title: "社区评论、书评与段评",
     description:
-      "浏览公开书评、段评和书圈讨论，查看单条评论详情、可回复目标或段落互动热度。",
+      "浏览公开书评、段评和书圈讨论，查看评论详情、可回复目标或段落互动热度。本人互动通知用 list_messages。",
     openWorld: true,
     input: z.strictObject({
       kind: z
@@ -577,7 +596,10 @@ export const tools = [
       returned: z.int(),
       has_more: z.boolean(),
       next_offset: z.int().nullable(),
-      next_cursor: z.string().nullable(),
+      next_cursor: z
+        .string()
+        .nullable()
+        .describe("优先按游标续页，为空时还需看 next_offset。"),
       ...baseOutputShape,
     }),
   }),
@@ -631,7 +653,7 @@ export const tools = [
     name: "post_community",
     title: "发布评论与互动",
     description:
-      "发表评论、回复、赞踩，或删除本人评论与回复。执行前向用户说明目标与影响并获确认，禁止自行批量删除或替用户决定，禁止自动重试。超时或结果未确认时严禁重试或换书；评论、回复及其删除可用 list_community 核实，赞踩结果未知请告知用户。",
+      "发布书评或段评、回复、赞踩，或删除本人评论与回复，操作前确认目标和影响。结果不明时不重发，评论与回复可查 list_community，赞踩可能无法核实。",
     idempotent: false,
     destructive: true,
     openWorld: true,
@@ -747,8 +769,8 @@ export const tools = [
     name: "update_shelf",
     title: "管理个人书架",
     description:
-      "调整线上书架、分组或追更状态，移出书架保留本地归档与笔记。执行前向用户说明目标与影响并获确认，禁止自行批量替用户决定，禁止自动重试。",
-    idempotent: true,
+      "确认书目和操作后调整书架、分组或追更，移出不影响本地归档和笔记。追更每次限五本，结果不明先查 list_shelf。",
+    idempotent: false,
     destructive: true,
     openWorld: true,
     confirmation: "caller",
@@ -782,7 +804,7 @@ export const tools = [
     title: "查询阅读进度",
     description:
       '查询阅读进度。all 同步近期精确位置，book 未命中时自动按单书补查，结果中的 precision 区分段落级与章节级。查不到不代表未读，可用 view="read_chapters" 查已读章节。',
-    openWorld: true,
+    openWorld: false,
     input: z.strictObject({
       view: z
         .enum(["all", "book", "read_chapters"])
@@ -800,7 +822,10 @@ export const tools = [
     output: z.strictObject({
       view: z.string(),
       items: z.array(progressItem).optional(),
-      read_item_ids: z.array(z.string()).optional(),
+      read_item_ids: z
+        .array(z.string())
+        .optional()
+        .describe("已读章节编号，缺项不证明未读。"),
       returned: z.int(),
       has_more: z.boolean(),
       next_offset: z.int().nullable(),
@@ -811,10 +836,10 @@ export const tools = [
     name: "put_progress",
     title: "同步阅读进度",
     description:
-      "上传阅读位置到番茄，成功后更新本地进度副本。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
-    idempotent: true,
-    destructive: false,
-    openWorld: true,
+      "确认后上传单书阅读位置，可能覆盖原进度。成功后按阅读时间更新本地副本，核对用 get_progress。",
+    idempotent: false,
+    destructive: true,
+    openWorld: false,
     confirmation: "caller",
     input: z.strictObject({
       book_id: idStr.describe("章节所属书号。"),
@@ -849,9 +874,15 @@ export const tools = [
       item_id: z.string(),
       paragraph_id: z.int().nullable(),
       paragraph_offset: z.int(),
-      progress_rate: z.number(),
+      progress_rate: z
+        .number()
+        .describe(
+          "按段落位置估算的章内比例，缺少总段数时采用已知段数或当前位置加一。",
+        ),
       read_timestamp_ms: z.int(),
-      synced_to_app: z.boolean(),
+      synced_to_app: z
+        .boolean()
+        .describe("已成功上传，较旧记录可能未改本地进度。"),
       ...baseOutputShape,
     }),
   }),
@@ -907,7 +938,7 @@ export const tools = [
     name: "put_mark",
     title: "本地与云端标注",
     description:
-      "编辑标注。scope 为 local 时仅写本地笔记，为 remote 时直接新增或删除番茄云端划线、书签或笔记。远端写入前须向用户说明目标并获确认，禁止自动重试；状态未确认先用 list_marks 核实。",
+      "本地可编辑标注，云端仅可新增或删除划线、书签和笔记。写前确认目标，云端结果不明先查 list_marks。",
     idempotent: false,
     destructive: true,
     openWorld: true,
@@ -919,9 +950,7 @@ export const tools = [
         .describe("写入位置：仅本地或番茄云端；远端写入不改动本地私有笔记。"),
       action: z
         .enum(["upsert", "delete"])
-        .describe(
-          "upsert 在本地新建或更新，远端仅新建不覆盖；delete 删除标注。远端不支持更新。",
-        ),
+        .describe("upsert 可新建或更新本地标注，云端仅可新建。"),
       mark_id: z
         .string()
         .min(1)
@@ -932,8 +961,10 @@ export const tools = [
         ),
       kind: z
         .enum(["highlight", "bookmark", "note"])
-        .default("note")
-        .describe("highlight 表示个人划线。更新时省略此项会沿用原类型。"),
+        .optional()
+        .describe(
+          "highlight 表示个人划线。本地更新省略时沿用原类型，新建省略时为笔记。",
+        ),
       book_id: idStr
         .optional()
         .describe("新建标注时需要书号，更新时可以沿用原书号。"),
@@ -956,7 +987,7 @@ export const tools = [
     }),
     output: z.strictObject({
       action: z.string(),
-      mark_id: z.string(),
+      mark_id: z.string().describe("云端标注显示本地镜像编号。"),
       deleted: z.boolean().optional(),
       mark: markItem.optional(),
       ...baseOutputShape,
@@ -1013,8 +1044,8 @@ export const tools = [
     name: "get_library_status",
     title: "账号与书库状态",
     description:
-      "查看账号是否已连接，了解书库规模、索引覆盖情况和归档进度。若账号需要重新连接，请将 connect_url 发给用户。",
-    openWorld: true,
+      "查看账号是否已连接，了解书库规模、索引覆盖情况和归档进度。若账号需要重新连接，请将 account.connect_url 发给用户。",
+    openWorld: false,
     input: z.strictObject({
       book_id: idStr.optional().describe("指定书号可查看该书详情。"),
       verify_account: z
@@ -1038,13 +1069,17 @@ export const tools = [
         fulltext_indexed_books: z.int(),
         local_marks: z.int(),
       }),
-      jobs: z.array(jobSummary),
+      jobs: z
+        .array(jobSummary)
+        .describe("最近更新的归档任务，单书进度以 book_status 为准。"),
       book_status: z
         .strictObject({
           book_id: z.string(),
           total_chapters: z.int(),
           archived_chapters: z.int(),
-          fulltext_indexed: z.boolean(),
+          fulltext_indexed: z
+            .boolean()
+            .describe("索引开关开启不保证正文全部入索引。"),
           job: jobSummary.optional(),
         })
         .optional(),
@@ -1055,7 +1090,7 @@ export const tools = [
     name: "manage_library",
     title: "整书归档与索引",
     description:
-      "后台分批归档整本书，也可管理全文索引或清空单书正文。清空后无法恢复。执行前向用户列出目标与影响并获确认，禁止自行批量删除、清空或替用户决定。",
+      "按书管理后台归档任务和全文索引。清空会永久删除该书正文及索引，须确认书号和影响。",
     idempotent: false,
     destructive: true,
     openWorld: true,
@@ -1104,16 +1139,26 @@ export const tools = [
       book_id: z.string(),
       job: jobSummary.optional(),
       indexed_chapters: z.int().optional(),
-      purged_objects: z.int().optional(),
+      purged_objects: z
+        .int()
+        .optional()
+        .describe("清理的正文对象数，可能包含同章多个版本。"),
       ...baseOutputShape,
     }),
   }),
 ] as const;
 
 export type ToolName = (typeof tools)[number]["name"];
-type ToolByName<N extends ToolName> = Extract<(typeof tools)[number], { name: N }>;
-export type ToolArgs<N extends ToolName> = z.output<ToolByName<N>["inputSchemaObj"]>;
-export type ToolInput<N extends ToolName> = z.input<ToolByName<N>["inputSchemaObj"]>;
+type ToolByName<N extends ToolName> = Extract<
+  (typeof tools)[number],
+  { name: N }
+>;
+export type ToolArgs<N extends ToolName> = z.output<
+  ToolByName<N>["inputSchemaObj"]
+>;
+export type ToolInput<N extends ToolName> = z.input<
+  ToolByName<N>["inputSchemaObj"]
+>;
 export type ToolData<N extends ToolName> = z.input<ToolByName<N>["output"]>;
 export type TomatoHandlerOutcome<N extends ToolName> = {
   data: ToolData<N>;

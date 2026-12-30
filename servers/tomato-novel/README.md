@@ -2,12 +2,12 @@
 
 # 番茄小说 MCP
 
-读写分离的番茄小说与个人书库工具集，共 **18 个工具**（13 只读 + 5 写），需要维护者的 OAuth 授权。
+读写分离的番茄小说与个人书库工具集，需要维护者的 OAuth 授权。
 
 | 项目 | 信息 |
 | :--- | :--- |
 | **直连地址** | `https://mcp.isok.dev/mcp/tomato-novel` |
-| **聚合入口** | `https://mcp.isok.dev/mcp`（Code Mode 中以 `tomato-novel.工具名` 调用） |
+| **聚合入口** | `https://mcp.isok.dev/mcp`（目录标识为 `tomato-novel.工具名`，脚本示例 `return await hub.tomato_novel.search_books({mode:"hot"})`） |
 | **服务标识** | `tomato-novel` |
 
 ---
@@ -27,8 +27,8 @@
 
 ## 使用说明
 
-1. 所有 ID 均使用字符串（如 `book_id`、`item_id`），分页传 `offset`/`next_offset` 或 `cursor`/`next_cursor`。
-2. 本地已落盘的书目、快照与章节正文永久保留；`freshness` 与各工具的新鲜度字段标明本次是实时刷新还是本地旧副本兜底。
+1. 书号 `book_id` 和章节号 `item_id` 保留数字字符串。段落号 `idx` 是整数，标注用 `para_index`，进度用 `paragraph_id`。分页传 `offset`/`next_offset` 或 `cursor`/`next_cursor`。
+2. 本地已落盘的书目、快照与章节正文长期保留，主动清空的正文无法恢复。`freshness` 记录新鲜度，顶层 `stale` 表示数据过期，`degraded` 表示结果降级，可能为空或使用旧副本。
 3. 公开搜索与阅读无需连接应用账号；书架、进度、远端划线、发表社区内容与个性化书城需要先在详情页「接入服务」旁的「管理应用账号」弹窗中连接你的番茄账号（支持番茄 App 扫码或粘贴 Cookie 两种方式，弹窗内可实时验活与解绑）。解绑默认只清除本站保存的加密连接，不影响其他浏览器或设备上的登录；弹窗折叠危险区内的「同时注销上游登录」会同时注销上游会话。
 4. `put_mark` 默认 `scope="local"` 只操作本地私有标注，绝不碰云端；`scope="remote"` 仅直接新增或删除番茄云端标注（不写入本地私有笔记，远端不支持 `tags` 且新建不支持覆盖）。远端标注、追更开关、评论删除等写操作须先向用户确认目标并严禁自动重试，超时或状态未确认时先用查询工具核实。
 5. 整书归档在后台按温和定速分批执行，默认开启全文索引；正文全文检索开启后可在 `search_library` 中跨书搜索。

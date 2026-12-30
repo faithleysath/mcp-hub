@@ -1362,9 +1362,7 @@ it("readWithSnapshot records sanitized LOCAL_ERROR trace for non-TomatoError fai
   expect(degraded.meta.stale).toBe(true);
   expect(degraded.meta.degraded).toBe(true);
   expect(degraded.meta.refreshErrorCode).toBe("REQUEST_FAILED");
-  expect(degraded.meta.message).toBe(
-    "Upstream refresh failed; serving stored snapshot",
-  );
+  expect(degraded.meta.message).toBe("刷新失败，已返回本地快照。");
   expect(degraded.meta.trace).toEqual(["API-133:LOCAL_ERROR"]);
   expect(JSON.stringify(degraded)).not.toContain("secret sql detail");
 });
