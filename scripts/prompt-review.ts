@@ -8,8 +8,14 @@ import { buildCatalog } from "./catalog";
 import { promptInputs } from "./review-inputs";
 import { lintAllPrompts } from "./prompt-lint";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { z } from "zod";
 import {
   getHubPromptSnapshot,
@@ -110,7 +116,15 @@ const score = z.strictObject({
 export const promptReviewSchema = reviewSchema.extend({
   scores: z.array(score),
 });
+type PromptReview = z.infer<typeof promptReviewSchema>;
 const version = "TDQS-1";
+export const CONCURRENCY = 6;
+const digestHex = z.string().regex(/^[0-9a-f]{64}$/);
+const ticketSchema = z.strictObject({
+  version: z.literal(version),
+  context: digestHex,
+  batches: z.record(digestHex, promptReviewSchema),
+});
 
 export function assess(raw: unknown, targets: string[]) {
   const result = promptReviewSchema.safeParse(raw);
@@ -228,24 +242,65 @@ export function reviewBatches(
       !diff?.removed.some((id) => entry.fileIO && id.startsWith("files."))
     )
       return [];
+    const targets = body.tools.map((t) => t.id);
+    const targetSet = new Set(targets);
+    const localDiff = diff
+      ? {
+          removed: diff.removed.filter(
+            (id) =>
+              before.get(id)?.service === slug ||
+              (entry.fileIO && id.startsWith("files.")),
+          ),
+          changed: diff.changed.filter(
+            (id) => targetSet.has(id) || companions.has(id),
+          ),
+        }
+      : undefined;
     return [
       {
         scope: slug,
-        targets: body.tools.map((t) => t.id),
+        targets,
         group: body,
         siblings,
-        diff,
+        diff: localDiff,
       },
     ];
   });
   return [root, ...services];
 }
 
+export function atomicWrite(path: string, value: string) {
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, value, "utf8");
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+export async function runWithConcurrency(
+  count: number,
+  limit: number,
+  worker: (index: number) => Promise<void>,
+) {
+  let next = 0;
+  const workers = Math.min(Math.max(1, limit), count);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (next < count) {
+        await worker(next++);
+      }
+    }),
+  );
+}
+
 const io = {
   read: (path: string) => readFileSync(path, "utf8"),
   git,
   exists: existsSync,
-  write: (path: string, value: string) => writeFileSync(path, value),
+  write: atomicWrite,
   ask: requestJson,
   log: (value: unknown) => console.log(JSON.stringify(value)),
 };
@@ -282,62 +337,114 @@ export async function review(mode: "staged" | "all", ops = io) {
     (all ? "只审当前工作树快照。" : "只审暂存后的快照，删除项仅供对照。");
   const digest = (value: unknown) =>
     createHash("sha256").update(JSON.stringify(value)).digest("hex");
-  const key = all
+  const context = all
     ? undefined
-    : {
-        sha256: digest(current),
-        context: digest({
-          version,
-          instruction,
-          config,
-          batches,
-          previous,
-          source: [
-            "shared/tool-keywords.ts",
-            "scripts/prompt-review.ts",
-            "shared/tool-contract.ts",
-            "scripts/prompt-lint.ts",
-          ].map(staged),
-        }),
-      };
+    : digest({
+        version,
+        instruction,
+        config,
+        previous,
+        source: [
+          "shared/tool-keywords.ts",
+          "scripts/prompt-review.ts",
+          "shared/tool-contract.ts",
+          "scripts/prompt-lint.ts",
+        ].map(staged),
+      });
+  const batchKeys = context
+    ? batches.map((batch) => digest({ context, batch }))
+    : [];
   const ticket = all
     ? undefined
     : ops.git("rev-parse", "--git-path", "prompt-review-pass.json").trim();
-  if (ticket && key && ops.exists(ticket)) {
-    const cached = JSON.parse(ops.read(ticket));
-    if (
-      cached?.sha256 === key.sha256 &&
-      cached.context === key.context &&
-      Array.isArray(cached.reviews) &&
-      cached.reviews.length === batches.length
-    ) {
-      try {
-        if (
-          batches.every(
-            (batch, i) => assess(cached.reviews[i], batch.targets).ok,
-          )
-        ) {
-          ops.log("复用通过票据 " + key.sha256);
-          return;
-        }
-      } catch {
-        /* 旧票或无效评分需重新审稿 */
+  const cachedBatches: Record<string, PromptReview> = {};
+  if (ticket && context && ops.exists(ticket)) {
+    try {
+      const parsed = ticketSchema.safeParse(JSON.parse(ops.read(ticket)));
+      if (parsed.success && parsed.data.context === context) {
+        Object.assign(cachedBatches, parsed.data.batches);
       }
+    } catch {
+      /* 旧票据或损坏 JSON 按未命中处理，重审后覆盖为新格式 */
     }
   }
-  const reviews = [];
-  let ok = true;
-  for (const batch of batches) {
-    const result = assess(
-      await ops.ask(config, instruction, batch),
-      batch.targets,
+  const persist = (entries: Record<string, PromptReview>) => {
+    if (!ticket || !context) return;
+    ops.write(
+      ticket,
+      JSON.stringify({ version, context, batches: entries }) + "\n",
     );
-    ops.log(result);
-    reviews.push(result.review);
-    ok &&= result.ok;
+  };
+  const results: (ReturnType<typeof assess> | undefined)[] = Array(
+    batches.length,
+  );
+  const reused: boolean[] = Array(batches.length).fill(false);
+  const pending: number[] = [];
+  for (let i = 0; i < batches.length; i++) {
+    const batch = batches[i]!;
+    const batchKey = batchKeys[i];
+    const cached = batchKey ? cachedBatches[batchKey] : undefined;
+    if (batchKey && cached) {
+      try {
+        const assessed = assess(cached, batch.targets);
+        if (assessed.ok) {
+          results[i] = assessed;
+          reused[i] = true;
+          continue;
+        }
+      } catch {
+        /* 无效评分或阻断项需重新审稿 */
+      }
+      delete cachedBatches[batchKey];
+    }
+    pending.push(i);
   }
+  const activeEntries = () =>
+    Object.fromEntries(batchKeys.map((key, i) => [key, results[i]!.review]));
+  if (pending.length === 0 && context) {
+    if (Object.keys(cachedBatches).length !== batchKeys.length) {
+      persist(activeEntries());
+    }
+    ops.log("复用通过票据 " + digest(current));
+    return;
+  }
+  const failures: unknown[] = [];
+  await runWithConcurrency(pending.length, CONCURRENCY, async (slot) => {
+    const index = pending[slot]!;
+    const batch = batches[index]!;
+    try {
+      const result = assess(
+        await ops.ask(config, instruction, batch),
+        batch.targets,
+      );
+      results[index] = result;
+      const batchKey = batchKeys[index];
+      if (result.ok && batchKey) {
+        const nextEntries = { ...cachedBatches, [batchKey]: result.review };
+        persist(nextEntries);
+        cachedBatches[batchKey] = result.review;
+      }
+    } catch (error) {
+      failures[index] = error;
+    }
+  });
+  let ok = true;
+  for (let i = 0; i < batches.length; i++) {
+    const batch = batches[i]!;
+    if (reused[i]) {
+      const label = typeof batch.scope === "string" ? batch.scope : "hub";
+      ops.log(`复用批次票据 ${label} ${batchKeys[i]}`);
+    } else if (results[i]) {
+      ops.log(results[i]);
+      ok &&= results[i]!.ok;
+    }
+  }
+  const firstFailure = failures.find((error) => error !== undefined);
+  if (firstFailure !== undefined) throw firstFailure;
   if (!ok) throw Error("提示词审稿未通过，请按阻断项修正");
-  if (ticket) ops.write(ticket, JSON.stringify({ ...key, reviews }) + "\n");
+  if (context && Object.keys(cachedBatches).length !== batchKeys.length) {
+    persist(activeEntries());
+  }
 }
 
 if (import.meta.main)
