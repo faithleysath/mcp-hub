@@ -1,4 +1,9 @@
 import { fixture } from "./db";
+import type { RuntimeDevice } from "../../servers/tomato-novel/protocol/device";
+import type {
+  HttpTransport,
+  TransportResponse,
+} from "../../servers/tomato-novel/protocol/transport";
 import { tomatoAccounts } from "../../gateway/adapters/tomato-account";
 import { remoteMarkLocalId } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { migrations } from "../migrations";
@@ -548,31 +553,60 @@ it("schemas enforce even scores and honest idempotent hints", () => {
   }
 });
 
-it("engine bookView short_url skips API-098 when a valid wap url is given and community bodies carry cursor", async () => {
-  const engine = new TomatoProtocolEngine({} as any, AbortSignal.timeout(5000));
-  const specs: any[] = [];
-  (engine.pub as any).device = async () => ({
+it("engine bookView short_url skips share lookup when a valid wap url is given and community bodies carry cursor", async () => {
+  const dev: RuntimeDevice = {
     device_id: "7123456789012345678",
-  });
-  (engine.pub as any).run = async (spec: any) => {
-    specs.push(spec);
-    if (spec.apiId === "API-098")
-      return {
-        json: {
+    install_id: "8123456789012345678",
+    cdid: "11111111-2222-3333-4444-555555555555",
+    openudid: "0123456789abcdef",
+    device_type: "25053RT47C",
+    device_brand: "Redmi",
+    os_api: "36",
+    os_version: "16",
+    resolution: "1280*2620",
+    dpi: "520",
+    version_code: "72432",
+    version_name: "7.2.4.32",
+    channel: "xiaomi_1967_64",
+    keyBytes: new Uint8Array(16).fill(7),
+    keyver: 3,
+  };
+  const jsonRes = (body: unknown): TransportResponse => {
+    const text = JSON.stringify(body);
+    const headers = new Headers({ "content-type": "application/json" });
+    return {
+      status: 200,
+      headers,
+      setCookies: [],
+      body: new TextEncoder().encode(text),
+      json: () => JSON.parse(text),
+      text: () => text,
+    };
+  };
+  const calls: { url: URL; bodyText: string }[] = [];
+  const transport: HttpTransport = {
+    async send(req) {
+      const url = new URL(req.url);
+      calls.push({
+        url,
+        bodyText: req.body ? new TextDecoder().decode(req.body) : "",
+      });
+      if (url.pathname === "/reading/user/share/info/v")
+        return jsonRes({
           code: 0,
           data: {
             share_url: "https://changdunovel.com/wap/share-v2.html?book_id=123",
           },
-        },
-        code: 0,
-      };
-    if (spec.apiId === "API-099")
-      return {
-        json: { code: 0, data: "https://changdunovel.com/t/AbCd/" },
-        code: 0,
-      };
-    return { json: { code: 0, data: {} }, code: 0 };
+        });
+      if (url.pathname === "/reading/user/share/short_url/")
+        return jsonRes({ code: 0, data: "https://changdunovel.com/t/AbCd/" });
+      return jsonRes({ code: 0, data: {} });
+    },
   };
+  const engine = new TomatoProtocolEngine(
+    { transport, getDevice: async () => dev },
+    AbortSignal.timeout(5000),
+  );
 
   const wapUrl =
     "https://changdunovel.com/wap/share-v2.html?book_id=7422707296066000099";
@@ -582,18 +616,23 @@ it("engine bookView short_url skips API-098 when a valid wap url is given and co
     offset: 0,
   });
   expect(su.data.short_url).toContain("changdunovel.com/t/");
-  expect(specs.map((s) => s.apiId)).toEqual(["API-099"]);
-  expect(specs[0].query.target).toBe(wapUrl);
+  expect(calls.map((c) => c.url.pathname)).toEqual([
+    "/reading/user/share/short_url/",
+  ]);
+  expect(calls[0]!.url.searchParams.get("target")).toBe(wapUrl);
 
-  specs.length = 0;
+  calls.length = 0;
   await engine.pub.bookView("short_url", {
     book_id: "7422707296066000099",
     limit: 15,
     offset: 0,
   });
-  expect(specs.map((s) => s.apiId)).toEqual(["API-098", "API-099"]);
+  expect(calls.map((c) => c.url.pathname)).toEqual([
+    "/reading/user/share/info/v",
+    "/reading/user/share/short_url/",
+  ]);
 
-  specs.length = 0;
+  calls.length = 0;
   await engine.pub.communityRead("book_reviews", {
     book_id: "7422707296066000099",
     cursor: "CURSOR-A",
@@ -615,7 +654,9 @@ it("engine bookView short_url skips API-098 when a valid wap url is given and co
     offset: 5,
     limit: 10,
   });
-  expect(specs[0].bodyObj.cursor).toBe("CURSOR-A");
-  expect(specs[1].bodyObj.cursor).toBe("CURSOR-B");
-  expect(specs[2].bodyObj.cursor).toBe("CURSOR-C");
+  expect(calls.map((c) => JSON.parse(c.bodyText).cursor)).toEqual([
+    "CURSOR-A",
+    "CURSOR-B",
+    "CURSOR-C",
+  ]);
 });

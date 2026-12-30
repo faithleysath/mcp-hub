@@ -1,13 +1,14 @@
 import { expect, it, vi } from "vitest";
 import { on, showDialog } from "./ui";
-import { copyAddress } from "./address";
 import { connect } from "./connect";
 it("records the trigger before opening and only dismisses a complete backdrop gesture", () => {
   const focus = vi.fn(),
-    close = vi.fn();
+    close = vi.fn(),
+    existingClose = vi.fn();
   const box = {
     showModal: vi.fn(),
     close,
+    onclose: existingClose,
     getBoundingClientRect: () => ({ left: 10, top: 10, right: 90, bottom: 90 }),
   } as unknown as HTMLDialogElement;
   showDialog(box, { focus } as unknown as HTMLElement);
@@ -33,7 +34,8 @@ it("records the trigger before opening and only dismisses a complete backdrop ge
   box.onpointerup!(event(5));
   expect(close).toHaveBeenCalledOnce();
   expect(focus).toHaveBeenCalledBefore(vi.mocked(box.showModal));
-  expect(box.onclose).toBeFalsy();
+  box.onclose!(new Event("close"));
+  expect(existingClose).toHaveBeenCalledOnce();
 });
 
 it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
@@ -95,7 +97,6 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
     const suffix = slug === "hub" ? "" : "/bilibili";
     const url = "https://mcp.isok.dev/mcp" + suffix;
     const oauth = url;
-    expect(copyAddress(url)).toBe(url);
     connect(root as unknown as HTMLElement, url);
     expect(address.textContent).toBe(url);
     expect(code.textContent).toBe(

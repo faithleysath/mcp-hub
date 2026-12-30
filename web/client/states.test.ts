@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { enterGarden } from "./entrance";
-import * as drawing from "./drawing";
 import { account } from "./account";
 import { market } from "./market";
 import { copy } from "./ui";
@@ -12,22 +11,115 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+type StubNode = EventTarget & {
+  tag: string;
+  textContent: string;
+  hidden: boolean;
+  value: string;
+  className: string;
+  dataset: Record<string, string>;
+  attrs: Record<string, string>;
+  children: StubNode[];
+  insertedAfter: StubNode[];
+  parentElement: StubNode | null;
+  content: { cloneNode: () => StubNode };
+  classList: {
+    add: ReturnType<typeof vi.fn>;
+    remove: ReturnType<typeof vi.fn>;
+    toggle: ReturnType<typeof vi.fn>;
+  };
+  focus: ReturnType<typeof vi.fn>;
+  setAttribute: (k: string, v: string) => void;
+  getAttribute: (k: string) => string | null;
+  removeAttribute: (k: string) => void;
+  hasAttribute: (k: string) => boolean;
+  remove: ReturnType<typeof vi.fn>;
+  after: (...items: StubNode[]) => void;
+  prepend: (...items: StubNode[]) => void;
+  append: (...items: StubNode[]) => void;
+  replaceChildren: (...items: StubNode[]) => void;
+  querySelector: (s: string) => StubNode | null;
+  querySelectorAll: (s?: string) => StubNode[];
+  cloneNode: () => StubNode;
+  getTotalLength: () => number;
+  getPointAtLength: () => { x: number; y: number };
+  getComputedTextLength: () => number;
+  isConnected: boolean;
+};
+
+function findIn(root: StubNode, pred: (n: StubNode) => boolean): StubNode[] {
+  const out: StubNode[] = [];
+  const walk = (n: StubNode) => {
+    if (pred(n)) out.push(n);
+    for (const c of n.children) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
 function fixture() {
-  const nodes = new Map<string, ReturnType<typeof element>>();
-  function element() {
-    return Object.assign(new EventTarget(), {
+  const nodes = new Map<string, StubNode>();
+  function element(tag = ""): StubNode {
+    const el = Object.assign(new EventTarget(), {
+      tag: tag.toLowerCase(),
       textContent: "",
       hidden: true,
       value: "",
-      dataset: { slug: "test" },
-      content: { cloneNode: vi.fn() },
+      className: "",
+      dataset: { slug: "test" } as Record<string, string>,
+      attrs: {} as Record<string, string>,
+      children: [] as StubNode[],
+      insertedAfter: [] as StubNode[],
+      parentElement: null as StubNode | null,
+      content: { cloneNode: () => element() },
+      classList: { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() },
       focus: vi.fn(),
-      setAttribute: vi.fn(),
-      removeAttribute: vi.fn(),
-      after: vi.fn(),
-      prepend: vi.fn(),
-      append: vi.fn(),
+      remove: vi.fn(),
+      setAttribute(k: string, v: string) {
+        el.attrs[k] = v;
+        if (k === "class") el.className = v;
+      },
+      getAttribute(k: string) {
+        return k in el.attrs ? el.attrs[k]! : null;
+      },
+      removeAttribute(k: string) {
+        delete el.attrs[k];
+      },
+      hasAttribute(k: string) {
+        return k in el.attrs;
+      },
+      after(...items: StubNode[]) {
+        el.insertedAfter.push(...items);
+      },
+      prepend(...items: StubNode[]) {
+        for (const item of items) item.parentElement = el;
+        el.children.unshift(...items);
+      },
+      append(...items: StubNode[]) {
+        for (const item of items) item.parentElement = el;
+        el.children.push(...items);
+      },
+      replaceChildren(...items: StubNode[]) {
+        for (const item of el.children) item.parentElement = null;
+        for (const item of items) item.parentElement = el;
+        el.children = [...items];
+      },
+      querySelector(s: string): StubNode | null {
+        if (s.startsWith("#") || s.startsWith(".")) return node(s);
+        return findIn(el, (n) => n.tag === s)[0] ?? null;
+      },
+      querySelectorAll(s?: string) {
+        if (s === ".flower")
+          return findIn(el, (n) => n.className.split(/\s+/).includes("flower"));
+        return [node("first"), node("second")];
+      },
+      cloneNode: () => element(tag),
+      getTotalLength: () => 10,
+      getPointAtLength: () => ({ x: 0, y: 0 }),
+      getComputedTextLength: () => 10,
+      isConnected: true,
     });
+    return el;
   }
   function node(id: string) {
     if (!nodes.has(id)) nodes.set(id, element());
@@ -35,8 +127,9 @@ function fixture() {
   }
   const doc = Object.assign(new EventTarget(), {
     querySelector: node,
-    createElement: node,
-    fonts: { load: vi.fn() },
+    createElement: (tag: string) => element(tag),
+    createElementNS: (_ns: string, tag: string) => element(tag),
+    fonts: { load: vi.fn(), check: () => true, ready: Promise.resolve() },
     querySelectorAll: () => [node("first"), node("second")],
   });
   vi.stubGlobal("document", doc);
@@ -47,19 +140,18 @@ it("leaves the load failure above retry and clears the busy state", async () => 
   const { node } = fixture();
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("matchMedia", () => new EventTarget());
-  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(Error("offline")));
+  const fetch = vi.fn().mockRejectedValue(Error("offline"));
+  vi.stubGlobal("fetch", fetch);
   await account();
-  expect(node("#garden").removeAttribute).toHaveBeenCalledWith("aria-busy");
+  expect(node("#garden").hasAttribute("aria-busy")).toBe(false);
   expect(node("#summary").textContent).toBeTruthy();
   expect(node("#retry").hidden).toBe(false);
   expect(node("#notice").hidden).toBe(true);
+  fetch.mockClear();
   node("#retry").dispatchEvent(new Event("click"));
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledWith("/api/me", expect.anything());
   expect(node("#retry").hidden).toBe(true);
-  expect(node("#garden").setAttribute).toHaveBeenCalledWith(
-    "aria-busy",
-    "true",
-  );
+  expect(node("#garden").getAttribute("aria-busy")).toBe("true");
 });
 
 it("ignores a sibling 401 after 503 and unlocks the retried garden once", async () => {
@@ -90,40 +182,30 @@ it("ignores a sibling 401 after 503 and unlocks the retried garden once", async 
     );
   vi.stubGlobal("fetch", fetch);
   const garden = node("#garden");
-  let locked = false;
-  garden.setAttribute.mockImplementation((key) => {
-    if (key === "aria-busy") locked = true;
-  });
-  garden.removeAttribute.mockImplementation((key) => {
-    if (key === "aria-busy") locked = false;
-  });
-  Object.assign(garden, { querySelector: node, hasAttribute: () => locked });
+  const scene = node("#scene");
   Object.assign(node("#card"), { close: vi.fn() });
   Object.assign(node("#avatar"), { toggleAttribute: vi.fn() });
   Object.assign(node("#waiting"), { remove: vi.fn() });
   Object.assign(node("#lock"), { firstElementChild: node("shackle") });
-  Object.assign(node("#scene"), { querySelectorAll: () => [node("flower")] });
-  const draw = vi.spyOn(drawing, "draw").mockImplementation(() => {});
   await account();
   expect(node("#retry").hidden).toBe(false);
   respond(new Response(null, { status: 401 }));
   await late;
   await Promise.resolve();
-  expect(draw).not.toHaveBeenCalled();
+  expect(scene.children).toHaveLength(0);
   expect(node("#auth").hidden).toBe(true);
   node("#retry").dispatchEvent(new Event("click"));
-  await vi.waitFor(() => expect(locked).toBe(false));
-  expect(draw).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(garden.hasAttribute("aria-busy")).toBe(false));
   expect(node("#retry").hidden).toBe(true);
   expect(node("#auth").hidden).toBe(false);
-  const flower = Object.assign(node("flower"), {
-    parentElement: { dataset: { client: "a" } },
-    classList: { add: vi.fn() },
-    querySelector: () => ({ cloneNode: () => node("sample") }),
-  });
-  Object.assign(garden, { closest: () => flower });
-  Object.assign(node("#sample"), { replaceChildren: vi.fn() });
-  Object.assign(node("#status"), { classList: { toggle: vi.fn() } });
+  const renderedFlower = findIn(
+    scene,
+    (n) =>
+      n.getAttribute("role") === "button" &&
+      Boolean(n.getAttribute("aria-label")?.includes("App")),
+  )[0];
+  expect(renderedFlower).toBeTruthy();
+  Object.assign(garden, { closest: () => renderedFlower });
   const showModal = vi.fn();
   Object.assign(node("#card"), { showModal });
   garden.dispatchEvent(new Event("click"));
@@ -134,14 +216,17 @@ it.each([false, true])(
   "settles reduced motion synchronously (guest %s)",
   (guest) => {
     const { node } = fixture();
-    const garden = node("#garden") as unknown as SVGSVGElement;
+    const garden = node("#garden");
+    garden.setAttribute("aria-busy", "true");
     Object.assign(node("#waiting"), { remove: vi.fn() });
     Object.assign(node("#lock"), { firstElementChild: node("shackle") });
     Object.assign(node("#scene"), {
       querySelectorAll: () => (guest ? [] : [node("flower")]),
     });
-    enterGarden(garden, false, guest, { matches: true } as MediaQueryList);
-    expect(garden.removeAttribute).toHaveBeenCalledWith("aria-busy");
+    enterGarden(garden as unknown as SVGSVGElement, false, guest, {
+      matches: true,
+    } as MediaQueryList);
+    expect(garden.hasAttribute("aria-busy")).toBe(false);
     expect(node(".actions")).toHaveProperty("inert", false);
   },
 );
@@ -191,6 +276,12 @@ it.each([
     );
     const input = node("input[type=search]");
     const count = node(".library h2 small");
+    const emptyState = node("#toolrows").insertedAfter.find(
+      (n) =>
+        findIn(n, (c) => c.tag === "button" && c.textContent === "清空搜索")
+          .length > 0,
+    )!;
+    expect(emptyState).toBeTruthy();
     for (const [q, hits] of [
       ["video", "1 / 2"],
       ["unknown", "0 / 2"],
@@ -199,7 +290,7 @@ it.each([
       input.value = q;
       input.dispatchEvent(new Event("input"));
       expect(count.textContent).toBe(hits);
-      expect(node("div").hidden).toBe(q !== "unknown");
+      expect(emptyState.hidden).toBe(q !== "unknown");
     }
   },
 );
@@ -212,17 +303,19 @@ it("selects the failed copy and removes prior feedback", async () => {
   const button = Object.assign(node("copy"), {
     closest: () => ({ querySelector: () => ({ remove }) }),
     childNodes: [],
-    classList: { remove: vi.fn() },
-    replaceChildren: vi.fn(),
-    querySelector: vi.fn(),
     parentElement: { querySelector: () => code },
   });
   vi.stubGlobal("navigator", {});
   vi.stubGlobal("window", { getSelection: () => ({ selectAllChildren }) });
   copy(button as unknown as HTMLElement, () => code.textContent);
   button.dispatchEvent(new Event("click"));
-  await vi.waitFor(() => expect(button.after).toHaveBeenCalled());
+  await vi.waitFor(() =>
+    expect(button.insertedAfter.length).toBeGreaterThan(0),
+  );
   expect(selectAllChildren).toHaveBeenCalledWith(code);
   expect(remove).toHaveBeenCalled();
-  expect(node("span").textContent).toBeTruthy();
+  const feedback = button.insertedAfter.find(
+    (n) => n.getAttribute("role") === "alert",
+  );
+  expect(feedback?.textContent).toBeTruthy();
 });

@@ -1,10 +1,12 @@
 import { it, expect, vi } from "vitest";
 import { asRecord, dig } from "../../servers/tomato-novel/protocol/json";
-import {
-  UserRecipes,
-  int64ArrayJson,
-} from "../../servers/tomato-novel/protocol/engine-user";
-import { PublicRecipes } from "../../servers/tomato-novel/protocol/engine-public";
+import { int64ArrayJson } from "../../servers/tomato-novel/protocol/engine-user";
+import { TomatoProtocolEngine } from "../../servers/tomato-novel/protocol/engine";
+import type { RuntimeDevice } from "../../servers/tomato-novel/protocol/device";
+import type {
+  HttpTransport,
+  TransportResponse,
+} from "../../servers/tomato-novel/protocol/transport";
 import { TomatoError } from "../../servers/tomato-novel/errors";
 import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 import {
@@ -14,7 +16,6 @@ import {
 } from "../../servers/tomato-novel/tools/parsers";
 import { handleListMessages } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
-import type { BaseEngine } from "../../servers/tomato-novel/protocol/engine-base";
 
 const outputSchemaOf = (name: string) => {
   const def = tomatoTools.find((t) => t.name === name)!;
@@ -26,29 +27,103 @@ const outputSchemaOf = (name: string) => {
   };
 };
 
-function fakeBase(runImpl?: (spec: any) => any) {
-  const run = vi.fn(async (spec: any) => {
-    if (runImpl) return runImpl(spec);
-    return {
-      status: 200,
-      code: 0,
-      json: { code: 0, data: {} },
-      traceLabel: `${spec.apiId}:0`,
-    };
-  });
-  const base = {
-    run,
-    device: vi.fn(async () => ({
-      device_id: "7123456789012345678",
-      install_id: "7123456789012345699",
-      version_code: "73932",
-      version_name: "7.3.9.32",
-      channel: "xiaomi_1967_64",
-    })),
-    isRateSignal: (r: any) =>
-      r.status === 429 || r.status === 412 || Number(r.code) === 110001,
+const TEST_DEV: RuntimeDevice = {
+  device_id: "7123456789012345678",
+  install_id: "7123456789012345699",
+  cdid: "11111111-2222-3333-4444-555555555555",
+  openudid: "0123456789abcdef",
+  device_type: "25053RT47C",
+  device_brand: "Redmi",
+  os_api: "36",
+  os_version: "16",
+  resolution: "1280*2620",
+  dpi: "520",
+  version_code: "72432",
+  version_name: "7.2.4.32",
+  channel: "xiaomi_1967_64",
+  keyBytes: new Uint8Array(16).fill(7),
+  keyver: 3,
+};
+
+function makeTrRes(status: number, body: unknown): TransportResponse {
+  const bodyText = typeof body === "string" ? body : JSON.stringify(body);
+  const h = new Headers({ "content-type": "application/json" });
+  return {
+    status,
+    headers: h,
+    setCookies: [],
+    body: new TextEncoder().encode(bodyText),
+    json: () => JSON.parse(bodyText),
+    text: () => bodyText,
   };
-  return { base: base as unknown as BaseEngine, run };
+}
+
+function mockEngine(
+  handler?: (req: {
+    url: URL;
+    method: string;
+    headers: Record<string, string>;
+    bodyText: string;
+  }) => TransportResponse | Promise<TransportResponse>,
+) {
+  const calls: {
+    url: URL;
+    method: string;
+    headers: Record<string, string>;
+    bodyText: string;
+    bodyJson: any;
+  }[] = [];
+  const transport: HttpTransport = {
+    async send(req) {
+      const url = new URL(req.url);
+      const bodyText = req.body ? new TextDecoder().decode(req.body) : "";
+      let bodyJson: any = undefined;
+      if (bodyText) {
+        try {
+          bodyJson = JSON.parse(bodyText);
+        } catch {
+          bodyJson = undefined;
+        }
+      }
+      calls.push({
+        url,
+        method: req.method,
+        headers: req.headers,
+        bodyText,
+        bodyJson,
+      });
+      if (handler)
+        return handler({
+          url,
+          method: req.method,
+          headers: req.headers,
+          bodyText,
+        });
+      return makeTrRes(200, { code: 0, data: {} });
+    },
+  };
+  const engine = new TomatoProtocolEngine(
+    {
+      transport,
+      getDevice: async (kind) =>
+        kind === "j3"
+          ? {
+              ...TEST_DEV,
+              device_type: "23127PN0CC",
+              version_code: "61732",
+              version_name: "6.1.7.32",
+            }
+          : TEST_DEV,
+      getUserSession: async () => ({
+        status: "active",
+        jar: { sessionid: "test-session" },
+        epoch: 1,
+      }),
+      saveUserJar: async () => {},
+    },
+    AbortSignal.timeout(5000),
+  );
+  return { engine, calls };
 }
 
 it("int64ArrayJson preserves 19-digit literals and rejects unsafe or non-integer IDs", () => {
@@ -80,61 +155,50 @@ it("parseBigIntJson converts unsafe integer literals to exact strings", () => {
   expect(parsed.small).toBe(12);
 });
 
-it("progressList('books') sends int64 bodyText via appRpc maicy and parses array data", async () => {
+it("progressList('books') sends int64 bodyText via HTTP transport and parses array data", async () => {
   const bid1 = "7590666381444514329";
   const bid2 = "7590666381444514330";
-  const { base, run } = fakeBase(() => ({
-    status: 200,
-    code: 0,
-    json: { code: 0, data: [{ book_id: bid1, item_id: "123", paragraph_id: "45" }] },
-    traceLabel: "API-164:0",
-  }));
-  const usr = new UserRecipes(base);
-  const r = await usr.progressList("books", {
+  const { engine, calls } = mockEngine(() =>
+    makeTrRes(200, {
+      code: 0,
+      data: [{ book_id: bid1, item_id: "123", paragraph_id: "45" }],
+    }),
+  );
+  const r = await engine.usr.progressList("books", {
     book_ids: [bid1, bid2],
     offset: 0,
     limit: 10,
   });
-  expect(run).toHaveBeenCalledTimes(1);
-  const spec = run.mock.calls[0]![0] as any;
-  expect(spec.bodyText).toBe(`{"book_ids":{"0":[${bid1},${bid2}]}}`);
-  expect(spec.bodyObj).toBeUndefined();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.url.pathname).toBe("/reading/bookapi/read_progress/get/v1/");
+  expect(calls[0]!.method).toBe("POST");
+  expect(calls[0]!.bodyText).toBe(`{"book_ids":{"0":[${bid1},${bid2}]}}`);
   expect(r.list).toHaveLength(1);
 });
 
-it("marksRemote('items') uses App signed list and ('delete') sends int64 bodyText", async () => {
-  const { base, run } = fakeBase((spec) =>
-    spec.path.includes("/bookmark/del/")
-      ? {
-          status: 200,
+it("marksRemote('items') passes query params and ('delete') sends int64 bodyText", async () => {
+  const { engine, calls } = mockEngine(({ url }) =>
+    url.pathname.includes("/bookmark/del/")
+      ? makeTrRes(200, { code: 0, data: { del_count: 1 } })
+      : makeTrRes(200, {
           code: 0,
-          json: { code: 0, data: { del_count: 1 } },
-          traceLabel: "API-169:0",
-        }
-      : {
-          status: 200,
-          code: 0,
-          json: { code: 0, data: { bookmark_data: [], has_more: false } },
-          traceLabel: "API-145:0",
-        },
+          data: { bookmark_data: [], has_more: false },
+        }),
   );
-  const usr = new UserRecipes(base);
-  await usr.marksRemote("items", { book_id: "123", offset: 0, limit: 100 });
-  const listSpec = run.mock.calls[0]![0] as any;
-  expect(listSpec.query).toEqual({
+  await engine.usr.marksRemote("items", {
     book_id: "123",
-    limit: "100",
-    offset: "0",
-  });
-
-  run.mockClear();
-  await usr.marksRemote("delete", {
-    bookmark_ids: ["1885918940736516123"],
     offset: 0,
-    limit: 1,
+    limit: 100,
   });
-  const delSpec = run.mock.calls[0]![0] as any;
-  expect(delSpec.bodyText).toBe('{"bookmark_ids":[1885918940736516123]}');
+  expect(calls[0]!.url.searchParams.get("book_id")).toBe("123");
+  expect(calls[0]!.url.searchParams.get("limit")).toBe("100");
+  expect(calls[0]!.url.searchParams.get("offset")).toBe("0");
+
+  calls.length = 0;
+  await engine.usr.marksRemote("delete", {
+    bookmark_ids: ["1885918940736516123"],
+  });
+  expect(calls[0]!.bodyText).toBe('{"bookmark_ids":[1885918940736516123]}');
 });
 
 it("parseComments fixes total:0 short-circuit and parses service_id/can_user_del and single object", () => {
@@ -205,63 +269,49 @@ it("parseComments fixes total:0 short-circuit and parses service_id/can_user_del
 });
 
 it("communityRead uses book/v2 as 110001 fallback and supports comment_detail", async () => {
-  const specs: any[] = [];
-  const pub = new PublicRecipes(
-    { getDevice: async () => ({ device_id: "dev" }) } as any,
-    AbortSignal.timeout(5000),
-  );
-  (pub as any).run = vi.fn(async (spec: any) => {
-    specs.push(spec);
-    if (spec.apiId === "API-105")
-      return {
-        status: 200,
-        code: 110001,
-        json: { code: 110001 },
-        trace: [`${spec.apiId}:110001`],
-      };
-    return {
-      status: 200,
+  const { engine, calls } = mockEngine(({ url }) => {
+    if (url.pathname.includes("/comment/list/"))
+      return makeTrRes(200, { code: 110001 });
+    return makeTrRes(200, {
       code: 0,
-      json: { code: 0, data: { comment: [], comment_cnt: 0, has_more: false } },
-      trace: [`${spec.apiId}:0`],
-    };
+      data: { comment: [], comment_cnt: 0, has_more: false },
+    });
   });
-  const r = await pub.communityRead("book_reviews", {
+  const r = await engine.pub.communityRead("book_reviews", {
     book_id: "7143038691944959011",
     offset: 20,
     limit: 10,
   });
   expect(r.fallbackUsed).toBe(true);
-  const fb = specs[1];
-  expect(fb.path).toBe("/reading/ugc/novel_comment/book/v2/");
-  expect(fb.bag).toBe("reading724");
-  expect(fb.sign).toBe("maicy");
-  expect(fb.query.offset).toBe("20");
-  expect(fb.query.version_code).toBeUndefined();
+  const fb = calls[1]!;
+  expect(fb.url.pathname).toBe("/reading/ugc/novel_comment/book/v2/");
+  expect(fb.url.searchParams.get("offset")).toBe("20");
+  expect(fb.headers["x-argus"]).toBeTruthy();
 
-  await pub.communityRead("comment_detail", {
+  await engine.pub.communityRead("comment_detail", {
     book_id: "7143038691944959011",
     comment_id: "9988",
     service_id: 1,
     offset: 0,
     limit: 20,
   });
-  const det = specs[2];
-  expect(det.query.service_id).toBe("2");
-  expect(det.query.comment_id).toBe("9988");
+  const det = calls[2]!;
+  expect(det.url.searchParams.get("service_id")).toBe("2");
+  expect(det.url.searchParams.get("comment_id")).toBe("9988");
 });
 
-it("messages recipe aligns j3 device version 73932 across bag, UA and sign spec", async () => {
-  const { base, run } = fakeBase();
-  const usr = new UserRecipes(base);
-  await usr.messages("comments", { cursor: "", limit: 20 });
-  const s = run.mock.calls[0]![0] as any;
-  expect(s.device.version_code).toBe("73932");
-  expect(s.device.version_name).toBe("7.3.9.32");
-  expect(s.query.msg_group_type).toBe("11");
+it("messages recipe aligns j3 device version 73932 across URL, UA and signature headers", async () => {
+  const { engine, calls } = mockEngine();
+  await engine.usr.messages("comments", { cursor: "", limit: 20 });
+  const req = calls[0]!;
+  expect(req.url.searchParams.get("version_code")).toBe("73932");
+  expect(req.url.searchParams.get("version_name")).toBe("7.3.9.32");
+  expect(req.url.searchParams.get("msg_group_type")).toBe("11");
+  expect(req.headers["User-Agent"]).toContain("com.dragon.read/73932");
+  expect(req.headers["x-gorgon"]?.startsWith("8404")).toBe(true);
 
-  await usr.messages("summary", { force_refresh: true });
-  expect((run.mock.calls[1]![0] as any).query.skip_cache).toBe("true");
+  await engine.usr.messages("summary", { force_refresh: true });
+  expect(calls[1]!.url.searchParams.get("skip_cache")).toBe("true");
 });
 
 it("message parsers handle mixed case, nested wrappers and anti-loop cursors in handler", async () => {
@@ -312,7 +362,11 @@ it("message parsers handle mixed case, nested wrappers and anti-loop cursors in 
     unread: true,
   });
   expect(notif.items[0]!.time).toBe("2026-12-20T12:27:20.000Z");
-  expect(notif.items[1]).toMatchObject({ id: "m2", text: "次正文", unread: false });
+  expect(notif.items[1]).toMatchObject({
+    id: "m2",
+    text: "次正文",
+    unread: false,
+  });
 
   const ugc = parseMessageItems("comments", {
     data: {
@@ -398,13 +452,13 @@ it("message parsers handle mixed case, nested wrappers and anti-loop cursors in 
   expect(r1.has_more).toBe(false);
   expect(r1.next_cursor).toBeNull();
 
-  const r2 = await handleListMessages(
-    { view: "comments", limit: 20 },
-    ctx,
-  );
+  const r2 = await handleListMessages({ view: "comments", limit: 20 }, ctx);
   expect(r2.has_more).toBe(true);
   expect(r2.next_cursor).toBe("fresh-next");
-  expect(messages.mock.calls[1]).toEqual(["comments", { cursor: "", limit: 20 }]);
+  expect(messages.mock.calls[1]).toEqual([
+    "comments",
+    { cursor: "", limit: 20 },
+  ]);
 
   const r3 = await handleListMessages(
     { view: "notifications", cursor: "10", limit: 5 },
@@ -439,56 +493,44 @@ it("message parsers handle mixed case, nested wrappers and anti-loop cursors in 
 });
 
 it("communityWrite delete recipes use verified string IDs and never retry on failure", async () => {
-  const specs: any[] = [];
-  const { base } = fakeBase((spec) => {
-    specs.push(spec);
-    if (spec.path.includes("/del/"))
-      return {
-        status: 200,
-        code: 110001,
-        json: { code: 110001 },
-        traceLabel: `${spec.apiId}:110001`,
-      };
-    return {
-      status: 200,
-      code: 0,
-      json: { code: 0, data: {} },
-      traceLabel: `${spec.apiId}:0`,
-    };
-  });
-  const usr = new UserRecipes(base);
+  const { engine, calls } = mockEngine(({ url }) =>
+    url.pathname.includes("/del/")
+      ? makeTrRes(200, { code: 110001 })
+      : makeTrRes(200, { code: 0, data: {} }),
+  );
 
   await expect(
-    usr.communityWrite("delete_comment", {
+    engine.usr.communityWrite("delete_comment", {
       book_id: "7590666381444514329",
       comment_id: "7724701614108902206",
     }),
   ).rejects.toMatchObject({ code: "REQUEST_FAILED", retryable: false });
   await expect(
-    usr.communityWrite("delete_reply", {
+    engine.usr.communityWrite("delete_reply", {
       book_id: "7590666381444514329",
       parent_comment_id: "7724701614108902206",
       reply_id: "7724706075073020697",
     }),
   ).rejects.toMatchObject({ code: "REQUEST_FAILED", retryable: false });
 
-  expect(specs).toHaveLength(2);
-  const dc = specs[0];
-  expect(dc.path).toBe("/reading/ugc/novel_comment/del/v");
-  expect(dc.sign).toBe("maicy");
-  expect(dc.bag).toBe("reading724");
-  expect(dc.bodyObj).toEqual({
+  expect(calls).toHaveLength(2);
+  const dc = calls[0]!;
+  expect(dc.url.pathname).toBe("/reading/ugc/novel_comment/del/v");
+  expect(dc.method).toBe("POST");
+  expect(dc.headers["x-argus"]).toBeTruthy();
+  expect(dc.headers["x-gorgon"]).toBeUndefined();
+  expect(dc.bodyJson).toEqual({
     book_id: "7590666381444514329",
     comment_id: "7724701614108902206",
   });
-  expect(typeof dc.bodyObj.book_id).toBe("string");
+  expect(typeof dc.bodyJson.book_id).toBe("string");
 
-  const dr = specs[1];
-  expect(dr.path).toBe("/reading/ugc/reply/del/v");
-  expect(dr.sign).toBe("j3");
-  expect(dr.bag).toBe("j3");
-  expect(dr.query).toEqual({ compliance_status: "0" });
-  expect(dr.bodyObj).toEqual({
+  const dr = calls[1]!;
+  expect(dr.url.pathname).toBe("/reading/ugc/reply/del/v");
+  expect(dr.method).toBe("POST");
+  expect(dr.headers["x-gorgon"]?.startsWith("8404")).toBe(true);
+  expect(dr.url.searchParams.get("compliance_status")).toBe("0");
+  expect(dr.bodyJson).toEqual({
     book_id: "7590666381444514329",
     comment_id: "7724701614108902206",
     reply_id: "7724706075073020697",
@@ -496,35 +538,29 @@ it("communityWrite delete recipes use verified string IDs and never retry on fai
 });
 
 it("communityWrite normalizes add_reply and add_comment outputs without mixing IDs", async () => {
-  const { base } = fakeBase((spec) => {
-    if (spec.path.includes("/reply/add/"))
-      return {
-        status: 200,
+  const { engine } = mockEngine(({ url }) => {
+    if (url.pathname.includes("/reply/add/"))
+      return makeTrRes(200, {
         code: 0,
-        json: {
-          code: 0,
-          data: {
-            reply: {
-              reply_id: "7724706075073020697",
-              reply_to_comment_id: "7724701614108902206",
-              Common: { service_id: 1 },
-            },
+        data: {
+          reply: {
+            reply_id: "7724706075073020697",
+            reply_to_comment_id: "7724701614108902206",
+            Common: { service_id: 1 },
           },
         },
-        traceLabel: "API-120:0",
-      };
-    return {
-      status: 200,
+      });
+    return makeTrRes(200, {
       code: 0,
-      json: {
-        code: 0,
-        data: { comment_info: { comment_id: "7724701614108902206", common: { service_id: 1 } } },
+      data: {
+        comment_info: {
+          comment_id: "7724701614108902206",
+          common: { service_id: 1 },
+        },
       },
-      traceLabel: "API-119:0",
-    };
+    });
   });
-  const usr = new UserRecipes(base);
-  const reply = await usr.communityWrite("add_reply", {
+  const reply = await engine.usr.communityWrite("add_reply", {
     book_id: "1",
     item_id: "2",
     para_index: 0,
@@ -540,7 +576,7 @@ it("communityWrite normalizes add_reply and add_comment outputs without mixing I
   });
   expect("comment_id" in reply.data).toBe(false);
 
-  const comment = await usr.communityWrite("add_para_comment", {
+  const comment = await engine.usr.communityWrite("add_para_comment", {
     book_id: "1",
     item_id: "2",
     para_index: 0,
@@ -553,44 +589,28 @@ it("communityWrite normalizes add_reply and add_comment outputs without mixing I
   });
 });
 
-it("chase read/write recipes and shelfList('chase') specs and non-retry on error", async () => {
-  const specs: any[] = [];
-  const { base } = fakeBase((spec) => {
-    specs.push(spec);
-    if (spec.apiId === "API-171")
-      return {
-        status: 200,
-        code: 100103,
-        json: { code: 100103 },
-        traceLabel: "API-171:100103",
-      };
-    return {
-      status: 200,
-      code: 0,
-      json: { code: 0, data: { data_list: null } },
-      traceLabel: `${spec.apiId}:0`,
-    };
+it("chase read/write recipes send signed HTTP requests and do not retry on error", async () => {
+  const { engine, calls } = mockEngine(({ url }) => {
+    if (url.pathname.includes("/chase_book/update/"))
+      return makeTrRes(200, { code: 100103 });
+    return makeTrRes(200, { code: 0, data: { data_list: null } });
   });
-  const usr = new UserRecipes(base);
-  const list = await usr.shelfList("chase", {});
-  expect(specs[0]).toMatchObject({
-    path: "/reading/bookapi/chase_book/list/v1/",
-    sign: "maicy",
-    bag: "appRpc",
-  });
+  const list = await engine.usr.shelfList("chase", {});
+  expect(calls[0]!.url.pathname).toBe("/reading/bookapi/chase_book/list/v1/");
+  expect(calls[0]!.method).toBe("GET");
+  expect(calls[0]!.headers["x-argus"]).toBeTruthy();
   expect(dig(list.json, "data", "data_list")).toBeNull();
 
-  await expect(usr.shelfWrite("add_chase", ["123456"], { now: 1 })).rejects.toMatchObject({
+  await expect(
+    engine.usr.shelfWrite("add_chase", ["123456"], { now: 1 }),
+  ).rejects.toMatchObject({
     code: "REQUEST_FAILED",
     retryable: false,
   });
-  expect(specs).toHaveLength(2); // No fall-through to books/update write.
-  expect(specs[1]).toMatchObject({
-    path: "/reading/bookapi/chase_book/update/v1/",
-    bag: "appRpc",
-    pacingMs: 2000,
-  });
-  expect(specs[1].bodyObj).toEqual({
+  expect(calls).toHaveLength(2); // No fall-through to books/update write.
+  expect(calls[1]!.url.pathname).toBe("/reading/bookapi/chase_book/update/v1/");
+  expect(calls[1]!.method).toBe("POST");
+  expect(calls[1]!.bodyJson).toEqual({
     update_datas: [{ book_id: "123456", is_add: true, book_type: 0 }],
   });
 });
@@ -629,113 +649,94 @@ it("tool contract annotations and new schemas match closed decisions", () => {
 
 it("P1-2 writeCall rejects HTTP 200 missing/null/empty business code and non-retryably reports unconfirmed", async () => {
   for (const code of [null, undefined, "", "0.0", false]) {
-    const { base, run } = fakeBase(() => ({
-      status: 200,
-      code,
-      json: code === undefined ? {} : { code },
-      traceLabel: "API-172:x",
-    }));
-    const usr = new UserRecipes(base);
+    const { engine, calls } = mockEngine(() =>
+      makeTrRes(200, code === undefined ? {} : { code }),
+    );
     await expect(
-      usr.communityWrite("delete_comment", { book_id: "123", comment_id: "456" }),
+      engine.usr.communityWrite("delete_comment", {
+        book_id: "123",
+        comment_id: "456",
+      }),
     ).rejects.toMatchObject({ code: "REQUEST_FAILED", retryable: false });
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
   }
   // code = 0 and code = "0" both pass when status is 200.
   for (const code of [0, "0"]) {
-    const { base, run } = fakeBase(() => ({
-      status: 200,
-      code,
-      json: { code },
-      traceLabel: "API-172:0",
-    }));
-    const usr = new UserRecipes(base);
+    const { engine, calls } = mockEngine(() => makeTrRes(200, { code }));
     await expect(
-      usr.communityWrite("delete_comment", { book_id: "123", comment_id: "456" }),
+      engine.usr.communityWrite("delete_comment", {
+        book_id: "123",
+        comment_id: "456",
+      }),
     ).resolves.toMatchObject({ data: { ok: true, comment_id: "456" } });
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
   }
 });
 
 it("P1-2 delete_comment accepts proven code=0 data='' response; chase requires fail_bookids null or []", async () => {
-  const delBase = fakeBase(() => ({
-    status: 200,
-    code: 0,
-    json: { code: 0, message: "SUCCESS", data: "" },
-    traceLabel: "API-172:0",
-  }));
-  const delUsr = new UserRecipes(delBase.base);
-  const okRes = await delUsr.communityWrite("delete_comment", {
+  const del = mockEngine(() =>
+    makeTrRes(200, { code: 0, message: "SUCCESS", data: "" }),
+  );
+  const okRes = await del.engine.usr.communityWrite("delete_comment", {
     book_id: "123",
     comment_id: "456",
   });
   expect(okRes.data).toEqual({ ok: true, comment_id: "456" });
-  expect(delBase.run).toHaveBeenCalledTimes(1);
+  expect(del.calls).toHaveLength(1);
 
   for (const badFail of ["non-array", undefined, { fail_bookids: ["123"] }]) {
     const data: Record<string, any> =
-      badFail && typeof badFail === "object" ? badFail : { fail_bookids: badFail };
-    const { base } = fakeBase(() => ({
-      status: 200,
-      code: 0,
-      json: { code: 0, data },
-      traceLabel: "API-171:0",
-    }));
-    const usr = new UserRecipes(base);
+      badFail && typeof badFail === "object"
+        ? badFail
+        : { fail_bookids: badFail };
+    const { engine } = mockEngine(() => makeTrRes(200, { code: 0, data }));
     await expect(
-      usr.shelfWrite("add_chase", ["123"], { now: 1 }),
+      engine.usr.shelfWrite("add_chase", ["123"], { now: 1 }),
     ).rejects.toMatchObject({ code: "REQUEST_FAILED", retryable: false });
   }
-  const okChase = fakeBase(() => ({
-    status: 200,
-    code: 0,
-    json: { code: 0, data: { fail_bookids: [], fail_listen_bookids: null } },
-    traceLabel: "API-171:0",
-  }));
+  const okChase = mockEngine(() =>
+    makeTrRes(200, {
+      code: 0,
+      data: { fail_bookids: [], fail_listen_bookids: null },
+    }),
+  );
   await expect(
-    new UserRecipes(okChase.base).shelfWrite("remove_chase", ["123"], { now: 1 }),
+    okChase.engine.usr.shelfWrite("remove_chase", ["123"], { now: 1 }),
   ).resolves.toBeTruthy();
 });
 
 it("P1-3/P1-4 protocol marksRemote delete checks del_count and items checks status/code/array", async () => {
   for (const data of [{ del_count: 0 }, { del_count: 2 }, {}, null]) {
-    const { base } = fakeBase(() => ({
-      status: 200,
-      code: 0,
-      json: { code: 0, data },
-      traceLabel: "API-169:0",
-    }));
+    const { engine } = mockEngine(() => makeTrRes(200, { code: 0, data }));
     await expect(
-      new UserRecipes(base).marksRemote("delete", { bookmark_ids: ["123456"] }),
+      engine.usr.marksRemote("delete", { bookmark_ids: ["123456"] }),
     ).rejects.toMatchObject({ code: "REQUEST_FAILED", retryable: false });
   }
 
-  for (const r of [
-    { status: 502, code: null, json: null },
-    { status: 200, code: null, json: { data: { bookmark_data: [] } } },
-    { status: 200, code: 0, json: { code: 0, data: {} } },
+  for (const res of [
+    makeTrRes(502, ""),
+    makeTrRes(200, { data: { bookmark_data: [] } }),
+    makeTrRes(200, { code: 0, data: {} }),
   ]) {
-    const { base } = fakeBase(() => r);
+    const { engine } = mockEngine(() => res);
     await expect(
-      new UserRecipes(base).marksRemote("items", { book_id: "1", offset: 0, limit: 10 }),
+      engine.usr.marksRemote("items", { book_id: "1", offset: 0, limit: 10 }),
     ).rejects.toMatchObject({ code: "REQUEST_FAILED" });
   }
 });
 
 it("simplification & convention checks: no service_id input on list_community, destructive post_community, slim recipe opts", async () => {
-  const listCommunity = tomatoTools.find((t) => t.name === "list_community") as any;
+  const listCommunity = tomatoTools.find(
+    (t) => t.name === "list_community",
+  ) as any;
   expect("service_id" in listCommunity.inputSchemaObj.shape).toBe(false);
   const post = tomatoTools.find((t) => t.name === "post_community") as any;
   expect(post.annotations.destructiveHint).toBe(true);
 
   // marksRemote add/delete take no fake pagination options; progressList('books') takes only book_ids.
-  const { base, run } = fakeBase(() => ({
-    status: 200,
-    code: 0,
-    json: { code: 0, data: { del_count: 1 } },
-    traceLabel: "API-169:0",
-  }));
-  const usr = new UserRecipes(base);
-  await usr.marksRemote("delete", { bookmark_ids: ["123456"] });
-  expect((run.mock.calls[0]![0] as any).bodyText).toBe('{"bookmark_ids":[123456]}');
+  const { engine, calls } = mockEngine(() =>
+    makeTrRes(200, { code: 0, data: { del_count: 1 } }),
+  );
+  await engine.usr.marksRemote("delete", { bookmark_ids: ["123456"] });
+  expect(calls[0]!.bodyText).toBe('{"bookmark_ids":[123456]}');
 });

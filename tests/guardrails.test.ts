@@ -104,16 +104,16 @@ it.each([
   "expect(measureSearchPage(files).pageBytes).toBeLessThanOrEqual(4979)",
   "expect(Buffer.byteLength(html)).toBeLessThanOrEqual(5604)",
 ])("rejects brittle assertion %s", (src) => {
-  expect(lint(api, "tests/sample.test.ts", src)).toContain(
-    "test/no-brittle-scale-assertions",
-  );
-  expect(
-    lint(
-      api,
-      "tests/sample.test.ts",
-      'expect(page.limit).toBe(50);expect(items).toHaveLength(toolCount);expect(tl.result.tools).toHaveLength(manifest.tools.length);expect(fixture.result.tools).toHaveLength(2);expect(root.result.tools.map(t=>t.name)).toEqual(["search_tools","run_code"]);expect(measureSearchPage(page).pageBytes).toBeLessThan(searchPageBudget);expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(131072);const extra = "fileIO" in e && e.fileIO ? ["put_file"] : []',
-    ),
-  ).toEqual([]);
+  for (const file of ["tests/sample.test.ts", "web/client/sample.test.ts"]) {
+    expect(lint(api, file, src)).toContain("test/no-brittle-scale-assertions");
+    expect(
+      lint(
+        api,
+        file,
+        'expect(page.limit).toBe(50);expect(items).toHaveLength(toolCount);expect(tl.result.tools).toHaveLength(manifest.tools.length);expect(fixture.result.tools).toHaveLength(2);expect(root.result.tools.map(t=>t.name)).toEqual(["search_tools","run_code"]);expect(measureSearchPage(page).pageBytes).toBeLessThan(searchPageBudget);expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(131072);const extra = "fileIO" in e && e.fileIO ? ["put_file"] : []',
+      ),
+    ).toEqual([]);
+  }
 });
 it("checks both registration directions, reserved names and placeholder leftovers", () => {
   const actual = inventory();

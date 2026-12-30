@@ -1,4 +1,5 @@
 import { migrate, bindings } from "../migrations";
+import { companionNames } from "../../gateway/mcp/protocol";
 import { measureSearchPage } from "../../shared/search-budget";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -893,11 +894,12 @@ for (const e of catalog) {
 it.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
   async (path, name, args) => {
+    const entry = catalog.find((e) => e.slug === path.slice(5));
     const count =
       path === "/mcp"
         ? 2
-        : catalog.find((e) => e.slug === path.slice(5))!.tools.length +
-          (path === "/mcp/netease-music" ? 6 : 0);
+        : entry!.tools.length +
+          ("fileIO" in entry! && entry!.fileIO ? companionNames.size : 0);
     const { mf, oauth } = await fixture();
     const auth = oauth(path);
     try {
@@ -1002,8 +1004,10 @@ it.each(routes)(
         if (!current) expect(hello.serverInfo.name).toBe(serverName);
         if (serverName === "tomato-novel")
           expect(hello.instructions).not.toContain("tomato-novel-mcp");
-        if (path === "/mcp")
-          expect(hello.instructions).toMatch(/search_tools.*run_code/);
+        if (path === "/mcp") {
+          expect(hello.instructions).toContain("search_tools");
+          expect(hello.instructions).toContain("run_code");
+        }
         if (current)
           expect(hello).toMatchObject({
             supportedVersions: versions,

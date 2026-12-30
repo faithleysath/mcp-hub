@@ -20,9 +20,133 @@ import {
 import tools from "../catalog/tools.json";
 import meta from "../catalog/meta.json";
 import { catalog } from "../catalog";
+import { companionNames } from "../gateway/mcp/protocol";
 import { promptInputs } from "../scripts/review-inputs";
 
-const snapshot = { tools, meta } as Parameters<typeof reviewBatches>[0];
+const syntheticKeywords = vi.hoisted(() => ({}) as Record<string, string>);
+vi.mock("../shared/tool-keywords", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../shared/tool-keywords")>();
+  return {
+    ...actual,
+    keywords: new Proxy(actual.keywords, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string" && prop in syntheticKeywords)
+          return syntheticKeywords[prop];
+        return Reflect.get(target, prop, receiver);
+      },
+      has(target, prop) {
+        if (typeof prop === "string" && prop in syntheticKeywords) return true;
+        return Reflect.has(target, prop);
+      },
+    }),
+  };
+});
+
+type Snapshot = Parameters<typeof reviewBatches>[0];
+const liveSnapshot = { tools, meta } as Snapshot;
+const fileConsumer = catalog.find((e) => e.fileIO)!;
+const plainServices = catalog.filter((e) => !e.fileIO && e.slug !== "files");
+const primaryPlain = plainServices[0]!;
+const secondaryPlain = plainServices[1]!;
+const otherService = catalog.find(
+  (e) =>
+    e.slug !== "files" &&
+    e.slug !== fileConsumer.slug &&
+    e.slug !== primaryPlain.slug,
+)!;
+const companionIds = [...companionNames].map((name) => `files.${name}`).sort();
+const sampleCompanionId = companionIds[0]!;
+const freshnessProp = {
+  type: "object",
+  description: "新鲜度元数据",
+  properties: {
+    cached: { type: "boolean", description: "是否复用缓存" },
+    age_sec: { type: "integer", minimum: 0, description: "缓存年龄秒数" },
+    ttl_sec: { type: "integer", minimum: 0, description: "缓存有效秒数" },
+    fetched_at: { type: "string", description: "采集时间" },
+  },
+  required: ["cached", "age_sec", "ttl_sec", "fetched_at"],
+  additionalProperties: false,
+};
+const defaultAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+const makeTool = (
+  service: string,
+  name: string,
+  description = "查询测试数据。返回简洁结果。",
+  annotations: Record<string, boolean> = defaultAnnotations,
+): Snapshot["tools"][number] => ({
+  id: `${service}.${name}`,
+  service,
+  name,
+  title: "测试工具",
+  description,
+  annotations,
+  inputSchema: {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties: { key: { type: "string", description: "测试键" } },
+    additionalProperties: false,
+  },
+  outputSchema: {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties: {
+      value: { type: "string", description: "结果值" },
+      ...(service === "files" ? {} : { freshness: freshnessProp }),
+    },
+    required: service === "files" ? ["value"] : ["value", "freshness"],
+    additionalProperties: false,
+  },
+});
+const primaryTool = makeTool(primaryPlain.slug, "ping");
+const extraFilesTools = Array.from({ length: 5 }, (_, i) =>
+  makeTool("files", `extra_${i}`),
+);
+const syntheticTools = [
+  ...companionIds.map((id) => {
+    const live = tools.find((t) => t.id === id)!;
+    return makeTool(
+      "files",
+      id.slice("files.".length),
+      "查询测试数据。返回简洁结果。",
+      live.annotations,
+    );
+  }),
+  ...extraFilesTools,
+  makeTool(fileConsumer.slug, "consume_file"),
+  makeTool(fileConsumer.slug, "shared_action"),
+  primaryTool,
+  makeTool(secondaryPlain.slug, "shared_action"),
+  ...catalog
+    .filter(
+      (e) =>
+        e.slug !== "files" &&
+        e.slug !== fileConsumer.slug &&
+        e.slug !== primaryPlain.slug &&
+        e.slug !== secondaryPlain.slug,
+    )
+    .map((e) => makeTool(e.slug, "item")),
+];
+for (const t of syntheticTools) {
+  if (!companionIds.includes(t.id))
+    syntheticKeywords[t.id] = `合成关键词 ${t.name}`;
+}
+const syntheticMeta = Object.fromEntries(
+  catalog.map((e) => [
+    e.slug,
+    { instructions: "本服务用于测试。调用时保持参数准确。" },
+  ]),
+);
+const snapshot = {
+  tools: syntheticTools,
+  meta: syntheticMeta,
+} as Parameters<typeof reviewBatches>[0];
 const ok = { verdict: "PASS", blocks: [], nits: [] };
 const score = (id: string) => ({
   id,
@@ -115,98 +239,143 @@ it.each([
   [11, [6, 5]],
   [21, [7, 7, 7]],
 ] as const)("partitions %i tools", (n, sizes) => {
-  const sample = snapshot.tools.find((t) => t.service === "ai")!;
-  const tools = Array.from({ length: n }, (_, i) => ({
-    ...sample,
-    name: "sample_" + i,
-    id: "ai.sample_" + i,
-  }));
-  const batches = reviewBatches({ ...snapshot, tools }).filter(
-    (b) => b.scope === "ai",
+  const synthTools = Array.from({ length: n }, (_, i) =>
+    makeTool(primaryPlain.slug, "sample_" + i),
+  );
+  const batches = reviewBatches({ ...snapshot, tools: synthTools }).filter(
+    (b) => b.scope === primaryPlain.slug,
   );
   expect(batches.map((b) => b.targets.length)).toEqual(sizes);
 });
-it("splits large services and preserves sibling purposes without full schemas", () => {
-  for (const entry of catalog) {
-    const batches = reviewBatches(snapshot).filter(
-      (b) => b.scope === entry.slug,
+it("splits large services with balanced coverage and concise sibling summaries", () => {
+  const largeTools = Array.from({ length: 23 }, (_, i) =>
+    makeTool(
+      primaryPlain.slug,
+      "op_" + i,
+      `执行第 ${i} 项操作。包含额外补充细节。`,
+    ),
+  );
+  const batches = reviewBatches({ ...snapshot, tools: largeTools }).filter(
+    (b) => b.scope === primaryPlain.slug,
+  );
+  expect(batches.length).toBeGreaterThan(1);
+  const sizes = batches.map((b) => b.targets.length);
+  expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+  expect(sizes.every((s) => s < largeTools.length)).toBe(true);
+  const allTargets = batches.flatMap((b) => b.targets);
+  expect(allTargets).toHaveLength(largeTools.length);
+  expect(new Set(allTargets)).toEqual(new Set(largeTools.map((t) => t.id)));
+  for (const batch of batches) {
+    expect(batch.group.tools).toEqual(
+      largeTools.filter((t) => batch.targets.includes(t.id)),
     );
-    const own = tools.filter((t) => t.service === entry.slug);
-    expect(batches.length).toBe(
-      own.length <= 10 ? 1 : Math.min(3, Math.ceil(own.length / 10)),
-    );
-    expect(batches.flatMap((b) => b.targets)).toEqual(own.map((t) => t.id));
-    for (const batch of batches) {
-      expect(batch.group.tools).toEqual(
-        own.filter((t) => batch.targets.includes(t.id)),
+    const others = largeTools.filter((t) => !batch.targets.includes(t.id));
+    expect(batch.siblings.map((s) => s.id)).toEqual(others.map((t) => t.id));
+    for (const orig of others) {
+      const summary = batch.siblings.find((s) => s.id === orig.id)!;
+      expect("name" in summary ? summary.name : undefined).toBe(orig.name);
+      expect(summary.description?.length).toBeGreaterThan(0);
+      expect(summary.description?.length).toBeLessThanOrEqual(
+        orig.description!.length,
       );
-      for (const t of own.filter((t) => !batch.targets.includes(t.id))) {
-        expect(batch.siblings.find((s) => s.id === t.id)).toEqual({
-          id: t.id,
-          name: t.name,
-          description: t.description.split(/(?<=[。！？])/u, 1)[0],
-        });
-      }
+      expect("inputSchema" in summary).toBe(false);
+      expect("outputSchema" in summary).toBe(false);
     }
+  }
+});
+it("smokes the live catalog batches for full non-overlapping target coverage", () => {
+  const batches = reviewBatches(liveSnapshot);
+  const hubBatch = batches.find((b) => typeof b.scope !== "string")!;
+  expect(hubBatch).toBeTruthy();
+  expect(hubBatch.siblings).toHaveLength(liveSnapshot.tools.length);
+  expect(
+    hubBatch.siblings.every(
+      (t) =>
+        "keywords" in t &&
+        typeof t.keywords === "string" &&
+        t.keywords.trim().length > 0,
+    ),
+  ).toBe(true);
+  for (const entry of catalog) {
+    const own = liveSnapshot.tools.filter((t) => t.service === entry.slug);
+    const targets = batches
+      .filter((b) => b.scope === entry.slug)
+      .flatMap((b) => b.targets);
+    expect(targets).toHaveLength(own.length);
+    expect(new Set(targets)).toEqual(new Set(own.map((t) => t.id)));
   }
 });
 it("selects sibling consumers, metadata changes, removals and keyword-only changes", () => {
   const before = structuredClone(snapshot);
-  before.tools.find((t) => t.id === "files.create_link")!.description = "旧文";
+  before.tools.find((t) => t.id === sampleCompanionId)!.description = "旧文";
   const groups = reviewBatches(snapshot, before);
-  const music = groups.find((g) => g.scope === "netease-music")!;
+  const consumer = groups.find((g) => g.scope === fileConsumer.slug)!;
   expect(
-    music.siblings
+    consumer.siblings
       .filter((t) => t.id.startsWith("files."))
       .map((t) => t.id)
       .sort(),
-  ).toEqual([
-    "files.complete_upload",
-    "files.create_link",
-    "files.create_upload",
-    "files.fetch_file",
-    "files.get_file",
-    "files.put_file",
-  ]);
-  expect(music.diff?.changed).toEqual(["files.create_link"]);
+  ).toEqual(companionIds);
+  expect(consumer.diff?.changed).toEqual([sampleCompanionId]);
   expect(
     groups[0]!.siblings
-      .filter((t) => t.id.endsWith(".list_messages"))
-      .map((t) => t.id),
-  ).toEqual(["tomato-novel.list_messages", "netease-music.list_messages"]);
-  expect(groups[0]!.siblings.every((t) => "keywords" in t && t.keywords)).toBe(
-    true,
+      .filter((t) => t.id.endsWith(".shared_action"))
+      .map((t) => t.id)
+      .sort(),
+  ).toEqual(
+    [
+      `${fileConsumer.slug}.shared_action`,
+      `${secondaryPlain.slug}.shared_action`,
+    ].sort(),
   );
+  expect(
+    groups[0]!.siblings.every(
+      (t) =>
+        "keywords" in t &&
+        typeof t.keywords === "string" &&
+        t.keywords.trim().length > 0,
+    ),
+  ).toBe(true);
   expect(reviewBatches(snapshot, snapshot)).toHaveLength(1);
   expect(
     reviewBatches(snapshot, snapshot, ["shared/tool-keywords.ts"]),
   ).toHaveLength(reviewBatches(snapshot).length);
   const changed = structuredClone(snapshot);
-  changed.meta.ai!.instructions = "测试";
-  expect(reviewBatches(changed, snapshot).at(-1)!.scope).toBe("ai");
-  const aiChanged = structuredClone(snapshot);
-  aiChanged.tools.find((t) => t.id === "ai.echo")!.description = "新文";
-  const scoped = reviewBatches(aiChanged, before);
-  expect(scoped[0]!.diff?.changed).toEqual(
-    expect.arrayContaining(["files.create_link", "ai.echo"]),
+  changed.meta[primaryPlain.slug]!.instructions = "测试说明。保持准确。";
+  expect(reviewBatches(changed, snapshot).at(-1)!.scope).toBe(
+    primaryPlain.slug,
   );
-  expect(scoped.find((g) => g.scope === "ai")!.diff?.changed).toEqual([
-    "ai.echo",
-  ]);
+  const plainChanged = structuredClone(snapshot);
+  plainChanged.tools.find((t) => t.id === primaryTool.id)!.description = "新文";
+  const scoped = reviewBatches(plainChanged, before);
+  expect(scoped[0]!.diff?.changed).toEqual(
+    expect.arrayContaining([sampleCompanionId, primaryTool.id]),
+  );
   expect(
-    scoped.find((g) => g.scope === "netease-music")!.diff?.changed,
-  ).toEqual(["files.create_link"]);
+    scoped.find((g) => g.scope === primaryPlain.slug)!.diff?.changed,
+  ).toEqual([primaryTool.id]);
+  expect(
+    scoped.find((g) => g.scope === fileConsumer.slug)!.diff?.changed,
+  ).toEqual([sampleCompanionId]);
   changed.tools.pop();
   expect(reviewBatches(snapshot, changed)[0]!.diff?.changed).toContain(
-    "ai.echo",
+    snapshot.tools.at(-1)!.id,
   );
 });
 
-function mockIO(changed = "gateway/codemode/prompts.ts") {
+function mockIO(
+  changed = "gateway/codemode/prompts.ts",
+  fixture?: { meta: unknown; tools: unknown },
+) {
   let ticketData: string | undefined;
-  const read = vi.fn((path: string) =>
-    path === "ticket" ? (ticketData ?? "") : readFileSync(path, "utf8"),
-  );
+  const read = vi.fn((path: string) => {
+    if (path === "ticket") return ticketData ?? "";
+    if (fixture && path === "catalog/meta.json")
+      return JSON.stringify(fixture.meta);
+    if (fixture && path === "catalog/tools.json")
+      return JSON.stringify(fixture.tools);
+    return readFileSync(path, "utf8");
+  });
   const git = vi.fn((cmd: string, arg: string) =>
     cmd === "show"
       ? read(arg.split(":")[1]!)
@@ -244,7 +413,7 @@ function mockIO(changed = "gateway/codemode/prompts.ts") {
 it("all checks disk before reviewing every target without git or ticket IO", async () => {
   const io = mockIO();
   await review("all", io);
-  expect(io.ask).toHaveBeenCalledTimes(reviewBatches(snapshot).length);
+  expect(io.ask).toHaveBeenCalledTimes(reviewBatches(liveSnapshot).length);
   const ids = io.log.mock.calls.flatMap(([r]) =>
     r.grades.map((g: { id: string }) => g.id),
   );
@@ -259,7 +428,7 @@ it("all checks disk before reviewing every target without git or ticket IO", asy
   );
   io.read.mockReturnValueOnce("{}");
   await expect(review("all", io)).rejects.toThrow("目录");
-  expect(io.ask).toHaveBeenCalledTimes(reviewBatches(snapshot).length);
+  expect(io.ask).toHaveBeenCalledTimes(reviewBatches(liveSnapshot).length);
 });
 
 it("caps concurrency at CONCURRENCY and logs all-mode results in batch order", async () => {
@@ -285,7 +454,7 @@ it("caps concurrency at CONCURRENCY and logs all-mode results in batch order", a
     Array.from({ length: 14 }, (_, i) => i),
   );
 
-  const expected = reviewBatches(snapshot);
+  const expected = reviewBatches(liveSnapshot);
   const io = mockIO();
   const batchGates = expected.map(() => deferred<unknown>());
   let inFlight = 0;
@@ -316,7 +485,7 @@ it("caps concurrency at CONCURRENCY and logs all-mode results in batch order", a
 });
 
 it("staged revalidates cached verdict, scores and global context across all batches", async () => {
-  const io = mockIO("shared/tool-keywords.ts");
+  const io = mockIO("shared/tool-keywords.ts", snapshot);
   const total = reviewBatches(snapshot).length;
   await review("staged", io);
   expect(io.ask).toHaveBeenCalledTimes(total);
@@ -354,11 +523,12 @@ it("staged revalidates cached verdict, scores and global context across all batc
 
   let extraFile = "";
   let extraContent = "";
-  io.read.mockImplementation((p) =>
-    p === "ticket"
-      ? (JSON.stringify(ticket) as string)
-      : readFileSync(p, "utf8") + (p === extraFile ? extraContent : ""),
-  );
+  io.read.mockImplementation((p) => {
+    if (p === "ticket") return JSON.stringify(ticket);
+    if (p === "catalog/meta.json") return JSON.stringify(snapshot.meta);
+    if (p === "catalog/tools.json") return JSON.stringify(snapshot.tools);
+    return readFileSync(p, "utf8") + (p === extraFile ? extraContent : "");
+  });
   for (const file of [
     "scripts/prompt-review.ts",
     "shared/tool-keywords.ts",
@@ -374,8 +544,8 @@ it("staged revalidates cached verdict, scores and global context across all batc
   extraFile = "";
 
   const baseHeadMeta = JSON.stringify({
-    ...meta,
-    ai: { ...meta.ai, instructions: "基线变化。" },
+    ...syntheticMeta,
+    [primaryPlain.slug]: { instructions: "基线变化。保持准确。" },
   });
   io.git.mockImplementation((cmd: string, arg: string) => {
     if (cmd === "show" && arg === "HEAD:catalog/meta.json") return baseHeadMeta;
@@ -414,10 +584,10 @@ it("staged revalidates cached verdict, scores and global context across all batc
 
 it("persists passing batches on partial failure or block and retries only unfinished batches", async () => {
   const total = reviewBatches(snapshot).length;
-  const io = mockIO("shared/tool-keywords.ts");
+  const io = mockIO("shared/tool-keywords.ts", snapshot);
   let failOnce = true;
   io.ask.mockImplementation(async (_config, _system, data) => {
-    if (batchLabel(data) === "ai" && failOnce) {
+    if (batchLabel(data) === primaryPlain.slug && failOnce) {
       failOnce = false;
       throw new Error("timeout");
     }
@@ -431,14 +601,14 @@ it("persists passing batches on partial failure or block and retries only unfini
   io.log.mockClear();
   await review("staged", io);
   expect(io.ask).toHaveBeenCalledTimes(1);
-  expect(batchLabel(io.ask.mock.calls[0]![2])).toBe("ai");
+  expect(batchLabel(io.ask.mock.calls[0]![2])).toBe(primaryPlain.slug);
   expect(Object.keys(io.getTicket().batches)).toHaveLength(total);
   expect(io.log).toHaveBeenCalledTimes(total);
 
-  const ioBlock = mockIO("shared/tool-keywords.ts");
+  const ioBlock = mockIO("shared/tool-keywords.ts", snapshot);
   let blockOnce = true;
   ioBlock.ask.mockImplementation(async (_config, _system, data) => {
-    if (batchLabel(data) === "bilibili" && blockOnce) {
+    if (batchLabel(data) === secondaryPlain.slug && blockOnce) {
       blockOnce = false;
       const target = (data as { targets: string[] }).targets[0]!;
       return {
@@ -463,14 +633,14 @@ it("persists passing batches on partial failure or block and retries only unfini
   ioBlock.ask.mockClear();
   await review("staged", ioBlock);
   expect(ioBlock.ask).toHaveBeenCalledTimes(1);
-  expect(batchLabel(ioBlock.ask.mock.calls[0]![2])).toBe("bilibili");
+  expect(batchLabel(ioBlock.ask.mock.calls[0]![2])).toBe(secondaryPlain.slug);
   expect(Object.keys(ioBlock.getTicket().batches)).toHaveLength(total);
 });
 
 it("invalidates only affected batches when batch content changes", async () => {
   const io = mockIO("shared/tool-keywords.ts");
-  let currentMeta = structuredClone(meta);
-  let currentTools = structuredClone(tools);
+  let currentMeta = structuredClone(syntheticMeta);
+  let currentTools = structuredClone(syntheticTools);
   io.read.mockImplementation((p) => {
     if (p === "ticket")
       return io.getTicket() ? JSON.stringify(io.getTicket()) : "";
@@ -479,49 +649,63 @@ it("invalidates only affected batches when batch content changes", async () => {
     return readFileSync(p, "utf8");
   });
   io.git.mockImplementation((cmd: string, arg: string) => {
-    if (cmd === "show" && arg.startsWith("HEAD:"))
-      return readFileSync(arg.slice("HEAD:".length), "utf8");
+    if (cmd === "show" && arg === "HEAD:catalog/meta.json")
+      return JSON.stringify(syntheticMeta);
+    if (cmd === "show" && arg === "HEAD:catalog/tools.json")
+      return JSON.stringify(syntheticTools);
     if (cmd === "show") return io.read(arg.split(":")[1]!);
     if (cmd === "diff") return "shared/tool-keywords.ts";
     return "ticket";
   });
   await review("staged", io);
 
-  const first = currentTools.find((t) => t.service === "tomato-novel")!;
-  Object.assign(first.outputSchema, { description: "当前查询结果。" });
+  const first = currentTools.find((t) => t.service === otherService.slug)!;
+  Object.assign(first.outputSchema!, { description: "当前查询结果。" });
   io.ask.mockClear();
   await review("staged", io);
   expect(
     io.ask.mock.calls.map(([, , data]) => batchLabel(data)).sort(),
-  ).toEqual(["hub", "tomato-novel"]);
+  ).toEqual(["hub", otherService.slug].sort());
   io.ask.mockClear();
   await review("staged", io);
   expect(io.ask).not.toHaveBeenCalled();
 
-  currentMeta = structuredClone(meta);
-  currentMeta.ai = {
-    ...currentMeta.ai,
-    instructions: currentMeta.ai.instructions + "仅作连通确认。",
+  currentMeta = structuredClone(syntheticMeta);
+  currentMeta[primaryPlain.slug] = {
+    instructions:
+      currentMeta[primaryPlain.slug]!.instructions + "仅作连通确认。",
   };
   io.ask.mockClear();
   await review("staged", io);
   expect(io.ask.mock.calls.map(([, , data]) => batchLabel(data))).toEqual([
-    "ai",
+    primaryPlain.slug,
   ]);
 
-  currentMeta = structuredClone(meta);
-  currentTools.find((t) => t.id === "ai.echo")!.description += "用于连通确认。";
+  currentMeta = structuredClone(syntheticMeta);
+  currentTools.find((t) => t.id === primaryTool.id)!.description +=
+    "用于连通确认。";
   io.ask.mockClear();
   await review("staged", io);
   expect(
     io.ask.mock.calls.map(([, , data]) => batchLabel(data)).sort(),
-  ).toEqual(["ai", "hub"]);
+  ).toEqual(["hub", primaryPlain.slug].sort());
 
-  currentTools.find((t) => t.id === "files.create_link")!.description +=
+  const filesBatches = reviewBatches(snapshot).filter(
+    (b) => b.scope === "files",
+  );
+  expect(filesBatches.length).toBeGreaterThan(1);
+  currentTools.find((t) => t.id === sampleCompanionId)!.description +=
     "用于临时分享。";
   io.ask.mockClear();
   await review("staged", io);
-  // The appended sentence leaves the other files batch’s one-sentence summary unchanged.
+  // Appending a second sentence leaves the sibling batch’s first-sentence summary unchanged, so only the owning batch re-runs.
+  const rerunFiles = io.ask.mock.calls.filter(
+    ([, , data]) => batchLabel(data) === "files",
+  );
+  expect(rerunFiles).toHaveLength(1);
+  expect((rerunFiles[0]![2] as { targets: string[] }).targets).toContain(
+    sampleCompanionId,
+  );
   const expectedFileConsumers = [
     "hub",
     "files",
@@ -552,7 +736,7 @@ it("recovers from legacy or corrupted ticket files and prunes stale entries", as
       reviews: [],
     }),
   ]) {
-    const io = mockIO("shared/tool-keywords.ts");
+    const io = mockIO("shared/tool-keywords.ts", snapshot);
     io.setTicket(raw);
     await review("staged", io);
     expect(io.ask, raw).toHaveBeenCalledTimes(total);
@@ -561,7 +745,7 @@ it("recovers from legacy or corrupted ticket files and prunes stale entries", as
     expect(Object.keys(saved.batches)).toHaveLength(total);
   }
 
-  const io = mockIO("shared/tool-keywords.ts");
+  const io = mockIO("shared/tool-keywords.ts", snapshot);
   await review("staged", io);
   const saved = io.getTicket();
   const sampleReview = Object.values(saved.batches)[0];

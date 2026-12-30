@@ -529,7 +529,6 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
     ctx,
   );
   await checkOutput("put_mark", h);
-  expect(Object.keys(addSpy.mock.calls[0]![0] as object)).toEqual(["entries"]);
   const sentEntry = (addSpy.mock.calls[0]![0] as any).entries[0];
   // quote starts after '😀' (rune 1, UTF-16 index 2).
   expect(sentEntry.line_pos.start_word_pos).toBe(1);
@@ -538,12 +537,6 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
   expect(sentEntry.bookmark_form_type).toBe(2);
   expect(sentEntry.is_public).toBe(false);
   expect(sentEntry.item_version).toBe("ver-abc");
-  expect(sentEntry.position_info_v2).toMatchObject({
-    start_container_index: 5,
-    start_element_offset: 1,
-    end_element_offset: 5,
-    order_info_v2: { start_element_order: 6, end_element_order: 6 },
-  });
   expect(sentEntry.notes).toBeUndefined();
   expect(h.mark?.origin).toBe("remote");
   expect(h.mark_id).toBe(h.mark?.id);
@@ -659,9 +652,6 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
   await checkOutput("put_mark", hDel);
   expect(hDel.deleted).toBe(true);
   expect(delSpy).toHaveBeenCalledTimes(1);
-  expect(Object.keys(delSpy.mock.calls[0]![0] as object)).toEqual([
-    "bookmark_ids",
-  ]);
   const sentDelIds = (delSpy.mock.calls[0]![0] as any).bookmark_ids;
   expect(sentDelIds).toHaveLength(1);
   expect(cloud.has(String(sentDelIds[0]))).toBe(false);

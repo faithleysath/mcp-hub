@@ -13,13 +13,13 @@ vi.mock("../../gateway/codemode/wasm", () => ({
 import { fixture } from "./db";
 import { migrations } from "../migrations";
 import { tools } from "../../servers/netease-music/tools";
+import { toolPolicy } from "../../shared/mcp";
 import { handlers } from "../../servers/netease-music/tools/handlers";
 import * as webProtocol from "../../servers/netease-music/protocol/crypto-weapi";
 import { decode } from "../../servers/netease-music/protocol/crypto-eapi";
 import { snapshotStore } from "../../servers/netease-music/storage/snapshots";
 import { musicCache } from "../../servers/netease-music/storage/cache";
 import type { NeteaseContext } from "../../servers/netease-music/ports";
-import { endpoints } from "../../servers/netease-music/protocol/endpoints";
 import type { Input } from "../../servers/netease-music/protocol/endpoints";
 import { netease } from "../../gateway/adapters/netease-music";
 import { account } from "../../gateway/adapters/netease-music/account";
@@ -45,23 +45,16 @@ const schema = (name: string) =>
   tools.find((t) => t.name === name)!.inputSchemaObj;
 it("matches handler annotations, rejects branch mismatches, preserves large ids", () => {
   expect(Object.keys(handlers).sort()).toEqual(tools.map((t) => t.name).sort());
-  const writes = [
-    "manage_cloud",
-    "manage_playlist",
-    "update_playlist_tracks",
-    "update_library",
-    "post_feedback",
-  ];
   for (const t of tools) {
-    const write = writes.includes(t.name);
-    expect(t.annotations).toEqual({
-      readOnlyHint: !write,
-      openWorldHint: !["get_account_status", "get_listening_history"].includes(
-        t.name,
-      ),
-      destructiveHint: write,
-      idempotentHint: !write,
+    expect(t.effect, t.name).toBeDefined();
+    expect(t.annotations, t.name).toEqual({
+      readOnlyHint: !t.effect.write,
+      destructiveHint: t.effect.write?.destructive ?? false,
+      idempotentHint: t.effect.write?.idempotent ?? true,
+      openWorldHint: t.effect.openWorld,
     });
+    if (t.effect.write)
+      expect(toolPolicy(t.annotations!).allowReplay, t.name).toBe(false);
   }
   expect(decode(Buffer.from('{"id":123456789012345678901234}'), false)).toEqual(
     { id: "123456789012345678901234" },
@@ -958,10 +951,6 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
   ctx.anon = { request };
   ctx.user!.api = { request };
   try {
-    expect(endpoints.artistAlbums).toMatchObject({
-      lane: "anon",
-      channel: "eapi",
-    });
     expect(
       (await handlers.get_catalog_entity({ view: "artist", id: "3684" }, ctx))
         .entity?.id,
@@ -1036,10 +1025,6 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
       playlist_id: "7",
       track_id: "6",
     } as const;
-    expect(endpoints.intelligence).toMatchObject({
-      lane: "user",
-      channel: "eapi",
-    });
     expect(schema("get_playlist").safeParse(args).success).toBe(true);
     expect(await handlers.get_playlist(args, ctx)).toMatchObject({
       lane: "user",
@@ -1064,7 +1049,6 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
         )
       ).lyrics,
     ).toMatchObject({ lrc: expect.stringContaining('"t":0'), yrc: "timed" });
-    expect(endpoints.lyrics.channel).toBe("eapi");
     expect(request).toHaveBeenCalledWith(
       "lyrics",
       expect.objectContaining({ yv: 0, lv: 0, tv: 0, rv: 0, cp: false }),
@@ -1127,12 +1111,12 @@ it("creates private playlists and invalidates only the owner's liked playlist", 
     const owner = await ctx.publicCache.lookup("playlist:11", "tracks", "");
     if (!owner.hit) await owner.fill([{ id: "1" }]);
     await handlers.update_library({ action: "like_track", id: "1" }, ctx);
-    expect((await ctx.publicCache.lookup("playlist:11", "tracks", "")).hit).toBe(
-      false,
-    );
-    expect((await ctx.publicCache.lookup("playlist:10", "tracks", "")).hit).toBe(
-      true,
-    );
+    expect(
+      (await ctx.publicCache.lookup("playlist:11", "tracks", "")).hit,
+    ).toBe(false);
+    expect(
+      (await ctx.publicCache.lookup("playlist:10", "tracks", "")).hit,
+    ).toBe(true);
     for (const privacy of ["private", "public", undefined] as const) {
       await handlers.manage_playlist(
         { action: "create", name: "sample", privacy },

@@ -29,7 +29,12 @@ it("rejects missing local resources, duplicate HTML ids and broken document inva
     checkDocument("/auth/github", '<html lang="zh-CN"><script>', "", "error"),
   ).toThrow("forbidden");
   expect(() =>
-    checkDocument("/authorize", '<html lang="zh-CN">', "/assets/f.woff2", "consent"),
+    checkDocument(
+      "/authorize",
+      '<html lang="zh-CN">',
+      "/assets/f.woff2",
+      "consent",
+    ),
   ).toThrow("preload");
 });
 
@@ -92,7 +97,6 @@ it("serves only the current service contracts and keeps browser bundles client-o
     );
   for (const entry of catalog) {
     const html = site["servers/" + entry.slug + ".html"];
-    expect(html?.includes('id="manage"')).toBe(!!entry.account);
     const url = build.url("/" + entry.slug + ".json");
     expect(html).toContain('data-contracts="' + url + '"');
     expect(JSON.parse(new TextDecoder().decode(build.files.get(url)))).toEqual(

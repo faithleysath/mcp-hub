@@ -30,12 +30,16 @@ class ElementStub extends EventTarget {
     this.dispatchEvent(new Event("click"));
   }
   append(...nodes: ElementStub[]) {
+    for (const n of nodes) n.parent = this;
     this.children.push(...nodes);
   }
   prepend(node: ElementStub) {
+    node.parent = this;
     this.children.unshift(node);
   }
   replaceChildren(...nodes: ElementStub[]) {
+    for (const c of this.children) c.parent = null;
+    for (const n of nodes) n.parent = this;
     this.children = nodes;
   }
   replaceWith(next: ElementStub) {
@@ -44,12 +48,11 @@ class ElementStub extends EventTarget {
       if (idx >= 0) {
         next.parent = this.parent;
         this.parent.children[idx] = next;
+        this.parent = null;
       }
     }
-    this.lastReplacement = next;
   }
   parent: ElementStub | null = null;
-  lastReplacement: ElementStub | null = null;
 }
 
 function findNodes(
@@ -118,17 +121,13 @@ it.each([
     expect(fetch).not.toHaveBeenCalled();
     querySelector("#open-account").click();
     const view = querySelector("#account-view");
-    await vi.waitFor(() =>
-      expect(findNodes(view, (n) => n.className === "ticket")).toHaveLength(1),
-    );
-    const ticket = findNodes(view, (n) => n.className === "ticket")[0]!;
+    const statusNodes = () => findNodes(view, (n) => n.attrs.role === "status");
+    const metaLists = () => findNodes(view, (n) => n.tag === "dl");
+    await vi.waitFor(() => expect(metaLists()).toHaveLength(1));
     const button = (label: string) =>
       findNodes(view, (n) => n.tag === "button" && n.textContent === label)[0];
-    const meta = findNodes(ticket, (n) => n.className === "ticket-meta")[0]!;
-    // Track parent references for replaceWith swapping.
-    for (const c of ticket.children) c.parent = ticket;
     expect(
-      findNodes(ticket, (n) => n.textContent.includes("12••••78")).length,
+      findNodes(view, (n) => n.textContent.includes("12••••78")).length,
     ).toBeGreaterThan(0);
     const check = button("立即验活");
     const unlink = button("解绑账号");
@@ -136,15 +135,16 @@ it.each([
     check!.click();
     expect(check!.disabled && unlink!.disabled).toBe(true);
     await vi.waitFor(() =>
-      expect(
-        findNodes(ticket, (n) => n.textContent === "验活正常").length,
-      ).toBe(1),
+      expect(statusNodes().some((n) => n.dataset.state === "ok")).toBe(true),
     );
+    const verifyStatusText = statusNodes().find(
+      (n) => n.dataset.state === "ok",
+    )!.textContent;
     expect(querySelector("#message").hidden).toBe(true);
     unlink!.click();
-    const question = meta.lastReplacement!;
+    expect(metaLists()).toHaveLength(0);
     const checkbox = () =>
-      findNodes(question, (n) => n.tag === "input" && n.type === "checkbox")[0];
+      findNodes(view, (n) => n.tag === "input" && n.type === "checkbox")[0];
     expect(Boolean(checkbox())).toBe(supported);
     if (supported) {
       const toggle = checkbox()!;
@@ -159,14 +159,13 @@ it.each([
       expect(button("确认解绑")).toBeTruthy();
     }
     button("取消")!.click();
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(metaLists()).toHaveLength(1);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(
+      false,
+    );
     button("解绑账号")!.click();
     if (logout) {
-      const q2 = meta.lastReplacement!;
-      const toggle = findNodes(
-        q2,
-        (n) => n.tag === "input" && n.type === "checkbox",
-      )[0]!;
+      const toggle = checkbox()!;
       toggle.checked = true;
       toggle.dispatchEvent(new Event("change"));
       button("确认注销并解绑")!.click();
@@ -177,8 +176,18 @@ it.each([
       `/api/me/apps/${slug}?upstream_logout=${logout}`,
       expect.objectContaining({ method: "DELETE" }),
     );
-    await vi.waitFor(() =>
-      expect(findNodes(view, (n) => n.className === "notice")).toHaveLength(1),
-    );
+    await vi.waitFor(() => {
+      expect(metaLists()).toHaveLength(0);
+      expect(findNodes(view, (n) => n.attrs.role === "tablist")).toHaveLength(
+        1,
+      );
+      expect(button("获取二维码")).toBeTruthy();
+      expect(
+        statusNodes().some(
+          (n) =>
+            Boolean(n.textContent.trim()) && n.textContent !== verifyStatusText,
+        ),
+      ).toBe(true);
+    });
   },
 );

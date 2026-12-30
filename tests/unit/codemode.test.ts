@@ -235,7 +235,7 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
     const missing = search({ query: "zzzz_missing" }, access);
     expect(missing.service_instructions).toEqual({});
     for (const e of catalog) {
-      const label = e.slug + "(" + e.tools.length + ") ";
+      const label = `${e.slug}(${e.tools.length})`;
       const enabled = !slug || e.slug === slug;
       expect(description.includes(label)).toBe(enabled);
       expect(missing.notice?.includes(label)).toBe(enabled);
@@ -348,8 +348,8 @@ it("keeps shared definitions within the real discovery byte budget and preserves
 
   const detail = search({ service: "tomato-novel", tool: "search_book_text" });
   expect(detail.items[0].signature).not.toMatch(/&T\d+/);
-  expect(detail.service_instructions["tomato-novel"]).not.toMatch(
-    /^shared T\d+=/m,
+  expect(detail.service_instructions["tomato-novel"]).toBe(
+    meta["tomato-novel"].instructions,
   );
 });
 
@@ -375,7 +375,9 @@ it("attaches guides only for services on the returned page and includes short gu
       expect(files.service_instructions.files).toContain(
         meta.files.instructions,
       );
-      expect(files.service_instructions.files).toContain("shared T");
+      expect(files.service_instructions.files!.length).toBeGreaterThan(
+        meta.files.instructions!.length,
+      );
     }
     expect("annotations" in files.items[0]).toBe(detail);
   }

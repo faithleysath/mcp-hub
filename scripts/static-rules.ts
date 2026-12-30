@@ -255,7 +255,7 @@ export function staticRules(
       )
         fail("ts/no-double-cast");
     }
-    if (path.startsWith("tests/")) return brittle(n);
+    if (isTest) return brittle(n);
     if (ast.isCallExpression(n) && path !== "shared/d1.ts") budget(n);
     if (!/^(gateway|servers|shared)\//.test(path)) return;
     if (
