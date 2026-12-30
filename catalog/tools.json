@@ -4775,28 +4775,71 @@
     }
   },
   {
-    "id": "netease-music.echo",
+    "id": "netease-music.search_music",
     "service": "netease-music",
-    "name": "echo",
-    "title": "测试连通性",
-    "description": "用 message 发送测试文字。核对 echo 中的原文和 service 中的服务标识，确认请求到达了预期的服务，数据新鲜度见 freshness。",
+    "name": "search_music",
+    "title": "搜索音乐与热搜",
+    "description": "按类型搜索。批量搜歌用查询词列表，每项返回首个匹配或失败状态。热搜无需关键词。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": false
+      "openWorldHint": true
     },
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "message": {
+        "mode": {
           "type": "string",
-          "description": "要原样返回的测试文字，例如“你好”。"
+          "enum": [
+            "tracks",
+            "batch_tracks",
+            "playlists",
+            "artists",
+            "albums",
+            "lyrics",
+            "podcasts",
+            "mvs",
+            "users",
+            "suggest",
+            "hot"
+          ],
+          "description": "查询模式"
+        },
+        "query": {
+          "description": "单次搜索词",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "queries": {
+          "description": "批量搜歌的有序查询词",
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "歌曲搜索词"
+          }
+        },
+        "offset": {
+          "description": "跳过的条数",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "description": "每页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
         }
       },
       "required": [
-        "message"
+        "mode"
       ],
       "additionalProperties": false
     },
@@ -4804,15 +4847,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "echo": {
-          "type": "string",
-          "description": "请求中发送的原文。"
-        },
-        "service": {
-          "type": "string",
-          "const": "netease-music",
-          "description": "收到请求的服务标识。"
-        },
         "freshness": {
           "type": "object",
           "properties": {
@@ -4840,12 +4874,2931 @@
             "fetched_at"
           ],
           "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              },
+              "track": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "artists": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "added_at": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "liked_at": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "played_at": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "play_count": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "liked": {
+                        "type": "boolean"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "track_count": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "duration_ms": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "album": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "failed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "query",
+              "track",
+              "failed"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
-        "echo",
-        "service",
-        "freshness"
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.discover_music",
+    "service": "netease-music",
+    "name": "discover_music",
+    "title": "榜单、精选与曲风",
+    "description": "浏览榜单、新歌、新专辑、歌手和播客。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "charts",
+            "playlists",
+            "highquality_playlists",
+            "playlist_tags",
+            "new_songs",
+            "new_albums",
+            "artists",
+            "styles",
+            "style_songs",
+            "mvs",
+            "podcasts"
+          ],
+          "description": "查询模式"
+        },
+        "offset": {
+          "description": "跳过的条数",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "description": "每页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "tag": {
+          "description": "官方歌单标签白名单中的标签",
+          "type": "string",
+          "enum": [
+            "华语",
+            "欧美",
+            "日语",
+            "韩语",
+            "粤语",
+            "流行",
+            "摇滚",
+            "民谣",
+            "电子",
+            "舞曲",
+            "说唱",
+            "轻音乐",
+            "爵士",
+            "乡村",
+            "R&B/Soul",
+            "古典",
+            "民族",
+            "英伦",
+            "金属",
+            "朋克",
+            "蓝调",
+            "雷鬼",
+            "世界音乐",
+            "拉丁",
+            "New Age",
+            "古风",
+            "后摇",
+            "Bossa Nova",
+            "清晨",
+            "夜晚",
+            "学习",
+            "工作",
+            "午休",
+            "下午茶",
+            "地铁",
+            "驾车",
+            "运动",
+            "旅行",
+            "散步",
+            "酒吧",
+            "怀旧",
+            "清新",
+            "浪漫",
+            "伤感",
+            "治愈",
+            "放松",
+            "孤独",
+            "感动",
+            "兴奋",
+            "快乐",
+            "安静",
+            "思念",
+            "综艺",
+            "影视原声",
+            "ACG",
+            "儿童",
+            "校园",
+            "游戏",
+            "70后",
+            "80后",
+            "90后",
+            "00后",
+            "网络歌曲",
+            "KTV",
+            "经典",
+            "翻唱",
+            "吉他",
+            "钢琴",
+            "器乐",
+            "榜单"
+          ]
+        },
+        "style_id": {
+          "description": "曲风编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.get_track",
+    "service": "netease-music",
+    "name": "get_track",
+    "title": "歌曲详情、歌词与百科",
+    "description": "详情与播放传歌曲编号列表，其他视图传单个编号。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "detail",
+            "lyrics",
+            "wiki",
+            "similar",
+            "covers",
+            "playback_url"
+          ],
+          "description": "查看内容"
+        },
+        "track_ids": {
+          "description": "详情或播放的歌曲编号列表",
+          "minItems": 1,
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\d{1,24}$",
+            "description": "资源编号"
+          }
+        },
+        "track_id": {
+          "description": "单曲编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "include_yrc": {
+          "description": "歌词是否包含逐字时间轴",
+          "type": "boolean"
+        },
+        "quality": {
+          "description": "播放请求音质",
+          "type": "string",
+          "enum": [
+            "standard",
+            "higher",
+            "exhigh",
+            "lossless",
+            "hires",
+            "jyeffect",
+            "sky",
+            "jymaster"
+          ]
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "playback": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "available",
+                  "trial",
+                  "unavailable",
+                  "missing"
+                ]
+              },
+              "is_trial": {
+                "type": "boolean"
+              },
+              "trial_start_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "trial_end_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "actual_quality": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "size_bytes": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "md5": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "expires_in_sec": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "status",
+              "is_trial",
+              "trial_start_ms",
+              "trial_end_ms",
+              "actual_quality",
+              "size_bytes",
+              "md5",
+              "expires_in_sec"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "lyrics": {
+          "type": "object",
+          "properties": {
+            "lrc": {
+              "type": "string"
+            },
+            "translation": {
+              "type": "string"
+            },
+            "romanization": {
+              "type": "string"
+            },
+            "yrc": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "lrc"
+          ],
+          "additionalProperties": false
+        },
+        "summary": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.get_playlist",
+    "service": "netease-music",
+    "name": "get_playlist",
+    "title": "歌单详情与曲目检索",
+    "description": "查歌单与有序曲目。私密歌单请指定本人身份，筛选至少提供关键词或时间条件。心动模式需起始歌曲。续页带回上页版本。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "detail",
+            "tracks",
+            "filter_tracks",
+            "intelligence"
+          ],
+          "description": "查看内容"
+        },
+        "playlist_id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$",
+          "description": "歌单编号"
+        },
+        "private": {
+          "description": "使用本人身份查看",
+          "type": "boolean"
+        },
+        "track_id": {
+          "description": "心动模式起始歌曲编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "version": {
+          "description": "上一页的歌单版本",
+          "type": "string",
+          "maxLength": 80
+        },
+        "offset": {
+          "description": "跳过的条数",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "description": "每页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "query": {
+          "description": "按歌名或艺人筛选",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "since": {
+          "description": "加入时间下限，毫秒时间戳",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "before": {
+          "description": "仅选取该时刻之前加入的歌曲",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "view",
+        "playlist_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.get_catalog_entity",
+    "service": "netease-music",
+    "name": "get_catalog_entity",
+    "title": "歌手、专辑、播客与链接",
+    "description": "用链接解析资源类型和编号，或用编号查歌手、作品、专辑、播客、节目与音乐视频。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "resolve_link",
+            "artist",
+            "artist_songs",
+            "artist_albums",
+            "album",
+            "podcast",
+            "podcast_programs",
+            "podcast_episode",
+            "mv"
+          ],
+          "description": "查看内容"
+        },
+        "id": {
+          "description": "资源编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "link": {
+          "description": "网易云音乐分享链接",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "offset": {
+          "description": "跳过的条数",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "description": "每页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resource_type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "entity": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "artists": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "added_at": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "liked_at": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "played_at": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "play_count": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "liked": {
+              "type": "boolean"
+            },
+            "description": {
+              "type": "string"
+            },
+            "track_count": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "album": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.list_comments",
+    "service": "netease-music",
+    "name": "list_comments",
+    "title": "音乐评论与楼层回复",
+    "description": "只读查看评论或某条评论下的楼层回复。续页沿用相同资源和父评论。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "comments",
+            "replies"
+          ],
+          "description": "查看内容"
+        },
+        "resource_type": {
+          "type": "string",
+          "enum": [
+            "track",
+            "playlist",
+            "album",
+            "mv",
+            "episode"
+          ],
+          "description": "评论所在资源类型"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$",
+          "description": "目标资源编号"
+        },
+        "parent_id": {
+          "description": "楼层所属评论编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "limit": {
+          "description": "每页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "cursor": {
+          "description": "上一页的后续游标",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "view",
+        "resource_type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "content": {
+                "type": "string"
+              },
+              "author": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "time_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "likes": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "content",
+              "author",
+              "time_ms",
+              "likes"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.get_account_status",
+    "service": "netease-music",
+    "name": "get_account_status",
+    "title": "账号状态与撤回快照",
+    "description": "查看连接状态、会员类型、收藏信息和可撤回的歌单曲目变更。未连接时返回连接页面。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "verify_account": {
+          "description": "是否立即验证连接",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "session_status": {
+          "type": "string"
+        },
+        "connect_url": {
+          "type": "string"
+        },
+        "vip_type": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "liked_playlist_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "liked_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "playlist_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "snapshots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "snapshot_id": {
+                "type": "string"
+              },
+              "playlist_id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "action": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "snapshot_id",
+              "playlist_id",
+              "action",
+              "track_count",
+              "created_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "connected",
+        "session_status",
+        "connect_url",
+        "vip_type",
+        "liked_playlist_id",
+        "liked_count",
+        "playlist_count",
+        "snapshots"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.list_library",
+    "service": "netease-music",
+    "name": "list_library",
+    "title": "个人歌单、红心与收藏",
+    "description": "查看个人歌单、红心、收藏、关注与云盘。红心曲目可按关键词或加入时间筛选，批量检查只传歌曲编号列表。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "playlists",
+            "liked_tracks",
+            "check_liked",
+            "artists",
+            "albums",
+            "podcasts",
+            "follows",
+            "cloud"
+          ],
+          "description": "查看内容"
+        },
+        "offset": {
+          "description": "跳过的条数",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "description": "每页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "query": {
+          "description": "按歌名或艺人筛选",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "since": {
+          "description": "加入时间下限，毫秒时间戳",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "before": {
+          "description": "仅选取该时刻之前加入的歌曲",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "track_ids": {
+          "description": "待检查红心的歌曲编号列表",
+          "minItems": 1,
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\d{1,24}$",
+            "description": "资源编号"
+          }
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.get_recommendations",
+    "service": "netease-music",
+    "name": "get_recommendations",
+    "title": "每日推荐与私人漫游",
+    "description": "查询每日歌曲、推荐歌单，或获取一批私人漫游歌曲。漫游每次可能换批。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "daily_tracks",
+            "daily_playlists",
+            "personal_fm"
+          ],
+          "description": "查询模式"
+        },
+        "sub_mode": {
+          "description": "漫游偏好，依次为常规、熟悉、探索、场景",
+          "type": "string",
+          "enum": [
+            "DEFAULT",
+            "FAMILIAR",
+            "EXPLORE",
+            "SCENE_RCMD"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.get_listening_history",
+    "service": "netease-music",
+    "name": "get_listening_history",
+    "title": "听歌排行、记录与画像",
+    "description": "查询近期播放、周榜、累计排行。画像按本次取得的累计排行歌曲统计艺人出现次数，不代表完整历史。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "recent_tracks",
+            "recent_playlists",
+            "recent_albums",
+            "recent_podcasts",
+            "top_week",
+            "top_all",
+            "profile"
+          ],
+          "description": "查看内容"
+        },
+        "offset": {
+          "description": "跳过的条数",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "description": "每页条数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "added_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "liked_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "played_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "track_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "album": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sample_size": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "artists": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tracks": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "name",
+              "tracks"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.manage_playlist",
+    "service": "netease-music",
+    "name": "manage_playlist",
+    "title": "管理歌单与恢复误删",
+    "description": "创建、修改资料、删除、恢复或排列歌单。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update_meta",
+            "delete",
+            "recover",
+            "reorder_playlists"
+          ],
+          "description": "歌单管理方式"
+        },
+        "playlist_id": {
+          "description": "修改、删除或恢复的歌单编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "playlist_ids": {
+          "description": "排序后的完整歌单编号列表",
+          "minItems": 1,
+          "maxItems": 2000,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\d{1,24}$",
+            "description": "资源编号"
+          }
+        },
+        "name": {
+          "description": "歌单名称",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "description": "歌单简介",
+          "type": "string",
+          "maxLength": 1000
+        },
+        "tags": {
+          "description": "新标签列表",
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "华语",
+              "欧美",
+              "日语",
+              "韩语",
+              "粤语",
+              "流行",
+              "摇滚",
+              "民谣",
+              "电子",
+              "舞曲",
+              "说唱",
+              "轻音乐",
+              "爵士",
+              "乡村",
+              "R&B/Soul",
+              "古典",
+              "民族",
+              "英伦",
+              "金属",
+              "朋克",
+              "蓝调",
+              "雷鬼",
+              "世界音乐",
+              "拉丁",
+              "New Age",
+              "古风",
+              "后摇",
+              "Bossa Nova",
+              "清晨",
+              "夜晚",
+              "学习",
+              "工作",
+              "午休",
+              "下午茶",
+              "地铁",
+              "驾车",
+              "运动",
+              "旅行",
+              "散步",
+              "酒吧",
+              "怀旧",
+              "清新",
+              "浪漫",
+              "伤感",
+              "治愈",
+              "放松",
+              "孤独",
+              "感动",
+              "兴奋",
+              "快乐",
+              "安静",
+              "思念",
+              "综艺",
+              "影视原声",
+              "ACG",
+              "儿童",
+              "校园",
+              "游戏",
+              "70后",
+              "80后",
+              "90后",
+              "00后",
+              "网络歌曲",
+              "KTV",
+              "经典",
+              "翻唱",
+              "吉他",
+              "钢琴",
+              "器乐",
+              "榜单"
+            ],
+            "description": "官方歌单标签"
+          }
+        },
+        "confirm_delete": {
+          "description": "已确认删除整个歌单",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.update_playlist_tracks",
+    "service": "netease-music",
+    "name": "update_playlist_tracks",
+    "title": "编辑歌单曲目与撤回",
+    "description": "增删歌曲、按完整列表调序或凭快照撤回。移除或撤回操作若会一次删除超过二十首歌曲，须先征得用户明确确认。撤回仅恢复成员和顺序。",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "add",
+            "remove",
+            "reorder",
+            "undo"
+          ],
+          "description": "曲目编辑方式"
+        },
+        "playlist_id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$",
+          "description": "歌单编号"
+        },
+        "track_ids": {
+          "description": "待增删或重新排列的有序歌曲编号",
+          "minItems": 1,
+          "maxItems": 2000,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\d{1,24}$",
+            "description": "资源编号"
+          }
+        },
+        "snapshot_id": {
+          "description": "撤回所用快照标识",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "confirm_bulk": {
+          "description": "移除或撤回会删掉超过二十首歌曲时，用户明确确认后设为真",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "playlist_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "snapshot_id": {
+          "type": "string"
+        },
+        "track_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "id",
+        "snapshot_id",
+        "track_count"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.update_library",
+    "service": "netease-music",
+    "name": "update_library",
+    "title": "红心喜欢与收藏管理",
+    "description": "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "like_track",
+            "unlike_track",
+            "subscribe_playlist",
+            "unsubscribe_playlist",
+            "subscribe_artist",
+            "unsubscribe_artist",
+            "subscribe_album",
+            "unsubscribe_album",
+            "subscribe_podcast",
+            "unsubscribe_podcast"
+          ],
+          "description": "收藏目标状态"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$",
+          "description": "目标资源编号"
+        }
+      },
+      "required": [
+        "action",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.post_feedback",
+    "service": "netease-music",
+    "name": "post_feedback",
+    "title": "推荐负反馈与评论点赞",
+    "description": "日推或私人漫游负反馈只传操作和歌曲编号。评论点赞或取消赞需同时提供资源类型、资源编号和评论编号。请先确认，结果不明时勿重复提交。",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "dislike_daily_track",
+            "trash_fm_track",
+            "like_comment",
+            "unlike_comment"
+          ],
+          "description": "推荐或评论反馈方式"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$",
+          "description": "负反馈填歌曲编号，评论操作填评论所属资源的编号"
+        },
+        "resource_type": {
+          "description": "仅评论点赞或取消赞时提供，指定评论所属资源类型",
+          "type": "string",
+          "enum": [
+            "track",
+            "playlist",
+            "album",
+            "mv",
+            "episode"
+          ]
+        },
+        "comment_id": {
+          "description": "仅评论点赞或取消赞时提供，指定目标评论编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        }
+      },
+      "required": [
+        "action",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "id"
       ],
       "additionalProperties": false
     }

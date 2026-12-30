@@ -176,6 +176,7 @@ export async function rpc(
     if (e.kind === "hub") {
       const { arguments: args = {} } = data.params ?? {};
       let result;
+      let bypass = false;
       try {
         if (tool === "search_tools") result = success(search(args, access));
         else if (tool === "run_code") {
@@ -205,13 +206,15 @@ export async function rpc(
                     signal,
                   },
                   { e: entry, tool: name, args: input },
-                ).then((res) =>
-                  log.annotate(
+                ).then((res) => {
+                  if (res.headers.get("X-MCP-Cache") === "bypass")
+                    bypass = true;
+                  return log.annotate(
                     res,
                     sub,
                     new TextEncoder().encode(JSON.stringify(input)).length,
-                  ),
-                );
+                  );
+                });
                 running.push(child);
                 return child;
               },
@@ -263,6 +266,7 @@ export async function rpc(
           { jsonrpc: "2.0", id, result: wire.call(result) },
           {
             headers: {
+              ...(bypass ? { "X-MCP-Cache": "bypass" } : {}),
               "X-MCP-Outcome": "isError" in result ? "tool_error" : "ok",
             },
           },

@@ -9,6 +9,7 @@ const env = {
   FILES: {},
   LIBRARY: {},
   TOMATO_DB: {},
+  NETEASE_DB: {},
   TOMATO_RUNTIME: {},
   CREDENTIAL_ENC_KEY: "test",
 } as unknown as Env;
@@ -46,7 +47,18 @@ it("reports registered services from local bindings without outbound probes", as
   expect(Object.keys(status).sort()).toEqual(
     services.map((s) => s.slug).sort(),
   );
-  expect(status).toMatchObject({ files: true, "tomato-novel": true });
+  expect(status).toMatchObject({
+    files: true,
+    "tomato-novel": true,
+    "netease-music": true,
+  });
+  for (const key of ["NETEASE_DB", "CREDENTIAL_ENC_KEY"]) {
+    const incomplete = { ...env };
+    Reflect.deleteProperty(incomplete, key);
+    expect(
+      await (await request("/api/status", incomplete)).json(),
+    ).toMatchObject({ "netease-music": false });
+  }
   for (const value of Object.values(status))
     expect(typeof value).toBe("boolean");
   expect(probe).not.toHaveBeenCalled();

@@ -1,2 +1,663 @@
-import { echoTool } from "../../shared/echo";
-export const tools = [echoTool("netease-music")];
+import { z } from "zod";
+import { readTool, writeTool, type Handlers } from "../../shared/mcp";
+import { freshnessSchema, resourceIdPattern } from "../../shared/contracts";
+import { playlistTagSchema } from "./constants";
+import type { NeteaseContext } from "./ports";
+
+const id = z.string().regex(resourceIdPattern),
+  ids = z.array(id.describe("资源编号")).min(1),
+  unique = (a: string[]) => new Set(a).size === a.length;
+const query = z.string().trim().min(1).max(100);
+const limit = z.int().min(1).max(30).optional().describe("每页条数");
+const page = {
+  offset: z.int().min(0).max(100000).optional().describe("跳过的条数"),
+  limit,
+};
+const filter = {
+  query: query.optional().describe("按歌名或艺人筛选"),
+  since: z.int().nonnegative().optional().describe("加入时间下限，毫秒时间戳"),
+  before: z.int().positive().optional().describe("仅选取该时刻之前加入的歌曲"),
+};
+const validTime = (a: {
+  since?: number | undefined;
+  before?: number | undefined;
+}) => a.since === undefined || a.before === undefined || a.since < a.before;
+const target = id.describe("目标资源编号"),
+  playlist = id.describe("歌单编号");
+const kind = z
+  .enum(["track", "playlist", "album", "mv", "episode"])
+  .describe("评论所在资源类型");
+const base = {
+  freshness: freshnessSchema,
+  lane: z.enum(["anon", "user", "local"]),
+  stale: z.boolean(),
+};
+const card = z.strictObject({
+  id,
+  name: z.string(),
+  artists: z.array(z.string()).optional(),
+  added_at: z.int().nullable().optional(),
+  liked_at: z.int().nullable().optional(),
+  played_at: z.int().nullable().optional(),
+  play_count: z.int().optional(),
+  liked: z.boolean().optional(),
+  description: z.string().optional(),
+  track_count: z.int().optional(),
+  duration_ms: z.int().optional(),
+  album: z.string().optional(),
+});
+const list = { ...base, items: z.array(card), next_offset: z.int().nullable() };
+const text = z.string().nullable(),
+  num = z.int().nullable();
+const write = { ...base, id };
+const playback = z.strictObject({
+  id,
+  url: text,
+  status: z.enum(["available", "trial", "unavailable", "missing"]),
+  is_trial: z.boolean(),
+  trial_start_ms: num,
+  trial_end_ms: num,
+  actual_quality: text,
+  size_bytes: num,
+  md5: text,
+  expires_in_sec: num,
+});
+function fields(args: object, required: string[], optional: string[] = []) {
+  const keys = Object.keys(args).filter(
+    (k) => !["action", "mode", "view"].includes(k),
+  );
+  return (
+    required.every((k) => keys.includes(k)) &&
+    keys.every((k) => required.includes(k) || optional.includes(k))
+  );
+}
+const paging = ["offset", "limit"],
+  filters = Object.keys(filter);
+export const tools = [
+  readTool({
+    name: "search_music",
+    title: "搜索音乐与热搜",
+    description:
+      "按类型搜索。批量搜歌用查询词列表，每项返回首个匹配或失败状态。热搜无需关键词。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        mode: z
+          .enum([
+            "tracks",
+            "batch_tracks",
+            "playlists",
+            "artists",
+            "albums",
+            "lyrics",
+            "podcasts",
+            "mvs",
+            "users",
+            "suggest",
+            "hot",
+          ])
+          .describe("查询模式"),
+        query: query.optional().describe("单次搜索词"),
+        queries: z
+          .array(query.describe("歌曲搜索词"))
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("批量搜歌的有序查询词"),
+        ...page,
+      })
+      .refine(
+        (a) =>
+          a.mode === "hot"
+            ? fields(a, [])
+            : a.mode === "batch_tracks"
+              ? fields(a, ["queries"])
+              : fields(a, ["query"], a.mode === "suggest" ? [] : paging),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({
+      ...list,
+      keywords: z.array(z.string()).optional(),
+      matches: z
+        .array(
+          z.strictObject({
+            query: z.string(),
+            track: card.nullable(),
+            failed: z.boolean(),
+          }),
+        )
+        .optional(),
+    }),
+  }),
+  readTool({
+    name: "discover_music",
+    title: "榜单、精选与曲风",
+    description:
+      "浏览榜单、新歌、新专辑、歌手和播客。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        mode: z
+          .enum([
+            "charts",
+            "playlists",
+            "highquality_playlists",
+            "playlist_tags",
+            "new_songs",
+            "new_albums",
+            "artists",
+            "styles",
+            "style_songs",
+            "mvs",
+            "podcasts",
+          ])
+          .describe("查询模式"),
+        ...page,
+        tag: playlistTagSchema
+          .optional()
+          .describe("官方歌单标签白名单中的标签"),
+        style_id: id.optional().describe("曲风编号"),
+      })
+      .refine(
+        (a) =>
+          a.mode === "playlist_tags"
+            ? fields(a, [])
+            : fields(a, a.mode === "style_songs" ? ["style_id"] : [], [
+                ...paging,
+                ...(["playlists", "highquality_playlists"].includes(a.mode)
+                  ? ["tag"]
+                  : []),
+              ]),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({ ...list, tags: z.array(z.string()).optional() }),
+  }),
+  readTool({
+    name: "get_track",
+    title: "歌曲详情、歌词与百科",
+    description:
+      "详情与播放传歌曲编号列表，其他视图传单个编号。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        view: z
+          .enum([
+            "detail",
+            "lyrics",
+            "wiki",
+            "similar",
+            "covers",
+            "playback_url",
+          ])
+          .describe("查看内容"),
+        track_ids: ids.max(30).optional().describe("详情或播放的歌曲编号列表"),
+        track_id: id.optional().describe("单曲编号"),
+        include_yrc: z.boolean().optional().describe("歌词是否包含逐字时间轴"),
+        quality: z
+          .enum([
+            "standard",
+            "higher",
+            "exhigh",
+            "lossless",
+            "hires",
+            "jyeffect",
+            "sky",
+            "jymaster",
+          ])
+          .optional()
+          .describe("播放请求音质"),
+      })
+      .refine(
+        (a) =>
+          a.view === "playback_url"
+            ? fields(a, ["track_ids"], ["quality"]) &&
+              (a.track_ids?.length ?? 0) <= 5
+            : a.view === "detail"
+              ? fields(a, ["track_ids"])
+              : fields(
+                  a,
+                  ["track_id"],
+                  a.view === "lyrics" ? ["include_yrc"] : [],
+                ),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({
+      ...base,
+      items: z.array(card).optional(),
+      playback: z.array(playback).optional(),
+      lyrics: z
+        .strictObject({
+          lrc: z.string(),
+          translation: z.string().optional(),
+          romanization: z.string().optional(),
+          yrc: z.string().optional(),
+        })
+        .optional(),
+      summary: z.string().optional(),
+      truncated: z.boolean().optional(),
+    }),
+  }),
+  readTool({
+    name: "get_playlist",
+    title: "歌单详情与曲目检索",
+    description:
+      "查歌单与有序曲目。私密歌单请指定本人身份，筛选至少提供关键词或时间条件。心动模式需起始歌曲。续页带回上页版本。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        view: z
+          .enum(["detail", "tracks", "filter_tracks", "intelligence"])
+          .describe("查看内容"),
+        playlist_id: playlist,
+        private: z.boolean().optional().describe("使用本人身份查看"),
+        track_id: id.optional().describe("心动模式起始歌曲编号"),
+        version: z.string().max(80).optional().describe("上一页的歌单版本"),
+        ...page,
+        ...filter,
+      })
+      .refine(
+        (a) =>
+          validTime(a) &&
+          (a.view === "intelligence"
+            ? fields(a, ["playlist_id", "track_id"])
+            : a.view === "detail"
+              ? fields(a, ["playlist_id"], ["private"])
+              : fields(
+                  a,
+                  ["playlist_id"],
+                  [
+                    "private",
+                    "version",
+                    ...paging,
+                    ...(a.view === "filter_tracks" ? filters : []),
+                  ],
+                ) &&
+                (a.view !== "filter_tracks" ||
+                  filters.some((k) => Object.hasOwn(a, k)))),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({ ...list, version: z.string().optional() }),
+  }),
+  readTool({
+    name: "get_catalog_entity",
+    title: "歌手、专辑、播客与链接",
+    description:
+      "用链接解析资源类型和编号，或用编号查歌手、作品、专辑、播客、节目与音乐视频。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        view: z
+          .enum([
+            "resolve_link",
+            "artist",
+            "artist_songs",
+            "artist_albums",
+            "album",
+            "podcast",
+            "podcast_programs",
+            "podcast_episode",
+            "mv",
+          ])
+          .describe("查看内容"),
+        id: id.optional().describe("资源编号"),
+        link: z
+          .string()
+          .min(1)
+          .max(2048)
+          .optional()
+          .describe("网易云音乐分享链接"),
+        ...page,
+      })
+      .refine(
+        (a) =>
+          a.view === "resolve_link"
+            ? fields(a, ["link"])
+            : fields(
+                a,
+                ["id"],
+                [
+                  "artist_songs",
+                  "artist_albums",
+                  "podcast_programs",
+                  "album",
+                ].includes(a.view)
+                  ? paging
+                  : [],
+              ),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({
+      ...list,
+      resource_type: z.string().optional(),
+      id: id.optional(),
+      entity: card.optional(),
+    }),
+  }),
+  readTool({
+    name: "list_comments",
+    title: "音乐评论与楼层回复",
+    description:
+      "只读查看评论或某条评论下的楼层回复。续页沿用相同资源和父评论。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        view: z.enum(["comments", "replies"]).describe("查看内容"),
+        resource_type: kind,
+        id: target,
+        parent_id: id.optional().describe("楼层所属评论编号"),
+        limit,
+        cursor: z
+          .string()
+          .min(1)
+          .max(1024)
+          .optional()
+          .describe("上一页的后续游标"),
+      })
+      .refine(
+        (a) => (a.view === "replies") === (a.parent_id !== undefined),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({
+      ...base,
+      items: z.array(
+        z.strictObject({
+          id,
+          content: z.string(),
+          author: text,
+          time_ms: num,
+          likes: num,
+        }),
+      ),
+      next_cursor: text,
+    }),
+  }),
+  readTool({
+    name: "get_account_status",
+    title: "账号状态与撤回快照",
+    description:
+      "查看连接状态、会员类型、收藏信息和可撤回的歌单曲目变更。未连接时返回连接页面。",
+    openWorld: true,
+    input: z.strictObject({
+      verify_account: z.boolean().optional().describe("是否立即验证连接"),
+    }),
+    output: z.strictObject({
+      ...base,
+      connected: z.boolean(),
+      session_status: z.string(),
+      connect_url: z.string(),
+      vip_type: num,
+      liked_playlist_id: id.nullable(),
+      liked_count: num,
+      playlist_count: num,
+      snapshots: z.array(
+        z.strictObject({
+          snapshot_id: z.string(),
+          playlist_id: id,
+          action: z.string(),
+          track_count: z.int(),
+          created_at: z.int(),
+        }),
+      ),
+    }),
+  }),
+  readTool({
+    name: "list_library",
+    title: "个人歌单、红心与收藏",
+    description:
+      "查看个人歌单、红心、收藏、关注与云盘。红心曲目可按关键词或加入时间筛选，批量检查只传歌曲编号列表。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        view: z
+          .enum([
+            "playlists",
+            "liked_tracks",
+            "check_liked",
+            "artists",
+            "albums",
+            "podcasts",
+            "follows",
+            "cloud",
+          ])
+          .describe("查看内容"),
+        ...page,
+        ...filter,
+        track_ids: ids.max(30).optional().describe("待检查红心的歌曲编号列表"),
+      })
+      .refine(
+        (a) =>
+          validTime(a) &&
+          (a.view === "check_liked"
+            ? fields(a, ["track_ids"])
+            : fields(
+                a,
+                [],
+                a.view === "liked_tracks" ? [...paging, ...filters] : paging,
+              )),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({ ...list }),
+  }),
+  readTool({
+    name: "get_recommendations",
+    title: "每日推荐与私人漫游",
+    description:
+      "查询每日歌曲、推荐歌单，或获取一批私人漫游歌曲。漫游每次可能换批。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        mode: z
+          .enum(["daily_tracks", "daily_playlists", "personal_fm"])
+          .describe("查询模式"),
+        sub_mode: z
+          .enum(["DEFAULT", "FAMILIAR", "EXPLORE", "SCENE_RCMD"])
+          .optional()
+          .describe("漫游偏好，依次为常规、熟悉、探索、场景"),
+      })
+      .refine(
+        (a) => a.mode === "personal_fm" || !a.sub_mode,
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({ ...base, items: z.array(card) }),
+  }),
+  readTool({
+    name: "get_listening_history",
+    title: "听歌排行、记录与画像",
+    description:
+      "查询近期播放、周榜、累计排行。画像按本次取得的累计排行歌曲统计艺人出现次数，不代表完整历史。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        view: z
+          .enum([
+            "recent_tracks",
+            "recent_playlists",
+            "recent_albums",
+            "recent_podcasts",
+            "top_week",
+            "top_all",
+            "profile",
+          ])
+          .describe("查看内容"),
+        ...page,
+      })
+      .refine(
+        (a) => a.view !== "profile" || fields(a, []),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({
+      ...list,
+      sample_size: z.int().optional(),
+      artists: z
+        .array(z.strictObject({ name: z.string(), tracks: z.int() }))
+        .optional(),
+    }),
+  }),
+  writeTool({
+    name: "manage_playlist",
+    title: "管理歌单与恢复误删",
+    description:
+      "创建、修改资料、删除、恢复或排列歌单。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
+    openWorld: true,
+    destructive: true,
+    idempotent: false,
+    confirmation: "caller_and_precondition",
+    input: z
+      .strictObject({
+        action: z
+          .enum([
+            "create",
+            "update_meta",
+            "delete",
+            "recover",
+            "reorder_playlists",
+          ])
+          .describe("歌单管理方式"),
+        playlist_id: playlist.optional().describe("修改、删除或恢复的歌单编号"),
+        playlist_ids: ids
+          .max(2000)
+          .refine(unique)
+          .optional()
+          .describe("排序后的完整歌单编号列表"),
+        name: query.optional().describe("歌单名称"),
+        description: z.string().max(1000).optional().describe("歌单简介"),
+        tags: z
+          .array(playlistTagSchema.describe("官方歌单标签"))
+          .max(3)
+          .refine(unique)
+          .optional()
+          .describe("新标签列表"),
+        confirm_delete: z.boolean().optional().describe("已确认删除整个歌单"),
+      })
+      .refine(
+        (a) =>
+          a.action === "create"
+            ? fields(a, ["name"])
+            : a.action === "reorder_playlists"
+              ? fields(a, ["playlist_ids"])
+              : a.action === "update_meta"
+                ? fields(a, ["playlist_id"], ["name", "description", "tags"]) &&
+                  Object.keys(a).length > 2
+                : a.action === "delete"
+                  ? fields(a, ["playlist_id", "confirm_delete"]) &&
+                    a.confirm_delete === true
+                  : fields(a, ["playlist_id"]),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({ ...write }),
+  }),
+  writeTool({
+    name: "update_playlist_tracks",
+    title: "编辑歌单曲目与撤回",
+    description:
+      "增删歌曲、按完整列表调序或凭快照撤回。移除或撤回操作若会一次删除超过二十首歌曲，须先征得用户明确确认。撤回仅恢复成员和顺序。",
+    openWorld: true,
+    destructive: true,
+    idempotent: false,
+    confirmation: "caller_and_precondition",
+    input: z
+      .strictObject({
+        action: z
+          .enum(["add", "remove", "reorder", "undo"])
+          .describe("曲目编辑方式"),
+        playlist_id: playlist,
+        track_ids: ids
+          .max(2000)
+          .refine(unique)
+          .optional()
+          .describe("待增删或重新排列的有序歌曲编号"),
+        snapshot_id: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("撤回所用快照标识"),
+        confirm_bulk: z
+          .boolean()
+          .optional()
+          .describe("移除或撤回会删掉超过二十首歌曲时，用户明确确认后设为真"),
+      })
+      .refine(
+        (a) =>
+          fields(
+            a,
+            ["playlist_id", a.action === "undo" ? "snapshot_id" : "track_ids"],
+            ["remove", "undo"].includes(a.action) ? ["confirm_bulk"] : [],
+          ),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({
+      ...write,
+      snapshot_id: z.string(),
+      track_count: z.int(),
+    }),
+  }),
+  writeTool({
+    name: "update_library",
+    title: "红心喜欢与收藏管理",
+    description:
+      "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。",
+    openWorld: true,
+    destructive: true,
+    idempotent: true,
+    confirmation: "caller",
+    input: z.strictObject({
+      action: z
+        .enum([
+          "like_track",
+          "unlike_track",
+          "subscribe_playlist",
+          "unsubscribe_playlist",
+          "subscribe_artist",
+          "unsubscribe_artist",
+          "subscribe_album",
+          "unsubscribe_album",
+          "subscribe_podcast",
+          "unsubscribe_podcast",
+        ])
+        .describe("收藏目标状态"),
+      id: target,
+    }),
+    output: z.strictObject({ ...write }),
+  }),
+  writeTool({
+    name: "post_feedback",
+    title: "推荐负反馈与评论点赞",
+    description:
+      "日推或私人漫游负反馈只传操作和歌曲编号。评论点赞或取消赞需同时提供资源类型、资源编号和评论编号。请先确认，结果不明时勿重复提交。",
+    openWorld: true,
+    destructive: true,
+    idempotent: false,
+    confirmation: "caller",
+    input: z
+      .strictObject({
+        action: z
+          .enum([
+            "dislike_daily_track",
+            "trash_fm_track",
+            "like_comment",
+            "unlike_comment",
+          ])
+          .describe("推荐或评论反馈方式"),
+        id: id.describe("负反馈填歌曲编号，评论操作填评论所属资源的编号"),
+        resource_type: kind
+          .optional()
+          .describe("仅评论点赞或取消赞时提供，指定评论所属资源类型"),
+        comment_id: id
+          .optional()
+          .describe("仅评论点赞或取消赞时提供，指定目标评论编号"),
+      })
+      .refine(
+        (a) =>
+          fields(
+            a,
+            a.action.endsWith("_comment")
+              ? ["id", "resource_type", "comment_id"]
+              : ["id"],
+          ),
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({ ...write }),
+  }),
+] as const;
+export type MusicHandlers = Handlers<typeof tools, NeteaseContext>;

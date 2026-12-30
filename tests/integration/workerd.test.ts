@@ -17,7 +17,12 @@ const REGKEY_B64 = (() => {
 })();
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const origin = "https://mcp.isok.dev";
-async function fixture() {
+import { createAppAccountPort } from "../../gateway/policy/app-accounts";
+import { accountSchemas } from "../../servers/netease-music/account/workflow";
+const fixtureKey = Buffer.from(
+  Uint8Array.from({ length: 32 }, (_, i) => (i * 3 + 11) & 255),
+).toString("base64");
+async function fixture(music?: (r: { url: string }) => Promise<Response>) {
   const bundle = await build({
     entryPoints: ["gateway/worker.ts"],
     platform: "node",
@@ -57,6 +62,8 @@ async function fixture() {
       ],
       ...compatibility,
       outboundService: async (r) => {
+        if (music && new URL(r.url).hostname.endsWith(".163.com"))
+          return music(r);
         if (r.url === "https://source.example.com/document")
           return new Response("%PDF-fixture");
         if (r.url === "https://source.example.com/large")
@@ -96,9 +103,7 @@ async function fixture() {
         TOMATO_RUNTIME: { className: "TomatoRuntimeDO", useSQLite: true },
       },
       bindings: {
-        CREDENTIAL_ENC_KEY: Buffer.from(
-          Uint8Array.from({ length: 32 }, (_, i) => (i * 3 + 11) & 255),
-        ).toString("base64"),
+        CREDENTIAL_ENC_KEY: fixtureKey,
       },
     }),
   );
@@ -256,6 +261,195 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
     );
 });
 import { catalog, meta, toolCount } from "../../catalog";
+it("workerd: netease-music discovery-execution, playback privacy and uncertain writes", async () => {
+  const marker = "synthetic-media-marker";
+  let writes = 0,
+    plays = 0;
+  const { mf, rpc, db, oauth } = await fixture(async (r) => {
+    const path = new URL(r.url).pathname;
+    if (path === "/eapi/song/enhance/player/url/v1") {
+      plays++;
+      return Response.json({
+        code: 200,
+        data: [
+          {
+            code: 200,
+            id: 5,
+            url: "https://media.example/" + marker,
+            freeTrialInfo: { start: 3, end: 9 },
+            level: "standard",
+            expi: 60,
+            size: 123,
+            md5: "synthetic",
+          },
+        ],
+      });
+    }
+    if (path === "/weapi/playlist/create") {
+      writes++;
+      return new Response("invalid");
+    }
+    throw Error("unexpected upstream");
+  });
+  try {
+    const service = "netease-music",
+      path = "/mcp/" + service;
+    expect((await rpc(path, oauth("/mcp"), "get_account_status")).status).toBe(
+      401,
+    );
+    expect((await rpc("/mcp", oauth(path))).status).toBe(401);
+    const probe = await rpc(path, {}, "get_account_status");
+    expect(
+      JSON.parse(await probe.text()).result.structuredContent,
+    ).toMatchObject({ connected: false, snapshots: [] });
+    const expected = catalog
+      .find((e) => e.slug === service)!
+      .tools.map((t) => service + "." + t.name);
+    async function discover(args: object) {
+      const wire = await (
+        await rpc("/mcp", {}, "search_tools", { service, ...args })
+      ).arrayBuffer();
+      const page = JSON.parse(new TextDecoder().decode(wire)).result
+        .structuredContent;
+      const measurement = measureSearchPage(page, wire);
+      expect(measurement.pageBytes).toBeLessThan(24576);
+      expect(measurement.wireBytes).toBeGreaterThan(measurement.pageBytes);
+      return {
+        ids: page.items.map((t: { id: string }) => t.id) as string[],
+        next: page.next_cursor as string | null,
+        measurement,
+      };
+    }
+    const compact = await discover({});
+    expect(compact.next).toBeNull();
+    expect(compact.ids.toSorted()).toEqual(expected.toSorted());
+    const details = [];
+    for (const id of expected) {
+      const result = await discover({ tool: id.split(".")[1], detail: true });
+      expect(result.ids).toEqual([id]);
+      details.push({ id, ...result.measurement });
+    }
+    const pages = [],
+      seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await discover({
+        detail: true,
+        ...(cursor ? { cursor } : {}),
+      });
+      seen.push(...page.ids);
+      pages.push(page.measurement);
+      cursor = page.next;
+      expect(seen.length).toBeLessThanOrEqual(expected.length);
+    } while (cursor);
+    expect(seen.toSorted()).toEqual(expected.toSorted());
+    if (process.env.NETEASE_DISCOVERY_CAPTURE)
+      writeFileSync(
+        process.env.NETEASE_DISCOVERY_CAPTURE,
+        JSON.stringify({ compact: compact.measurement, details, pages }),
+      );
+    const music = await mf.getD1Database("NETEASE_DB"),
+      tomato = await mf.getD1Database("TOMATO_DB");
+    await tomato.exec(
+      "CREATE TABLE music_sentinel(id INTEGER); INSERT INTO music_sentinel VALUES(1)",
+    );
+    const port = createAppAccountPort(
+      { DB: db as unknown as D1Database, CREDENTIAL_ENC_KEY: fixtureKey },
+      service,
+      accountSchemas,
+    );
+    await port.connectCookie(async () => ({
+      account_id: "42",
+      display_name: null,
+      credentials: { MUSIC_U: "synthetic-only-value" },
+    }));
+    const input = {
+      view: "playback_url",
+      track_ids: ["5", "5", "7"],
+      quality: "lossless",
+    };
+    const invoke = (root: boolean, name: string, args: object) =>
+      root
+        ? rpc("/mcp", {}, "run_code", {
+            code:
+              "return await hub.netease_music." +
+              name +
+              "(" +
+              JSON.stringify(args) +
+              ")",
+          })
+        : rpc(path, {}, name, args);
+    for (const root of [false, true]) {
+      const res = await invoke(root, "get_track", input);
+      expect(res.headers.get("X-MCP-Cache")).toBe("bypass");
+      const result = JSON.parse(await res.text()).result;
+      const data = root
+        ? result.structuredContent.value
+        : result.structuredContent;
+      expect(data).toMatchObject({
+        lane: "user",
+        stale: false,
+        freshness: { cached: false, ttl_sec: 0 },
+        playback: [
+          {
+            id: "5",
+            is_trial: true,
+            trial_start_ms: 3000,
+            trial_end_ms: 9000,
+            actual_quality: "standard",
+            size_bytes: 123,
+            expires_in_sec: 60,
+            md5: "synthetic",
+          },
+          { id: "7", status: "missing", url: null },
+        ],
+      });
+      expect(data.playback[0].url).toContain(marker);
+      const failed = await invoke(root, "manage_playlist", {
+        action: "create",
+        name: "test",
+      });
+      expect(failed.headers.has("Retry-After")).toBe(false);
+      const failure = JSON.parse(
+        JSON.parse(await failed.text()).result.content[0].text,
+      );
+      expect(failure.retryable).toBe(false);
+      expect(JSON.stringify(failure)).toContain("unconfirmed");
+      expect(JSON.stringify(failure)).not.toContain(marker);
+    }
+    expect(plays).toBe(2);
+    expect(writes).toBe(2);
+    for (const [database, tables] of [
+      [
+        music,
+        ["netease_app_state", "netease_cache", "netease_playlist_snapshots"],
+      ],
+      [
+        db,
+        [
+          "call_logs",
+          "usage_events",
+          "usage_daily",
+          "app_accounts",
+          "app_auth_sessions",
+        ],
+      ],
+    ] as const) {
+      for (const table of tables) {
+        const rows = await database.prepare("SELECT * FROM " + table).all();
+        expect(JSON.stringify(rows.results).includes(marker)).toBe(false);
+        if (["netease_cache", "netease_playlist_snapshots"].includes(table))
+          expect(rows.results).toEqual([]);
+      }
+    }
+    expect(
+      await tomato.prepare("SELECT id FROM music_sentinel").first("id"),
+    ).toBe(1);
+  } finally {
+    await mf.dispose();
+  }
+});
+
 const placeholders = catalog
   .filter((e) => e.tools.map((t) => t.name).join() === "echo")
   .map((e) => e.slug);
@@ -312,6 +506,12 @@ for (const e of catalog) {
       },
     ]);
   else if (e.slug === "files") routes.push([path, "list_files", {}]);
+  else if (e.slug === "netease-music")
+    routes.push([
+      path,
+      "get_catalog_entity",
+      { view: "resolve_link", link: "https://music.163.com/song?id=123" },
+    ]);
   else if (placeholders.includes(e.slug))
     routes.push([path, "echo", { message: "ping" }]);
   else routes.push([path, "", {}]);

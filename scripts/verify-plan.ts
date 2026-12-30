@@ -18,12 +18,16 @@ const suites = {
     "tests/unit/connect",
   ],
   accounts: [
+    "tests/integration/netease-accounts",
+    "tests/unit/netease-foundation",
     "tests/unit/app-provider",
     "tests/unit/app-account-page",
     "tests/integration/tomato-accounts",
     "tests/unit/tomato-vault-qr",
   ],
   business: [
+    "tests/unit/netease-",
+    "tests/integration/netease-",
     "tests/unit/codemode",
     "tests/integration/tomato-",
     "tests/unit/tomato-",
@@ -31,6 +35,7 @@ const suites = {
     "tests/unit/migrations",
   ],
   files: [
+    "tests/unit/netease-music",
     "tests/unit/codemode",
     "tests/unit/files",
     "tests/unit/fetch-file",

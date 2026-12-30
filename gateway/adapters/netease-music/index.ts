@@ -1,0 +1,219 @@
+import { MusicError } from "../../../servers/netease-music/errors";
+import type { Call } from "../index";
+import type { ToolResponse } from "../../codemode/images";
+import { failureCode, toolFailure } from "../../../shared/failure";
+import { neteasePlaybackEnabled } from "../../../shared/policy";
+import { accountHint } from "../failures";
+import { createLeasePort, type Lease } from "../../policy/leases";
+import { tools } from "../../../servers/netease-music/tools";
+import { handlers } from "../../../servers/netease-music/tools/handlers";
+import type { NeteaseContext } from "../../../servers/netease-music/ports";
+import {
+  musicCache,
+  cleanCache,
+} from "../../../servers/netease-music/storage/cache";
+import {
+  snapshotStore,
+  cleanSnapshots,
+} from "../../../servers/netease-music/storage/snapshots";
+import { account } from "./account";
+import type { Env } from "../../env";
+
+export const maintenance = {
+  cache: (env: Env) => cleanCache(env.NETEASE_DB),
+  snapshots: (env: Env) => cleanSnapshots(env.NETEASE_DB),
+  refresh: (env: Env) => account(env).current(AbortSignal.timeout(30000)),
+};
+const hints = new Map([
+  ["INVALID_ARGUMENTS", "请核对操作、目标编号、确认条件和分支参数。"],
+  ["CONFIRM_BULK", "请明确确认本次批量移除歌曲。"],
+  ["NOT_OWNER", "只能修改本人创建的歌单。"],
+  ["NO_CHANGE", "曲目已符合目标状态。"],
+  ["SNAPSHOT_CONFLICT", "歌单已变更或快照不可用，请重新读取。"],
+  ["INCOMPLETE_PLAYLIST", "歌单内容不完整，无法安全修改。"],
+  ["PLAYLIST_CHANGED", "歌单已变化，请从头重新读取。"],
+  ["PLAYBACK_DISABLED", "播放链接暂未开放。"],
+  ["BINDING_CHANGED", "连接已更改，请核实当前账号。"],
+  ["VAULT_UNAVAILABLE", "账号服务未就绪。"],
+]);
+export async function netease(call: Call): Promise<ToolResponse> {
+  const { env, tool, signal, id } = call;
+  let sent = false;
+  try {
+    const def = tools.find((d) => d.name === tool);
+    const args = def?.inputSchemaObj.safeParse(
+      call.data.params.arguments ?? {},
+    );
+    if (!def || !args?.success) throw new MusicError("INVALID_ARGUMENTS");
+    const a = args.data;
+    const playback =
+      tool === "get_track" && "view" in a && a.view === "playback_url";
+    if (playback && !neteasePlaybackEnabled)
+      throw new MusicError("PLAYBACK_DISABLED");
+    signal.throwIfAborted();
+    if (!env.NETEASE_DB || !env.DB) throw new MusicError("MAINTENANCE");
+    const runtime = account(env);
+    const personal =
+      playback ||
+      !def.annotations.readOnlyHint ||
+      [
+        "list_library",
+        "get_account_status",
+        "get_listening_history",
+        "get_recommendations",
+      ].includes(tool) ||
+      ("view" in a && a.view === "intelligence") ||
+      ("private" in a && a.private);
+    const live = personal ? await runtime.current(signal) : null;
+    const protocol = await runtime.protocol();
+    const db = env.NETEASE_DB;
+    let lease: Lease | undefined;
+    async function check() {
+      signal.throwIfAborted();
+      if (lease) await lease.check();
+      const latest = await runtime.port.current();
+      if (
+        !latest ||
+        latest.binding_epoch !== live?.binding_epoch ||
+        latest.row_version !== live.row_version
+      )
+        throw new MusicError("BINDING_CHANGED");
+    }
+    const ctx: NeteaseContext = {
+      now: Date.now,
+      signal,
+      anon: protocol.anon,
+      publicCache: musicCache(db, { lane: "anon", binding_epoch: 0 }),
+      sessionStatus: personal
+        ? live
+          ? "active"
+          : (await runtime.port.status()).session_status
+        : "unbound",
+      user: live
+        ? {
+            id: live.account.account_id!,
+            api: protocol.user(live.credentials, async (linked) => {
+              await check();
+              linked.throwIfAborted();
+              sent = true;
+            }),
+            cache: musicCache(db, {
+              lane: "user",
+              binding_epoch: live.binding_epoch,
+            }),
+            snapshots: snapshotStore(db, live.binding_epoch),
+            async status(verify) {
+              const state = await runtime.state.summary(live.binding_epoch);
+              if (verify || !state) return runtime.verify(live, signal);
+              return { vip_type: state.vip_type };
+            },
+            async withPlaylistLock(run) {
+              const lock = await createLeasePort(env.DB, "netease-music")(
+                "playlists",
+                45000,
+              );
+              if (!lock) throw new MusicError("BUSY");
+              lease = lock;
+              try {
+                await check();
+                return await run(
+                  AbortSignal.any([
+                    signal,
+                    AbortSignal.timeout(
+                      Math.max(1, lock.deadline - Date.now()),
+                    ),
+                  ]),
+                  async () => {
+                    await check();
+                    return lock.deadline;
+                  },
+                );
+              } finally {
+                await lock.release();
+              }
+            },
+          }
+        : null,
+    };
+    const run = handlers[def.name] as (
+      input: typeof a,
+      c: NeteaseContext,
+    ) => Promise<object>;
+    let value;
+    try {
+      value = await run(a, ctx);
+    } catch (e) {
+      if (live && e instanceof MusicError && e.code === "AUTH_EXPIRED")
+        await runtime.port.invalidate(live);
+      throw e;
+    }
+    if (
+      live &&
+      (await runtime.port.current())?.binding_epoch !== live.binding_epoch
+    )
+      throw new MusicError("BINDING_CHANGED");
+    const structuredContent = def.output.parse(value);
+    const headers = {
+      "X-MCP-Outcome": "ok",
+      "X-MCP-Cache":
+        playback || !def.annotations.readOnlyHint
+          ? "bypass"
+          : structuredContent.freshness.cached
+            ? "hit"
+            : "miss",
+    };
+    if (call.internal)
+      return Object.assign(new Response(null, { headers }), {
+        inline: { structuredContent, images: [] },
+      });
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          structuredContent,
+          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+        },
+      },
+      { headers },
+    );
+  } catch (error) {
+    const name = error instanceof MusicError ? error.code : "";
+    const reason =
+      name === "CONNECT"
+        ? "connect"
+        : name === "AUTH_EXPIRED"
+          ? "expired"
+          : undefined;
+    const code = reason
+      ? "TOOL_NOT_ALLOWED"
+      : name === "PLAYBACK_DISABLED"
+        ? "TOOL_UNAVAILABLE"
+        : failureCode(name);
+    const hint = sent
+      ? undefined
+      : (accountHint("netease-music", reason) ?? hints.get(name) ?? code);
+    const response: ToolResponse = Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(toolFailure(code, hint ?? code, false)),
+            },
+          ],
+        },
+      },
+      { headers: { "X-MCP-Outcome": "tool_error", "X-MCP-Cache": "bypass" } },
+    );
+    response.inlineError = {
+      code,
+      reason,
+      ...(sent ? {} : { hint, noWrite: true as const }),
+    };
+    return response;
+  }
+}

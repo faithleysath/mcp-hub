@@ -24,6 +24,37 @@ import tools from "../catalog/tools.json";
 import { services, type Service } from "../shared/services";
 import { z } from "zod";
 const api = new API();
+it("restricts key reads to the credential policies", () => {
+  for (const expr of [
+    "env.CREDENTIAL_ENC_KEY",
+    'env?.[ "CREDENTIAL_ENC_KEY" ]',
+    'const field="CREDENTIAL_ENC_KEY" as const; env[field]',
+    "const { CREDENTIAL_ENC_KEY: secret } = env",
+    "const {CREDENTIAL_ENC_KEY} = env",
+    '({["CREDENTIAL_ENC_KEY"]: secret}=env)',
+  ]) {
+    const src = "declare const env: Env; " + expr;
+    expect(
+      lint(api, "gateway/adapters/netease-music/account.ts", src),
+    ).toContain("credential-vault");
+    expect(lint(api, "gateway/policy/app-accounts.ts", src)).not.toContain(
+      "credential-vault",
+    );
+  }
+  expect(
+    lint(api, "gateway/example.ts", "// env.CREDENTIAL_ENC_KEY"),
+  ).not.toContain("credential-vault");
+});
+it("rejects double casts in music tools and protocol", () => {
+  for (const file of ["tools.ts", "tools/search.ts", "protocol/lanes.ts"])
+    expect(
+      lint(
+        api,
+        "servers/netease-music/" + file,
+        "const x = response as unknown as Track",
+      ),
+    ).toContain("ts/no-double-cast");
+});
 it("rejects the historical type escape hatches and allows their explicit boundaries", () => {
   expect(
     lint(

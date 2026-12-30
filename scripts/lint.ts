@@ -198,14 +198,34 @@ export function lint(
     /\{[^{}]*\bLIBRARY\b[^{}]*\}\s*=/.test(src)
   )
     errors.add("library");
-  if (
-    ![
-      "gateway/adapters/tomato/runtime-do.ts",
-      "gateway/adapters/tomato/vault-crypto.ts",
-    ].includes(path) &&
-    /\.CREDENTIAL_ENC_KEY\b/.test(src)
-  )
-    errors.add("credential-vault");
+  const vault = [
+    "gateway/adapters/tomato/runtime-do.ts",
+    "gateway/adapters/tomato/vault-crypto.ts",
+    "gateway/policy/app-accounts.ts",
+  ].includes(path);
+  function readsKey(n: Node) {
+    let key: Node | undefined = ast.isBindingElement(n)
+      ? (n.propertyName ?? n.name)
+      : ast.isPropertyAccessExpression(n) ||
+          ast.isPropertyAssignment(n) ||
+          ast.isShorthandPropertyAssignment(n)
+        ? n.name
+        : ast.isElementAccessExpression(n)
+          ? n.argumentExpression
+          : undefined;
+    if (!key) return false;
+    const index =
+      ast.isElementAccessExpression(n) || ast.isComputedPropertyName(key);
+    if (ast.isComputedPropertyName(key)) key = key.expression;
+    if (index && ast.isIdentifier(key)) key = vars.get(raw(key));
+    if (!key) return false;
+    while (ast.isParenthesizedExpression(key) || ast.isAsExpression(key))
+      key = key.expression;
+    return (
+      (ast.isStringLiteralLikeNode(key) ? key.text : raw(key)) ===
+      "CREDENTIAL_ENC_KEY"
+    );
+  }
   const [layer = "", sub] = path.split("/"),
     client = path.startsWith("web/client/"),
     worker =
@@ -407,6 +427,7 @@ export function lint(
         !typesOnly,
       );
     }
+    if (!vault && readsKey(n)) errors.add("credential-vault");
     if (ast.isCallExpression(n) || ast.isNewExpression(n)) {
       const fn = prop(n.expression),
         args = n.arguments ?? [];

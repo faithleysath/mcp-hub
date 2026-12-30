@@ -255,7 +255,7 @@ it("expands each page's live, consecutive shared types to the full tool fields",
     }
     return result;
   }
-  for (const service of ["tomato-novel", "files"]) {
+  for (const service of ["tomato-novel", "files", "netease-music"]) {
     for (const limit of [50, 5, 1]) {
       let cursor: string | undefined;
       do {
@@ -289,7 +289,7 @@ it("expands each page's live, consecutive shared types to the full tool fields",
           expect(input).toBe(args);
           const [base, ...mixins] = output.split("&");
           for (const mixin of mixins) {
-            const parts = fields(defs.get(mixin)!);
+            const parts = fields(expand(defs.get(mixin)!));
             if (parts.length === 1)
               expect(
                 Buffer.byteLength(parts[0]?.split(/:(.*)/)[1] ?? ""),
@@ -372,7 +372,14 @@ it("attaches guides only for services on the returned page and includes short gu
   }
   expect(
     search({ service: "netease-music" }).service_instructions["netease-music"],
+  ).toContain(meta["netease-music"].instructions);
+  expect(
+    search({ service: "netease-music", tool: "get_track", detail: true })
+      .service_instructions["netease-music"],
   ).toBe(meta["netease-music"].instructions);
+  expect(
+    search({ service: "netease-music", query: "撤回" }).items.map((x) => x.id),
+  ).toContain("netease-music.update_playlist_tracks");
 });
 
 it("suggests a scoped tool for misspellings without executing it or echoing guest data", async () => {

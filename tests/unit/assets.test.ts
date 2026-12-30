@@ -68,6 +68,11 @@ it("serves only the current service contracts and preserves account actions", as
     expect(html).not.toMatch(/需认证|tool-copy|id="hint"|class="addr"/);
     expect(html).toContain('id="instructions"');
     expect(html?.includes('id="manage"')).toBe(!!entry.account);
+    if (entry.slug === "netease-music") {
+      expect(html).toContain('id="open-account"');
+      expect(html).toContain("管理歌单与恢复误删");
+      expect(html).not.toContain("占位服务");
+    }
     const url = build.url("/" + entry.slug + ".json");
     expect(html).toContain('data-contracts="' + url + '"');
     expect(JSON.parse(new TextDecoder().decode(build.files.get(url)))).toEqual(

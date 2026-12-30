@@ -53,6 +53,12 @@
       "database_name": "mcp-hub-tomato",
       "database_id": "bb5ff341-591e-4e39-b0fb-b68aefc27588",
       "migrations_dir": "migrations-tomato"
+    },
+    {
+      "binding": "NETEASE_DB",
+      "database_name": "mcp-hub-netease",
+      "database_id": "6f7d50f7-aec0-4545-aa45-52f2f01ddab3",
+      "migrations_dir": "migrations-netease"
     }
   ],
   "migrations": [

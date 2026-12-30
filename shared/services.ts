@@ -32,8 +32,9 @@ export const services = [
     slug: "netease-music",
     icon: "🎵",
     name: "网易云音乐",
-    summary: "占位服务，目前仅提供 echo 连通性测试。",
-    tags: ["占位", "连通性测试"],
+    account: { appName: "网易云音乐" },
+    summary: "搜歌查歌词，发现新音乐，管理歌单和红心收藏。",
+    tags: ["音乐", "歌单", "听歌记录"],
     kind: "inline",
   },
   {

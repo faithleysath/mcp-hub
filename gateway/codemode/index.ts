@@ -672,7 +672,7 @@ export async function run(
               "",
               response.inlineError,
               response.inlineError.hint ??
-                accountHint(response.inlineError.reason),
+                accountHint(e.slug, response.inlineError.reason),
             );
           if (!response.ok) {
             const text = await response.text();

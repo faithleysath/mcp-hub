@@ -1,0 +1,34 @@
+import type { Handlers } from "../../../shared/mcp";
+import type { tools } from "../tools";
+import type { NeteaseContext } from "../ports";
+import { search_music, discover_music } from "./search";
+import { get_track, get_catalog_entity, list_comments } from "./catalog";
+import { get_playlist } from "./playlist";
+import {
+  get_account_status,
+  list_library,
+  get_recommendations,
+  get_listening_history,
+} from "./personal";
+import {
+  manage_playlist,
+  update_playlist_tracks,
+  update_library,
+  post_feedback,
+} from "./mutations";
+export const handlers = {
+  search_music,
+  discover_music,
+  get_track,
+  get_playlist,
+  get_catalog_entity,
+  list_comments,
+  get_account_status,
+  list_library,
+  get_recommendations,
+  get_listening_history,
+  manage_playlist,
+  update_playlist_tracks,
+  update_library,
+  post_feedback,
+} satisfies Handlers<typeof tools, NeteaseContext>;

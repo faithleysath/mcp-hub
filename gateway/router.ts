@@ -1,3 +1,5 @@
+import { maintenance } from "./adapters/netease-music";
+import { cleanExpiredAuthSessions } from "./policy/app-accounts";
 import { ready } from "./adapters";
 import { pageHeaders, publicCsp } from "../shared/security";
 import { download, missing } from "./download";
@@ -13,21 +15,27 @@ import { tomatoRuntimeStub } from "./adapters/tomato/rpc-types";
 export type { Env } from "./env";
 export default {
   async scheduled(_event: ScheduledController, env: Env) {
-    try {
-      await cleanup(env.DB);
-      await prune(env.DB);
-    } finally {
-      await cleanFiles(env);
-    }
-    try {
-      const ns = env.TOMATO_RUNTIME;
-      if (ns) {
-        const stub = tomatoRuntimeStub(ns);
-        await stub.reconcileFromCron();
+    const tasks = {
+      oauth: () => cleanup(env.DB),
+      logs: () => prune(env.DB),
+      files: () => cleanFiles(env),
+      Tomato: async () => {
+        if (env.TOMATO_RUNTIME)
+          await tomatoRuntimeStub(env.TOMATO_RUNTIME).reconcileFromCron();
+      },
+      sessions: () => cleanExpiredAuthSessions(env.DB),
+      ...maintenance,
+    };
+    let failed = false;
+    for (const [name, run] of Object.entries(tasks)) {
+      try {
+        await run(env);
+      } catch {
+        console.error(name + " hourly maintenance failed");
+        if (["oauth", "logs", "files"].includes(name)) failed = true;
       }
-    } catch {
-      console.error("Tomato hourly maintenance failed");
     }
+    if (failed) throw Error("Hourly maintenance failed");
   },
   async fetch(r: Request, env: Env, ctx: ExecutionContext) {
     const { pathname: path, origin, hostname } = new URL(r.url);

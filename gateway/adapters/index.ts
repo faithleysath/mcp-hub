@@ -8,7 +8,7 @@ import type { Env } from "../env";
 import { tomato } from "./tomato";
 import { tools as fileTools } from "../../servers/files/tools";
 import { tools as aiTools } from "../../servers/ai/tools";
-import { tools as musicTools } from "../../servers/netease-music/tools";
+import { netease } from "./netease-music";
 import { tools as biliTools } from "../../servers/bilibili/tools";
 import { fileHandlers, type FileContext } from "./files";
 import { guardFiles } from "../policy/files";
@@ -20,7 +20,7 @@ import { z } from "zod";
 import { attachImageBlocks, type ToolResponse } from "../codemode/images";
 import type { StagedImage } from "../../shared/files-port";
 import { createFilesPort } from "../policy/files";
-type Call = {
+export type Call = {
   internal?: boolean;
   raw?: boolean;
   env: Env;
@@ -156,7 +156,10 @@ export const adapters: Record<ServiceSlug, ReturnType<typeof adapter>> = {
   ),
   ai: echo("ai", aiTools),
   bilibili: echo("bilibili", biliTools),
-  "netease-music": echo("netease-music", musicTools),
+  "netease-music": adapter(
+    netease,
+    (env) => !!env.NETEASE_DB && vaultConfigured(env),
+  ),
 };
 export function ready(slug: ServiceSlug, env: Env) {
   return (

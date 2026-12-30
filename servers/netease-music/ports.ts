@@ -1,0 +1,30 @@
+import type { BusinessEndpoint, Input } from "./protocol/endpoints";
+import type { musicCache } from "./storage/cache";
+import type { snapshotStore } from "./storage/snapshots";
+export type MusicApi<L extends "anon" | "user"> = {
+  request(
+    endpoint: BusinessEndpoint<L>,
+    input: Input,
+    signal: AbortSignal,
+  ): Promise<unknown>;
+};
+export type NeteaseContext = {
+  signal: AbortSignal;
+  now: () => number;
+  anon: MusicApi<"anon">;
+  publicCache: ReturnType<typeof musicCache>;
+  sessionStatus: string;
+  user: null | {
+    id: string;
+    status: (verify: boolean) => Promise<{ vip_type: number | null }>;
+    api: MusicApi<"user">;
+    cache: ReturnType<typeof musicCache>;
+    snapshots: ReturnType<typeof snapshotStore>;
+    withPlaylistLock<T>(
+      run: (
+        signal: AbortSignal,
+        checkedDeadline: () => Promise<number>,
+      ) => Promise<T>,
+    ): Promise<T>;
+  };
+};

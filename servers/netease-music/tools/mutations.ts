@@ -1,0 +1,243 @@
+import { MusicError } from "../errors";
+import type { MusicHandlers } from "../tools";
+import type { NeteaseContext } from "../ports";
+import { arr, obj, rid, meta, user, need, thread } from "./common";
+import { ordered, owned } from "./playlist";
+
+async function invalidate(c: NeteaseContext, id: string) {
+  const key = "playlist:" + id;
+  await Promise.all([
+    c.publicCache.invalidate(key),
+    user(c).cache.invalidate(key),
+  ]);
+}
+function permutation(before: string[], after: string[]) {
+  const set = new Set(before);
+  if (before.length !== after.length || after.some((id) => !set.has(id)))
+    throw new MusicError("INVALID_ARGUMENTS");
+}
+export const manage_playlist: MusicHandlers["manage_playlist"] = async (
+  a,
+  c,
+) => {
+  const u = user(c);
+  return u.withPlaylistLock(async (signal) => {
+    const api = u.api;
+    if (a.action === "create") {
+      const d = obj(
+        await api.request(
+          "create",
+          { name: need(a.name), privacy: 0, type: "NORMAL" },
+          signal,
+        ),
+      );
+      return { ...meta("user"), id: rid(obj(d.playlist).id ?? d.id) };
+    }
+    if (a.action === "reorder_playlists") {
+      const ids = need(a.playlist_ids);
+      const current = obj(
+        await api.request(
+          "library",
+          { uid: u.id, limit: 2000, offset: 0 },
+          signal,
+        ),
+      );
+      if (current.more) throw new MusicError("INCOMPLETE_PLAYLIST");
+      permutation(
+        arr(current.playlist).map((x) => rid(obj(x).id)),
+        ids,
+      );
+      await api.request("order", { ids: JSON.stringify(ids) }, signal);
+      return { ...meta("user"), id: need(ids[0]) };
+    }
+    const id = need(a.playlist_id);
+    if (a.action !== "recover") await owned(c, id, signal);
+    try {
+      if (a.action === "delete") {
+        if (a.confirm_delete !== true)
+          throw new MusicError("INVALID_ARGUMENTS");
+        await api.request(
+          "removePlaylist",
+          { ids: JSON.stringify([id]) },
+          signal,
+        );
+      } else if (a.action === "recover")
+        await api.request("recover", { ids: JSON.stringify([id]) }, signal);
+      else {
+        if (a.name !== undefined)
+          await api.request("rename", { id, name: a.name }, signal);
+        if (a.description !== undefined)
+          await api.request("description", { id, desc: a.description }, signal);
+        if (a.tags) await api.request("tags", { id, tags: a.tags }, signal);
+      }
+      return { ...meta("user"), id };
+    } finally {
+      await invalidate(c, id);
+    }
+  });
+};
+export const update_playlist_tracks: MusicHandlers["update_playlist_tracks"] =
+  async (a, c) => {
+    const u = user(c),
+      id = a.playlist_id;
+    return u.withPlaylistLock(async (signal, checkedDeadline) => {
+      const read = async () =>
+        ordered(await owned(c, id, signal)).map((x) => x.id);
+      const before = await read(),
+        present = new Set(before);
+      let remove: string[] = [],
+        add: string[] = [],
+        target: string[],
+        reorder = false;
+      const undo =
+        a.action === "undo"
+          ? await u.snapshots.undo(id, need(a.snapshot_id), before)
+          : null;
+      if (undo) ({ remove, add, target, reorder } = undo);
+      else {
+        const ids = need(a.track_ids);
+        if (a.action === "add") {
+          add = ids.filter((x) => !present.has(x));
+          target = [...add, ...before];
+        } else if (a.action === "remove") {
+          const drop = new Set(ids);
+          remove = before.filter((x) => drop.has(x));
+          target = before.filter((x) => !drop.has(x));
+        } else {
+          permutation(before, ids);
+          target = ids;
+          reorder = true;
+        }
+      }
+      if (remove.length > 20 && a.confirm_bulk !== true)
+        throw new MusicError("CONFIRM_BULK");
+      if (
+        before.length === target.length &&
+        before.every((x, i) => x === target[i])
+      )
+        throw new MusicError("NO_CHANGE");
+      signal.throwIfAborted();
+      const snapshot_id =
+        a.action === "undo"
+          ? await need(undo).prepare()
+          : await u.snapshots.prepare(id, a.action, before, target);
+      const edit = async (op: string, ids: string[]) => {
+        const result = obj(
+          await u.api.request(
+            "editTracks",
+            { pid: id, op, trackIds: JSON.stringify(ids), imme: "true" },
+            signal,
+          ),
+        );
+        if (
+          obj(result.body).code !== undefined &&
+          obj(result.body).code !== 200
+        )
+          throw new MusicError("UPSTREAM_REJECTED");
+      };
+      try {
+        if (remove.length) await edit("del", remove);
+        if (add.length) await edit("add", add);
+        if (reorder) await edit("update", target);
+        const actual = await read();
+        signal.throwIfAborted();
+        if (
+          !(await u.snapshots.confirm(
+            id,
+            snapshot_id,
+            actual,
+            await checkedDeadline(),
+          ))
+        )
+          throw new MusicError("UNCONFIRMED");
+        return { ...meta("user"), id, snapshot_id, track_count: actual.length };
+      } finally {
+        await invalidate(c, id);
+      }
+    });
+  };
+export const update_library: MusicHandlers["update_library"] = async (
+  { action, id },
+  c,
+) => {
+  const u = user(c);
+  if (action === "like_track" || action === "unlike_track") {
+    return u.withPlaylistLock(async (signal) => {
+      const data = obj(
+        await u.api.request(
+          "library",
+          { uid: u.id, offset: 0, limit: 1000 },
+          signal,
+        ),
+      );
+      const liked = arr(data.playlist)
+        .map(obj)
+        .find((x) => x.specialType === 5);
+      try {
+        await u.api.request(
+          "like",
+          {
+            trackId: id,
+            like: action === "like_track",
+            time: 3,
+            alg: "itembased",
+          },
+          signal,
+        );
+      } finally {
+        if (liked) await invalidate(c, rid(liked.id));
+      }
+      return { ...meta("user"), id };
+    });
+  }
+  const endpoint = (
+    {
+      subscribe_artist: "subscribeArtist",
+      unsubscribe_artist: "unsubscribeArtist",
+      subscribe_album: "subscribeAlbum",
+      unsubscribe_album: "unsubscribeAlbum",
+      subscribe_playlist: "subscribePlaylist",
+      unsubscribe_playlist: "unsubscribePlaylist",
+      subscribe_podcast: "subscribePodcast",
+      unsubscribe_podcast: "unsubscribePodcast",
+    } as const
+  )[action];
+  try {
+    await u.api.request(
+      endpoint,
+      action.endsWith("_artist")
+        ? { artistId: id, artistIds: JSON.stringify([id]) }
+        : action.endsWith("_podcast")
+          ? { rid: id }
+          : { id },
+      c.signal,
+    );
+  } finally {
+    if (action.endsWith("_playlist")) await invalidate(c, id);
+  }
+  return { ...meta("user"), id };
+};
+export const post_feedback: MusicHandlers["post_feedback"] = async (a, c) => {
+  const u = user(c),
+    id = a.id;
+  if (a.action === "dislike_daily_track" || a.action === "trash_fm_track") {
+    try {
+      await u.api.request(
+        a.action === "dislike_daily_track" ? "dislike" : "trash",
+        { songId: id },
+        c.signal,
+      );
+    } finally {
+      await u.cache.invalidate("daily_tracks");
+    }
+  } else
+    await u.api.request(
+      a.action === "like_comment" ? "likeComment" : "unlikeComment",
+      {
+        threadId: thread(need(a.resource_type), id),
+        commentId: need(a.comment_id),
+      },
+      c.signal,
+    );
+  return { ...meta("user"), id };
+};

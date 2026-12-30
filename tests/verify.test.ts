@@ -37,6 +37,14 @@ it("keeps the index and runnable journeys in sync", () => {
 });
 it.each([
   ["gateway/apps/provider.ts", "accounts"],
+  ["gateway/adapters/netease-music/account.ts", "accounts"],
+  ["servers/netease-music/tools.ts", "discovery"],
+  ["servers/netease-music/tools/mutations.ts", "business"],
+  ["gateway/migrations-netease/0001_init.sql", "business"],
+  ["gateway/policy/app-accounts.ts", "accounts"],
+  ["tests/unit/netease-music.test.ts", "business"],
+  ["tests/integration/netease-accounts.test.ts", "accounts"],
+  ["tests/unit/status.test.ts", "files"],
   ["gateway/codemode/prompts.ts", "discovery"],
   ["gateway/migrations-tomato/0002_extra.sql", "business"],
   ["gateway/adapters/tomato/runtime-do.ts", "business"],

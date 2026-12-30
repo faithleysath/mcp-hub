@@ -122,7 +122,7 @@ export async function invoke(
           if (!block || block.type !== "text") return unavailable(id, write);
           const detail: { code?: unknown } = JSON.parse(block.text);
           const code = response.inlineError?.code ?? failureCode(detail.code);
-          const account = accountHint(response.inlineError?.reason);
+          const account = accountHint(e.slug, response.inlineError?.reason);
           const message = response.inlineError?.noWrite
             ? (response.inlineError.hint ?? code)
             : [account, writeWarning(write)].filter(Boolean).join(" ");

@@ -57,7 +57,11 @@ export const cards: Record<
   "netease-music": {
     order: 2,
     height: 262,
-    metrics: echoMetrics,
+    metrics: (entry) => [
+      entry.tools.length + " 个音乐工具",
+      "扫码连接",
+      "曲目可撤回",
+    ],
   },
 };
 export const entries = catalog.toSorted(

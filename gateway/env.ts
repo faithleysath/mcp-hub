@@ -1,6 +1,7 @@
 export const databases = {
   DB: ["mcp-hub-solo", "migrations"],
   TOMATO_DB: ["mcp-hub-tomato", "migrations-tomato"],
+  NETEASE_DB: ["mcp-hub-netease", "migrations-netease"],
 } as const;
 
 export interface Env extends Record<keyof typeof databases, D1Database> {

@@ -13,7 +13,8 @@
       "shared/search-budget.ts",
       "servers/ai/",
       "servers/bilibili/",
-      "servers/netease-music/",
+      "servers/netease-music/manifest.ts",
+      "servers/netease-music/tools.ts",
       "servers/tomato-novel/manifest.ts",
       "servers/files/manifest.ts",
       "tests/unit/codemode.test.ts",
@@ -21,7 +22,7 @@
       "tests/integration/workerd.test.ts"
     ],
     "entry": "/mcp",
-    "drive": "列工具，逐页 search_tools，用 run_code 调 ai.echo，与 /mcp/ai 短名对照",
+    "drive": "列工具，逐页 search_tools，用 run_code 调 ai.echo，与 /mcp/ai 短名对照。在 workerd 中按网易云音乐筛选紧凑页，遍历详情页并逐项查详情。核对关键词、读写注解、单挂解析链接、结构化页和完整响应字节数",
     "expect": "根只列 search_tools 和 run_code，翻至末页无重漏，回显相同，停用项不可见",
     "checks": [
       "discovery",
@@ -40,7 +41,7 @@
       "web/client/connect.ts"
     ],
     "entry": "/authorize → /account",
-    "drive": "模拟 GitHub 登录并同意目标资源，分别调用同资源与异资源，再在账号页撤销",
+    "drive": "模拟 GitHub 登录并同意目标资源，分别调用同资源与异资源，再在账号页撤销。从旧主库升级后检查用量及授权记录，交叉使用根与网易云单挂令牌应拒绝，撤销后原授权不可用",
     "expect": "同资源成功，异资源及撤销后均拒绝",
     "checks": [
       "auth",
@@ -57,18 +58,24 @@
       "gateway/adapters/tomato-account.ts",
       "shared/app-accounts.ts",
       "shared/app-account-types.ts",
+      "web/client/app-account-qr-state.ts",
       "web/client/app-account.ts",
       "web/client/app-account.test.ts",
       "web/views/pages/detail.tsx",
       "tests/unit/app-provider.test.ts",
-      "tests/integration/tomato-accounts.test.ts"
+      "tests/integration/tomato-accounts.test.ts",
+      "gateway/adapters/netease-music/account.ts",
+      "gateway/policy/app-accounts.ts",
+      "servers/netease-music/account/",
+      "tests/integration/netease-accounts.test.ts"
     ],
-    "entry": "/servers/tomato-novel",
-    "drive": "从 #open-account 打开 #manage，模拟扫码、验活后解绑",
+    "entry": "/servers/tomato-novel · /servers/netease-music",
+    "drive": "从 #open-account 打开 #manage，模拟扫码、验活后解绑。在 /servers/netease-music 用桌面和窄屏打开弹窗并检查键盘焦点。用模拟本人会话检查错会话、同源、扫码等待、确认、过期、失败、关闭和替代。验证 Cookie 失败保留连接，换绑与解绑隔离迟到响应",
     "expect": "解绑后迟到响应不复活，另一服务仍可用",
     "checks": [
       "accounts",
-      "portal"
+      "portal",
+      "worker"
     ]
   },
   {
@@ -81,10 +88,21 @@
       "servers/tomato-novel/",
       "shared/d1.ts",
       "tests/unit/d1.test.ts",
-      "tests/integration/tomato-library.test.ts"
+      "tests/integration/tomato-library.test.ts",
+      "gateway/migrations-netease/",
+      "gateway/adapters/netease-music/index.ts",
+      "gateway/policy/leases.ts",
+      "servers/netease-music/tools/",
+      "servers/netease-music/storage/",
+      "servers/netease-music/protocol/",
+      "servers/netease-music/constants.ts",
+      "servers/netease-music/ports.ts",
+      "servers/netease-music/errors.ts",
+      "tests/unit/netease-foundation.test.ts",
+      "tests/unit/netease-music.test.ts"
     ],
-    "entry": "/mcp/tomato-novel",
-    "drive": "读取目录、跨批取章并归档，再查询书库和写入回执",
+    "entry": "/mcp/tomato-novel · /mcp/netease-music",
+    "drive": "读取目录、跨批取章并归档，再查询书库和写入回执。在 /mcp/netease-music 模拟两千首歌单过滤、缓存迟到回填、双实例锁、写前快照失败、外部编辑拒撤、批删确认和写后超时。核对三个库的哨兵和定时清理独立执行",
     "expect": "结果有序，断连后核对写入，隔库哨兵不变",
     "checks": [
       "business",
@@ -105,10 +123,12 @@
       "web/",
       "tests/unit/files.test.ts",
       "tests/unit/fetch-file.test.ts",
-      "tests/smoke.test.ts"
+      "tests/smoke.test.ts",
+      "tests/unit/status.test.ts",
+      "tests/unit/assets.test.ts"
     ],
     "entry": "/mcp/files · /servers · /account",
-    "drive": "上传、预览、显式创建链接，在下载域请求 Range 后撤销，打开门户与详情",
+    "drive": "上传、预览、显式创建链接，在下载域请求 Range 后撤销，打开门户与详情。检查网易云服务详情、门户状态和账号页。关闭播放后其他视图仍可用，开启后通过两入口核对模拟标记只在播放结果出现，缓存、快照和日志无标记，不签发文件链接",
     "expect": "内容匹配，范围请求返回 206，撤销后不可取，门户入口可达",
     "checks": [
       "files",

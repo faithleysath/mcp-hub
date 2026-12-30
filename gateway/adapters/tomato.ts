@@ -229,7 +229,7 @@ function failure(
   let trace: string[] = [];
   if (e instanceof TomatoError) {
     code = e.code;
-    message = accountHint(e.opts.reason) ?? code;
+    message = accountHint("tomato-novel", e.opts.reason) ?? code;
     retryable = e.retryable;
     retryAfter = e.retryAfterSec;
     trace = e.opts.trace ?? [];

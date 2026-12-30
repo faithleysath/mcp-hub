@@ -169,7 +169,8 @@ export function staticRules(
     (path.startsWith("gateway/adapters/") ||
       path === "gateway/router.ts" ||
       path.startsWith("servers/tomato-novel/tools/") ||
-      path.startsWith("servers/tomato-novel/protocol/"));
+      path.startsWith("servers/tomato-novel/protocol/") ||
+      /^servers\/netease-music\/(tools\.ts|(?:tools|protocol)\/)/.test(path));
   return (n: Node) => {
     if (
       checksTypes &&
