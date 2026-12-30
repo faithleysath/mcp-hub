@@ -1,4 +1,5 @@
 import { TomatoError } from "../errors";
+import { asArray, asRecord, dig, isRecord, optNum, type JsonRecord } from "./json";
 import {
   buildCmRequest,
   buildDhRequest,
@@ -40,6 +41,13 @@ export type DecodedChapter = {
   trace: string[];
 };
 
+function hasFulltextResults(tabs: unknown): boolean {
+  return asArray(tabs).some((value) => {
+    const tab = asRecord(value);
+    return Number(tab.tab_type) === 5 && asArray(tab.data).length > 0;
+  });
+}
+
 export class PublicRecipes extends BaseEngine {
   async search(
     mode: "search" | "suggest" | "hot" | "cue" | "character",
@@ -49,7 +57,7 @@ export class PublicRecipes extends BaseEngine {
       offset: number;
       limit: number;
     },
-  ): Promise<{ json: any; trace: string[]; viaFallback?: string[] }> {
+  ): Promise<{ json: JsonRecord; trace: string[]; viaFallback?: string[] }> {
     const trace: string[] = [];
     if (mode === "search") {
       const tabType =
@@ -80,21 +88,15 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
+        const json = asRecord(r.json);
         if (
           r.status === 200 &&
-          r.json !== null &&
           r.code === 0 &&
           (tabType === "5"
-            ? Array.isArray(r.json?.search_tabs) &&
-              r.json.search_tabs.some(
-                (t: any) =>
-                  Number(t?.tab_type) === 5 &&
-                  Array.isArray(t?.data) &&
-                  t.data.length > 0,
-              )
-            : Array.isArray(r.json?.search_tabs) || r.json?.data !== undefined)
+            ? hasFulltextResults(json.search_tabs)
+            : Array.isArray(json.search_tabs) || json.data !== undefined)
         )
-          return { json: r.json, trace };
+          return { json, trace };
         if (tabType === "5") {
           try {
             const rj = await this.run(
@@ -124,15 +126,13 @@ export class PublicRecipes extends BaseEngine {
             if (
               rj.status === 200 &&
               rj.code === 0 &&
-              Array.isArray(rj.json?.search_tabs) &&
-              rj.json.search_tabs.some(
-                (t: any) =>
-                  Number(t?.tab_type) === 5 &&
-                  Array.isArray(t?.data) &&
-                  t.data.length > 0,
-              )
+              hasFulltextResults(asRecord(rj.json).search_tabs)
             )
-              return { json: rj.json, trace, viaFallback: ["API-070:J3"] };
+              return {
+                json: asRecord(rj.json),
+                trace,
+                viaFallback: ["API-070:J3"],
+              };
           } catch {
             // Fall through to SSDK search domain.
           }
@@ -156,7 +156,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      if (r2.status !== 200 || r2.code !== 0 || !r2.json)
+      if (r2.status !== 200 || r2.code !== 0 || !isRecord(r2.json))
         throw new TomatoError("RATE_LIMITED", "Search upstream unavailable", {
           retryable: true,
           trace,
@@ -176,7 +176,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace };
+      return { json: asRecord(r.json), trace };
     }
     if (mode === "hot") {
       const r = await this.run(
@@ -191,7 +191,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace };
+      return { json: asRecord(r.json), trace };
     }
     if (mode === "cue") {
       const r = await this.run(
@@ -211,7 +211,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace };
+      return { json: asRecord(r.json), trace };
     }
     const dev = await this.device("maicy");
     const r = await this.run(
@@ -228,7 +228,7 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    return { json: r.json ?? {}, trace };
+    return { json: asRecord(r.json), trace };
   }
 
   async discover(
@@ -242,7 +242,7 @@ export class PublicRecipes extends BaseEngine {
       offset: number;
       limit: number;
     },
-  ): Promise<{ json: any; trace: string[]; lane: "public" | "user" }> {
+  ): Promise<{ json: JsonRecord; trace: string[]; lane: "public" | "user" }> {
     const trace: string[] = [];
     if (mode === "categories") {
       const r = await this.run(
@@ -269,7 +269,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace, lane: "public" };
+      return { json: asRecord(r.json), trace, lane: "public" };
     }
     if (mode === "category_books") {
       const r = await this.run(
@@ -287,7 +287,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace, lane: "public" };
+      return { json: asRecord(r.json), trace, lane: "public" };
     }
     if (mode === "mall") {
       const user = Boolean(args.personalized);
@@ -312,7 +312,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace, lane: user ? "user" : "public" };
+      return { json: asRecord(r.json), trace, lane: user ? "user" : "public" };
     }
     if (mode === "rank") {
       const r = await this.run(
@@ -345,7 +345,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace, lane: "public" };
+      return { json: asRecord(r.json), trace, lane: "public" };
     }
     const r = await this.run(
       {
@@ -359,10 +359,12 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    return { json: r.json ?? {}, trace, lane: "public" };
+    return { json: asRecord(r.json), trace, lane: "public" };
   }
 
-  async bookDetail(bookId: string): Promise<{ data: any; trace: string[] }> {
+  async bookDetail(
+    bookId: string,
+  ): Promise<{ data: JsonRecord; trace: string[] }> {
     const trace: string[] = [];
     const r = await this.run(
       {
@@ -377,13 +379,14 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    if (r.status !== 200 || r.code !== 0 || !r.json?.data?.book_name)
+    const data = asRecord(asRecord(r.json).data);
+    if (r.status !== 200 || r.code !== 0 || !data.book_name)
       throw new TomatoError("NOT_FOUND", "Book is unavailable", {
         retryable: false,
         httpStatus: r.status,
         trace,
       });
-    return { data: r.json.data, trace };
+    return { data, trace };
   }
 
   async bookView(
@@ -397,7 +400,7 @@ export class PublicRecipes extends BaseEngine {
       limit: number;
       offset: number;
     },
-  ): Promise<{ data: any; trace: string[] }> {
+  ): Promise<{ data: JsonRecord; trace: string[] }> {
     const trace: string[] = [];
     if (view === "related") {
       const dev = await this.device("maicy");
@@ -424,7 +427,7 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { data: r.json ?? {}, trace };
+      return { data: asRecord(r.json), trace };
     }
     if (view === "author") {
       const r = await this.run(
@@ -439,7 +442,8 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { data: r.json?.data ?? r.json ?? {}, trace };
+      const json = asRecord(r.json);
+      return { data: asRecord(json.data ?? json), trace };
     }
     if (view === "share" || view === "short_url") {
       let target = "";
@@ -480,7 +484,7 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
-        const d = sh.json?.data ?? {};
+        const d = asRecord(asRecord(sh.json).data);
         if (view === "share")
           return {
             data: {
@@ -515,7 +519,10 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      return { data: { short_url: String(r.json?.data || "") }, trace };
+      return {
+        data: { short_url: String(asRecord(r.json).data || "") },
+        trace,
+      };
     }
     if (view === "urge") {
       const dev = await this.device("maicy");
@@ -542,7 +549,7 @@ export class PublicRecipes extends BaseEngine {
       );
       return {
         data: {
-          total_count: Number(r.json?.data?.total_cnt ?? 0),
+          total_count: Number(dig(r.json, "data", "total_cnt") ?? 0),
           item_id: String(args.item_id!),
         },
         trace,
@@ -597,7 +604,7 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    return { data: r.json?.data ?? {}, trace };
+    return { data: asRecord(asRecord(r.json).data), trace };
   }
 
   async resolveLink(rawUrl: string): Promise<{
@@ -727,13 +734,12 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      const list = r.json?.data?.item_data_list;
+      const data = asRecord(asRecord(r.json).data);
+      const list = data.item_data_list;
       if (r.status === 200 && r.code === 0 && Array.isArray(list)) {
         return {
           items: normalizeToc(list),
-          tocMd5: String(
-            r.json.data.toc_md5 || r.json.data.item_data_list_md5 || "",
-          ),
+          tocMd5: String(data.toc_md5 || data.item_data_list_md5 || ""),
           trace,
         };
       }
@@ -756,8 +762,8 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    const list2 =
-      r2.json?.data?.item_list || r2.json?.data?.item_data_list || [];
+    const data = asRecord(asRecord(r2.json).data);
+    const list2 = data.item_list || data.item_data_list || [];
     if (
       r2.status !== 200 ||
       r2.code !== 0 ||
@@ -779,7 +785,7 @@ export class PublicRecipes extends BaseEngine {
   async itemInfo(
     itemIds: string[],
     bookId?: string,
-  ): Promise<{ data: any[]; trace: string[] }> {
+  ): Promise<{ data: unknown[]; trace: string[] }> {
     const trace: string[] = [];
     const r = await this.run(
       {
@@ -797,19 +803,17 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    const d = r.json?.data;
-    const arr = Array.isArray(d)
-      ? d
-      : d && typeof d === "object"
-        ? Object.values(d)
-        : [];
-    return { data: arr, trace };
+    const data = asRecord(r.json).data;
+    return {
+      data: Array.isArray(data) ? asArray(data) : Object.values(asRecord(data)),
+      trace,
+    };
   }
 
   async summaries(
     bookId: string,
     itemIds: string[],
-  ): Promise<{ data: any; trace: string[] }> {
+  ): Promise<{ data: JsonRecord | unknown[]; trace: string[] }> {
     const trace: string[] = [];
     const r = await this.run(
       {
@@ -823,7 +827,8 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    return { data: r.json?.data ?? {}, trace };
+    const rawData = asRecord(r.json).data;
+    return { data: Array.isArray(rawData) ? rawData : asRecord(rawData), trace };
   }
 
   async searchBookText(
@@ -831,7 +836,7 @@ export class PublicRecipes extends BaseEngine {
     query: string,
     offset: number,
     limit: number,
-  ): Promise<{ json: any; trace: string[] }> {
+  ): Promise<{ json: JsonRecord; trace: string[] }> {
     const trace: string[] = [];
     const dev = await this.device("maicy");
     const r = await this.run(
@@ -860,7 +865,7 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    return { json: r.json ?? {}, trace };
+    return { json: asRecord(r.json), trace };
   }
 
   private async refreshJ3Key(
@@ -900,7 +905,7 @@ export class PublicRecipes extends BaseEngine {
             headers: r.headers,
             setCookies: [],
             body: r.body,
-            json: () => r.json,
+            json: () => asRecord(r.json),
             text: () => r.text,
           };
         },
@@ -966,16 +971,18 @@ export class PublicRecipes extends BaseEngine {
       );
     let dev = await this.device("j3");
     let r = await callBatch(dev);
-    const entriesOf = (json: any): [string, any][] => {
-      const data = json?.data;
-      return data && typeof data === "object"
-        ? Array.isArray(data)
-          ? data.map((v, i) => [String(v?.item_id || itemIds[i] || i), v])
-          : Object.entries(data)
-        : [];
+    const entriesOf = (json: unknown): [string, unknown][] => {
+      const data = asRecord(json).data;
+      return Array.isArray(data)
+        ? asArray(data).map((v, i) => [
+            String(asRecord(v).item_id || itemIds[i] || i),
+            v,
+          ])
+        : Object.entries(asRecord(data));
     };
-    const hasKeyMismatch = (json: any, keyver: number | string) => {
-      const rootKv = json?.key_version ?? json?.data?.key_version;
+    const hasKeyMismatch = (json: unknown, keyver: number | string) => {
+      const root = asRecord(json);
+      const rootKv = root.key_version ?? asRecord(root.data).key_version;
       if (
         rootKv !== undefined &&
         rootKv !== null &&
@@ -983,7 +990,8 @@ export class PublicRecipes extends BaseEngine {
       )
         return true;
       return entriesOf(json).some(([, it]) => {
-        const kv = it?.key_version ?? it?.keyver;
+        const item = asRecord(it);
+        const kv = item.key_version ?? item.keyver;
         return kv !== undefined && kv !== null && String(kv) !== String(keyver);
       });
     };
@@ -995,11 +1003,7 @@ export class PublicRecipes extends BaseEngine {
       }
     }
     const topCode =
-      typeof r.json?.code === "number"
-        ? r.json.code
-        : r.code !== null
-          ? Number(r.code)
-          : -1;
+      optNum(asRecord(r.json).code) ?? (r.code !== null ? Number(r.code) : -1);
     const rawEntries = entriesOf(r.json);
     const items: Record<
       string,
@@ -1011,23 +1015,23 @@ export class PublicRecipes extends BaseEngine {
         clean: boolean;
       }
     > = {};
-    for (const [id, it] of rawEntries) {
-      const dec = decodeChapterItem(it, dev.keyBytes);
+    for (const [id, value] of rawEntries) {
+      const it = asRecord(value);
+      const dec = decodeChapterItem(value, dev.keyBytes);
       const text = dec.text ?? "";
       const parsed = dec.ok && text ? parseChapterHtml(text) : null;
       const clean = Boolean(
-        it &&
         (it.code === undefined || Number(it.code) === 0) &&
         dec.ok &&
         parsed &&
         parsed.valid,
       );
-      const keyId = String(it?.item_id || id);
+      const keyId = String(it.item_id || id);
       items[keyId] = {
         text: clean ? text : "",
         plainText: clean ? parsed!.plainText : "",
         puaCount: dec.puaCount || 0,
-        title: String(it?.title || dec.title || ""),
+        title: String(it.title || dec.title || ""),
         clean,
       };
     }
@@ -1111,13 +1115,11 @@ export class PublicRecipes extends BaseEngine {
         );
       let r = await call154(dev);
       checkRate(r.status, r.code);
-      let dec = decodeChapterItem(r.json?.data, dev.keyBytes);
-      const item = r.json?.data;
+      const json = asRecord(r.json);
+      let item = asRecord(json.data);
+      let dec = decodeChapterItem(item, dev.keyBytes);
       const itemKeyver =
-        r.json?.key_version ??
-        r.json?.keyver ??
-        item?.key_version ??
-        item?.keyver;
+        json.key_version ?? json.keyver ?? item.key_version ?? item.keyver;
       if (
         itemKeyver !== undefined &&
         itemKeyver !== null &&
@@ -1128,7 +1130,8 @@ export class PublicRecipes extends BaseEngine {
           dev = refreshed;
           r = await call154(dev);
           checkRate(r.status, r.code);
-          dec = decodeChapterItem(r.json?.data, dev.keyBytes);
+          item = asRecord(asRecord(r.json).data);
+          dec = decodeChapterItem(item, dev.keyBytes);
         }
       }
       if (dec.ok && dec.text) {
@@ -1136,9 +1139,9 @@ export class PublicRecipes extends BaseEngine {
         if (parsed.valid)
           return {
             parsed,
-            title: String(dec.title || r.json?.data?.title || ""),
+            title: String(dec.title || item.title || ""),
             route: "154",
-            upstreamVersion: String(r.json?.data?.version || ""),
+            upstreamVersion: String(item.version || ""),
             trace,
           };
       }
@@ -1219,9 +1222,9 @@ export class PublicRecipes extends BaseEngine {
 
   async communityRead(
     kind: string,
-    args: Record<string, any>,
+    args: JsonRecord,
     trace: string[] = [],
-  ): Promise<{ json: any; trace: string[]; fallbackUsed?: boolean }> {
+  ): Promise<{ json: JsonRecord; trace: string[]; fallbackUsed?: boolean }> {
     const lim = String(args.limit ?? 20);
     const off = String(args.offset ?? 0);
     const rawCursor = args.cursor ? String(args.cursor) : "";
@@ -1311,9 +1314,9 @@ export class PublicRecipes extends BaseEngine {
             },
             trace,
           );
-          return { json: fb.json ?? {}, trace, fallbackUsed: true };
+          return { json: asRecord(fb.json), trace, fallbackUsed: true };
         }
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "comment_detail": {
         const r = await this.run(
@@ -1334,7 +1337,7 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "chapter_comments": {
         const r = await unsignedGet(
@@ -1348,7 +1351,7 @@ export class PublicRecipes extends BaseEngine {
             need_reply: "0",
           },
         );
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "para_counts": {
         const r = await this.run(
@@ -1370,7 +1373,7 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "para_comments": {
         const bodyObj = {
@@ -1433,9 +1436,9 @@ export class PublicRecipes extends BaseEngine {
             },
             trace,
           );
-          return { json: fb.json ?? {}, trace, fallbackUsed: true };
+          return { json: asRecord(fb.json), trace, fallbackUsed: true };
         }
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "bullet_comments": {
         const path = "/reading/ugc/item/bullet/comment/v:version/";
@@ -1452,13 +1455,13 @@ export class PublicRecipes extends BaseEngine {
           trace,
         );
         if (r.status === 200 && Number(r.code) === 0)
-          return { json: r.json ?? {}, trace };
+          return { json: asRecord(r.json), trace };
         const fb = await unsignedGet("API-112", path, {
           item_id: args.item_id,
           offset: off,
           count: lim,
         });
-        return { json: fb.json ?? {}, trace, fallbackUsed: true };
+        return { json: asRecord(fb.json), trace, fallbackUsed: true };
       }
       case "replies": {
         const space = args.reply_space ?? "book";
@@ -1519,7 +1522,7 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "highlights": {
         const r = await unsignedGet(
@@ -1529,7 +1532,7 @@ export class PublicRecipes extends BaseEngine {
             book_id: args.book_id,
           },
         );
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "excerpts": {
         const r = await this.run(
@@ -1544,10 +1547,12 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
-        const exList = r.json?.data?.excerpt_data ?? r.json?.data?.list;
+        const json = asRecord(r.json);
+        const data = asRecord(json.data);
+        const exList = data.excerpt_data ?? data.list;
         // API-115 returns an empty excerpt_data shell on CF overseas egress; API-114 serves CF normally.
         if (
-          r.json?.code === 0 &&
+          json.code === 0 &&
           (!Array.isArray(exList) || exList.length === 0)
         ) {
           const fb = await unsignedGet(
@@ -1555,12 +1560,13 @@ export class PublicRecipes extends BaseEngine {
             "/reading/reader/book/highlight/v:version/",
             { book_id: args.book_id },
           );
-          const hi = fb.json?.data?.highlight_items;
-          if (fb.json?.code === 0 && Array.isArray(hi) && hi.length > 0) {
-            return { json: fb.json, trace, fallbackUsed: true };
+          const fallback = asRecord(fb.json);
+          const hi = asArray(asRecord(fallback.data).highlight_items);
+          if (fallback.code === 0 && hi.length > 0) {
+            return { json: fallback, trace, fallbackUsed: true };
           }
         }
-        return { json: r.json ?? {}, trace };
+        return { json, trace };
       }
       case "circle_topics": {
         const r = await this.run(
@@ -1579,7 +1585,7 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
       case "circle_comments": {
         const path = "/reading/ugc/book/circle/comment/v:version/";
@@ -1596,13 +1602,13 @@ export class PublicRecipes extends BaseEngine {
           trace,
         );
         if (r.status === 200 && Number(r.code) === 0)
-          return { json: r.json ?? {}, trace };
+          return { json: asRecord(r.json), trace };
         const fb = await unsignedGet("API-117", path, {
           book_id: args.book_id,
           offset: off,
           count: lim,
         });
-        return { json: fb.json ?? {}, trace, fallbackUsed: true };
+        return { json: asRecord(fb.json), trace, fallbackUsed: true };
       }
       case "circle_forum":
       default: {
@@ -1628,30 +1634,31 @@ export class PublicRecipes extends BaseEngine {
           },
           trace,
         );
-        return { json: r.json ?? {}, trace };
+        return { json: asRecord(r.json), trace };
       }
     }
   }
 }
 
-function normalizeToc(list: any[]): NormalizedTocItem[] {
+function normalizeToc(list: readonly unknown[]): NormalizedTocItem[] {
   return list
+    .map(asRecord)
     .map((it, idx) => ({
-      item_id: String(it?.item_id || it?.id || ""),
-      title: String(it?.title || it?.item_title || ""),
-      order: Number.isFinite(Number(it?.order ?? it?.index))
-        ? Number(it?.order ?? it?.index)
+      item_id: String(it.item_id || it.id || ""),
+      title: String(it.title || it.item_title || ""),
+      order: Number.isFinite(Number(it.order ?? it.index))
+        ? Number(it.order ?? it.index)
         : idx,
-      volume_name: String(it?.volume_name || ""),
+      volume_name: String(it.volume_name || ""),
       version: String(
-        it?.version ||
-          it?.content_md5 ||
-          `fallback-${idx}-${String(it?.title || "").length}`,
+        it.version ||
+          it.content_md5 ||
+          `fallback-${idx}-${String(it.title || "").length}`,
       ),
-      ...(it?.word_number !== undefined || it?.chapter_word_number !== undefined
+      ...(it.word_number !== undefined || it.chapter_word_number !== undefined
         ? { word_count: Number(it.word_number ?? it.chapter_word_number) }
         : {}),
-      ...(it?.content_md5 ? { content_md5: String(it.content_md5) } : {}),
+      ...(it.content_md5 ? { content_md5: String(it.content_md5) } : {}),
     }))
     .filter((x) => /^\d{1,24}$/.test(x.item_id))
     .map((x, i) => ({ ...x, order: x.order >= 0 ? x.order : i }));

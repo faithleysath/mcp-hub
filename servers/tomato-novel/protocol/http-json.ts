@@ -1,4 +1,4 @@
-export function parseBigIntJson(text: string): any {
+export function parseBigIntJson(text: string): unknown {
   return JSON.parse(
     text.replace(
       /"(?:\\.|[^"\\])*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,

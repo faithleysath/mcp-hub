@@ -8,12 +8,13 @@ import {
 import { tokenizeForIndex } from "../search/bigram";
 import { searchLibraryIndex } from "../search/query";
 import type { TomatoToolContext } from "../ports";
+import type { ToolArgs, ToolInput } from "../tools";
 import { mapMarkRow } from "./parsers";
 import { getJob, jobRowToSummary, localMeta } from "./shared";
-import { handleRemotePutMark } from "./user-handlers";
+import { handleRemotePutMark } from "./user/marks-messages";
 
 export async function handlePutMark(
-  args: Record<string, any>,
+  args: ToolInput<"put_mark">,
   ctx: TomatoToolContext,
 ) {
   if ((args.scope ?? "local") === "remote")
@@ -52,7 +53,7 @@ export async function handlePutMark(
     ? await ctx.db
         .prepare("SELECT * FROM tomato_marks WHERE id = ?")
         .bind(args.mark_id)
-        .first<Record<string, any>>()
+        .first<Record<string, unknown>>()
     : null;
   if (existing && existing.origin !== "local")
     throw new TomatoInputError("Cannot overwrite a remote mark");
@@ -119,7 +120,7 @@ export async function handlePutMark(
   const full = await ctx.db
     .prepare("SELECT * FROM tomato_marks WHERE id = ?")
     .bind(markId)
-    .first<Record<string, any>>();
+    .first<Record<string, unknown>>();
   return {
     action,
     mark_id: markId,
@@ -130,7 +131,7 @@ export async function handlePutMark(
 }
 
 export async function handleSearchLibrary(
-  args: Record<string, any>,
+  args: ToolArgs<"search_library">,
   ctx: TomatoToolContext,
 ) {
   const r = await searchLibraryIndex({
@@ -138,7 +139,7 @@ export async function handleSearchLibrary(
     library: ctx.library,
     query: args.query,
     scope: args.scope ?? "all",
-    book_id: args.book_id,
+    ...(args.book_id ? { book_id: args.book_id } : {}),
     offset: args.offset ?? 0,
     limit: args.limit ?? 10,
     now: ctx.now(),
@@ -156,7 +157,7 @@ export async function handleSearchLibrary(
 }
 
 export async function handleGetLibraryStatus(
-  args: Record<string, any>,
+  args: ToolArgs<"get_library_status">,
   ctx: TomatoToolContext,
 ) {
   const trace: string[] = [];
@@ -168,7 +169,7 @@ export async function handleGetLibraryStatus(
     .prepare(
       "SELECT connected, session_status, account_id, display_name, last_verified_at FROM tomato_app_state WHERE id = 1",
     )
-    .first<Record<string, any>>();
+    .first<Record<string, unknown>>();
   const one = async (sql: string) =>
     (await ctx.db.prepare(sql).first<{ n: number }>())?.n ?? 0;
   const library = {
@@ -190,7 +191,7 @@ export async function handleGetLibraryStatus(
     .prepare(
       "SELECT * FROM tomato_archive_jobs ORDER BY updated_at DESC LIMIT 10",
     )
-    .all<Record<string, any>>();
+    .all<Record<string, unknown>>();
   const jobs = jobsRows.results
     .map(jobRowToSummary)
     .filter((j): j is NonNullable<typeof j> => Boolean(j));
@@ -264,7 +265,7 @@ async function backfillBookBodyFts(
         "SELECT id, item_id, title, upstream_version, active_r2_key, body_indexed_bytes FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL AND body_indexed_hash IS NULL ORDER BY chapter_order ASC LIMIT 100",
       )
       .bind(bookId)
-      .all<Record<string, any>>();
+      .all<Record<string, unknown>>();
     const pending = rows.results.filter(
       (r) => !attempted.has(String(r.item_id)),
     );
@@ -360,7 +361,7 @@ async function backfillBookBodyFts(
 }
 
 export async function handleManageLibrary(
-  args: Record<string, any>,
+  args: ToolInput<"manage_library">,
   ctx: TomatoToolContext,
 ) {
   const action = String(args.action);

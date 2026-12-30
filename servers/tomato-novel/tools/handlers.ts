@@ -1,26 +1,14 @@
 import { refreshReason } from "./shared";
-import type { Handlers } from "../../../shared/mcp";
-import type { tools, ToolName } from "../tools";
+import type { ToolName, ToolArgs, ToolData, TomatoHandlerOutcome } from "../tools";
 import { TomatoError } from "../errors";
 import type { TomatoToolContext } from "../ports";
-import {
-  handleDiscoverCatalog,
-  handleGetBook,
-  handleGetChapter,
-  handleGetDirectory,
-  handleListCommunity,
-  handleSearchBookText,
-  handleSearchBooks,
-} from "./public-handlers";
-import {
-  handleGetProgress,
-  handleListMarks,
-  handleListMessages,
-  handleListShelf,
-  handlePostCommunity,
-  handlePutProgress,
-  handleUpdateShelf,
-} from "./user-handlers";
+import { handleDiscoverCatalog, handleSearchBooks } from "./public/search-catalog";
+import { handleGetBook, handleGetChapter, handleGetDirectory, handleSearchBookText } from "./public/book-chapter";
+import { handleListCommunity } from "./public/community-read";
+import { handleGetProgress, handlePutProgress } from "./user/progress";
+import { handleListMarks, handleListMessages } from "./user/marks-messages";
+import { handleListShelf, handleUpdateShelf } from "./user/shelf";
+import { handlePostCommunity } from "./user/community-write";
 import {
   handleGetLibraryStatus,
   handleManageLibrary,
@@ -28,42 +16,37 @@ import {
   handleSearchLibrary,
 } from "./local-handlers";
 
-const HANDLERS = {
-  search_books: handleSearchBooks,
-  discover_catalog: handleDiscoverCatalog,
-  get_book: handleGetBook,
-  get_directory: handleGetDirectory,
-  get_chapter: handleGetChapter,
-  search_book_text: handleSearchBookText,
-  list_community: handleListCommunity,
-  post_community: handlePostCommunity,
-  list_shelf: handleListShelf,
-  update_shelf: handleUpdateShelf,
-  get_progress: handleGetProgress,
-  put_progress: handlePutProgress,
-  list_marks: handleListMarks,
-  put_mark: handlePutMark,
-  list_messages: handleListMessages,
-  search_library: handleSearchLibrary,
-  get_library_status: handleGetLibraryStatus,
-  manage_library: handleManageLibrary,
-} satisfies Handlers<typeof tools, TomatoToolContext>;
-
-export async function executeTomatoTool(
-  name: ToolName,
-  args: Record<string, unknown>,
+export async function executeTomatoTool<N extends ToolName>(
+  name: N,
+  args: ToolArgs<N>,
   ctx: TomatoToolContext,
-): Promise<{
-  data: Record<string, unknown>;
-  trace: string[];
-  refreshErrorCode?: string | null | undefined;
-}> {
-  const fn: (
-    a: Record<string, unknown>,
-    ctx: TomatoToolContext,
-  ) => Promise<Record<string, unknown>> = HANDLERS[name];
-  if (!fn) throw new TomatoError("INVALID_ARGUMENTS", "Unknown tomato tool");
-  const raw = await fn(args, ctx);
+): Promise<TomatoHandlerOutcome<N>> {
+  let raw: Record<string, unknown>;
+  switch (name) {
+    case "search_books": raw = await handleSearchBooks(args as ToolArgs<"search_books">, ctx); break;
+    case "discover_catalog": raw = await handleDiscoverCatalog(args as ToolArgs<"discover_catalog">, ctx); break;
+    case "get_book": raw = await handleGetBook(args as ToolArgs<"get_book">, ctx); break;
+    case "get_directory": raw = await handleGetDirectory(args as ToolArgs<"get_directory">, ctx); break;
+    case "get_chapter": raw = await handleGetChapter(args as ToolArgs<"get_chapter">, ctx); break;
+    case "search_book_text": raw = await handleSearchBookText(args as ToolArgs<"search_book_text">, ctx); break;
+    case "list_community": raw = await handleListCommunity(args as ToolArgs<"list_community">, ctx); break;
+    case "post_community": raw = await handlePostCommunity(args as ToolArgs<"post_community">, ctx); break;
+    case "list_shelf": raw = await handleListShelf(args as ToolArgs<"list_shelf">, ctx); break;
+    case "update_shelf": raw = await handleUpdateShelf(args as ToolArgs<"update_shelf">, ctx); break;
+    case "get_progress": raw = await handleGetProgress(args as ToolArgs<"get_progress">, ctx); break;
+    case "put_progress": raw = await handlePutProgress(args as ToolArgs<"put_progress">, ctx); break;
+    case "list_marks": raw = await handleListMarks(args as ToolArgs<"list_marks">, ctx); break;
+    case "put_mark": raw = await handlePutMark(args as ToolArgs<"put_mark">, ctx); break;
+    case "list_messages": raw = await handleListMessages(args as ToolArgs<"list_messages">, ctx); break;
+    case "search_library": raw = await handleSearchLibrary(args as ToolArgs<"search_library">, ctx); break;
+    case "get_library_status": raw = await handleGetLibraryStatus(args as ToolArgs<"get_library_status">, ctx); break;
+    case "manage_library": raw = await handleManageLibrary(args as ToolArgs<"manage_library">, ctx); break;
+    default: {
+      const _exhaustive: never = name;
+      void _exhaustive;
+      throw new TomatoError("INVALID_ARGUMENTS", "Unknown tomato tool");
+    }
+  }
   const {
     _trace,
     [refreshReason]: refreshErrorCode,
@@ -72,5 +55,9 @@ export async function executeTomatoTool(
     [refreshReason]?: string | null;
     _trace?: string[];
   };
-  return { data, refreshErrorCode, trace: Array.isArray(_trace) ? _trace : [] };
+  return {
+    data: data as ToolData<N>,
+    ...(refreshErrorCode !== undefined ? { refreshErrorCode } : {}),
+    trace: Array.isArray(_trace) ? _trace : [],
+  };
 }

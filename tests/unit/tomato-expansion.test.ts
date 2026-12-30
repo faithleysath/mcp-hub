@@ -1,4 +1,5 @@
 import { it, expect, vi } from "vitest";
+import { asRecord, dig } from "../../servers/tomato-novel/protocol/json";
 import {
   UserRecipes,
   int64ArrayJson,
@@ -11,7 +12,7 @@ import {
   parseMessageItems,
   parseUnreadSummary,
 } from "../../servers/tomato-novel/tools/parsers";
-import { handleListMessages } from "../../servers/tomato-novel/tools/user-handlers";
+import { handleListMessages } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import type { BaseEngine } from "../../servers/tomato-novel/protocol/engine-base";
 
@@ -69,8 +70,10 @@ it("int64ArrayJson preserves 19-digit literals and rejects unsafe or non-integer
 });
 
 it("parseBigIntJson converts unsafe integer literals to exact strings", () => {
-  const parsed = parseBigIntJson(
-    '{"bookmark_id":1885918940736516123,"small":12,"str":"9223372036854775807"}',
+  const parsed = asRecord(
+    parseBigIntJson(
+      '{"bookmark_id":1885918940736516123,"small":12,"str":"9223372036854775807"}',
+    ),
   );
   expect(parsed.bookmark_id).toBe("1885918940736516123");
   expect(typeof parsed.bookmark_id).toBe("string");
@@ -592,7 +595,7 @@ it("chase read/write recipes and shelfList('chase') specs and non-retry on error
     sign: "maicy",
     bag: "appRpc",
   });
-  expect(list.json.data.data_list).toBeNull();
+  expect(dig(list.json, "data", "data_list")).toBeNull();
 
   await expect(usr.shelfWrite("add_chase", ["123456"], { now: 1 })).rejects.toMatchObject({
     code: "REQUEST_FAILED",

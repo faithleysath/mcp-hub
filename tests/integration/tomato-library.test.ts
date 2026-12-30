@@ -23,8 +23,8 @@ import {
 import {
   handleSearchBooks,
   handleDiscoverCatalog,
-} from "../../servers/tomato-novel/tools/public-handlers";
-import { handleListShelf } from "../../servers/tomato-novel/tools/user-handlers";
+} from "../../servers/tomato-novel/tools/public/search-catalog";
+import { handleListShelf } from "../../servers/tomato-novel/tools/user/shelf";
 import { handlePutMark } from "../../servers/tomato-novel/tools/local-handlers";
 import {
   runArchiveSlice,

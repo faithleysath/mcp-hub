@@ -19,7 +19,7 @@ import type { Env } from "../env";
 import { attachImageBlocks, type ToolResponse } from "../codemode/images";
 import { createFilesPort } from "../policy/files";
 import type { StagedImage } from "../../shared/files-port";
-import type { TomatoRuntimeRpc } from "./tomato/rpc-types";
+import { tomatoRuntimeStub, type TomatoRuntimeRpc } from "./tomato/rpc-types";
 
 type AdapterCall = {
   internal?: boolean;
@@ -62,8 +62,8 @@ function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
       },
     ) as PublicRecipes & UserRecipes;
   return {
-    pub: makeProxy("pub") as unknown as TomatoApi["pub"],
-    usr: makeProxy("usr") as unknown as TomatoApi["usr"],
+    pub: makeProxy("pub") as PublicRecipes,
+    usr: makeProxy("usr") as UserRecipes,
   };
 }
 
@@ -87,9 +87,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       undefined,
       true,
     );
-  const stub = ns.get(
-    ns.idFromName("tomato-runtime"),
-  ) as unknown as TomatoRuntimeRpc;
+  const stub = tomatoRuntimeStub(ns);
   const def = tomatoTools.find((t) => t.name === tool);
   const parsed = def?.inputSchemaObj.safeParse(c.data.params.arguments ?? {});
 

@@ -1,5 +1,11 @@
 import { $, all, el, showDialog } from "./ui.js";
 import { renderQrSvg } from "./app-qr";
+import {
+  initialQrState,
+  reduceQr,
+  type QrEvent,
+  type QrFlowState,
+} from "./app-account-qr-state";
 
 import type {
   AppLoginMethod as LoginMethod,
@@ -133,6 +139,12 @@ export function appAccount(slug: string) {
   let qrEnd = 0;
   let qrPollMs = 2000;
   let retryAction: (() => void) | null = null;
+  let qrState: QrFlowState = initialQrState();
+
+  function dispatchQr(event: QrEvent): QrFlowState {
+    qrState = reduceQr(qrState, event);
+    return qrState;
+  }
 
   function stopTimers() {
     clearTimeout(pollTimer);
@@ -226,6 +238,7 @@ export function appAccount(slug: string) {
   }
 
   function leave() {
+    dispatchQr({ type: "close", epoch: qrState.epoch });
     const oldAttempt = attemptId;
     flowToken++;
     stopTimers();
@@ -304,7 +317,7 @@ export function appAccount(slug: string) {
     }
     const data = (await res.json().catch(() => null)) as Record<
       string,
-      any
+      unknown
     > | null;
     if (!res.ok) {
       const err = (data?.error ?? {}) as { code?: string };
@@ -731,6 +744,7 @@ export function appAccount(slug: string) {
   }
 
   function cancelFlow(selected = method) {
+    dispatchQr({ type: "cancel", epoch: qrState.epoch });
     flowToken++;
     stopTimers();
     opAbort?.abort();
@@ -751,6 +765,7 @@ export function appAccount(slug: string) {
     }
     reset("pending", "checking");
     method = "qr";
+    dispatchQr({ type: "start", epoch: flowToken });
     waiting("正在获取二维码…");
     view.append(btn("取消并返回", () => cancelFlow(), "plain back"));
     const token = flowToken;
@@ -764,15 +779,25 @@ export function appAccount(slug: string) {
         ctrl.signal,
       );
       if (!box.open || token !== flowToken) return;
-      attemptId = data.attempt_id;
-      qrMatrix = data.matrix;
-      qrEnd = data.expires_at;
+      const started = dispatchQr({
+        type: "started",
+        epoch: token,
+        attemptId: data.attempt_id,
+        expiresAt: data.expires_at,
+        pollMs: qrPollMs,
+        matrix: data.matrix,
+      });
+      if (started.kind !== "waiting") return;
+      attemptId = started.attemptId;
+      qrMatrix = started.matrix;
+      qrEnd = started.expiresAt;
       drawQrPane("waiting");
       schedulePoll(qrPollMs, token);
     } catch (e) {
       if (!box.open || token !== flowToken || ctrl.signal.aborted) return;
       opAbort = null;
       const err = e instanceof HttpError ? e : new HttpError(0, "TIMEOUT", "t");
+      dispatchQr({ type: "cancel", epoch: token });
       disconnected("qr");
       alertBar(err.message, () => void startQr());
     }
@@ -829,6 +854,14 @@ export function appAccount(slug: string) {
 
   function expireQr(step: "expired" | "failed" = "expired") {
     const old = attemptId;
+    const event = step === "failed" ? "poll_failed" : "poll_expired";
+    if (old)
+      dispatchQr({
+        type: event,
+        epoch: qrState.epoch,
+        attemptId: old,
+        ...(step === "failed" ? { message: "扫码失败" } : {}),
+      });
     flowToken++;
     stopTimers();
     abortOps();
@@ -857,6 +890,11 @@ export function appAccount(slug: string) {
         return;
       if (message.hidden === false) clearAlert();
       if (data.status === "confirmed" && data.account) {
+        dispatchQr({
+          type: "poll_connected",
+          epoch: token,
+          attemptId: currentAttempt,
+        });
         account = data.account;
         attemptId = "";
         qrMatrix = null;
@@ -873,9 +911,30 @@ export function appAccount(slug: string) {
         if (data.error_code === "SUPERSEDED_BY_NEWER_LOGIN") void load();
         return;
       }
-      if (data.status === "scanned" && stage !== "scanned")
-        drawQrPane("scanned");
-      if (data.expires_at > Date.now()) qrEnd = data.expires_at;
+      if (data.status === "scanned") {
+        const next = dispatchQr({
+          type: "poll_scanned",
+          epoch: token,
+          attemptId: currentAttempt,
+          ...(data.expires_at > Date.now()
+            ? { expiresAt: data.expires_at }
+            : {}),
+        });
+        if (next.kind === "scanned") {
+          qrEnd = next.expiresAt;
+          if (stage !== "scanned") drawQrPane("scanned");
+        }
+      } else {
+        dispatchQr({
+          type: "poll_waiting",
+          epoch: token,
+          attemptId: currentAttempt,
+          ...(data.expires_at > Date.now()
+            ? { expiresAt: data.expires_at }
+            : {}),
+        });
+        if (data.expires_at > Date.now()) qrEnd = data.expires_at;
+      }
       schedulePoll(qrPollMs, token);
     } catch (e) {
       if (

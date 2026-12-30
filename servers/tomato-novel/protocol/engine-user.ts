@@ -2,6 +2,7 @@ import { TomatoError, TomatoInputError } from "../errors";
 import { H_SINF_B, H_SINF_C } from "./engine-base";
 import type { LaneCallSpec } from "./lanes";
 import type { BaseEngine } from "./engine-base";
+import { asArray, asRecord, dig, str, type JsonRecord } from "./json";
 
 type Trace = string[];
 
@@ -59,8 +60,8 @@ export class UserRecipes {
       | "react"
       | "delete_comment"
       | "delete_reply",
-    args: Record<string, any>,
-  ): Promise<{ data: Record<string, any>; trace: Trace }> {
+    args: JsonRecord,
+  ): Promise<{ data: JsonRecord; trace: Trace }> {
     const trace: Trace = [];
     if (action === "delete_comment") {
       await this.writeCall(
@@ -187,16 +188,17 @@ export class UserRecipes {
         trace,
         "API-119",
       );
+      const data = asRecord(r.json).data;
       const cid =
-        r.json?.data?.comment_id ??
-        r.json?.data?.comment?.comment_id ??
-        r.json?.data?.comment_info?.comment_id ??
-        r.json?.data?.id ??
+        dig(data, "comment_id") ??
+        dig(data, "comment", "comment_id") ??
+        dig(data, "comment_info", "comment_id") ??
+        dig(data, "id") ??
         "";
       const sidRaw =
-        r.json?.data?.comment_info?.common?.service_id ??
-        r.json?.data?.comment?.common?.service_id ??
-        r.json?.data?.common?.service_id;
+        dig(data, "comment_info", "common", "service_id") ??
+        dig(data, "comment", "common", "service_id") ??
+        dig(data, "common", "service_id");
       const sid = Number(sidRaw);
       return {
         data: {
@@ -213,7 +215,7 @@ export class UserRecipes {
       const paraContent = String(args.para_content ?? "");
       const paraIdx = Number(args.para_index ?? 0);
       // Never include comment_type on API-120 (verified upstream rule).
-      const bodyObj: Record<string, any> = {
+      const bodyObj: JsonRecord = {
         business_param: {
           book_id: args.book_id,
           item_version: String(args.item_version ?? "0"),
@@ -250,16 +252,17 @@ export class UserRecipes {
         trace,
         "API-120",
       );
+      const data = asRecord(r.json).data;
       const rid =
-        r.json?.data?.reply_id ??
-        r.json?.data?.reply?.reply_id ??
-        r.json?.data?.reply_info?.reply_id ??
+        dig(data, "reply_id") ??
+        dig(data, "reply", "reply_id") ??
+        dig(data, "reply_info", "reply_id") ??
         "";
       const sidRaw =
-        r.json?.data?.reply?.Common?.service_id ??
-        r.json?.data?.reply?.common?.service_id ??
-        r.json?.data?.reply_info?.common?.service_id ??
-        r.json?.data?.comment_info?.common?.service_id;
+        dig(data, "reply", "Common", "service_id") ??
+        dig(data, "reply", "common", "service_id") ??
+        dig(data, "reply_info", "common", "service_id") ??
+        dig(data, "comment_info", "common", "service_id");
       const sid = Number(sidRaw);
       return {
         data: {
@@ -279,7 +282,7 @@ export class UserRecipes {
       dislike: 10,
       undislike: 11,
     };
-    const actionType = actionMap[args.reaction] ?? 8;
+    const actionType = actionMap[str(args.reaction)] ?? 8;
     await this.writeCall(
       {
         method: "POST",
@@ -311,7 +314,7 @@ export class UserRecipes {
 
   async shelfList(
     upstream: "shelf" | "history" | "enrich" | "chase",
-    payload: Record<string, any>,
+    payload: JsonRecord,
   ) {
     const trace: Trace = [];
     if (upstream === "chase") {
@@ -334,7 +337,7 @@ export class UserRecipes {
           upstreamCode: r.code ?? undefined,
           trace,
         });
-      return { json: r.json ?? {}, trace };
+      return { json: asRecord(r.json), trace };
     }
     if (upstream === "shelf") {
       const r = await this.b.run(
@@ -350,17 +353,17 @@ export class UserRecipes {
         },
         trace,
       );
-      return { json: r.json ?? {}, trace };
+      return { json: asRecord(r.json), trace };
     }
     if (upstream === "history") {
       const valid = (r: {
         status: number;
         code: number | string | null;
-        json: any;
+        json: unknown;
       }) =>
         r.status === 200 &&
         Number(r.code) === 0 &&
-        Array.isArray(r.json?.data?.data_list);
+        Array.isArray(dig(r.json, "data", "data_list"));
       const fail = (r: { status: number; code: number | string | null }) =>
         new TomatoError("REQUEST_FAILED", "History upstream failed", {
           retryable: true,
@@ -396,7 +399,7 @@ export class UserRecipes {
           },
           trace,
         );
-        if (valid(app)) return { json: app.json ?? {}, trace };
+        if (valid(app)) return { json: asRecord(app.json), trace };
       } catch (e) {
         if (e instanceof TomatoError && e.code === "TOOL_NOT_ALLOWED") throw e;
       }
@@ -428,7 +431,7 @@ export class UserRecipes {
         trace,
       );
       if (!valid(web)) throw fail(web);
-      return { json: web.json ?? {}, trace };
+      return { json: asRecord(web.json), trace };
     }
     const r = await this.b.run(
       {
@@ -440,15 +443,18 @@ export class UserRecipes {
         sign: "none",
         web: true,
         bodyObj: {
-          books: (payload.books as any[]).slice(0, 20).map((x) => ({
-            book_id: String(x.book_id),
-            item_id: String(x.item_id ?? "0"),
-          })),
+          books: asArray(payload.books)
+            .slice(0, 20)
+            .map(asRecord)
+            .map((x) => ({
+              book_id: String(x.book_id),
+              item_id: String(x.item_id ?? "0"),
+            })),
         },
       },
       trace,
     );
-    return { json: r.json ?? {}, trace };
+    return { json: asRecord(r.json), trace };
   }
 
   async shelfWrite(
@@ -480,14 +486,17 @@ export class UserRecipes {
         "API-171",
         { noRetry: true },
       );
-      const failIds = r.json?.data?.fail_bookids;
-      if (!(failIds === null || (Array.isArray(failIds) && failIds.length === 0)))
+      const failIds = dig(r.json, "data", "fail_bookids");
+      if (!(
+        failIds === null ||
+        (Array.isArray(failIds) && failIds.length === 0)
+      ))
         throw new TomatoError(
           "REQUEST_FAILED",
           "Chase update result unconfirmed; verify chase list before manual retry",
           { retryable: false, trace },
         );
-      return { json: r.json, trace };
+      return { json: asRecord(r.json), trace };
     }
     const SHELF_QS = {
       aid: "1967",
@@ -520,7 +529,7 @@ export class UserRecipes {
         trace,
         "API-134",
       );
-      return { json: r.json, trace };
+      return { json: asRecord(r.json), trace };
     }
     if (action === "remove") {
       const r = await this.writeCall(
@@ -546,7 +555,7 @@ export class UserRecipes {
         trace,
         "API-135",
       );
-      return { json: r.json, trace };
+      return { json: asRecord(r.json), trace };
     }
     const r = await this.writeCall(
       {
@@ -576,7 +585,7 @@ export class UserRecipes {
       trace,
       "API-136",
     );
-    return { json: r.json, trace };
+    return { json: asRecord(r.json), trace };
   }
 
   async progressList(
@@ -617,10 +626,10 @@ export class UserRecipes {
           upstreamCode: r.code ?? undefined,
           trace,
         });
-      const d = r.json?.data;
+      const d = asRecord(r.json).data;
       return {
-        list: Array.isArray(d) ? d : [],
-        json: r.json ?? {},
+        list: asArray(d),
+        json: asRecord(r.json),
         trace,
       };
     }
@@ -638,11 +647,12 @@ export class UserRecipes {
         },
         trace,
       );
-      const d = r.json?.data;
+      const d = asRecord(r.json).data;
+      const data = asRecord(d);
       const arr = Array.isArray(d)
         ? d
-        : d?.data_list || d?.list || d?.progress_list || [];
-      return { list: Array.isArray(arr) ? arr : [], json: r.json ?? {}, trace };
+        : data.data_list || data.list || data.progress_list;
+      return { list: asArray(arr), json: asRecord(r.json), trace };
     }
     const r = await this.b.run(
       {
@@ -660,11 +670,11 @@ export class UserRecipes {
       },
       trace,
     );
-    const data = r.json?.data;
-    const list = Array.isArray(data)
-      ? data.map((x) => String(typeof x === "object" ? x?.item_id : x))
-      : [];
-    return { list, json: r.json ?? {}, trace };
+    const data = asRecord(r.json).data;
+    const list = asArray(data).map((x) =>
+      String(typeof x === "object" ? asRecord(x).item_id : x),
+    );
+    return { list, json: asRecord(r.json), trace };
   }
 
   async progressUpload(input: {
@@ -716,7 +726,7 @@ export class UserRecipes {
       trace,
       "API-142",
     );
-    return { json: r.json, trace };
+    return { json: asRecord(r.json), trace };
   }
 
   async marksRemote(
@@ -725,7 +735,7 @@ export class UserRecipes {
       book_id?: string;
       offset?: number;
       limit?: number;
-      entries?: Record<string, any>[];
+      entries?: JsonRecord[];
       bookmark_ids?: string[];
     } = {},
   ) {
@@ -750,7 +760,7 @@ export class UserRecipes {
         "API-168",
         { noRetry: true },
       );
-      return { json: r.json ?? {}, trace };
+      return { json: asRecord(r.json), trace };
     }
     if (kind === "delete") {
       const ids = opts.bookmark_ids ?? [];
@@ -771,7 +781,7 @@ export class UserRecipes {
         "API-169",
         { noRetry: true },
       );
-      const dcRaw = r.json?.data?.del_count;
+      const dcRaw = dig(r.json, "data", "del_count");
       const dc = Number(dcRaw);
       if (
         dcRaw === undefined ||
@@ -785,7 +795,7 @@ export class UserRecipes {
           "Bookmark delete count unconfirmed; verify remote list before retry",
           { retryable: false, trace },
         );
-      return { json: r.json ?? {}, status: r.status, code: r.code, trace };
+      return { json: asRecord(r.json), status: r.status, code: r.code, trace };
     }
     const qs = { aid: "1967", iid: "0", version_code: "74132" };
     if (kind === "books") {
@@ -808,7 +818,7 @@ export class UserRecipes {
         },
         trace,
       );
-      return { json: r.json ?? {}, status: r.status, code: r.code, trace };
+      return { json: asRecord(r.json), status: r.status, code: r.code, trace };
     }
     // App signed list returns form=3 notes (with `notes`) that the web list omits.
     const r = await this.b.run(
@@ -831,7 +841,7 @@ export class UserRecipes {
     if (
       r.status !== 200 ||
       (r.code !== 0 && r.code !== "0") ||
-      !Array.isArray(r.json?.data?.bookmark_data)
+      !Array.isArray(dig(r.json, "data", "bookmark_data"))
     )
       throw new TomatoError("REQUEST_FAILED", "Marks list upstream failed", {
         retryable: this.b.isRateSignal(r),
@@ -839,7 +849,7 @@ export class UserRecipes {
         upstreamCode: r.code ?? undefined,
         trace,
       });
-    return { json: r.json ?? {}, status: r.status, code: r.code, trace };
+    return { json: asRecord(r.json), status: r.status, code: r.code, trace };
   }
 
   async messages(
@@ -859,7 +869,10 @@ export class UserRecipes {
       version_name: "7.3.9.32",
       channel: "xiaomi_1967_64",
     };
-    const limit = Math.min(50, Math.max(1, Math.floor(Number(opts.limit) || 20)));
+    const limit = Math.min(
+      50,
+      Math.max(1, Math.floor(Number(opts.limit) || 20)),
+    );
     const base = {
       lane: "user" as const,
       host: H_SINF_C,
@@ -868,7 +881,7 @@ export class UserRecipes {
       bag: "j3" as const,
       deviceKind: "j3" as const,
       device: dev73932,
-      headers: { "x-ss-dp": "1967", "lc": "101" },
+      headers: { "x-ss-dp": "1967", lc: "101" },
       timeoutMs: 15_000,
     };
     let apiId: string;
@@ -905,10 +918,7 @@ export class UserRecipes {
         msg_group_type: String(groupType),
       };
     }
-    const r = await this.b.run(
-      { ...base, apiId, path, query },
-      trace,
-    );
+    const r = await this.b.run({ ...base, apiId, path, query }, trace);
     if (r.status !== 200 || Number(r.code) !== 0)
       throw new TomatoError("REQUEST_FAILED", "Messages upstream failed", {
         retryable: this.b.isRateSignal(r),
@@ -916,6 +926,6 @@ export class UserRecipes {
         upstreamCode: r.code ?? undefined,
         trace,
       });
-    return { json: r.json ?? {}, trace };
+    return { json: asRecord(r.json), trace };
   }
 }

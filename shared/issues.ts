@@ -1,11 +1,18 @@
 import { z } from "zod";
 
+type SchemaNode = {
+  type?: string;
+  enum?: unknown[];
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode>;
+};
+
 export function formatZodIssues(schema: z.ZodObject, error: z.ZodError) {
-  const root = z.toJSONSchema(schema, { io: "input" });
+  const root = z.toJSONSchema(schema, { io: "input" }) as SchemaNode;
   return error.issues
     .slice(0, 4)
     .map((issue) => {
-      let field: any = root;
+      let field: SchemaNode = root;
       const path: string[] = [];
       for (const key of issue.path) {
         if (
@@ -13,7 +20,7 @@ export function formatZodIssues(schema: z.ZodObject, error: z.ZodError) {
           field.properties &&
           Object.hasOwn(field.properties, key)
         ) {
-          field = field.properties[key];
+          field = field.properties[key]!;
           path.push(key);
         } else if (
           typeof key === "number" &&
@@ -22,7 +29,7 @@ export function formatZodIssues(schema: z.ZodObject, error: z.ZodError) {
           key < 10000 &&
           field.items
         ) {
-          field = field.items;
+          field = field.items!;
           path.push(String(key));
         } else {
           path.length = 0;
@@ -40,7 +47,7 @@ export function formatZodIssues(schema: z.ZodObject, error: z.ZodError) {
           break;
         case "invalid_value":
           reason =
-            field.enum?.length <= 6
+            field.enum && field.enum.length <= 6
               ? "expected " + field.enum.join("|")
               : "invalid choice";
           break;

@@ -1,4 +1,5 @@
 import { it, expect, vi } from "vitest";
+import { asArray, asRecord, dig } from "../../servers/tomato-novel/protocol/json";
 import { TomatoError } from "../../servers/tomato-novel/errors";
 import {
   sm3,
@@ -503,6 +504,27 @@ it("decrypts AES items, parses <p idx> paragraphs and rejects PUA or empty bodie
   expect(parseChapterHtml("   ").valid).toBe(false);
 });
 
+it.each([[1, 1], ["1", 1], [undefined, 0]] as const)(
+  "fetchBatch155 handles crypt_status %j",
+  async (crypt_status, expected) => {
+    const id = "7777777777777777777";
+    const content = "<p>" + "章节正文".repeat(20) + "</p>";
+    const { ports } = mockPorts(() => makeTrRes(200, JSON.stringify({
+      code: 0, data: { [id]: { code: 0, crypt_status, content } },
+    })));
+    const engine = new TomatoProtocolEngine(ports, AbortSignal.timeout(5000));
+    const batch = await engine.pub.fetchBatch155("7422707296066604094", [id]);
+    expect(batch.cleanCount).toBe(expected);
+  },
+);
+
+it("preserves direct API-092 summary arrays", async () => {
+  const data = [{ item_id: "777", summary: "example" }];
+  const { ports } = mockPorts(() => makeTrRes(200, JSON.stringify({ code: 0, data })));
+  const engine = new TomatoProtocolEngine(ports, AbortSignal.timeout(5000));
+  expect((await engine.pub.summaries("123", ["777"])).data).toEqual(data);
+});
+
 it("executes the 4 fallback chains including CM 156 and never auto-retries writes", async () => {
   const html =
     '<p idx="0">这是一段足够长的章节正文内容，用于通过非空校验门槛，确保测试章节完全有效可读取。</p><p idx="3">宁姚与萧炎在剑气长城相遇。</p>';
@@ -700,7 +722,7 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
     offset: 0,
   });
   expect(cr.fallbackUsed).toBe(true);
-  expect(cr.json.data.comment[0].text).toBe("hi");
+  expect(asRecord(asArray(dig(cr.json, "data", "comment"))[0]).text).toBe("hi");
   const pr = await cEng.pub.communityRead("para_comments", {
     book_id: "7422707296066604094",
     item_id: "7777777777777777777",
@@ -984,7 +1006,7 @@ it("reads API-133 history from signed App list/v1 and falls back to Web with err
     appOk.ports,
     AbortSignal.timeout(5000),
   ).usr.shelfList("history", { offset: 0 });
-  expect(appRes.json.data.data_list).toHaveLength(1);
+  expect(dig(appRes.json, "data", "data_list")).toHaveLength(1);
   expect(appOk.calls).toHaveLength(1);
   expect(appOk.calls[0]!.url).toContain(
     "/reading/bookapi/read_history/list/v1/",
@@ -1009,7 +1031,8 @@ it("reads API-133 history from signed App list/v1 and falls back to Web with err
     fb.ports,
     AbortSignal.timeout(5000),
   ).usr.shelfList("history", { offset: 0 });
-  expect(fbRes.json.data.data_list[0].book_id).toBe(row.book_id);
+  const books = asArray(dig(fbRes.json, "data", "data_list"));
+  expect(asRecord(books[0]).book_id).toBe(row.book_id);
   expect(fb.calls).toHaveLength(2);
   expect(new URL(fb.calls[1]!.url).hostname).toBe("fanqienovel.com");
   expect(fb.calls[1]!.headers.Origin).toBe("https://fanqienovel.com");
@@ -1159,7 +1182,7 @@ it("uses sort=3 for latest reviews and signed maicy primary for API-112/117", as
     offset: 0,
   });
   expect(cc.fallbackUsed).toBe(true);
-  expect(cc.json.data.comment).toHaveLength(1);
+  expect(dig(cc.json, "data", "comment")).toHaveLength(1);
   expect(new URL(unsignedFallback.calls[1]!.url).hostname).toBe(
     "reading.snssdk.com",
   );

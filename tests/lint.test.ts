@@ -24,6 +24,81 @@ import tools from "../catalog/tools.json";
 import { services, type Service } from "../shared/services";
 import { z } from "zod";
 const api = new API();
+it("rejects the historical type escape hatches and allows their explicit boundaries", () => {
+  expect(
+    lint(
+      api,
+      "servers/tomato-novel/tools/user-handlers.ts",
+      "const args: Record<string, any> = {};",
+    ),
+  ).toContain("ts/no-explicit-any");
+  expect(
+    lint(
+      api,
+      "servers/tomato-novel/tools/user-handlers.ts",
+      "// @ts-ignore\nconst value = 1;",
+    ),
+  ).toContain("ts/no-suppression");
+  expect(
+    lint(
+      api,
+      "gateway/adapters/tomato.ts",
+      "const stub = value as unknown as Rpc;",
+    ),
+  ).toContain("ts/no-double-cast");
+  expect(
+    lint(
+      api,
+      "servers/tomato-novel/protocol/j3/aes.ts",
+      "// @ts-nocheck\nconst value = 1;",
+    ),
+  ).toEqual([]);
+  expect(
+    lint(api, "tests/example.test.ts", "// @ts-expect-error\nconst value = 1;"),
+  ).toEqual([]);
+});
+it("limits type exceptions by file and directive", () => {
+  const j3 = "servers/tomato-novel/protocol/j3/";
+  for (const file of ["new.ts", "aes.ts"]) {
+    expect(lint(api, j3 + file, "// @ts-ignore\nlet x: any;")).toEqual(
+      expect.arrayContaining(["ts/no-suppression", "ts/no-explicit-any"]),
+    );
+  }
+  expect(lint(api, j3 + "new.ts", "// @ts-nocheck")).toContain(
+    "ts/no-suppression",
+  );
+  for (const file of [
+    "tests/unit/x.test.ts",
+    "tests/helper.ts",
+    "web/client/x.test.ts",
+  ]) {
+    for (const directive of ["nocheck", "ignore"])
+      expect(lint(api, file, "// @ts-" + directive)).toContain(
+        "ts/no-suppression",
+      );
+    expect(lint(api, file, "// @ts-expect-error")).toEqual([]);
+  }
+  const jsx = "web/jsx/jsx-runtime.ts";
+  expect(lint(api, jsx, "let props: any;")).toEqual([]);
+  expect(lint(api, jsx, "// @ts-expect-error")).toContain("ts/no-suppression");
+});
+it("reports one suppression at its directive and rejects parenthesized double casts", () => {
+  const path = "gateway/adapters/tomato.ts";
+  const positions: string[] = [];
+  lint(
+    api,
+    path,
+    "const x = 0;\n// @ts-ignore\nconst y = x;",
+    undefined,
+    (d) => {
+      if (d.rule === "ts/no-suppression") positions.push(d.position);
+    },
+  );
+  expect(positions).toEqual(["2:4"]);
+  expect(lint(api, path, "const stub = (x as unknown) as Rpc;")).toContain(
+    "ts/no-double-cast",
+  );
+});
 it("keeps animation definitions at stylesheet root", () => {
   const frames = "@keyframes pet { to {opacity: 1} }";
   expect(styleLint("garden.css", frames)).toEqual([]);
@@ -735,8 +810,18 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
     },
     outputSchema: {
       type: "object",
+      required: ["freshness"],
       properties: {
         title: { type: "string" },
+        freshness: {
+          type: "object",
+          properties: {
+            fetched_at: { type: "string" },
+            ttl_sec: { type: "integer" },
+            cached: { type: "boolean" },
+          },
+          required: ["fetched_at", "ttl_sec", "cached"],
+        },
         next_offset: { type: ["integer", "null"] },
       },
     },
@@ -749,6 +834,30 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
       limits: PROMPT_LIMITS.service,
     }),
   ).toEqual([]);
+
+  const { freshness, ...rest } = baseTool.outputSchema.properties;
+  for (const outputSchema of [
+    { required: ["freshness"], properties: rest },
+    { ...baseTool.outputSchema, required: [] },
+    ...[
+      { type: "null" },
+      { ...freshness, required: [] },
+      { ...freshness, properties: {} },
+      { anyOf: [freshness, { type: "null" }] },
+    ].map((value) => ({
+      required: ["freshness"],
+      properties: { ...rest, freshness: value },
+    })),
+  ]) {
+    expect(
+      lintPromptGroup({
+        scope: "tomato-novel",
+        instructions: "使用 get_sample，续页传 next_offset。",
+        tools: [{ ...baseTool, outputSchema }],
+        limits: PROMPT_LIMITS.service,
+      }),
+    ).toContain("tomato-novel.get_sample: business-freshness");
+  }
 
   const errs = lintPromptGroup({
     scope: "tomato-novel",

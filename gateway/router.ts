@@ -8,7 +8,7 @@ import { hub } from "./codemode";
 import type { Env } from "./env";
 import { oauth, cleanup } from "./oauth/http";
 import { rpc } from "./mcp/http";
-import type { TomatoRuntimeRpc } from "./adapters/tomato/rpc-types";
+import { tomatoRuntimeStub } from "./adapters/tomato/rpc-types";
 
 export type { Env } from "./env";
 export default {
@@ -22,9 +22,7 @@ export default {
     try {
       const ns = env.TOMATO_RUNTIME;
       if (ns) {
-        const stub = ns.get(
-          ns.idFromName("tomato-runtime"),
-        ) as unknown as TomatoRuntimeRpc;
+        const stub = tomatoRuntimeStub(ns);
         await stub.reconcileFromCron();
       }
     } catch {

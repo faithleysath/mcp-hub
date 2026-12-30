@@ -1,3 +1,4 @@
+import { parseTopics, parseHighlights, parseParaCounts, rawCommunityListLength } from "../../servers/tomato-novel/tools/parsers";
 import { migrate } from "../migrations";
 import { it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -14,17 +15,15 @@ import { buildFtsQuery } from "../../servers/tomato-novel/search/bigram";
 import {
   handleGetBook,
   handleGetDirectory,
-  handleListCommunity,
   handleSearchBookText,
-} from "../../servers/tomato-novel/tools/public-handlers";
+} from "../../servers/tomato-novel/tools/public/book-chapter";
 import {
-  handleGetProgress,
-  handleListMarks,
-  handleListShelf,
-  handlePostCommunity,
-  handlePutProgress,
-  handleUpdateShelf,
-} from "../../servers/tomato-novel/tools/user-handlers";
+  handleListCommunity,
+} from "../../servers/tomato-novel/tools/public/community-read";
+import { handleGetProgress, handlePutProgress } from "../../servers/tomato-novel/tools/user/progress";
+import { handleListMarks } from "../../servers/tomato-novel/tools/user/marks-messages";
+import { handleListShelf, handleUpdateShelf } from "../../servers/tomato-novel/tools/user/shelf";
+import { handlePostCommunity } from "../../servers/tomato-novel/tools/user/community-write";
 import {
   handleGetLibraryStatus,
   handleManageLibrary,
@@ -277,7 +276,7 @@ it("P1-6 get_book subview validation, local author_id priority and related pagin
     "short_story",
     "urge",
     "short_url",
-  ]) {
+  ] as const) {
     await expect(
       handleGetBook({ view, book_id: undefined }, ctx),
     ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
@@ -658,6 +657,66 @@ it("P1-4 list_community cursor roundtrip, author_user_id, local book_id lookup a
   expect(counts.next_cursor).toBeNull();
   expect(counts.next_offset).toBeNull();
 }, 60_000);
+
+it("persists a direct book review array in a real D1 snapshot", async () => {
+  const bid = bookId();
+  const json = { code: 0, data: [{ comment_id: "123", text: "example" }] };
+  const ctx = makeCtx({ pub: { communityRead: async () => ({ json, trace: [] }) } });
+  const result = await handleListCommunity({ kind: "book_reviews", book_id: bid }, ctx);
+  expect(result).toMatchObject({ returned: 1, comments: json.data });
+  const row = await tdb.prepare("SELECT payload_json FROM tomato_snapshots WHERE entity_id = ?")
+    .bind(bid).first<{ payload_json: string }>();
+  expect(JSON.parse(row!.payload_json)).toMatchObject({ returned: 1, comments: json.data });
+  expect(rawCommunityListLength(json, "book_reviews")).toBe(1);
+});
+
+it("stores a direct API-092 summary array in exactly one chapter", async () => {
+  const bid = bookId();
+  const items = tocItems(2);
+  await syncDirectoryRows(tdb, bid, items, "toc", nowMs());
+  const item_id = items[1]!.item_id;
+  const data = [{ item_id, summary: "example" }];
+  const ctx = makeCtx({ pub: { summaries: async () => ({ data, trace: [] }) } });
+  const result = await handleGetDirectory({ mode: "summaries", book_id: bid, item_ids: [item_id] }, ctx);
+  expect(result.chapters).toMatchObject(data);
+  const rows = await tdb.prepare("SELECT item_id FROM tomato_chapters WHERE book_id = ? AND summary_text = ?")
+    .bind(bid, "example").all();
+  expect(rows.results).toEqual([{ item_id }]);
+});
+
+it("preserves missing chapters in a partial API-092 summary array with item IDs", async () => {
+  const bid = bookId();
+  const items = tocItems(2);
+  await syncDirectoryRows(tdb, bid, items, "toc", nowMs());
+  const first = items[0]!.item_id;
+  const second = items[1]!.item_id;
+  await tdb.prepare("UPDATE tomato_chapters SET summary_text = ? WHERE item_id = ?")
+    .bind("旧摘要", first).run();
+  const data = [{ item_id: second, summary: "新摘要222" }];
+  const ctx = makeCtx({ pub: { summaries: async () => ({ data, trace: [] }) } });
+  const result = await handleGetDirectory(
+    { mode: "summaries", book_id: bid, item_ids: [first, second] },
+    ctx,
+  );
+  expect(result.chapters).toMatchObject([{ item_id: first }, data[0]]);
+  expect(result.chapters[0]).not.toHaveProperty("summary");
+  const rows = await tdb.prepare("SELECT item_id, summary_text FROM tomato_chapters WHERE book_id = ?")
+    .bind(bid).all();
+  expect(rows.results).toEqual(expect.arrayContaining([
+    { item_id: first, summary_text: "旧摘要" },
+    { item_id: second, summary_text: "新摘要222" },
+  ]));
+});
+
+it("reads direct topic and highlight arrays", () => {
+  const topics = [{ topic_id: "123", title: "example" }];
+  expect(parseTopics({ data: topics })).toEqual(topics);
+  expect(parseHighlights({ data: [{ content: "example" }] }, false)).toEqual([{ text: "example" }]);
+});
+
+it("reads nonzero paragraph counts from an indexed array", () => {
+  expect(parseParaCounts({ code: 0, data: { data: [0, 3] } })).toEqual([{ para_index: 1, count: 3 }]);
+});
 
 it("Additional real D1 handlers: get_directory item_info/summaries, search_book_text, put_progress, update_shelf", async () => {
   const bid = bookId();

@@ -1,277 +1,33 @@
-import { selectByIds } from "../../../shared/d1";
-import { TomatoError, TomatoInputError } from "../errors";
-import { bookWindowSec, FRESHNESS_SECONDS } from "../freshness/matrix";
-import { readWithSnapshot } from "../freshness/coordinator";
-import { parseChapterHtml } from "../protocol/device";
-import {
-  readStoredChapter,
-  saveChapterBody,
-  syncDirectoryRows,
-  upsertBooks,
-} from "../storage/library-store";
-import type { TomatoToolContext } from "../ports";
-import {
-  bookCards,
-  detailBook,
-  parseAuthorData,
-  parseCategories,
-  parseComments,
-  parseHighlights,
-  parseHotTerms,
-  parseParaCounts,
-  parseSearchBooks,
-  parseSuggestions,
-  parseTopics,
-  parseMallChannels,
-  parseTags,
-  rawCommunityListLength,
-  toInt,
-  cleanText,
-} from "./parsers";
-import {
-  accountScope,
-  bookRowToCard,
-  getChapterRow,
-  loadChapterFromR2,
-  localMeta,
-  pickBase,
-  sliceParagraphs,
-} from "./shared";
+import { selectByIds } from "../../../../shared/d1";
+import { TomatoError, TomatoInputError } from "../../errors";
+import { bookWindowSec, FRESHNESS_SECONDS } from "../../freshness/matrix";
+import { readWithSnapshot } from "../../freshness/coordinator";
+import { parseChapterHtml } from "../../protocol/device";
+import { asArray, asRecord, bool, dig, num, optNum, optStr, str } from "../../protocol/json";
+import { readStoredChapter, saveChapterBody, syncDirectoryRows, upsertBooks } from "../../storage/library-store";
+import type { TomatoToolContext } from "../../ports";
+import { bookCards, detailBook, parseAuthorData, parseCategories, parseComments, parseHighlights, parseHotTerms, parseParaCounts, parseSearchBooks, parseSuggestions, parseTopics, parseMallChannels, parseTags, rawCommunityListLength, toInt, cleanText } from "../parsers";
+import { accountScope, bookRowToCard, getChapterRow, loadChapterFromR2, localMeta, pickBase, sliceParagraphs } from "../shared";
+import type { ToolInput } from "../../tools";
+
+type BookRow = {
+  book_id: string;
+  title: string | null;
+  author_id: string | null;
+  tags_json: string | null;
+  creation_status: string | null;
+  detail_fetched_at: number | null;
+  toc_fetched_at: number | null;
+  [key: string]: string | number | null;
+};
 
 function requireId(v: string | undefined, label: string): string {
   if (!v) throw new TomatoInputError(`${label} is required`);
   return v;
 }
 
-export async function handleSearchBooks(
-  args: Record<string, any>,
-  ctx: TomatoToolContext,
-) {
-  const mode = args.mode ?? "search";
-  if (["search", "suggest", "character"].includes(mode) && !args.query)
-    throw new TomatoInputError("query is required for this mode");
-  const windowSec =
-    mode === "suggest" || mode === "cue"
-      ? FRESHNESS_SECONDS.tenMin
-      : FRESHNESS_SECONDS.fiveMin;
-  const apiId =
-    mode === "search"
-      ? "API-070"
-      : mode === "suggest"
-        ? "API-071"
-        : mode === "hot"
-          ? "API-072"
-          : mode === "cue"
-            ? "API-073"
-            : "API-087";
-
-  const snap = await readWithSnapshot({
-    db: ctx.db,
-    lane: "public",
-    apiId,
-    params: {
-      mode,
-      query: args.query ?? "",
-      tab: args.tab ?? "book",
-      offset: args.offset ?? 0,
-      limit: args.limit ?? 15,
-      pv: 2,
-    },
-    tier: "F4",
-    windowSec,
-    forceRefresh: args.force_refresh,
-    now: ctx.now(),
-    nowFn: ctx.now,
-    signal: ctx.signal,
-    fetcher: async (signal) => {
-      const r = await ctx.api.pub.search(mode, {
-        query: args.query,
-        tab: args.tab ?? "book",
-        offset: args.offset ?? 0,
-        limit: args.limit ?? 15,
-      });
-      const j = r.json;
-      const payload: Record<string, any> = {};
-      let count = 0;
-      if (mode === "search") {
-        const tabType =
-          args.tab === "all" ? 1 : args.tab === "fulltext" ? 5 : 3;
-        const cards = parseSearchBooks(j, tabType).slice(0, args.limit ?? 15);
-        if (cards.length) {
-          if (signal.aborted)
-            throw new TomatoError("INTERRUPTED", "Request cancelled");
-          await upsertBooks(ctx.db, cards, ctx.now());
-        }
-        payload.books = cards;
-        count = cards.length;
-      } else if (mode === "suggest") {
-        payload.suggestions = parseSuggestions(j).slice(0, args.limit ?? 15);
-        count = payload.suggestions.length;
-      } else if (mode === "hot") {
-        payload.hot_terms = parseHotTerms(j).slice(0, args.limit ?? 50);
-        count = payload.hot_terms.length;
-      } else if (mode === "cue") {
-        const text = cleanText(
-          j?.data?.text ?? j?.data?.data_v1?.[0]?.text ?? "",
-          200,
-        );
-        const bid = j?.data?.book_id ? String(j.data.book_id) : undefined;
-        if (text) payload.cue = { text, ...(bid ? { book_id: bid } : {}) };
-        count = text ? 1 : 0;
-      } else {
-        const cards = bookCards(j).slice(0, args.limit ?? 15);
-        payload.characters = cards;
-        count = cards.length;
-      }
-      const hasMore = count >= (args.limit ?? 15);
-      return {
-        value: {
-          ...payload,
-          returned: count,
-          has_more: hasMore,
-          next_offset: hasMore ? (args.offset ?? 0) + count : null,
-        },
-        meaningful: count > 0,
-        trace: r.trace,
-      };
-    },
-  });
-  return {
-    mode,
-    ...snap.value,
-    ...pickBase(snap.meta),
-    _trace: snap.meta.trace,
-  };
-}
-
-export async function handleDiscoverCatalog(
-  args: Record<string, any>,
-  ctx: TomatoToolContext,
-) {
-  const mode = args.mode;
-  if (!mode) throw new TomatoInputError("mode is required");
-  if (mode === "rank" && !args.cell_id)
-    throw new TomatoInputError(
-      'cell_id is required for rank mode; call discover_catalog(mode="mall") and pass a rank card cell_id from rank_cards',
-    );
-  if (mode === "category_books" && !args.selection?.category_id)
-    throw new TomatoInputError("selection.category_id is required");
-  const isCat = mode === "categories";
-  const isUser = mode === "mall" && Boolean(args.personalized);
-  const windowSec = isCat ? FRESHNESS_SECONDS.day : FRESHNESS_SECONDS.fiveMin;
-  const apiId =
-    mode === "categories"
-      ? "API-077"
-      : mode === "category_books"
-        ? "API-079"
-        : mode === "mall"
-          ? isUser
-            ? "API-082"
-            : "API-081"
-          : mode === "rank"
-            ? "API-085"
-            : "API-086";
-
-  const snap = await readWithSnapshot({
-    db: ctx.db,
-    lane: isUser ? "user" : "public",
-    accountScope: isUser ? await accountScope(ctx) : "",
-    apiId,
-    params: {
-      mode,
-      gender: args.gender,
-      selection: args.selection ?? null,
-      personalized: Boolean(args.personalized),
-      tab_type: args.tab_type,
-      cell_id: args.cell_id ?? "",
-      offset: args.offset ?? 0,
-      limit: args.limit ?? 15,
-      pv: 2,
-    },
-    tier: isCat ? "F1" : "F4",
-    windowSec,
-    forceRefresh: args.force_refresh,
-    now: ctx.now(),
-    nowFn: ctx.now,
-    signal: ctx.signal,
-    fetcher: async (signal) => {
-      const r = await ctx.api.pub.discover(mode, {
-        gender: args.gender,
-        selection: args.selection,
-        personalized: Boolean(args.personalized),
-        tab_type: args.tab_type,
-        cell_id: args.cell_id,
-        offset: args.offset ?? 0,
-        limit: args.limit ?? 15,
-      });
-      const payload: Record<string, any> = {};
-      let count = 0;
-      let meaningful = false;
-      if (isCat) {
-        payload.categories = parseCategories(r.json);
-        count = payload.categories.length;
-        meaningful = count > 0;
-      } else if (
-        mode === "category_books" ||
-        mode === "mall" ||
-        mode === "rank"
-      ) {
-        const cards = bookCards(r.json).slice(0, args.limit ?? 15);
-        if (cards.length) {
-          if (signal.aborted)
-            throw new TomatoError("INTERRUPTED", "Request cancelled");
-          await upsertBooks(ctx.db, cards, ctx.now());
-        }
-        payload.books = cards;
-        count = cards.length;
-        meaningful = count > 0;
-        if (mode === "mall") {
-          const { channels, rank_cards } = parseMallChannels(r.json);
-          payload.channels = channels;
-          payload.rank_cards = rank_cards;
-        }
-      } else {
-        const raw = r.json?.data?.cell_view?.cell_data ?? r.json?.data ?? [];
-        const list = Array.isArray(raw) ? raw : [];
-        payload.short_stories = list
-          .map((x: any) => ({
-            post_id: String(
-              x?.post_id ?? x?.mixed_data?.post_data?.post_id ?? "",
-            ),
-            title: cleanText(
-              x?.title ?? x?.mixed_data?.post_data?.title ?? x?.abstract,
-              120,
-            ),
-          }))
-          .filter((x: any) => x.post_id)
-          .slice(0, args.limit ?? 15);
-        count = payload.short_stories.length;
-        meaningful = count > 0;
-      }
-      const hasMore = count >= (args.limit ?? 15) && mode !== "categories";
-      return {
-        value: {
-          ...payload,
-          returned: count,
-          has_more: hasMore,
-          next_offset: hasMore ? (args.offset ?? 0) + count : null,
-        },
-        meaningful,
-        trace: r.trace,
-        lane: r.lane,
-      };
-    },
-  });
-  return {
-    mode,
-    ...snap.value,
-    ...pickBase(snap.meta),
-    _trace: snap.meta.trace,
-  };
-}
-
 export async function handleGetBook(
-  args: Record<string, any>,
+  args: ToolInput<"get_book">,
   ctx: TomatoToolContext,
 ) {
   const view = args.view ?? "detail";
@@ -299,13 +55,13 @@ export async function handleGetBook(
     const local = await ctx.db
       .prepare("SELECT * FROM tomato_books WHERE book_id = ?")
       .bind(bookId)
-      .first<Record<string, any>>();
-    const windowSec = bookWindowSec(local?.creation_status);
+      .first<BookRow>();
+    const windowSec = bookWindowSec(local?.creation_status ?? undefined);
     if (
       local &&
       local.title &&
       !args.force_refresh &&
-      local.detail_fetched_at > 0 &&
+      Number(local.detail_fetched_at) > 0 &&
       ctx.now() - Number(local.detail_fetched_at) <= windowSec * 1000
     ) {
       let tags: string[] = [];
@@ -330,23 +86,24 @@ export async function handleGetBook(
     }
     try {
       const r = await ctx.api.pub.bookDetail(bookId);
-      await upsertBooks(ctx.db, [detailBook(bookId, r.data)], ctx.now(), {
+      const data = asRecord(r.data);
+      await upsertBooks(ctx.db, [detailBook(bookId, data)], ctx.now(), {
         fullDetail: true,
       });
       const row = await ctx.db
         .prepare("SELECT * FROM tomato_books WHERE book_id = ?")
         .bind(bookId)
-        .first<Record<string, any>>();
-      const tags = parseTags(r.data?.tags ?? row?.tags_json);
+        .first<BookRow>();
+      const tags = parseTags(data.tags ?? row?.tags_json ?? undefined);
       return {
         view,
         book: {
           ...bookRowToCard(row),
-          author_id: String(row?.author_id ?? r.data?.author_id ?? ""),
+          author_id: String(row?.author_id ?? data.author_id ?? ""),
           tags,
         },
         ...localMeta(ctx, {
-          windowSec: bookWindowSec(row?.creation_status),
+          windowSec: bookWindowSec(row?.creation_status ?? undefined),
           source: "upstream",
           lane: "public",
           cached: false,
@@ -370,7 +127,7 @@ export async function handleGetBook(
             fetchedAtMs: Number(local.detail_fetched_at) || ctx.now(),
             message: "Book detail refresh failed; serving stored metadata",
           }),
-          _trace: (e as any)?.opts?.trace ?? [],
+          _trace: (e as { opts?: { trace?: string[] } })?.opts?.trace ?? [],
         };
       }
       throw e;
@@ -421,7 +178,7 @@ export async function handleGetBook(
     if (localBook?.author_id) authorId = String(localBook.author_id);
     else {
       const d = await ctx.api.pub.bookDetail(args.book_id);
-      authorId = String(d.data?.author_id || "");
+      authorId = String(asRecord(d.data).author_id || "");
       preTrace.push(...d.trace);
     }
   }
@@ -465,26 +222,27 @@ export async function handleGetBook(
     },
     tier: view === "urge" ? "F2" : view === "short_story" ? "F3" : "F1",
     windowSec: windowMap[view]!,
-    forceRefresh: args.force_refresh,
+    forceRefresh: args.force_refresh ?? false,
     now: ctx.now(),
     nowFn: ctx.now,
     signal: ctx.signal,
     fetcher: async () => {
-      const r = await ctx.api.pub.bookView(view as any, {
-        book_id: args.book_id,
-        item_id: itemId,
-        author_id: authorId,
-        post_id: args.post_id,
-        url: args.url,
+      const r = await ctx.api.pub.bookView(view as Parameters<TomatoToolContext["api"]["pub"]["bookView"]>[0], {
+        ...(args.book_id ? { book_id: args.book_id } : {}),
+        ...(itemId ? { item_id: itemId } : {}),
+        ...(authorId ? { author_id: authorId } : {}),
+        ...(args.post_id ? { post_id: args.post_id } : {}),
+        ...(args.url ? { url: args.url } : {}),
         limit: args.limit ?? 15,
         offset: args.offset ?? 0,
       });
-      const value: Record<string, any> = {};
+      const data = asRecord(r.data);
+      const value: Record<string, unknown> = {};
       let meaningful = false;
       if (view === "related") {
         const limit = args.limit ?? 15;
         const offset = args.offset ?? 0;
-        const all = bookCards(r.data);
+        const all = bookCards(data);
         const cards = all.slice(offset, offset + limit);
         value.related_books = cards;
         value.returned = cards.length;
@@ -492,27 +250,27 @@ export async function handleGetBook(
         value.next_offset = value.has_more ? offset + cards.length : null;
         meaningful = all.length > 0;
       } else if (view === "author") {
-        value.author = parseAuthorData(authorId ?? "", r.data);
-        meaningful = Boolean(value.author.name);
+        value.author = parseAuthorData(authorId ?? "", data);
+        meaningful = Boolean((value.author as { name?: string }).name);
       } else if (view === "share") {
         value.share = {
-          share_url: r.data.share_url,
-          schema: r.data.schema,
-          copy_text: r.data.copy_text,
+          share_url: data.share_url,
+          schema: data.schema,
+          copy_text: data.copy_text,
         };
-        meaningful = Boolean(value.share.share_url);
+        meaningful = Boolean((value.share as { share_url?: string }).share_url);
       } else if (view === "short_url") {
-        value.short_url = r.data.short_url || "";
+        value.short_url = data.short_url || "";
         meaningful = Boolean(value.short_url);
       } else if (view === "urge") {
         value.urge = {
-          total_count: Number(r.data.total_count ?? 0),
+          total_count: Number(data.total_count ?? 0),
           item_id: String(itemId),
         };
         meaningful = true;
       } else {
         const html =
-          typeof r.data?.html_content === "string" ? r.data.html_content : "";
+          typeof data?.html_content === "string" ? data.html_content : "";
         const parsed = html ? parseChapterHtml(html) : null;
         const text = parsed
           ? parsed.paragraphs.map((p) => p.text).join("\n")
@@ -528,7 +286,7 @@ export async function handleGetBook(
   });
   return {
     view,
-    ...snap.value,
+    ...asRecord(snap.value),
     ...pickBase(snap.meta),
     _trace: [...preTrace, ...snap.meta.trace],
   };
@@ -559,7 +317,7 @@ function parseTagsFromJson(s: unknown): string[] {
 }
 
 export async function handleGetDirectory(
-  args: Record<string, any>,
+  args: ToolInput<"get_directory">,
   ctx: TomatoToolContext,
 ) {
   const mode = args.mode ?? "toc";
@@ -599,7 +357,7 @@ export async function handleGetDirectory(
         });
       } catch (e) {
         if (!(localCount?.n ?? 0)) throw e;
-        trace = (e as any)?.opts?.trace ?? [];
+        trace = (e as { opts?: { trace?: string[] } })?.opts?.trace ?? [];
         refreshMeta = localMeta(ctx, {
           windowSec,
           stale: true,
@@ -625,7 +383,7 @@ export async function handleGetDirectory(
         "SELECT item_id, chapter_order, title, volume_name, upstream_version, word_count, active_r2_key FROM tomato_chapters WHERE book_id = ? ORDER BY chapter_order ASC LIMIT ? OFFSET ?",
       )
       .bind(bookId, args.limit ?? 50, args.offset ?? 0)
-      .all<Record<string, any>>();
+      .all<Record<string, unknown>>();
     const chapters = rows.results.map((r) => ({
       item_id: String(r.item_id),
       order: Number(r.chapter_order),
@@ -657,13 +415,15 @@ export async function handleGetDirectory(
   if (!ids?.length) throw new TomatoInputError("item_ids is required");
   if (mode === "item_info") {
     const r = await ctx.api.pub.itemInfo(ids, args.book_id);
-    const localRes = await selectByIds<Record<string, any>>(ctx.db, ids, {
+    const data = asArray(r.data);
+    const localRes = await selectByIds<Record<string, unknown>>(ctx.db, ids, {
       before:
         "SELECT item_id, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id",
     });
     const localMap = new Map(localRes.map((row) => [String(row.item_id), row]));
-    const items = r.data.map((it: any, i: number) => {
-      const itemId = String(it?.item_id || ids[i] || "");
+    const items = data.map((it: unknown, i: number) => {
+      const item = asRecord(it);
+      const itemId = String(item.item_id || ids[i] || "");
       const local = localMap.get(itemId);
       return {
         item_id: itemId,
@@ -671,13 +431,13 @@ export async function handleGetDirectory(
           ? Number(local.chapter_order)
           : Math.max(
               0,
-              toInt(it?.order ?? it?.chapter_index ?? it?.index, i + 1) - 1,
+              toInt(item.order ?? item.chapter_index ?? item.index, i + 1) - 1,
             ),
-        title: cleanText(it?.title, 200),
-        volume_name: cleanText(it?.volume_name, 80),
-        version: String(it?.version || ""),
-        ...(it?.chapter_word_number !== undefined
-          ? { word_count: toInt(it.chapter_word_number) }
+        title: cleanText(item.title, 200),
+        volume_name: cleanText(item.volume_name, 80),
+        version: String(item.version || ""),
+        ...(item.chapter_word_number !== undefined
+          ? { word_count: toInt(item.chapter_word_number) }
           : {}),
         archived: Boolean(local?.active_r2_key),
       };
@@ -686,7 +446,7 @@ export async function handleGetDirectory(
       mode,
       book_id:
         args.book_id ??
-        (r.data[0]?.book_id ? String(r.data[0].book_id) : undefined),
+        (asRecord(data[0]).book_id ? String(asRecord(data[0]).book_id) : undefined),
       chapters: items,
       returned: items.length,
       has_more: false,
@@ -697,12 +457,19 @@ export async function handleGetDirectory(
   }
   const bookId = requireId(args.book_id, "book_id");
   const r = await ctx.api.pub.summaries(bookId, ids);
-  const sdata = r.data?.summary_item_data ?? r.data ?? {};
+  const rawData = r.data;
+  const sdata = Array.isArray(rawData) ? rawData : rawData.summary_item_data ?? rawData;
+  const hasItemIds = Array.isArray(sdata) && sdata.some((x: unknown) => {
+    const value = asRecord(x).item_id;
+    return value !== undefined && value !== null && String(value) !== "";
+  });
   const stmts: D1PreparedStatement[] = [];
   const chapters = ids.map((id, idx) => {
     const raw = Array.isArray(sdata)
-      ? (sdata.find((x: any) => String(x?.item_id) === id) ?? sdata[idx])
-      : sdata[id];
+      ? hasItemIds
+        ? sdata.find((x: unknown) => String(asRecord(x).item_id) === id)
+        : sdata[idx]
+      : asRecord(sdata)[id];
     const summary = cleanText(
       raw?.summary ??
         raw?.item_summary ??
@@ -744,7 +511,7 @@ export async function handleGetDirectory(
 }
 
 export async function handleGetChapter(
-  args: Record<string, any>,
+  args: ToolInput<"get_chapter">,
   ctx: TomatoToolContext,
 ) {
   const itemId = String(args.item_id);
@@ -754,7 +521,8 @@ export async function handleGetChapter(
   if (!bookId) {
     const info = await ctx.api.pub.itemInfo([itemId]);
     trace.push(...info.trace);
-    bookId = info.data[0]?.book_id ? String(info.data[0].book_id) : undefined;
+    const resolved = asRecord(info.data[0]).book_id;
+    bookId = resolved ? String(resolved) : undefined;
   }
   if (!bookId)
     throw new TomatoError("NOT_FOUND", "Could not resolve book for chapter");
@@ -875,7 +643,7 @@ export async function handleGetChapter(
 }
 
 export async function handleSearchBookText(
-  args: Record<string, any>,
+  args: ToolInput<"search_book_text">,
   ctx: TomatoToolContext,
 ) {
   const bookRow = await ctx.db
@@ -902,7 +670,7 @@ export async function handleSearchBookText(
     },
     tier: "F4",
     windowSec,
-    forceRefresh: args.force_refresh,
+    forceRefresh: args.force_refresh ?? false,
     now: ctx.now(),
     nowFn: ctx.now,
     signal: ctx.signal,
@@ -926,9 +694,10 @@ export async function handleSearchBookText(
           cursor,
           windowCount,
         );
+        const j = asRecord(r.json);
         trace.push(...r.trace);
-        const d = r.json?.data ?? {};
-        lastCode = r.json?.code ?? 0;
+        const d = asRecord(j.data);
+        lastCode = j.code ?? 0;
         total = toInt(d.total ?? d.total_count, total);
         const raw =
           d?.search_result ?? d?.search_results ?? (Array.isArray(d) ? d : []);
@@ -945,7 +714,7 @@ export async function handleSearchBookText(
           const texts = (
             Array.isArray(x?.search_high_light) ? x.search_high_light : []
           )
-            .map((h: any) => cleanText(h?.text, 500))
+            .map((h: unknown) => cleanText(asRecord(h).text, 500))
             .filter(Boolean);
           if (!texts.length && x?.content)
             texts.push(cleanText(x.content, 500));
@@ -997,258 +766,3 @@ export async function handleSearchBookText(
   };
 }
 
-const COMMUNITY_API: Record<string, string> = {
-  book_reviews: "API-105",
-  chapter_comments: "API-109",
-  para_counts: "API-110",
-  para_comments: "API-111",
-  bullet_comments: "API-112",
-  replies: "API-113",
-  highlights: "API-114",
-  excerpts: "API-115",
-  circle_topics: "API-116",
-  circle_comments: "API-117",
-  circle_forum: "API-118",
-  comment_detail: "API-163",
-};
-
-function decodeCommunityCursor(raw: string | undefined): {
-  rawCursor?: string;
-  offset?: number;
-} {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(decodeURIComponent(atob(raw))) as {
-      c?: unknown;
-      o?: unknown;
-    };
-    if (parsed && typeof parsed.c === "string" && parsed.c.length > 0) {
-      return {
-        rawCursor: parsed.c.slice(0, 512),
-        ...(Number.isSafeInteger(parsed.o) && Number(parsed.o) >= 0
-          ? { offset: Number(parsed.o) }
-          : {}),
-      };
-    }
-  } catch {}
-  throw new TomatoError("INVALID_ARGUMENTS", "Invalid cursor");
-}
-
-export async function handleListCommunity(
-  args: Record<string, any>,
-  ctx: TomatoToolContext,
-) {
-  const kind = String(args.kind ?? "");
-  const apiId = COMMUNITY_API[kind];
-  if (!apiId)
-    throw new TomatoError("INVALID_ARGUMENTS", "Unsupported community kind");
-
-  let bookId = args.book_id ? String(args.book_id) : undefined;
-  const itemId = args.item_id ? String(args.item_id) : "";
-  const localCh = itemId ? await getChapterRow(ctx.db, itemId) : null;
-  if (!bookId && localCh?.book_id) bookId = String(localCh.book_id);
-
-  if (
-    [
-      "book_reviews",
-      "highlights",
-      "excerpts",
-      "circle_topics",
-      "circle_comments",
-      "circle_forum",
-      "comment_detail",
-    ].includes(kind)
-  )
-    requireId(bookId, "book_id");
-  if (kind === "comment_detail") requireId(args.comment_id, "comment_id");
-  if (
-    [
-      "chapter_comments",
-      "para_counts",
-      "para_comments",
-      "bullet_comments",
-    ].includes(kind)
-  )
-    requireId(itemId, "item_id");
-  if (kind === "circle_forum") requireId(itemId, "item_id");
-  if (kind === "chapter_comments" || kind === "para_comments")
-    requireId(bookId, "book_id");
-  if (kind === "para_comments" && args.para_index === undefined)
-    throw new TomatoInputError("para_index is required");
-  if (kind === "replies") {
-    requireId(args.comment_id, "comment_id");
-    if (!bookId) bookId = String(args.comment_id);
-  }
-
-  const cursorInfo = decodeCommunityCursor(args.cursor);
-  const effectiveOffset = cursorInfo.offset ?? args.offset ?? 0;
-  const limit = args.limit ?? 20;
-  let itemVersion =
-    args.item_version ??
-    (localCh?.upstream_version ? String(localCh.upstream_version) : "");
-  if (
-    !itemVersion &&
-    (kind === "para_comments" || kind === "para_counts") &&
-    itemId
-  ) {
-    const info = await ctx.api.pub.itemInfo([itemId], bookId);
-    if (info.data[0]?.version) itemVersion = String(info.data[0].version);
-  }
-  const windowClean =
-    kind === "circle_forum" || kind === "highlights" || kind === "excerpts"
-      ? 21600
-      : FRESHNESS_SECONDS.halfHour;
-
-  const snap = await readWithSnapshot({
-    db: ctx.db,
-    lane: "public",
-    apiId,
-    entityId: bookId ?? itemId,
-    params: {
-      kind,
-      book_id: bookId,
-      item_id: itemId || undefined,
-      para_index: args.para_index,
-      comment_id: args.comment_id,
-      reply_space: args.reply_space,
-      ref_reply_id: args.ref_reply_id,
-      author_user_id: args.author_user_id,
-      sort: args.sort,
-      cursor: cursorInfo.rawCursor ?? "",
-      offset: effectiveOffset,
-      limit,
-      item_version: itemVersion,
-      pv: kind === "excerpts" ? 4 : 3,
-    },
-    tier: "F3",
-    windowSec: windowClean,
-    forceRefresh: args.force_refresh,
-    now: ctx.now(),
-    nowFn: ctx.now,
-    signal: ctx.signal,
-    fetcher: async () => {
-      const r = await ctx.api.pub.communityRead(kind, {
-        ...args,
-        book_id: bookId,
-        item_id: itemId || undefined,
-        cursor: cursorInfo.rawCursor,
-        offset: effectiveOffset,
-        limit,
-        item_version: itemVersion,
-      });
-      const value: Record<string, any> = {};
-      let meaningful = false;
-      let count = 0;
-      let more = false;
-      const nonPaginated = [
-        "para_counts",
-        "highlights",
-        "circle_forum",
-        "comment_detail",
-      ].includes(kind);
-      if (kind === "para_counts") {
-        value.para_counts = parseParaCounts(r.json);
-        count = value.para_counts.length;
-        meaningful = count > 0;
-      } else if (kind === "highlights" || kind === "excerpts") {
-        value.highlights = parseHighlights(r.json, kind === "excerpts").slice(
-          0,
-          limit,
-        );
-        count = value.highlights.length;
-        meaningful =
-          kind === "highlights"
-            ? count > 0
-            : r.json?.code === 0 &&
-              !(rawCommunityListLength(r.json, kind) > 0 && count === 0);
-        more = kind === "excerpts" && r.json?.data?.has_more === true;
-      } else if (kind === "circle_topics") {
-        value.topics = parseTopics(r.json).slice(0, limit);
-        count = value.topics.length;
-        meaningful =
-          r.json?.code === 0 &&
-          !(rawCommunityListLength(r.json, kind) > 0 && count === 0);
-        const useUserTopics = Boolean(
-          Array.isArray(r.json?.data?.user_topic) &&
-          r.json.data.user_topic.length,
-        );
-        more = useUserTopics && r.json?.data?.has_more === true;
-      } else if (kind === "circle_forum") {
-        const fid = findForumId(r.json);
-        if (fid) value.forum_id = fid;
-        count = fid ? 1 : 0;
-        meaningful = Boolean(fid);
-      } else {
-        const p = parseComments(r.json, { lane: "public" });
-        value.comments = p.comments.slice(0, limit);
-        count = value.comments.length;
-        if (p.total !== undefined) value.total = p.total;
-        if (p.score_summary) value.score_summary = p.score_summary;
-        meaningful =
-          r.json?.code === 0 &&
-          !(rawCommunityListLength(r.json, kind) > 0 && count === 0);
-        if (p.nextRawCursor && count > 0)
-          value.next_raw_cursor = p.nextRawCursor;
-        const nextOffset = effectiveOffset + count;
-        const offsetPagingSupported =
-          !["book_reviews", "para_comments", "replies"].includes(kind) ||
-          Boolean(r.fallbackUsed);
-        if (count > 0) {
-          if (p.nextRawCursor) more = p.hasMore ?? true;
-          else if (offsetPagingSupported)
-            more =
-              p.hasMore ??
-              (p.total !== undefined
-                ? nextOffset < Number(p.total)
-                : count >= limit);
-          else more = false;
-        }
-      }
-      const nextOffset = effectiveOffset + count;
-      value.returned = count;
-      value.has_more = !nonPaginated && more && count > 0;
-      value.next_offset = value.has_more ? nextOffset : null;
-      if (value.has_more && r.fallbackUsed) {
-        const fbNext = toInt(r.json?.data?.next_offset, 0);
-        if (fbNext > effectiveOffset) value.next_offset = fbNext;
-      }
-      if (!value.has_more) delete value.next_raw_cursor;
-      return { value, meaningful, trace: r.trace };
-    },
-  });
-  const { next_raw_cursor, ...cleanValue } = snap.value as any;
-  const nextCursor =
-    cleanValue.has_more && next_raw_cursor
-      ? btoa(
-          encodeURIComponent(
-            JSON.stringify({
-              c: next_raw_cursor,
-              o: cleanValue.next_offset,
-            }),
-          ),
-        )
-      : null;
-  return {
-    kind,
-    ...cleanValue,
-    next_cursor: nextCursor,
-    ...pickBase(snap.meta),
-    _trace: snap.meta.trace,
-  };
-}
-
-function findForumId(obj: unknown, depth = 0): string {
-  if (!obj || typeof obj !== "object" || depth > 10) return "";
-  if (
-    !Array.isArray(obj) &&
-    Object.prototype.hasOwnProperty.call(obj, "forum_id")
-  ) {
-    const v = String((obj as any).forum_id ?? "");
-    if (/^\d+$/.test(v)) return v;
-  }
-  for (const v of Object.values(obj)) {
-    const f = findForumId(v, depth + 1);
-    if (f) return f;
-  }
-  return "";
-}

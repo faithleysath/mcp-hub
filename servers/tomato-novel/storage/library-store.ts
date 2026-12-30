@@ -70,34 +70,37 @@ function parseTags(v: unknown): string[] {
   return [];
 }
 
-export function normalizeBookCard(raw: any): BookCardRow | null {
-  if (!raw || typeof raw !== "object") return null;
-  const bid = cleanStr(raw.book_id ?? raw.bookId ?? raw.group_id, 24);
+export function normalizeBookCard(raw: unknown): BookCardRow | null {
+  const record = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? raw as Record<string, unknown>
+    : null;
+  if (!record) return null;
+  const bid = cleanStr(record.book_id ?? record.bookId ?? record.group_id, 24);
   if (!/^\d{1,24}$/.test(bid) || bid === "0") return null;
   const title = cleanStr(
-    raw.book_name ?? raw.bookName ?? raw.title ?? raw.original_book_name,
+    record.book_name ?? record.bookName ?? record.title ?? record.original_book_name,
     200,
   );
   if (!title) return null;
-  const scoreRaw = Number(raw.score ?? raw.book_score ?? 0);
-  const wc = Number(raw.word_number ?? raw.word_count);
-  const cc = Number(raw.serial_count ?? raw.chapter_count ?? raw.chapter_num);
-  const status = mapStatus(raw.creation_status);
+  const scoreRaw = Number(record.score ?? record.book_score ?? 0);
+  const wc = Number(record.word_number ?? record.word_count);
+  const cc = Number(record.serial_count ?? record.chapter_count ?? record.chapter_num);
+  const status = mapStatus(record.creation_status);
   return {
     book_id: bid,
     title,
-    author: cleanStr(raw.author ?? raw.author_name ?? raw.user_name, 100),
-    author_id: cleanStr(raw.author_id, 64),
+    author: cleanStr(record.author ?? record.author_name ?? record.user_name, 100),
+    author_id: cleanStr(record.author_id, 64),
     cover_url: cleanStr(
-      raw.thumb_url ?? raw.cover_url ?? raw.book_cover ?? raw.image_url,
+      record.thumb_url ?? record.cover_url ?? record.book_cover ?? record.image_url,
       1000,
     ),
     abstract: cleanStr(
-      raw.abstract ?? raw.book_abstract ?? raw.description ?? raw.desc,
+      record.abstract ?? record.book_abstract ?? record.description ?? record.desc,
       2000,
     ),
     category: cleanStr(
-      raw.category ?? raw.category_name ?? raw.genre_type_text ?? raw.genre,
+      record.category ?? record.category_name ?? record.genre_type_text ?? record.genre,
       80,
     ),
     ...(scoreRaw > 0 && scoreRaw <= 10 ? { score: scoreRaw } : {}),
@@ -109,7 +112,7 @@ export function normalizeBookCard(raw: any): BookCardRow | null {
 
 export function collectBookCards(json: unknown, max = 100): BookCardRow[] {
   const out = new Map<string, BookCardRow>();
-  const visit = (node: any, depth: number) => {
+  const visit = (node: unknown, depth: number) => {
     if (!node || typeof node !== "object" || depth > 10 || out.size >= max * 2)
       return;
     if (Array.isArray(node)) {
@@ -118,7 +121,7 @@ export function collectBookCards(json: unknown, max = 100): BookCardRow[] {
     }
     const card = normalizeBookCard(node);
     if (card && !out.has(card.book_id)) out.set(card.book_id, card);
-    for (const v of Object.values(node)) visit(v, depth + 1);
+    for (const v of Object.values(node as Record<string, unknown>)) visit(v, depth + 1);
   };
   visit(json, 0);
   return [...out.values()].slice(0, max);

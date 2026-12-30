@@ -26,6 +26,26 @@ const SIGN_KEY = hexDecode(
 const MASK64 = (1n << 64n) - 1n;
 const SIMON_Z = 0x3dc94c3a046d678bn;
 
+type SignOptions = Record<string, unknown> & {
+  versionName?: string;
+  deviceType?: string;
+  osVersion?: string;
+  aid?: string;
+  randVal?: Uint8Array;
+  envVarint4?: number;
+  channelStr?: string;
+  sdkVersionStr?: string;
+  sdkVersionInt?: number;
+  callType?: number;
+  installIdField16?: string;
+  nowMs?: number;
+  khronos?: number;
+  ladonAid?: string;
+  ladonRand4?: Uint8Array;
+  withHelios?: boolean;
+  heliosAid?: string;
+};
+
 export type DeviceSignProfile = {
   device_id: string;
   install_id?: string;
@@ -172,7 +192,7 @@ export function argusEncrypt(
   tsSec: number,
   device: DeviceSignProfile,
   bodyStubHex = "",
-  opts: Record<string, any> = {},
+  opts: SignOptions = {},
 ): string {
   const u = new URLSearchParams(queryStr);
   const deviceId = device.device_id || u.get("device_id") || "";
@@ -195,10 +215,10 @@ export function argusEncrypt(
   );
   const randVal = opts.randVal ?? randomBytesU8(4);
   const randInt =
-    (((randVal[0] << 24) |
-      (randVal[1] << 16) |
-      (randVal[2] << 8) |
-      randVal[3]) >>>
+    (((atIndex(randVal, 0) << 24) |
+      (atIndex(randVal, 1) << 16) |
+      (atIndex(randVal, 2) << 8) |
+      atIndex(randVal, 3)) >>>
       0) &
     0x7fffffff;
   const tsWrap = (tsSec * 2) >>> 0;
@@ -250,7 +270,7 @@ export function signFourGod(
   url: string,
   bodyBytes: Uint8Array | null,
   device: DeviceSignProfile,
-  opts: Record<string, any> = {},
+  opts: SignOptions = {},
 ): Record<string, string> {
   const u = new URL(url);
   const query = u.search.replace(/^\?/, "");

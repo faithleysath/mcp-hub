@@ -15,6 +15,10 @@ export const rules: Record<string, string> = {
   "tool/effect":
     "通过 readTool 或 writeTool 声明四项 hints 与确认策略，写入禁止自动重放。",
   "failure/by-code": "按 code 或 reason 分类，将安全提示留在渲染层。",
+  "ts/no-explicit-any": "用 Zod 推导类型、unknown 窄化或具体 DTO 替代 any。",
+  "ts/no-suppression": "修复类型根因，禁止在业务代码中抑制编译器诊断。",
+  "ts/no-double-cast":
+    "在 RPC 或 adapter 边界提供强类型包装或类型守卫，移除双重强转。",
   "test/no-brittle-scale-assertions":
     "从服务 manifest.tools.length 派生工具数，独立夹具显式命名为 fixture，保留产品预算断言。",
   files: "通过 gateway/policy/files.ts 访问 FILES。",

@@ -34,6 +34,10 @@ import {
   type CookieJar,
 } from "../../../servers/tomato-novel/protocol/http-json";
 import { type LaneRuntimePorts } from "../../../servers/tomato-novel/protocol/lanes";
+import {
+  asRecord,
+  type JsonRecord,
+} from "../../../servers/tomato-novel/protocol/json";
 import { TomatoProtocolEngine } from "../../../servers/tomato-novel/protocol/engine";
 import { runArchiveSlice } from "../../../servers/tomato-novel/archive/runner";
 import {
@@ -41,43 +45,44 @@ import {
   isWeeklyBackupDue,
 } from "../../../servers/tomato-novel/archive/backup";
 import { CredentialVault } from "./vault-crypto";
-import type { MethodRpcResult, RpcResult } from "./rpc-types";
+import {
+  invokeRuntimeMethod,
+  type MethodRpcResult,
+  type RpcResult,
+} from "./rpc-types";
+import { LaneScheduler } from "./lane-scheduler";
+import { devicePoolCooldownError, usableDeviceSlots } from "./device-pool";
+
+type ModalJson = JsonRecord & { data: JsonRecord };
+
+function toModalJson(value: unknown): ModalJson {
+  const record = asRecord(value);
+  return { ...record, data: asRecord(record.data) };
+}
 
 const UA_BROWSER =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const PUBLIC_METHODS = new Set([
-  "search",
-  "discover",
-  "bookDetail",
-  "bookView",
-  "resolveLink",
-  "directory",
-  "itemInfo",
-  "summaries",
-  "searchBookText",
-  "fetchBatch155",
-  "readChapter",
-  "communityRead",
-]);
-const USER_METHODS = new Set([
-  "communityWrite",
-  "shelfList",
-  "shelfWrite",
-  "progressList",
-  "progressUpload",
-  "marksRemote",
-  "messages",
-]);
-
 const APPROVED_QR_REDIRECT_SUFFIXES = ["fanqienovel.com", "snssdk.com"];
 
-type LaneState = {
-  queue: { exclusive: boolean; pacingMs: number; start: () => void }[];
-  active: number;
-  exclusive: boolean;
-  timer?: ReturnType<typeof setTimeout>;
-  lastStartAt: number;
+type SqlScalar = string | number | null;
+type SqlRow = Record<string, SqlScalar>;
+type DeviceSqlRow = SqlRow & {
+  slot: number;
+  status: string;
+  cooldown_until: number;
+  payload_cipher?: string | null;
+  updated_at?: number;
+};
+type CredentialSqlRow = SqlRow & {
+  session_status: string;
+  jar_cipher: string;
+  auth_method?: string | null;
+  display_name?: string | null;
+  account_id?: string | null;
+  connected_at?: number | null;
+  last_verified_at?: number | null;
+  last_error_code?: string | null;
 };
 
 type DevicePayload = Omit<RuntimeDevice, "keyBytes" | "slot" | "refreshKey"> & {
@@ -108,9 +113,9 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export class TomatoRuntimeDO extends DurableObject<Env> {
   private vault: CredentialVault | null = null;
   private transport: HttpTransport = new DirectHttpTransport();
-  private lanes: Record<"public" | "user", LaneState> = {
-    public: { queue: [], active: 0, exclusive: false, lastStartAt: 0 },
-    user: { queue: [], active: 0, exclusive: false, lastStartAt: 0 },
+  private lanes: Record<"public" | "user", LaneScheduler> = {
+    public: new LaneScheduler({ maxConcurrency: 3, queueLimit: 16 }),
+    user: new LaneScheduler({ maxConcurrency: 2, queueLimit: 16 }),
   };
   private deviceMem = new Map<
     string,
@@ -197,10 +202,13 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     };
   }
 
-  private sql(query: string, ...params: unknown[]) {
+  private sql<T extends SqlRow = SqlRow>(
+    query: string,
+    ...params: unknown[]
+  ): T[] {
     return this.ctx.storage.sql
       .exec(query, ...(params as never[]))
-      .toArray() as unknown as Record<string, any>[];
+      .toArray() as T[];
   }
 
   private getVault(): CredentialVault {
@@ -209,74 +217,19 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     return this.vault;
   }
 
-  private async runInLane<T>(
+  private runInLane<T>(
     lane: "public" | "user",
     pacingMs: number,
     fn: () => Promise<T>,
     exclusive = lane === "user",
     signal?: AbortSignal,
   ): Promise<T> {
-    const s = this.lanes[lane];
-    if (s.queue.length + s.active >= 16)
-      throw new TomatoError("BUSY", "Runtime lane queue is full", {
-        retryable: true,
-        retryAfterSec: 3,
-      });
-    return new Promise<T>((resolve, reject) => {
-      const abort = () => {
-        const index = s.queue.indexOf(entry);
-        if (index >= 0) s.queue.splice(index, 1);
-        reject(new TomatoError("INTERRUPTED", "Cancelled before dispatch"));
-        this.drainLane(lane);
-      };
-      const entry = {
-        exclusive,
-        pacingMs,
-        start: () => {
-          signal?.removeEventListener("abort", abort);
-          void (async () => {
-            try {
-              resolve(await fn());
-            } catch (error) {
-              reject(error);
-            } finally {
-              s.active--;
-              s.exclusive = false;
-              this.drainLane(lane);
-            }
-          })();
-        },
-      };
-      if (signal?.aborted) return abort();
-      signal?.addEventListener("abort", abort, { once: true });
-      s.queue.push(entry);
-      this.drainLane(lane);
-    });
-  }
-
-  private drainLane(lane: "public" | "user") {
-    const s = this.lanes[lane];
-    if (s.timer !== undefined) clearTimeout(s.timer);
-    delete s.timer;
-    const head = s.queue[0];
-    if (
-      !head ||
-      s.exclusive ||
-      (head.exclusive && s.active) ||
-      s.active >= (lane === "public" ? 3 : 2)
-    )
-      return;
-    const wait = s.lastStartAt + head.pacingMs - Date.now();
-    if (wait > 0) {
-      s.timer = setTimeout(() => this.drainLane(lane), wait);
-      return;
-    }
-    s.queue.shift();
-    s.lastStartAt = Date.now();
-    s.active++;
-    s.exclusive = head.exclusive;
-    head.start();
-    if (s.queue.length) this.drainLane(lane);
+    return this.lanes[lane].run(
+      fn,
+      signal === undefined
+        ? { pacingMs, exclusive }
+        : { pacingMs, exclusive, signal },
+    );
   }
 
   private async scheduleNextAlarm(nextMs: number, force = false) {
@@ -364,7 +317,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     kind: "maicy" | "j3",
     slot: number,
   ): Promise<RuntimeDevice | null> {
-    const rows = this.sql(
+    const rows = this.sql<DeviceSqlRow>(
       "SELECT payload_cipher, status, cooldown_until, updated_at FROM devices WHERE profile_kind = ? AND slot = ?",
       kind,
       slot,
@@ -402,20 +355,6 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     } catch {
       return null;
     }
-  }
-
-  private devicePoolCooldownError(rows: Record<string, any>[]): TomatoError {
-    const now = Date.now();
-    const untils = rows
-      .map((r) => Number(r.cooldown_until))
-      .filter((t) => t > now);
-    const minUntil = untils.length ? Math.min(...untils) : 0;
-    return new TomatoError("RATE_LIMITED", "Device pool cooling down", {
-      retryable: true,
-      retryAfterSec: minUntil
-        ? Math.max(1, Math.ceil((minUntil - now) / 1000))
-        : 30,
-    });
   }
 
   private markSlotCooldown(
@@ -459,22 +398,14 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
       }
       if (signal?.aborted) throw cancelledError();
       const listRows = () =>
-        this.sql(
+        this.sql<DeviceSqlRow>(
           "SELECT slot, status, cooldown_until FROM devices WHERE profile_kind = ?",
           kind,
         );
       const rows = listRows();
-      const coolingSlots = new Set(
-        rows
-          .filter(
-            (r) =>
-              r.status === "cooldown" && Number(r.cooldown_until) > Date.now(),
-          )
-          .map((r) => Number(r.slot)),
-      );
-      const openSlots = [0, 1].filter((s) => !coolingSlots.has(s));
-      if (coolingSlots.size === 2 || openSlots.length === 0)
-        throw this.devicePoolCooldownError(rows);
+      const openSlots = usableDeviceSlots(rows, [0, 1], Date.now());
+      if (openSlots.length === 0)
+        throw devicePoolCooldownError(rows, Date.now());
       for (const openSlot of openSlots) {
         if (signal?.aborted) throw cancelledError();
         try {
@@ -490,7 +421,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
           this.markSlotCooldown(kind, openSlot, 600_000);
         }
       }
-      throw this.devicePoolCooldownError(listRows());
+      throw devicePoolCooldownError(listRows(), Date.now());
     });
   }
 
@@ -776,26 +707,11 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     args: unknown[];
   }): Promise<MethodRpcResult> {
     try {
-      const allowed = req.target === "pub" ? PUBLIC_METHODS : USER_METHODS;
-      if (!allowed.has(req.method) || !Array.isArray(req.args))
-        return {
-          ok: false,
-          code: "INVALID_ARGUMENTS",
-          safeMessage: "Unsupported protocol method",
-          retryable: false,
-        };
       const engine = new TomatoProtocolEngine(
         this.lanePorts,
         AbortSignal.timeout(55_000),
       );
-      const target = (req.target === "pub"
-        ? engine.pub
-        : engine.usr) as unknown as Record<
-        string,
-        (...args: any[]) => Promise<unknown>
-      >;
-      const value = await target[req.method]!(...req.args);
-      return { ok: true, value };
+      return await invokeRuntimeMethod(engine, req);
     } catch (e) {
       const te = toTomatoError(e);
       return {
@@ -1062,7 +978,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
 
       let r: {
         status: number;
-        json: any;
+        json: ModalJson;
         setCookies: string[];
         headers: Headers;
       } | null = null;
@@ -1173,7 +1089,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
         hopUrl = new URL(loc, u).toString();
       }
 
-      const sessionKey = d?.user_data?.session_key;
+      const sessionKey = asRecord(d?.user_data).session_key;
       if (!hasSessionCookie(state.jar) && sessionKey)
         state.jar.sessionid = String(sessionKey);
       if (!hasSessionCookie(state.jar))
@@ -1499,7 +1415,7 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     headers: Record<string, string>,
     jar: CookieJar,
     timeoutMs: number,
-  ): Promise<TransportResponse & { json: any }> {
+  ): Promise<Omit<TransportResponse, "json"> & { json: ModalJson }> {
     const h = { ...headers };
     const ck = jarToString(jar);
     if (ck) h["Cookie"] = ck;
@@ -1512,11 +1428,11 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
     };
     const res = await this.transport.send(req);
     mergeSetCookieLines(jar, res.setCookies);
-    let json: any = null;
+    let json: ModalJson = { data: {} };
     try {
-      if (res.body.byteLength) json = res.json();
+      if (res.body.byteLength) json = toModalJson(res.json());
     } catch {
-      json = null;
+      json = { data: {} };
     }
     return { ...res, json };
   }
@@ -1712,9 +1628,12 @@ export class TomatoRuntimeDO extends DurableObject<Env> {
   }
 }
 
-function safeParse(s: string): any {
+function safeParse(s: string): Record<string, unknown> {
   try {
-    return JSON.parse(s);
+    const value: unknown = JSON.parse(s);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value))
+      : {};
   } catch {
     return {};
   }

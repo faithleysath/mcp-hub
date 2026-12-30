@@ -16,6 +16,7 @@ import {
   md5hex,
 } from "./crypto";
 import { signFourGod, signNewGen } from "./sign";
+import { asRecord, str, num } from "./json";
 import type { HttpTransport, TransportResponse } from "./transport";
 
 export const REGISTER_KEY_MASTER = b64decode("rCXGfd2POMGzeiNIgo4iLg==");
@@ -391,14 +392,15 @@ export async function registerDevice(
     body: new TextEncoder().encode(JSON.stringify(body)),
     signal,
   });
-  let d: any = null;
+  let d: unknown = null;
   try {
     d = res.json();
   } catch {
     d = null;
   }
-  const device_id = String(d?.device_id_str || d?.device_id || "");
-  const install_id = String(d?.install_id_str || d?.install_id || "");
+  const deviceRecord = asRecord(d);
+  const device_id = String(deviceRecord.device_id_str || deviceRecord.device_id || "");
+  const install_id = String(deviceRecord.install_id_str || deviceRecord.install_id || "");
   if (
     res.status !== 200 ||
     !device_id ||
@@ -504,17 +506,18 @@ export async function j3RegisterKey(
     timeoutMs: 25000,
     signal,
   });
-  const keyB64 = safeJson(r)?.data?.key;
+  const keyB64 = asRecord(asRecord(safeJson(r)).data).key;
   if (!keyB64)
     throw new TomatoError("MAINTENANCE", "Key negotiation failed", {
       retryable: true,
       httpStatus: r.status,
     });
-  const raw = b64decode(keyB64);
+  const raw = b64decode(String(keyB64));
   const keyBytes = aesDecrypt(raw.slice(16), masterHex, raw.slice(0, 16), true);
+  const keyver = asRecord(asRecord(safeJson(r)).data).keyver;
   return {
     keyBytes,
-    keyver: safeJson(r)?.data?.keyver ?? 0,
+    keyver: typeof keyver === "string" || typeof keyver === "number" ? keyver : 0,
   };
 }
 
@@ -561,20 +564,21 @@ export async function maicyRegisterKey(
     body: gz,
     signal,
   });
-  const keyB64 = safeJson(r)?.data?.key;
+  const keyB64 = asRecord(asRecord(safeJson(r)).data).key;
   if (!keyB64)
     throw new TomatoError("MAINTENANCE", "Key negotiation failed", {
       retryable: true,
       httpStatus: r.status,
     });
-  const raw = b64decode(keyB64);
+  const raw = b64decode(String(keyB64));
   const keyBytes = pkcs7Unpad(
     aesDecrypt(raw.slice(16), REGISTER_KEY_MASTER, raw.slice(0, 16), false),
   );
-  return { keyBytes, keyver: safeJson(r)?.data?.keyver ?? 0 };
+  const keyver = asRecord(asRecord(safeJson(r)).data).keyver;
+  return { keyBytes, keyver: typeof keyver === "string" || typeof keyver === "number" ? keyver : 0 };
 }
 
-function safeJson(r: TransportResponse): any {
+function safeJson(r: TransportResponse): unknown {
   try {
     return r.json();
   } catch {
@@ -583,7 +587,7 @@ function safeJson(r: TransportResponse): any {
 }
 
 export function decodeChapterItem(
-  item: any,
+  item: unknown,
   keyBytes: Uint8Array,
 ): {
   ok: boolean;
@@ -592,14 +596,16 @@ export function decodeChapterItem(
   length: number;
   title?: string;
 } {
-  if (!item || typeof item !== "object")
+  const itemRecord = asRecord(item);
+  const contentStr = str(itemRecord.content || itemRecord.origin_content);
+  if (!contentStr)
     return { ok: false, puaCount: 0, length: 0 };
-  const contentStr = item.content || item.origin_content || "";
   if (!contentStr || contentStr === "Invalid")
     return { ok: false, puaCount: 0, length: 0 };
   try {
     let raw: Uint8Array;
-    if (Number(item.crypt_status || 0) === 0) {
+    const status = itemRecord.crypt_status;
+    if (num(typeof status === "string" ? Number(status) : status) === 0) {
       const buf = b64decode(contentStr);
       if (buf.length < 17) return { ok: false, puaCount: 0, length: 0 };
       raw = pkcs7Unpad(
@@ -615,7 +621,7 @@ export function decodeChapterItem(
       text,
       length: text.length,
       puaCount,
-      title: item.title,
+      title: str(itemRecord.title),
     };
   } catch {
     return { ok: false, puaCount: 0, length: 0 };
@@ -671,13 +677,13 @@ export function buildDhRequest(
 export function decryptDhResponse(
   status: number,
   headers: Headers,
-  json: any,
+  json: unknown,
   priv: bigint,
 ): string | null {
+  const dataContent = str(asRecord(asRecord(json).data).content);
   if (status !== 200 || !json) return null;
   const yResp = headers.get("y") || "";
   let cResp = headers.get("c") || "";
-  const dataContent = json?.data?.content || "";
   if ((cResp === "1" || cResp === "") && dataContent) cResp = dataContent;
   if (yResp && cResp) {
     try {
@@ -748,7 +754,7 @@ export function buildCmRequest(
 }
 
 export function decryptCmResponse(
-  json: any,
+  json: unknown,
   priv: bigint,
 ): Record<
   string,
@@ -758,24 +764,25 @@ export function decryptCmResponse(
     string,
     { ok: boolean; text?: string; puaCount: number; title?: string }
   > = {};
-  const itemInfos = json?.data?.item_infos;
+  const itemInfos = asRecord(asRecord(json).data).item_infos;
   if (!itemInfos || typeof itemInfos !== "object") return out;
-  const entries: [string, any][] = Array.isArray(itemInfos)
-    ? itemInfos.map((v, i) => [String(v?.item_id ?? i), v])
-    : Object.entries(itemInfos);
+  const entries: [string, unknown][] = Array.isArray(itemInfos)
+    ? itemInfos.map((v, i) => [String(asRecord(v).item_id ?? i), v])
+    : Object.entries(asRecord(itemInfos));
   for (const [id, obj] of entries) {
     try {
-      if (!obj?.key || !obj?.content) {
+      const objRecord = asRecord(obj);
+      if (!objRecord.key || !objRecord.content) {
         out[id] = { ok: false, puaCount: 0 };
         continue;
       }
       const s = modPow(
-        BigInt("0x" + hexEncode(b64decode(obj.key))),
+        BigInt("0x" + hexEncode(b64decode(str(objRecord.key)))),
         priv,
         CM_P,
       );
       const aesKey = bigIntToBytesBE(s, false).slice(0, 32);
-      const contentBuf = b64decode(obj.content);
+      const contentBuf = b64decode(str(objRecord.content));
       const plain = pkcs7Unpad(
         aesDecrypt(
           contentBuf.slice(16),
@@ -786,7 +793,7 @@ export function decryptCmResponse(
       );
       const text = new TextDecoder("utf-8").decode(plain);
       const puaCount = (text.match(/[\uE000-\uF8FF]/g) || []).length;
-      out[id] = { ok: text.length > 30, text, puaCount, title: obj.title };
+      out[id] = { ok: text.length > 30, text, puaCount, title: str(objRecord.title) };
     } catch {
       out[id] = { ok: false, puaCount: 0 };
     }

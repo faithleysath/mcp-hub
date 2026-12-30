@@ -11,17 +11,16 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { compatibility } from "./harness";
 import { parseChapterHtml } from "../../servers/tomato-novel/protocol/device";
 import { saveChapterBody } from "../../servers/tomato-novel/storage/library-store";
+import { handleGetProgress } from "../../servers/tomato-novel/tools/user/progress";
+import { handleListMarks, remoteMarkLocalId } from "../../servers/tomato-novel/tools/user/marks-messages";
+import { handleListShelf, handleUpdateShelf } from "../../servers/tomato-novel/tools/user/shelf";
+import { handlePostCommunity } from "../../servers/tomato-novel/tools/user/community-write";
 import {
-  handleGetProgress,
-  handleListMarks,
-  handleListShelf,
-  handlePostCommunity,
-  handleUpdateShelf,
-  remoteMarkLocalId,
-} from "../../servers/tomato-novel/tools/user-handlers";
-import { handleListCommunity } from "../../servers/tomato-novel/tools/public-handlers";
+  handleListCommunity,
+} from "../../servers/tomato-novel/tools/public/community-read";
 import { handlePutMark } from "../../servers/tomato-novel/tools/local-handlers";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
+import type { ToolInput } from "../../servers/tomato-novel/tools";
 import { TomatoError, TomatoInputError } from "../../servers/tomato-novel/errors";
 import type {
   LibraryBlobStore,
@@ -564,7 +563,7 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
   expect(Number(localCount?.n)).toBe(0);
 
   // Guardrails reject before calling upstream.
-  const guardCases = [
+  const guardCases: ToolInput<"put_mark">[] = [
     { scope: "remote", action: "upsert", kind: "note", book_id: bookId, item_id: itemId, para_index: 6, note_text: "x", tags: ["t"] },
     { scope: "remote", action: "upsert", kind: "note", mark_id: n.mark_id, book_id: bookId, item_id: itemId, para_index: 6, note_text: "x" },
     { scope: "remote", action: "upsert", kind: "note", book_id: bookId, item_id: itemId, para_index: 6, note_text: "字".repeat(501) },

@@ -3,7 +3,11 @@ import { services } from "../../shared/services";
 import type { Env } from "../env";
 import type { AppAccountProvider, ProviderContext } from "../apps/provider";
 import { AppHttpError } from "../apps/provider";
-import type { RpcResult, TomatoRuntimeRpc } from "./tomato/rpc-types";
+import {
+  tomatoRuntimeStub,
+  type RpcResult,
+  type TomatoRuntimeRpc,
+} from "./tomato/rpc-types";
 
 function unwrap<T>(r: RpcResult<T>): T {
   if (r.ok) return r.value;
@@ -31,9 +35,7 @@ export class TomatoAccountProvider implements AppAccountProvider {
         "Account runtime unavailable",
         true,
       );
-    return ns.get(
-      ns.idFromName("tomato-runtime"),
-    ) as unknown as TomatoRuntimeRpc;
+    return tomatoRuntimeStub(ns);
   }
 
   async getStatus(ctx: ProviderContext) {

@@ -26,17 +26,18 @@ import {
 import { searchLibraryIndex } from "../../servers/tomato-novel/search/query";
 import {
   handleDiscoverCatalog,
+  handleSearchBooks,
+} from "../../servers/tomato-novel/tools/public/search-catalog";
+import {
   handleGetBook,
   handleGetDirectory,
-  handleListCommunity,
   handleSearchBookText,
-  handleSearchBooks,
-} from "../../servers/tomato-novel/tools/public-handlers";
+} from "../../servers/tomato-novel/tools/public/book-chapter";
 import {
-  handleGetProgress,
-  handleListMarks,
-  handlePutProgress,
-} from "../../servers/tomato-novel/tools/user-handlers";
+  handleListCommunity,
+} from "../../servers/tomato-novel/tools/public/community-read";
+import { handleGetProgress, handlePutProgress } from "../../servers/tomato-novel/tools/user/progress";
+import { handleListMarks } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { handleManageLibrary } from "../../servers/tomato-novel/tools/local-handlers";
 
 function fixture(name: string): any {

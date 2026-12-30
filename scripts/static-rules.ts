@@ -11,11 +11,26 @@ export function ownerViolation(path: string, target: string) {
     entry === "tomato" || entry === "tomato-account" ? "tomato-novel" : entry;
   return owner !== target.split("/")[1];
 }
+const j3Ports = new Set(
+  [
+    "aes",
+    "const",
+    "f13",
+    "gorgon",
+    "helios",
+    "medusa",
+    "prim",
+    "proto",
+    "sm3",
+  ].map((name) => `servers/tomato-novel/protocol/j3/${name}.ts`),
+);
+
 export function staticRules(
   path: string,
+  src: string,
   raw: (n: Node) => string,
   vars: Map<string, Node>,
-  fail: (rule: string) => void,
+  fail: (rule: string, offset?: number) => void,
 ) {
   function resolve(n: Node, depth = 0): Node {
     const value = ast.isIdentifier(n) && vars.get(raw(n));
@@ -140,7 +155,37 @@ export function staticRules(
         fail(id);
     }
   }
+  const isTest = path.startsWith("tests/") || /\.test\.tsx?$/.test(path);
+  const checksTypes = /^(gateway|servers|shared|web)\//.test(path) && !isTest;
+  const directives =
+    /^[\t ]*(?:\/\/\/?|\/\*+|\*)[\t ]*(@ts-(ignore|nocheck|expect-error))\b/gm;
+  for (const match of src.matchAll(directives)) {
+    if (isTest && match[2] === "expect-error") continue;
+    if (j3Ports.has(path) && match[2] === "nocheck") continue;
+    fail("ts/no-suppression", match.index + match[0].indexOf("@"));
+  }
+  const checksDoubleCast =
+    path !== "gateway/adapters/tomato/rpc-types.ts" &&
+    (path.startsWith("gateway/adapters/") ||
+      path === "gateway/router.ts" ||
+      path.startsWith("servers/tomato-novel/tools/") ||
+      path.startsWith("servers/tomato-novel/protocol/"));
   return (n: Node) => {
+    if (
+      checksTypes &&
+      path !== "web/jsx/jsx-runtime.ts" &&
+      n.kind === ast.SyntaxKind.AnyKeyword
+    )
+      fail("ts/no-explicit-any");
+    if (checksDoubleCast && ast.isAsExpression(n)) {
+      let inner = n.expression;
+      while (ast.isParenthesizedExpression(inner)) inner = inner.expression;
+      if (
+        ast.isAsExpression(inner) &&
+        inner.type.kind === ast.SyntaxKind.UnknownKeyword
+      )
+        fail("ts/no-double-cast");
+    }
     if (path.startsWith("tests/")) return brittle(n);
     if (ast.isCallExpression(n) && path !== "shared/d1.ts") budget(n);
     if (!/^(gateway|servers|shared)\//.test(path)) return;

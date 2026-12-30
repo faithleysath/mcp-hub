@@ -1,5 +1,6 @@
 import { collectBookCards, normalizeBookCard } from "../storage/library-store";
 import { decodeHtmlEntities } from "../protocol/device";
+import { asArray, asRecord } from "../protocol/json";
 
 export function toInt(v: unknown, fallback = 0): number {
   if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
@@ -52,7 +53,8 @@ export function bookCards(json: unknown) {
   return collectBookCards(json, 50);
 }
 
-export function detailBook(bookId: string, d: any) {
+export function detailBook(bookId: string, raw: unknown) {
+  const d = asRecord(raw);
   const base = normalizeBookCard({ ...d, book_id: bookId }) ?? {
     book_id: bookId,
     title: cleanText(d?.book_name, 200),
@@ -68,8 +70,9 @@ export function detailBook(bookId: string, d: any) {
   };
 }
 
-export function parseAuthorData(authorId: string, d: any) {
-  const books = collectBookCards(d?.author_book_info ?? [], 50);
+export function parseAuthorData(authorId: string, raw: unknown) {
+  const d = asRecord(raw);
+  const books = collectBookCards(d.author_book_info ?? [], 50);
   return {
     author_id: String(d?.user_id ?? authorId),
     name: cleanText(d?.user_name || d?.author_name || d?.name, 100),
@@ -82,8 +85,8 @@ export function parseAuthorData(authorId: string, d: any) {
   };
 }
 
-export function parseCategories(json: any) {
-  const d = json?.data ?? {};
+export function parseCategories(json: unknown) {
+  const d = asRecord(asRecord(json).data);
   const out: {
     category_id: string;
     name: string;
@@ -96,7 +99,7 @@ export function parseCategories(json: any) {
     id: unknown,
     name: unknown,
     type?: unknown,
-    extra?: Record<string, any>,
+    extra?: Record<string, unknown>,
   ) => {
     const cid = String(id ?? "").trim();
     const nm = cleanText(name, 80);
@@ -117,15 +120,16 @@ export function parseCategories(json: any) {
   };
 
   const tabData = d.category_tab_data;
-  const visitNode = (n: any, depth: number) => {
+  const visitNode = (n: unknown, depth: number) => {
     if (!n || typeof n !== "object" || depth > 6) return;
+    const node = asRecord(n);
     if (Array.isArray(n)) {
       for (const x of n) visitNode(x, depth + 1);
       return;
     }
-    const cid = n.category_id ?? n.categoryId ?? n.id;
-    const nm = n.category_name ?? n.name ?? n.title;
-    if (cid !== undefined && nm) add(cid, nm, n.category_type ?? n.type);
+    const cid = node.category_id ?? node.categoryId ?? node.id;
+    const nm = node.category_name ?? node.name ?? node.title;
+    if (cid !== undefined && nm) add(cid, nm, node.category_type ?? node.type);
     for (const key of [
       "category_list",
       "sub_category_list",
@@ -133,12 +137,12 @@ export function parseCategories(json: any) {
       "list",
       "data",
     ])
-      if (n[key]) visitNode(n[key], depth + 1);
+      if (node[key]) visitNode(node[key], depth + 1);
   };
   if (Array.isArray(tabData)) visitNode(tabData, 0);
   else if (tabData && typeof tabData === "object")
     visitNode(Object.values(tabData), 0);
-  for (const t of d.category_tab_config?.tab_list ?? []) {
+  for (const t of asArray(asRecord(d.category_tab_config).tab_list).map(asRecord)) {
     if (t?.name || t?.title)
       add(
         t.category_id ?? t.id ?? t.tab_type ?? t.name,
@@ -146,7 +150,7 @@ export function parseCategories(json: any) {
         t.category_type,
       );
   }
-  for (const dc of d.down_category ?? []) {
+  for (const dc of asArray(d.down_category).map(asRecord)) {
     if (dc && typeof dc === "object")
       add(
         dc.category_id ?? dc.id,
@@ -157,23 +161,24 @@ export function parseCategories(json: any) {
   return out.slice(0, 300);
 }
 
-export function parseMallChannels(json: any) {
-  const tabs = json?.data?.tab_item ?? json?.data?.channels ?? [];
+export function parseMallChannels(json: unknown) {
+  const data = asRecord(asRecord(json).data);
+  const tabs = data.tab_item ?? data.channels ?? [];
   if (!Array.isArray(tabs)) return { channels: [], rank_cards: [] };
   const channels: { tab_type: number; title: string }[] = [];
   const rank_cards: { cell_id: string; title: string }[] = [];
   const seenRank = new Set<string>();
-  for (const t of tabs) {
-    const title = cleanText(t?.title ?? t?.tab_name, 60);
-    const tabType = toInt(t?.tab_type, -1);
+  for (const t of asArray(tabs).map(asRecord)) {
+    const title = cleanText(t.title ?? t.tab_name, 60);
+    const tabType = toInt(t.tab_type, -1);
     if (title && !/听书|有声|短剧|漫剧|漫画|剧场/.test(title) && tabType >= 0)
       channels.push({ tab_type: tabType, title });
-    for (const cell of t?.cell_data ?? []) {
-      const cid = cell?.cell_id_str ?? cell?.cell_id;
-      const ct = cleanText(cell?.title ?? cell?.cell_name, 60);
+    for (const cell of asArray(t.cell_data).map(asRecord)) {
+      const cid = cell.cell_id_str ?? cell.cell_id;
+      const ct = cleanText(cell.title ?? cell.cell_name, 60);
       const isRank =
         !/猜你喜欢|推荐/.test(ct) &&
-        (/排行榜|榜单/.test(ct) || Boolean(cell?.rank_with_category_data));
+        (/排行榜|榜单/.test(ct) || Boolean(cell.rank_with_category_data));
       if (
         isRank &&
         cid &&
@@ -189,38 +194,43 @@ export function parseMallChannels(json: any) {
   return { channels, rank_cards };
 }
 
-export function parseHotTerms(json: any) {
-  const raw = Array.isArray(json?.data) ? json.data : [];
-  const list = raw.some((x: any) => Array.isArray(x?.search_tag_data))
-    ? raw.flatMap((x: any) =>
-        Array.isArray(x?.search_tag_data) ? x.search_tag_data : [],
+export function parseHotTerms(json: unknown) {
+  const root = asRecord(json);
+  const raw = Array.isArray(root.data) ? root.data : [];
+  const list = raw.some((x) => Array.isArray(asRecord(x).search_tag_data))
+    ? raw.flatMap((x) => {
+        const record = asRecord(x);
+        return Array.isArray(record.search_tag_data) ? record.search_tag_data : [];
+      },
       )
     : raw;
   return list
-    .map((x: any, i: number) => {
+    .map((x, i: number) => {
+      const record = asRecord(x);
       const attached =
-        typeof x?.tag_attached === "string" ? x.tag_attached : "";
+        typeof record.tag_attached === "string" ? record.tag_attached : "";
       const m = /(\d+)\s*热搜值/.exec(attached);
       const heat = m
         ? toInt(m[1], 0)
-        : toInt(x?.hot_value ?? x?.heat ?? x?.tag_attached, 0);
+        : toInt(record.hot_value ?? record.heat ?? record.tag_attached, 0);
       return {
-        title: cleanText(x?.tag_title ?? x?.tag_title_text ?? x?.title, 80),
+        title: cleanText(record.tag_title ?? record.tag_title_text ?? record.title, 80),
         heat,
-        rank: toInt(x?.rank, i + 1),
+        rank: toInt(record.rank, i + 1),
       };
     })
-    .filter((x: any) => x.title)
+    .filter((x) => x.title)
     .slice(0, 60);
 }
 
-export function parseSuggestions(json: any) {
-  const arr = json?.data?.query_result || json?.data?.query_result_v2 || [];
+export function parseSuggestions(json: unknown) {
+  const data = asRecord(asRecord(json).data);
+  const arr = data.query_result || data.query_result_v2 || [];
   if (!Array.isArray(arr)) return [];
   return arr
-    .map((x: any) =>
+    .map((x) =>
       cleanText(
-        typeof x === "string" ? x : (x?.query ?? x?.word ?? x?.text),
+        typeof x === "string" ? x : (() => { const r = asRecord(x); return r.query ?? r.word ?? r.text; })(),
         60,
       ),
     )
@@ -228,25 +238,27 @@ export function parseSuggestions(json: any) {
     .slice(0, 20);
 }
 
-export function parseSearchBooks(json: any, tabType?: number) {
-  if (Array.isArray(json?.search_tabs)) {
+export function parseSearchBooks(json: unknown, tabType?: number) {
+  const root = asRecord(json);
+  if (Array.isArray(root.search_tabs)) {
     if (tabType !== undefined) {
-      const wanted = json.search_tabs.find(
-        (t: any) => Number(t?.tab_type) === tabType,
+      const wanted = asArray(root.search_tabs).map(asRecord).find(
+        (t) => Number(t.tab_type) === tabType,
       );
       if (wanted && Array.isArray(wanted.data))
         return collectBookCards(wanted.data, 50);
       if (wanted && wanted.data === null) return [];
     }
-    const cards = collectBookCards(json.search_tabs, 50);
+    const cards = collectBookCards(root.search_tabs, 50);
     return cards;
   }
-  return bookCards(json?.data ?? json);
+  return bookCards(root.data ?? root);
 }
 
-export function rawCommunityListLength(json: any, kind?: string): number {
-  const d = json?.data;
-  if (!d || typeof d !== "object") return 0;
+export function rawCommunityListLength(json: unknown, kind?: string): number {
+  const rawData = asRecord(json).data;
+  if (Array.isArray(rawData)) return rawData.length;
+  const d = asRecord(rawData);
   if (kind === "excerpts")
     return Array.isArray(d.excerpt_data) ? d.excerpt_data.length : 0;
   if (kind === "circle_topics") {
@@ -258,53 +270,60 @@ export function rawCommunityListLength(json: any, kind?: string): number {
   if (Array.isArray(d.comment)) return d.comment.length;
   if (Array.isArray(d.comments)) return d.comments.length;
   if (Array.isArray(d.reply_list)) return d.reply_list.length;
-  if (Array.isArray(d)) return d.length;
   return 0;
 }
 
 export function parseComments(
-  json: any,
+  json: unknown,
   opts: { lane?: "public" | "user" } = {},
 ) {
-  const d = json?.data;
-  let raw: any[] = [];
+  const rawData = asRecord(json).data;
+  const d = Array.isArray(rawData) ? {} : asRecord(rawData);
+  let raw: unknown[] = asArray(rawData);
   if (Array.isArray(d?.data_list)) raw = d.data_list;
   else if (Array.isArray(d?.comment)) raw = d.comment;
   else if (Array.isArray(d?.comments)) raw = d.comments;
   else if (Array.isArray(d?.reply_list)) raw = d.reply_list;
-  else if (Array.isArray(d)) raw = d;
   else if (d?.comment && typeof d.comment === "object") raw = [d.comment];
   const items = raw
-    .map((w: any) => {
-      const c = w?.comment && typeof w.comment === "object" ? w.comment : w;
+    .map((w) => {
+      const wr = asRecord(w);
+      const c = asRecord(wr.comment && typeof wr.comment === "object" ? wr.comment : w);
       if (!c || typeof c !== "object") return null;
+      const common = asRecord(c.common);
+      const commonUpper = asRecord(c.Common);
+      const expand = asRecord(c.expand);
+      const commentPos = asRecord(c.comment_pos);
+      const position = asRecord(c.position_info_v2);
+      const userAction = asRecord(c.user_action);
+      const stat = asRecord(c.stat);
       const cidRaw =
         c.comment_id ?? c.reply_id ?? c.id ?? c.cid ?? c.comment_id_str;
       const cid = cidRaw !== undefined && cidRaw !== null ? String(cidRaw) : "";
       const text = cleanText(
-        c.common?.content?.text ??
-          c.Common?.content?.text ??
+        asRecord(common.content).text ??
+          asRecord(commonUpper.content).text ??
           c.text ??
           (typeof c.content === "string" ? c.content : undefined) ??
           c.para_content,
         2000,
       );
       if (!text || !cid) return null;
-      const cUser = c.common?.user_info ?? c.Common?.user_info ?? c.user_info;
+      const cUser = asRecord(common.user_info ?? commonUpper.user_info ?? c.user_info);
       const piRaw =
         c.para_index ??
-        c.expand?.comment_pos?.start_para_index ??
-        c.comment_pos?.start_para_index ??
-        c.position_info_v2?.start_container_index;
+        asRecord(expand.comment_pos).start_para_index ??
+        commentPos.start_para_index ??
+        position.start_container_index;
       const pi = Number(piRaw);
-      const rawUid = cUser?.user_id ?? cUser?.base_info?.user_id ?? c.user_id;
+      const rawUid = cUser.user_id ?? asRecord(cUser.base_info).user_id ?? c.user_id;
       const uid =
         rawUid !== undefined && rawUid !== null ? String(rawUid).trim() : "";
       const sidRaw =
-        c.service_id ?? c.common?.service_id ?? w?.service_id;
+        c.service_id ?? common.service_id ?? wr.service_id;
       const sid = Number(sidRaw);
       const delFlag =
-        c.can_user_del ?? c.user_action?.can_user_del ?? w?.can_user_del;
+        c.can_user_del ?? userAction.can_user_del ?? wr.can_user_del;
       const canDel =
         typeof delFlag === "boolean"
           ? delFlag
@@ -317,7 +336,7 @@ export function parseComments(
         comment_id: cid,
         text,
         author_name: cleanText(
-          cUser?.base_info?.user_name ??
+          asRecord(cUser.base_info).user_name ??
             cUser?.user_name ??
             c.user_name ??
             c.author_name ??
@@ -326,11 +345,11 @@ export function parseComments(
           80,
         ),
         like_count: toInt(
-          c.stat?.digg_count ?? c.digg_count ?? c.digg_cnt ?? c.like_count,
+          stat.digg_count ?? c.digg_count ?? c.digg_cnt ?? c.like_count,
           0,
         ),
         reply_count: toInt(
-          c.stat?.reply_count ?? c.reply_count ?? c.reply_num,
+          stat.reply_count ?? c.reply_count ?? c.reply_num,
           0,
         ),
         ...(/^\d{1,32}$/.test(uid) ? { author_user_id: uid } : {}),
@@ -345,10 +364,13 @@ export function parseComments(
           : {}),
       };
     })
-    .filter((x: any): x is NonNullable<typeof x> => Boolean(x && x.comment_id));
+    .filter((x): x is NonNullable<typeof x> => Boolean(x && x.comment_id));
+  const commonList = asRecord(d.common_list_info);
+  const commentList = asRecord(d.comment_list_info);
+  const scoreExtra = asRecord(d.extra);
   const totalCandidates = [
-    d?.common_list_info?.total,
-    d?.comment_list_info?.total,
+    commonList.total,
+    commentList.total,
     d?.total,
     d?.total_count,
     d?.comment_cnt,
@@ -358,17 +380,16 @@ export function parseComments(
     const n = Number(v);
     return Number.isFinite(n) && n > 0;
   });
-  const scoreExtra = d?.extra ?? {};
-  const scoreCnt = scoreExtra.score_cnt ?? d?.score_cnt;
-  const scoreText = scoreExtra.score_text ?? d?.score_text;
+  const scoreCnt = scoreExtra.score_cnt ?? d.score_cnt;
+  const scoreText = scoreExtra.score_text ?? d.score_text;
   const rawCursor =
-    d?.common_list_info?.cursor ??
-    d?.comment_list_info?.cursor ??
+    commonList.cursor ??
+    commentList.cursor ??
     d?.cursor ??
     d?.next_cursor;
   const rawHasMore =
-    d?.common_list_info?.has_more ??
-    d?.comment_list_info?.has_more ??
+    commonList.has_more ??
+    commentList.has_more ??
     d?.has_more;
   return {
     comments: items,
@@ -400,15 +421,15 @@ export function parseComments(
   };
 }
 
-export function parseParaCounts(json: any) {
-  const map = json?.data?.data;
-  if (!map || typeof map !== "object") return [];
+export function parseParaCounts(json: unknown) {
+  const rawData = asRecord(asRecord(json).data).data;
+  const map = Array.isArray(rawData) ? rawData : asRecord(rawData);
   return Object.entries(map)
     .map(([k, v]) => ({
       para_index: Number(k),
       count:
         typeof v === "object" && v !== null
-          ? toInt((v as any).count, 0)
+          ? toInt(asRecord(v).count, 0)
           : toInt(v, 0),
     }))
     .filter((x) => Number.isFinite(x.para_index) && x.count > 0)
@@ -416,11 +437,12 @@ export function parseParaCounts(json: any) {
     .slice(0, 1000);
 }
 
-export function parseHighlights(json: any, excerptMode: boolean) {
-  const d = json?.data;
+export function parseHighlights(json: unknown, excerptMode: boolean) {
+  const rawData = asRecord(json).data;
+  const d = Array.isArray(rawData) ? {} : asRecord(rawData);
   const out: { text: string; para_index?: number }[] = [];
   const excerptArr =
-    d?.excerpt_data || d?.list || (Array.isArray(d) ? d : []);
+    d?.excerpt_data || d?.list || asArray(rawData);
   if (
     excerptMode &&
     !(Array.isArray(excerptArr) && excerptArr.length === 0)
@@ -456,7 +478,7 @@ export function parseHighlights(json: any, excerptMode: boolean) {
       });
     }
   } else {
-    const items = d?.highlight_items || (Array.isArray(d) ? d : []);
+    const items = d?.highlight_items || asArray(rawData);
     for (const it of Array.isArray(items) ? items : []) {
       const paras = Array.isArray(it?.highlight_paras)
         ? it.highlight_paras
@@ -482,8 +504,9 @@ export function parseHighlights(json: any, excerptMode: boolean) {
   return out.slice(0, 100);
 }
 
-export function parseTopics(json: any) {
-  const d = json?.data;
+export function parseTopics(json: unknown) {
+  const rawData = asRecord(json).data;
+  const d = Array.isArray(rawData) ? {} : asRecord(rawData);
   const arr =
     Array.isArray(d?.user_topic) && d.user_topic.length
       ? d.user_topic
@@ -491,9 +514,7 @@ export function parseTopics(json: any) {
         ? d.op_topic
         : Array.isArray(d?.topic_list)
           ? d.topic_list
-          : Array.isArray(d)
-            ? d
-            : [];
+          : asArray(rawData);
   const out: { topic_id: string; title: string }[] = [];
   const seen = new Set<string>();
   for (const t of arr) {
@@ -523,9 +544,9 @@ function idText(v: unknown): string | undefined {
   return /^\d{1,24}$/.test(s) && s !== "0" ? s : undefined;
 }
 
-export function parseUnreadSummary(json: any) {
-  const d =
-    (json?.data && typeof json.data === "object" ? json.data : json) ?? {};
+export function parseUnreadSummary(json: unknown) {
+  const root = asRecord(json);
+  const d = asRecord(root.data ?? root);
   const comments = toInt(d.comment_and_at_me_count, 0);
   const likes = toInt(d.im_digg_count ?? d.digg_count ?? d.praise_count, 0);
   const topics = toInt(d.topic_comment_count, 0);
@@ -547,10 +568,10 @@ export function parseUnreadSummary(json: any) {
 
 export function parseMessageItems(
   view: "notifications" | "comments" | "topics" | "likes",
-  json: any,
+  json: unknown,
 ) {
-  const d = json?.data ?? {};
-  let raw: any[] = [];
+  const d = asRecord(asRecord(json).data);
+  let raw: unknown[] = [];
   if (view === "notifications") {
     if (Array.isArray(d?.data)) raw = d.data;
     else if (Array.isArray(d?.items)) raw = d.items;
@@ -580,13 +601,14 @@ export function parseMessageItems(
     book_id?: string;
   }> = [];
   for (const entry of raw) {
+    const entryRecord = asRecord(entry);
     const m =
       entry && typeof entry === "object"
-        ? entry.msg && typeof entry.msg === "object"
-          ? { ...entry, ...entry.msg }
-          : entry.message && typeof entry.message === "object"
-            ? { ...entry, ...entry.message }
-            : entry
+        ? entryRecord.msg && typeof entryRecord.msg === "object"
+          ? { ...entryRecord, ...asRecord(entryRecord.msg) }
+          : entryRecord.message && typeof entryRecord.message === "object"
+            ? { ...entryRecord, ...asRecord(entryRecord.message) }
+            : entryRecord
         : null;
     if (!m) continue;
     const id = String(m.msg_id ?? m.MsgId ?? m.id ?? "").trim();
@@ -595,7 +617,7 @@ export function parseMessageItems(
     let text = "";
     let sender: unknown;
     if (view === "notifications") {
-      let content: any = m.Content ?? m.content;
+      let content: unknown = m.Content ?? m.content;
       if (typeof content === "string") {
         try {
           const parsed = JSON.parse(content);
@@ -604,7 +626,7 @@ export function parseMessageItems(
           // Plain string content.
         }
       }
-      const cObj = content && typeof content === "object" ? content : null;
+      const cObj = asRecord(content);
       title = cleanText(cObj?.title ?? m.ContentTitle ?? m.msg_title, 120);
       text = cleanText(
         cObj?.content ??
@@ -614,37 +636,42 @@ export function parseMessageItems(
         500,
       );
       if (!text) text = title;
-      sender = m.user_info?.user_name ?? m.user_info?.base_info?.user_name;
+      const userInfo = asRecord(m.user_info);
+      sender = userInfo.user_name ?? asRecord(userInfo.base_info).user_name;
     } else {
-      const ugc = m.ugc_msg_content;
-      const uc = ugc?.content;
+      const ugc = asRecord(m.ugc_msg_content);
+      const uc = ugc.content;
       title = cleanText(
         m.title ??
           m.msg_title ??
-          ugc?.title ??
-          m.msg_expand?.msg_jump_tag?.text,
+          ugc.title ??
+          asRecord(asRecord(m.msg_expand).msg_jump_tag).text,
         120,
       );
+      const ucRecord = asRecord(uc);
       text = cleanText(
         (uc && typeof uc === "object"
-          ? (uc.body ?? uc.text ?? uc.content)
+          ? (ucRecord.body ?? ucRecord.text ?? ucRecord.content)
           : uc) ??
-          ugc?.origin_content?.body ??
+          asRecord(ugc.origin_content).body ??
           m.text ??
           m.pure_content ??
           m.comment_text ??
           (typeof m.content === "string" ? m.content : undefined),
         500,
       );
+      const senderInfo = asRecord(m.msg_sender);
+      const userInfo = asRecord(m.user_info);
       sender =
-        m.msg_sender?.base_info?.user_name ??
-        m.msg_sender?.user_name ??
-        m.user_info?.user_name ??
-        m.user_info?.base_info?.user_name;
+        asRecord(senderInfo.base_info).user_name ??
+        senderInfo.user_name ??
+        userInfo.user_name ??
+        asRecord(userInfo.base_info).user_name;
     }
     const senderName = cleanText(sender, 80);
-    const commentId = idText(m.extra?.comment_id);
-    const bookId = idText(m.extra?.book_id);
+    const extra = asRecord(m.extra);
+    const commentId = idText(extra.comment_id);
+    const bookId = idText(extra.book_id);
     items.push({
       id,
       kind: itemKind,
@@ -672,10 +699,11 @@ export function parseMessageItems(
   };
 }
 
-export function mapMarkRow(r: any) {
+export function mapMarkRow(r: Record<string, unknown>) {
   let tags: string[] = [];
   try {
-    tags = JSON.parse(r.tags_json || "[]");
+    const parsed = JSON.parse(String(r.tags_json || "[]"));
+    tags = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
   } catch {
     tags = [];
   }

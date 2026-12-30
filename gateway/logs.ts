@@ -121,7 +121,16 @@ export function recorder(
       } else call?.commit(res, bytes, 0);
       return res;
     }
-    const msg = await res.json<any>();
+    const msg = (await res.json()) as {
+      error?: {
+        data?: { code?: string; retryable?: boolean; trace_id?: string };
+        code?: string;
+      };
+      result?: {
+        isError?: boolean;
+        content?: Array<{ type?: string; text?: string }>;
+      };
+    };
     let code = msg.error?.data?.code ?? msg.error?.code;
     if (msg.error?.data?.retryable !== undefined)
       msg.error.data.trace_id = trace;
@@ -129,7 +138,10 @@ export function recorder(
       for (const part of msg.result.content ?? []) {
         if (part.type !== "text") continue;
         try {
-          const f = JSON.parse(part.text);
+          const f = JSON.parse(part.text ?? "") as {
+            code?: string;
+            [key: string]: unknown;
+          };
           if (f?.code) {
             code = f.code;
             part.text = JSON.stringify({ ...f, trace_id: trace });

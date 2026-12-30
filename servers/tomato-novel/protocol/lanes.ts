@@ -1,4 +1,5 @@
 import { TomatoError } from "../errors";
+import { asRecord } from "./json";
 import { b64decode } from "./crypto";
 import {
   commonQuery,
@@ -99,7 +100,7 @@ export type LaneReply = {
   headers: Headers;
   body: Uint8Array;
   text: string;
-  json: any;
+  json: unknown;
   code: number | string | null;
   durationMs: number;
   traceLabel: string;
@@ -312,10 +313,10 @@ async function runOnLane(
 
   const responseCode = (r: TransportResponse): number | string | null => {
     try {
-      const j = r.json();
-      if (typeof j?.code === "number" || typeof j?.code === "string")
+      const j = asRecord(r.json());
+      if (typeof j.code === "number" || typeof j.code === "string")
         return j.code;
-      if (typeof j?.code_i32 === "number") return j.code_i32;
+      if (typeof j.code_i32 === "number") return j.code_i32;
     } catch {
       // Non-JSON response.
     }
@@ -414,7 +415,7 @@ async function runOnLane(
     });
   }
 
-  let json: any = null;
+  let json: unknown = null;
   const text = res.text();
   if (text) {
     try {
@@ -423,11 +424,12 @@ async function runOnLane(
       json = null;
     }
   }
+  const jsonRecord = asRecord(json);
   const code: number | string | null =
-    typeof json?.code === "number" || typeof json?.code === "string"
-      ? json.code
-      : typeof json?.code_i32 === "number"
-        ? json.code_i32
+    typeof jsonRecord.code === "number" || typeof jsonRecord.code === "string"
+      ? jsonRecord.code
+      : typeof jsonRecord.code_i32 === "number"
+        ? jsonRecord.code_i32
         : null;
 
   if (

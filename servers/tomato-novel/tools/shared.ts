@@ -69,28 +69,29 @@ export async function accountScope(ctx: TomatoToolContext): Promise<string> {
   return row?.account_id || "bound";
 }
 
-export function bookRowToCard(r: any) {
+export function bookRowToCard(r: Record<string, unknown> | null) {
+  const row = r ?? {};
   return {
-    book_id: String(r.book_id),
-    title: String(r.title ?? ""),
-    author: String(r.author ?? ""),
-    cover_url: String(r.cover_url ?? ""),
-    abstract: String(r.abstract ?? ""),
-    category: String(r.category ?? ""),
-    ...(r.score !== null && r.score !== undefined
-      ? { score: Number(r.score) }
+    book_id: String(row.book_id),
+    title: String(row.title ?? ""),
+    author: String(row.author ?? ""),
+    cover_url: String(row.cover_url ?? ""),
+    abstract: String(row.abstract ?? ""),
+    category: String(row.category ?? ""),
+    ...(row.score !== null && row.score !== undefined
+      ? { score: Number(row.score) }
       : {}),
-    ...(r.word_count !== null && r.word_count !== undefined
-      ? { word_count: Number(r.word_count) }
+    ...(row.word_count !== null && row.word_count !== undefined
+      ? { word_count: Number(row.word_count) }
       : {}),
-    ...(r.chapter_count !== null && r.chapter_count !== undefined
-      ? { chapter_count: Number(r.chapter_count) }
+    ...(row.chapter_count !== null && row.chapter_count !== undefined
+      ? { chapter_count: Number(row.chapter_count) }
       : {}),
-    creation_status: String(r.creation_status ?? "unknown"),
+    creation_status: String(row.creation_status ?? "unknown"),
   };
 }
 
-export function jobRowToSummary(j: Record<string, any> | null | undefined) {
+export function jobRowToSummary(j: Record<string, unknown> | null | undefined) {
   if (!j) return undefined;
   return {
     book_id: String(j.book_id),
@@ -115,19 +116,19 @@ export async function getJob(db: D1Database, bookId: string) {
   return db
     .prepare("SELECT * FROM tomato_archive_jobs WHERE book_id = ?")
     .bind(bookId)
-    .first<Record<string, any>>();
+    .first<Record<string, unknown>>();
 }
 
 export async function getChapterRow(db: D1Database, itemId: string) {
   return db
     .prepare("SELECT * FROM tomato_chapters WHERE item_id = ?")
     .bind(itemId)
-    .first<Record<string, any>>();
+    .first<Record<string, unknown>>();
 }
 
 export async function loadChapterFromR2(
   ctx: TomatoToolContext,
-  ch: Record<string, any>,
+  ch: Record<string, unknown> | null,
 ): Promise<StoredChapterJson | null> {
   if (!ch?.active_r2_key) return null;
   return readStoredChapter(ctx.library, String(ch.active_r2_key));

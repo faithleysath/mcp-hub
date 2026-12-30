@@ -263,11 +263,33 @@ function checkContract(label: string, tool: PromptTool, errors: string[]) {
   }
   if (!Object.keys(output).some((k) => !metadata.has(k)))
     errors.push(label + ": empty-output-schema");
-  for (const key of ["offset", "cursor"]) {
+  const isBusinessTool =
+    PROMPT_HYGIENE_SERVICES.some((s) => label.startsWith(s + ".")) &&
+    !label.startsWith("files.") &&
+    !label.endsWith(".echo");
+  const freshness = output.freshness;
+  if (
+    isBusinessTool &&
+    (!Array.isArray(tool.outputSchema?.required) ||
+      !tool.outputSchema.required.includes("freshness") ||
+      freshness?.type !== "object" ||
+      !Array.isArray(freshness.required) ||
+      !["fetched_at", "ttl_sec", "cached"].every(
+        (key) =>
+          Object.hasOwn(freshness.properties ?? {}, key) &&
+          freshness.required?.includes(key),
+      ))
+  )
+    errors.push(label + ": business-freshness");
+  for (const key of ["offset", "cursor"] as const) {
     const next = "next_" + key;
     // Paragraph summaries report a terminal null when capped, never a resumable offset.
-    if (next === "next_offset" && output[next]?.type === "null") continue;
-    if (next in output && !(key in input))
+    const terminal = next === "next_offset" && output[next]?.type === "null";
+    if (isBusinessTool && key in input && !("limit" in input))
+      errors.push(label + ": paging-pair (limit)");
+    if (isBusinessTool && key in input && !terminal && !(next in output))
+      errors.push(label + ": paging-pair (" + next + ")");
+    if (isBusinessTool && next in output && !terminal && !(key in input))
       errors.push(label + ": asymmetric-pagination (" + next + ")");
   }
 }

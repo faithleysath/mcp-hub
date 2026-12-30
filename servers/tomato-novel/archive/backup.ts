@@ -189,7 +189,7 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
     .prepare(
       "SELECT id, title, author, abstract, category, tags_json FROM tomato_books",
     )
-    .all<Record<string, any>>();
+    .all<Record<string, unknown>>();
   const bStmts: D1PreparedStatement[] = [];
   for (const b of books.results) {
     let tags = "";
@@ -217,7 +217,7 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
 
   const chapters = await db
     .prepare("SELECT id, title, volume_name FROM tomato_chapters")
-    .all<Record<string, any>>();
+    .all<Record<string, unknown>>();
   const cStmts: D1PreparedStatement[] = [];
   for (const c of chapters.results)
     cStmts.push(
@@ -241,7 +241,7 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
     .prepare(
       "SELECT seq, quote_text, note_text, tags_json, deleted_at FROM tomato_marks",
     )
-    .all<Record<string, any>>();
+    .all<Record<string, unknown>>();
   const mStmts: D1PreparedStatement[] = [];
   for (const m of marks.results) {
     mStmts.push(

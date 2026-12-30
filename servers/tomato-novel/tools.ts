@@ -1111,3 +1111,12 @@ export const tools = [
 ] as const;
 
 export type ToolName = (typeof tools)[number]["name"];
+type ToolByName<N extends ToolName> = Extract<(typeof tools)[number], { name: N }>;
+export type ToolArgs<N extends ToolName> = z.output<ToolByName<N>["inputSchemaObj"]>;
+export type ToolInput<N extends ToolName> = z.input<ToolByName<N>["inputSchemaObj"]>;
+export type ToolData<N extends ToolName> = z.input<ToolByName<N>["output"]>;
+export type TomatoHandlerOutcome<N extends ToolName> = {
+  data: ToolData<N>;
+  trace: string[];
+  refreshErrorCode?: string | null;
+};

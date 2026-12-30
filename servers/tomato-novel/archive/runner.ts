@@ -1,5 +1,6 @@
 import { TomatoError } from "../errors";
 import { parseChapterHtml, type ParsedChapter } from "../protocol/device";
+import type { NormalizedTocItem } from "../protocol/engine-public";
 import { bookWindowSec } from "../freshness/matrix";
 import { saveChapterBody, syncDirectoryRows } from "../storage/library-store";
 import type { LibraryBlobStore } from "../ports";
@@ -15,7 +16,7 @@ export const MIN_IP_BACKOFF_MS = 30_000;
 export const MAX_IP_BACKOFF_MS = 15 * 60_000;
 
 export type ArchiveUpstream = {
-  directory(bookId: string): Promise<{ items: any[]; tocMd5: string }>;
+  directory(bookId: string): Promise<{ items: NormalizedTocItem[]; tocMd5: string }>;
   fetchBatch155(
     bookId: string,
     itemIds: string[],
@@ -113,7 +114,7 @@ export async function runArchiveSlice(
   const jobStmt = db.prepare(jobSql);
   const job = await (
     opts.bookId ? jobStmt.bind(opts.bookId) : jobStmt.bind(clock())
-  ).first<Record<string, any>>();
+  ).first<Record<string, unknown>>();
 
   if (!job)
     return {
@@ -230,7 +231,7 @@ export async function runArchiveSlice(
         "SELECT status, cursor_order, contiguous_item_id, degraded_streak, consecutive_errors, retry_pass, build_fulltext_index FROM tomato_archive_jobs WHERE book_id = ?",
       )
       .bind(bookId)
-      .first<Record<string, any>>();
+      .first<Record<string, unknown>>();
     if (!cur || !["queued", "running"].includes(String(cur.status))) break;
 
     const globalBack = await db

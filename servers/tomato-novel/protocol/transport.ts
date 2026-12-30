@@ -33,7 +33,7 @@ export interface TransportResponse {
   headers: Headers;
   setCookies: string[];
   body: Uint8Array;
-  json(): any;
+  json(): unknown;
   text(): string;
 }
 

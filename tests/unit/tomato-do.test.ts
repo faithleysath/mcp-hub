@@ -1,13 +1,13 @@
 import { migrations } from "../migrations";
 import { limitedDb as withBindLimit } from "./limited-db";
 import { it, expect, vi, beforeEach } from "vitest";
-import {
-  handleGetProgress,
-  handleListShelf,
-  handleListMarks,
-} from "../../servers/tomato-novel/tools/user-handlers";
+import { handleGetProgress } from "../../servers/tomato-novel/tools/user/progress";
+import { handleListShelf } from "../../servers/tomato-novel/tools/user/shelf";
+import { handleListMarks } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { readWithSnapshot } from "../../servers/tomato-novel/freshness/coordinator";
-import { handleGetBook } from "../../servers/tomato-novel/tools/public-handlers";
+import {
+  handleGetBook,
+} from "../../servers/tomato-novel/tools/public/book-chapter";
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv } from "node:crypto";
 

@@ -155,10 +155,10 @@ export function lint(
     ids = new Set<string>();
   let offset = 0;
   const errors = {
-    add(rule: string) {
+    add(rule: string, at = offset) {
       ids.add(rule);
       if (report) {
-        const lines = src.slice(0, offset).split("\n");
+        const lines = src.slice(0, at).split("\n");
         report(
           diagnostic(
             rule,
@@ -170,7 +170,13 @@ export function lint(
     },
   };
   const vars = new Map<string, Node>();
-  const inspect = staticRules(path, (n) => n.getText(file), vars, errors.add);
+  const inspect = staticRules(
+    path,
+    src,
+    (n) => n.getText(file),
+    vars,
+    errors.add,
+  );
   if (path.startsWith("tests/")) {
     function scan(n: Node) {
       if (ast.isVariableDeclaration(n) && n.initializer)
