@@ -1,3 +1,4 @@
+import { sql } from "../../shared/d1";
 import { createHmac } from "node:crypto";
 import type { Env } from "../env";
 import { sha256Hex as digest, s256 } from "../../shared/crypto";
@@ -104,8 +105,8 @@ export async function github(r: Request, env: Env) {
   const now = Date.now(),
     sid = random(),
     ttl = 604800;
-  await env.DB.prepare("INSERT INTO web_sessions VALUES(?,?,?)")
-    .bind(await digest(sid), login, now + ttl * 1000)
+  await sql`INSERT INTO web_sessions VALUES(${await digest(sid)},${login},${now + ttl * 1000})`
+    .prepare(env.DB)
     .run();
   const headers = new Headers();
   headers.append("Set-Cookie", cookie(loginName, "", 0));
@@ -116,11 +117,10 @@ export async function session(r: Request, env: Env) {
   const sid = read(r, sessionName);
   if (!/^[a-f0-9]{64}$/.test(sid)) return null;
   const hash = await digest(sid);
-  const row = await env.DB.prepare(
-    "SELECT github_login AS login FROM web_sessions WHERE session_hash=? AND expires_at>?",
-  )
-    .bind(hash, Date.now())
-    .first<{ login: string }>();
+  const row =
+    await sql`SELECT github_login AS login FROM web_sessions WHERE session_hash=${hash} AND expires_at>${Date.now()}`
+      .prepare(env.DB)
+      .first<{ login: string }>();
   return row && { ...row, hash, csrf: await digest("csrf:" + sid) };
 }
 export async function logout(env: Env, hash: string) {

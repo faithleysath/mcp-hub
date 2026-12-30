@@ -886,6 +886,7 @@ it("Additional real D1 handlers: get_directory item_info/summaries, search_book_
     ctx,
   );
   expect(st.items.length).toBe(1);
+  expect(st.source).toBe("upstream");
   expect(typeof st.local_fulltext_available).toBe("boolean");
 
   const pp: any = await handlePutProgress(

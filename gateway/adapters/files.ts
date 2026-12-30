@@ -1,3 +1,4 @@
+import { sql } from "../../shared/d1";
 import type { Handlers } from "../../shared/mcp";
 import type { tools } from "../../servers/files/tools";
 import type { Env } from "../env";
@@ -21,10 +22,8 @@ import { limits, inferMime } from "../../shared/files";
 import type { FilesPort } from "../../shared/files-port";
 async function links(env: Env, id: string) {
   return (
-    await env.DB.prepare(
-      "SELECT id link_id,filename,created_at,expires_at FROM file_links WHERE file_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY created_at DESC",
-    )
-      .bind(id, Date.now())
+    await sql`SELECT id link_id,filename,created_at,expires_at FROM file_links WHERE file_id=${id} AND revoked_at IS NULL AND expires_at>${Date.now()} ORDER BY created_at DESC`
+      .prepare(env.DB)
       .all<{
         link_id: string;
         filename: string;
@@ -111,22 +110,11 @@ export const fileHandlers = {
   },
   async list_files(a, ctx) {
     const db = ctx.env.DB;
-    const [time, last] = a.cursor?.split(":") ?? [null, null];
-    const rows = await db
-      .prepare(
-        "SELECT * FROM files WHERE id GLOB 'f_*' AND state='ready' AND expires_at>? AND kind=coalesce(?,kind) AND source_service=coalesce(?,source_service) AND instr(lower(name),lower(?))>0 AND (? IS NULL OR (created_at,id)<(?,?)) ORDER BY created_at DESC,id DESC LIMIT ?",
-      )
-      .bind(
-        Date.now(),
-        a.kind ?? null,
-        a.source_service ?? null,
-        a.query ?? "",
-        time,
-        Number(time),
-        last,
-        a.limit + 1,
-      )
-      .all<Row>();
+    const [time = null, last = null] = a.cursor?.split(":") ?? [null, null];
+    const rows =
+      await sql`SELECT * FROM files WHERE id GLOB 'f_*' AND state='ready' AND expires_at>${Date.now()} AND kind=coalesce(${a.kind ?? null},kind) AND source_service=coalesce(${a.source_service ?? null},source_service) AND instr(lower(name),lower(${a.query ?? ""}))>0 AND (${time} IS NULL OR (created_at,id)<(${Number(time)},${last})) ORDER BY created_at DESC,id DESC LIMIT ${a.limit + 1}`
+        .prepare(db)
+        .all<Row>();
     const page = rows.results.slice(0, a.limit),
       tail = page.at(-1);
     return {
@@ -225,13 +213,8 @@ export const fileHandlers = {
 
     return {
       revoked: (
-        await db
-          .prepare(
-            "UPDATE file_links SET revoked_at=? WHERE revoked_at IS NULL AND " +
-              (id ? "file_id" : "id") +
-              "=?",
-          )
-          .bind(Date.now(), id ?? a.link_id)
+        await sql`UPDATE file_links SET revoked_at=${Date.now()} WHERE revoked_at IS NULL AND ${id ? sql`file_id` : sql`id`}=${id ?? a.link_id!}`
+          .prepare(db)
           .run()
       ).meta.changes,
     };

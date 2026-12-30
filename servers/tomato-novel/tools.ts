@@ -14,24 +14,27 @@ const forceInput = z
 
 const ms = z.int();
 const latestChapter = {
-  latest_chapter_id: z.string().optional(),
-  latest_chapter_title: z.string().optional(),
-  latest_chapter_at: ms.optional(),
+  latest_chapter_id: z
+    .string()
+    .optional()
+    .describe("最新章节号，保留数字字符串"),
+  latest_chapter_title: z.string().optional().describe("最近发布的章节名"),
+  latest_chapter_at: ms.optional().describe("最近更新的毫秒时间戳"),
 };
 const bookCard = z.strictObject({
   book_id: z.string().describe("书号可能超出安全整数精度，保留数字字符串。"),
-  title: z.string(),
-  author: z.string(),
-  author_id: z.string().optional(),
-  cover_url: z.string(),
-  abstract: z.string(),
-  category: z.string(),
-  score: z.number().optional(),
-  word_count: z.int().optional(),
-  chapter_count: z.int().optional(),
-  tags: z.array(z.string()).optional(),
+  title: z.string().describe("平台展示书名"),
+  author: z.string().describe("作品署名"),
+  author_id: z.string().optional().describe("作者账号编号，按字符串保留"),
+  cover_url: z.string().describe("封面图片地址"),
+  abstract: z.string().describe("作品内容简介"),
+  category: z.string().describe("平台归类名称"),
+  score: z.number().optional().describe("平台展示评分"),
+  word_count: z.int().optional().describe("作品累计字数"),
+  chapter_count: z.int().optional().describe("作品已发布章节数"),
+  tags: z.array(z.string()).optional().describe("平台题材标签"),
   ...latestChapter,
-  creation_status: z.string().optional(),
+  creation_status: z.string().optional().describe("平台连载或完结状态"),
 });
 
 const selectionSchema = z.strictObject({
@@ -43,127 +46,137 @@ const selectionSchema = z.strictObject({
 });
 
 const commentItem = z.strictObject({
-  comment_id: z.string(),
-  text: z.string(),
-  author_name: z.string(),
-  like_count: z.int(),
-  reply_count: z.int(),
-  para_index: z.int().optional(),
-  author_user_id: z.string().optional(),
-  service_id: z.int().optional(),
-  can_user_del: z.boolean().optional(),
-  create_timestamp: z.int().optional(),
-  score: z.number().optional(),
-  score_suffix_text: z.string().optional(),
-  read_duration: z.int().optional(),
-  listen_duration: z.int().optional(),
-  show_pv: z.int().optional(),
-  forwarded_count: z.int().optional(),
-  read_item_count: z.int().optional(),
-  addition_comment: z.string().optional(),
-  is_author: z.boolean().optional(),
-  is_author_stick: z.boolean().optional(),
-  is_vip: z.boolean().optional(),
-  is_official_cert: z.boolean().optional(),
-  read_book_count: z.int().optional(),
-  image_count: z.int().optional(),
-  reply_to_comment_id: z.string().optional(),
-  reply_to_reply_id: z.string().optional(),
-  reply_to_user: z.string().optional(),
-  sub_reply: z.array(z.string()).optional(),
+  comment_id: z.string().describe("平台评论编号，区别于回复编号"),
+  text: z.string().describe("评论正文"),
+  author_name: z.string().describe("发言者昵称"),
+  like_count: z.int().describe("收到的点赞次数"),
+  reply_count: z.int().describe("当前评论下的回复条数"),
+  para_index: z.int().optional().describe("从零起算的段落位置"),
+  author_user_id: z.string().optional().describe("发言者账号编号"),
+  service_id: z.int().optional().describe("评论所属业务类型码"),
+  can_user_del: z.boolean().optional().describe("平台是否允许当前用户删除"),
+  create_timestamp: z.int().optional().describe("平台记录的原始发表时间戳"),
+  score: z.number().optional().describe("评论附带的作品评分"),
+  score_suffix_text: z.string().optional().describe("评分后的展示文案"),
+  read_duration: z.int().optional().describe("平台记录的阅读时长原值"),
+  listen_duration: z.int().optional().describe("平台记录的听读时长原值"),
+  show_pv: z.int().optional().describe("内容累计展示次数"),
+  forwarded_count: z.int().optional().describe("内容被转发次数"),
+  read_item_count: z.int().optional().describe("已阅读的章节数"),
+  addition_comment: z.string().optional().describe("原评论的补充内容"),
+  is_author: z.boolean().optional().describe("发言者是否为作品作者"),
+  is_author_stick: z.boolean().optional().describe("是否由作者置顶"),
+  is_vip: z.boolean().optional().describe("发言者是否有会员标识"),
+  is_official_cert: z.boolean().optional().describe("发言者是否官方认证"),
+  read_book_count: z.int().optional().describe("发言者已读作品数"),
+  image_count: z.int().optional().describe("评论附图张数"),
+  reply_to_comment_id: z.string().optional().describe("被回复的原评论编号"),
+  reply_to_reply_id: z.string().optional().describe("被回复的楼内条目编号"),
+  reply_to_user: z.string().optional().describe("回复对象的昵称"),
+  sub_reply: z.array(z.string()).optional().describe("楼内回复摘录"),
 });
 
 const shelfItem = z.strictObject({
-  book_id: z.string(),
-  title: z.string(),
-  author: z.string(),
-  group_name: z.string().optional(),
-  group_id: z.string().optional(),
-  add_shelf_time: ms.optional(),
-  last_operate_time: ms.optional(),
-  modify_time: ms.optional(),
-  synced_at: ms.optional(),
-  progress_rate: z.number().optional(),
-  chapter_order: z.int().optional(),
-  cover_url: z.string().optional(),
-  score: z.number().optional(),
-  word_count: z.int().optional(),
-  category: z.string().optional(),
-  tags: z.array(z.string()).optional(),
+  book_id: z.string().describe("平台书号，保留数字字符串"),
+  title: z.string().describe("平台展示书名"),
+  author: z.string().describe("作品署名"),
+  group_name: z.string().optional().describe("作品所在的书架分组名"),
+  group_id: z.string().optional().describe("平台书架分组编号"),
+  add_shelf_time: ms.optional().describe("平台记录的入架时间戳原值"),
+  last_operate_time: ms.optional().describe("平台记录的最近操作时间戳原值"),
+  modify_time: ms.optional().describe("平台记录的书架变动时间戳"),
+  synced_at: ms.optional().describe("写入本地镜像的毫秒时间戳"),
+  progress_rate: z.number().optional().describe("已读比例，满值为一"),
+  chapter_order: z.int().optional().describe("阅读位置对应的章节序号"),
+  cover_url: z.string().optional().describe("封面图片地址"),
+  score: z.number().optional().describe("平台展示评分"),
+  word_count: z.int().optional().describe("作品累计字数"),
+  category: z.string().optional().describe("平台归类名称"),
+  tags: z.array(z.string()).optional().describe("平台题材标签"),
   ...latestChapter,
-  has_unread_update: z.boolean().optional(),
-  serial_count: z.int().optional(),
-  creation_status: z.string().optional(),
-  current_item_id: z.string().optional(),
-  current_chapter_title: z.string().optional(),
-  last_read_at: z.string().optional(),
-  archived_chapters: z.int(),
+  has_unread_update: z.boolean().optional().describe("是否推断有未读新章"),
+  serial_count: z.int().optional().describe("平台连载章节数"),
+  creation_status: z.string().optional().describe("平台连载或完结状态"),
+  current_item_id: z.string().optional().describe("最近阅读的章节号"),
+  current_chapter_title: z.string().optional().describe("最近阅读的章节名"),
+  last_read_at: z.string().optional().describe("最近阅读时间，ISO格式"),
+  archived_chapters: z.int().describe("已保存正文的章节数"),
 });
 
 const progressItem = z.strictObject({
-  book_id: z.string(),
-  title: z.string().optional(),
-  item_id: z.string(),
-  chapter_order: z.int().optional(),
-  chapter_title: z.string().optional(),
-  paragraph_id: z.int().nullable(),
+  book_id: z.string().describe("平台书号，保留数字字符串"),
+  title: z.string().optional().describe("平台展示书名"),
+  item_id: z.string().describe("平台章节号，保留数字字符串"),
+  chapter_order: z.int().optional().describe("阅读位置对应的章节序号"),
+  chapter_title: z.string().optional().describe("对应章节的展示名"),
+  paragraph_id: z.int().nullable().describe("章内段落位置，精度不足时为空"),
   precision: z
     .enum(["paragraph", "chapter"])
     .optional()
     .describe("chapter 仅定位到章，段落号可能为空。"),
-  paragraph_offset: z.int(),
-  progress_rate: z.number(),
-  read_timestamp_ms: z.int(),
-  source: z.enum(["upstream", "local_write"]).optional(),
-  synced_at: ms.optional(),
-  chapter_count: z.int().optional(),
-  creation_status: z.string().optional(),
-  latest_chapter_id: z.string().optional(),
+  paragraph_offset: z.int().describe("段内阅读偏移量"),
+  progress_rate: z.number().describe("已读比例，满值为一"),
+  read_timestamp_ms: z.int().describe("阅读发生时的毫秒时间戳"),
+  source: z
+    .enum(["upstream", "local_write"])
+    .optional()
+    .describe("区分平台同步和本地写入"),
+  synced_at: ms.optional().describe("写入本地镜像的毫秒时间戳"),
+  chapter_count: z.int().optional().describe("作品已发布章节数"),
+  creation_status: z.string().optional().describe("平台连载或完结状态"),
+  latest_chapter_id: z
+    .string()
+    .optional()
+    .describe("最新章节号，保留数字字符串"),
 });
 
 const messageItem = z.strictObject({
-  id: z.string(),
-  kind: z.enum(["notification", "comment", "topic", "like"]),
-  title: z.string(),
-  text: z.string(),
-  sender_name: z.string().optional(),
-  sender_user_id: z.string().optional(),
-  item_id: z.string().optional(),
-  reply_id: z.string().optional(),
-  origin_content: z.string().optional(),
-  time: z.string(),
-  unread: z.boolean(),
-  comment_id: z.string().optional(),
-  book_id: z.string().optional(),
+  id: z.string().describe("平台消息条目标识"),
+  kind: z
+    .enum(["notification", "comment", "topic", "like"])
+    .describe("消息所属互动类别"),
+  title: z.string().describe("消息主题"),
+  text: z.string().describe("消息内容摘要"),
+  sender_name: z.string().optional().describe("互动发起者昵称"),
+  sender_user_id: z.string().optional().describe("互动发起者账号编号"),
+  item_id: z.string().optional().describe("平台章节号，保留数字字符串"),
+  reply_id: z.string().optional().describe("楼内回复编号，区别于原评论"),
+  origin_content: z.string().optional().describe("互动所针对的原文摘录"),
+  time: z.string().describe("消息时间，ISO格式"),
+  unread: z.boolean().describe("该条消息是否未读"),
+  comment_id: z.string().optional().describe("平台评论编号，区别于回复编号"),
+  book_id: z.string().optional().describe("平台书号，保留数字字符串"),
 });
 
 const markItem = z.strictObject({
   id: z.string().describe("云端条目显示本地镜像编号。"),
-  origin: z.enum(["remote", "local"]),
-  kind: z.enum(["highlight", "bookmark", "note"]),
-  book_id: z.string(),
-  item_id: z.string(),
-  para_index: z.int().optional(),
-  quote_text: z.string(),
-  note_text: z.string(),
-  tags: z.array(z.string()),
-  created_at: z.string(),
-  updated_at: z.string(),
+  origin: z.enum(["remote", "local"]).describe("区分云端镜像和本地记录"),
+  kind: z
+    .enum(["highlight", "bookmark", "note"])
+    .describe("区分划线、书签和笔记"),
+  book_id: z.string().describe("平台书号，保留数字字符串"),
+  item_id: z.string().describe("平台章节号，保留数字字符串"),
+  para_index: z.int().optional().describe("从零起算的段落位置"),
+  quote_text: z.string().describe("标注引用的原文"),
+  note_text: z.string().describe("用户附加的笔记内容"),
+  tags: z.array(z.string()).describe("用户设置的标注标签"),
+  created_at: z.string().describe("标注创建时间，ISO格式"),
+  updated_at: z.string().describe("标注修改时间，ISO格式"),
 });
 
 const jobSummary = z.strictObject({
-  book_id: z.string(),
-  status: z.string(),
-  start_order: z.int(),
-  end_order: z.int().nullable(),
-  cursor_order: z.int(),
-  contiguous_item_id: z.string(),
-  total_chapters: z.int(),
-  completed_chapters: z.int(),
-  failed_chapters: z.int(),
-  build_fulltext_index: z.boolean(),
-  next_run_at: z.int(),
-  last_error_code: z.string().nullable(),
+  book_id: z.string().describe("平台书号，保留数字字符串"),
+  status: z.string().describe("后台归档任务阶段"),
+  start_order: z.int().describe("归档起始章节序号"),
+  end_order: z.int().nullable().describe("归档截止序号，空表示不限定"),
+  cursor_order: z.int().describe("当前归档处理位置"),
+  contiguous_item_id: z.string().describe("连续归档区间的末章编号"),
+  total_chapters: z.int().describe("目录中的章节总数"),
+  completed_chapters: z.int().describe("任务已完成的章节数"),
+  failed_chapters: z.int().describe("任务失败的章节数"),
+  build_fulltext_index: z.boolean().describe("归档时是否同时建立正文索引"),
+  next_run_at: z.int().describe("下次调度的毫秒时间戳"),
+  last_error_code: z.string().nullable().describe("最近一次失败的分类码"),
 });
 
 export const tools = [
@@ -198,28 +211,39 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      mode: z.string(),
-      books: z.array(bookCard).optional(),
-      suggestions: z.array(z.string()).optional(),
+      mode: z.string().describe("实际执行的查询分支"),
+      books: z.array(bookCard).optional().describe("本页作品卡片"),
+      suggestions: z
+        .array(z.string())
+        .optional()
+        .describe("可继续检索的候选词"),
       hot_terms: z
         .array(
           z.strictObject({
-            title: z.string(),
-            heat: z.number(),
-            recommend_info: z.string().optional(),
-            display_tags: z.array(z.string()).optional(),
-            is_hot: z.boolean().optional(),
-            rank: z.int(),
+            title: z.string().describe("热搜词条名称"),
+            heat: z.number().describe("平台热度值，非排名"),
+            recommend_info: z.string().optional().describe("榜单推荐语"),
+            display_tags: z
+              .array(z.string())
+              .optional()
+              .describe("热搜展示标签"),
+            is_hot: z.boolean().optional().describe("是否带热门标识"),
+            rank: z.int().describe("热搜榜内名次"),
           }),
         )
-        .optional(),
+        .optional()
+        .describe("按平台热度排列的词条"),
       cue: z
-        .strictObject({ text: z.string(), book_id: z.string().optional() })
-        .optional(),
-      characters: z.array(bookCard).optional(),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+        .strictObject({
+          text: z.string().describe("搜索框提示文案"),
+          book_id: z.string().optional().describe("平台书号，保留数字字符串"),
+        })
+        .optional()
+        .describe("搜索框推荐词及关联作品"),
+      characters: z.array(bookCard).optional().describe("角色命中的作品"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -263,13 +287,13 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      mode: z.string(),
+      mode: z.string().describe("实际执行的查询分支"),
       categories: z
         .array(
           z.strictObject({
-            category_id: z.string(),
-            name: z.string(),
-            category_type: z.string().optional(),
+            category_id: z.string().describe("分类检索用的平台编号"),
+            name: z.string().describe("分类展示名"),
+            category_type: z.string().optional().describe("分类筛选类型码"),
             selection: selectionSchema
               .extend({
                 category_id:
@@ -287,23 +311,43 @@ export const tools = [
                     "当前筛选组合编码。",
                   ),
               })
-              .optional(),
+              .optional()
+              .describe("分类查询所需的组合条件"),
           }),
         )
-        .optional(),
-      books: z.array(bookCard).optional(),
+        .optional()
+        .describe("分类及其筛选条件"),
+      books: z.array(bookCard).optional().describe("本页作品卡片"),
       rank_cards: z
-        .array(z.strictObject({ cell_id: z.string(), title: z.string() }))
-        .optional(),
+        .array(
+          z.strictObject({
+            cell_id: z.string().describe("榜单卡片定位码"),
+            title: z.string().describe("榜单展示名"),
+          }),
+        )
+        .optional()
+        .describe("可进入的榜单入口"),
       short_stories: z
-        .array(z.strictObject({ post_id: z.string(), title: z.string() }))
-        .optional(),
+        .array(
+          z.strictObject({
+            post_id: z.string().describe("短篇帖子编号，区别于书号"),
+            title: z.string().describe("短篇展示标题"),
+          }),
+        )
+        .optional()
+        .describe("短篇帖子摘要"),
       channels: z
-        .array(z.strictObject({ tab_type: z.int(), title: z.string() }))
-        .optional(),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+        .array(
+          z.strictObject({
+            tab_type: z.int().describe("频道选项代码"),
+            title: z.string().describe("书城频道名"),
+          }),
+        )
+        .optional()
+        .describe("书城可选分区"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -361,68 +405,86 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      view: z.string(),
+      view: z.string().describe("实际返回的资料分支"),
       book: bookCard
         .extend({
-          author_id: z.string(),
-          tags: z.array(z.string()),
-          read_count: z.int().optional(),
-          read_count_text: z.string().optional(),
-          listen_count: z.int().optional(),
-          all_bookshelf_count: z.int().optional(),
-          sub_abstract: z.string().optional(),
-          role: z.string().optional(),
-          exclusive: z.boolean().optional(),
-          is_ebook: z.boolean().optional(),
-          original_book_name: z.string().optional(),
-          tts_status: z.string().optional(),
-          gender: z.string().optional(),
-          total_price: z.string().optional(),
-          show_vip_tag: z.boolean().optional(),
-          in_bookshelf: z.boolean().optional(),
-          chase_book_state: z.string().optional(),
+          author_id: z.string().describe("作者账号编号，按字符串保留"),
+          tags: z.array(z.string()).describe("平台题材标签"),
+          read_count: z.int().optional().describe("平台累计阅读量"),
+          read_count_text: z
+            .string()
+            .optional()
+            .describe("平台缩写的阅读量文案"),
+          listen_count: z.int().optional().describe("平台累计听读量"),
+          all_bookshelf_count: z
+            .int()
+            .optional()
+            .describe("加入书架的累计次数"),
+          sub_abstract: z.string().optional().describe("主简介之外的补充文案"),
+          role: z.string().optional().describe("平台列出的主要角色"),
+          exclusive: z.boolean().optional().describe("是否带独家标识"),
+          is_ebook: z.boolean().optional().describe("是否归为出版电子书"),
+          original_book_name: z.string().optional().describe("改名前的作品名"),
+          tts_status: z.string().optional().describe("平台语音朗读状态码"),
+          gender: z.string().optional().describe("作品所属读者频道"),
+          total_price: z.string().optional().describe("平台整书标价文案"),
+          show_vip_tag: z.boolean().optional().describe("是否展示会员标识"),
+          in_bookshelf: z.boolean().optional().describe("当前账号是否已收藏"),
+          chase_book_state: z
+            .string()
+            .optional()
+            .describe("当前账号的追更状态码"),
         })
-        .optional(),
-      related_books: z.array(bookCard).optional(),
+        .optional()
+        .describe("作品详情及阅读统计"),
+      related_books: z.array(bookCard).optional().describe("相似作品推荐"),
       author: z
         .strictObject({
-          author_id: z.string(),
-          name: z.string(),
-          bio: z.string(),
-          book_num: z.int(),
-          books: z.array(bookCard),
+          author_id: z.string().describe("作者账号编号，按字符串保留"),
+          name: z.string().describe("作者展示名"),
+          bio: z.string().describe("作者个人简介"),
+          book_num: z.int().describe("作者名下作品总数"),
+          books: z.array(bookCard).describe("本页作品卡片"),
         })
-        .optional(),
+        .optional()
+        .describe("作者简介与名下作品"),
       share: z
         .strictObject({
-          share_url: z.string(),
-          schema: z.string(),
-          copy_text: z.string(),
+          share_url: z.string().describe("平台对外分享地址"),
+          schema: z.string().describe("客户端唤起链接"),
+          copy_text: z.string().describe("可复制的分享文案"),
         })
-        .optional(),
-      short_url: z.string().optional(),
+        .optional()
+        .describe("平台分享入口与文案"),
+      short_url: z.string().optional().describe("平台生成的分享短址"),
       urge: z
-        .strictObject({ total_count: z.int(), item_id: z.string() })
-        .optional(),
+        .strictObject({
+          total_count: z.int().describe("平台累计催更次数"),
+          item_id: z.string().describe("平台章节号，保留数字字符串"),
+        })
+        .optional()
+        .describe("催更统计及对应章节"),
       short_story: z
         .strictObject({
-          post_id: z.string(),
-          title: z.string().optional(),
-          relate_book_id: z.string().optional(),
-          relate_item_id: z.string().optional(),
-          text: z.string(),
+          post_id: z.string().describe("短篇帖子编号，区别于书号"),
+          title: z.string().optional().describe("短篇帖子标题"),
+          relate_book_id: z.string().optional().describe("短篇关联的长篇书号"),
+          relate_item_id: z.string().optional().describe("短篇关联的章节号"),
+          text: z.string().describe("短篇帖子正文"),
         })
-        .optional(),
+        .optional()
+        .describe("短篇正文与关联作品"),
       resolved: z
         .strictObject({
-          book_id: z.string(),
-          item_id: z.string().optional(),
-          canonical_url: z.string(),
+          book_id: z.string().describe("平台书号，保留数字字符串"),
+          item_id: z.string().optional().describe("平台章节号，保留数字字符串"),
+          canonical_url: z.string().describe("展开后的规范地址"),
         })
-        .optional(),
-      returned: z.int().optional(),
-      has_more: z.boolean().optional(),
-      next_offset: z.int().nullable().optional(),
+        .optional()
+        .describe("链接解析出的作品定位信息"),
+      returned: z.int().optional().describe("本页实际条数"),
+      has_more: z.boolean().optional().describe("是否还有后续页"),
+      next_offset: z.int().nullable().optional().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -456,35 +518,39 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      mode: z.string(),
-      book_id: z.string().optional(),
-      total_chapters: z.int().optional(),
-      archived_chapters: z.int().optional(),
-      toc_md5: z.string().optional(),
+      mode: z.string().describe("实际执行的查询分支"),
+      book_id: z.string().optional().describe("平台书号，保留数字字符串"),
+      total_chapters: z.int().optional().describe("目录中的章节总数"),
+      archived_chapters: z.int().optional().describe("已保存正文的章节数"),
+      toc_md5: z.string().optional().describe("目录版本摘要，供比对变更"),
       chapters: z
         .array(
           z.strictObject({
-            item_id: z.string(),
-            order: z.int().optional(),
-            book_id: z.string().optional(),
-            content_md5: z.string().optional(),
-            summary_text: z.string().optional(),
-            active_char_count: z.int().optional(),
-            active_para_count: z.int().optional(),
-            has_version_update: z.boolean().optional(),
-            body_fetched_at: ms.optional(),
-            title: z.string(),
-            volume_name: z.string(),
-            version: z.string(),
-            word_count: z.int().optional(),
-            archived: z.boolean(),
-            summary: z.string().optional(),
+            item_id: z.string().describe("平台章节号，保留数字字符串"),
+            order: z.int().optional().describe("从零起算的目录位置"),
+            book_id: z.string().optional().describe("平台书号，保留数字字符串"),
+            content_md5: z.string().optional().describe("平台正文版本摘要"),
+            summary_text: z.string().optional().describe("平台生成的章节提要"),
+            active_char_count: z.int().optional().describe("有效正文字符数"),
+            active_para_count: z.int().optional().describe("有效正文段落数"),
+            has_version_update: z
+              .boolean()
+              .optional()
+              .describe("是否有更新版本可取"),
+            body_fetched_at: ms.optional().describe("正文采集的毫秒时间戳"),
+            title: z.string().describe("目录展示的章节名"),
+            volume_name: z.string().describe("所属分卷名"),
+            version: z.string().describe("平台章节版本标记"),
+            word_count: z.int().optional().describe("本章字数"),
+            archived: z.boolean().describe("本地是否已保存正文"),
+            summary: z.string().optional().describe("平台提供的章节摘要"),
           }),
         )
-        .optional(),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+        .optional()
+        .describe("本页目录或批量查询结果"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -515,29 +581,36 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      book_id: z.string(),
-      item_id: z.string(),
-      title: z.string(),
-      total_paragraphs: z.int(),
-      offset: z.int(),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
-      paragraphs: z.array(
-        z.strictObject({
-          idx: z
-            .int()
-            .describe(
-              "章内段落号，对应段评和标注的 para_index、进度的 paragraph_id。",
-            ),
-          text: z.string(),
-        }),
-      ),
-      images: z.array(
-        z.strictObject({ url: z.string(), alt: z.string().optional() }),
-      ),
-      version: z.string(),
-      content_hash: z.string(),
+      book_id: z.string().describe("平台书号，保留数字字符串"),
+      item_id: z.string().describe("平台章节号，保留数字字符串"),
+      title: z.string().describe("当前章节名"),
+      total_paragraphs: z.int().describe("整章段落总数"),
+      offset: z.int().describe("本页起始段落位置"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
+      paragraphs: z
+        .array(
+          z.strictObject({
+            idx: z
+              .int()
+              .describe(
+                "章内段落号，对应段评和标注的 para_index、进度的 paragraph_id。",
+              ),
+            text: z.string().describe("该段正文内容"),
+          }),
+        )
+        .describe("按原文次序排列的段落"),
+      images: z
+        .array(
+          z.strictObject({
+            url: z.string().describe("插图资源地址"),
+            alt: z.string().optional().describe("无法显示图片时的替代文字"),
+          }),
+        )
+        .describe("正文插图及替代文字"),
+      version: z.string().describe("平台章节版本标记"),
+      content_hash: z.string().describe("已保存正文的内容指纹"),
       ...baseOutputShape,
     }),
   }),
@@ -565,24 +638,26 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      book_id: z.string(),
-      query: z.string(),
+      book_id: z.string().describe("平台书号，保留数字字符串"),
+      query: z.string().describe("本次匹配使用的检索词"),
       total: z.int().describe("平台报告的命中量，按章合并后条数可能更少。"),
       local_fulltext_available: z
         .boolean()
         .describe(
           "表示该书是否已开启本地正文索引，不表示本次查询使用本地索引；离线检索正文请使用 search_library。",
         ),
-      items: z.array(
-        z.strictObject({
-          item_id: z.string(),
-          chapter_title: z.string(),
-          snippet: z.string(),
-        }),
-      ),
-      returned: z.int(),
+      items: z
+        .array(
+          z.strictObject({
+            item_id: z.string().describe("平台章节号，保留数字字符串"),
+            chapter_title: z.string().describe("对应章节的展示名"),
+            snippet: z.string().describe("含命中词的上下文摘录"),
+          }),
+        )
+        .describe("命中章节与上下文摘录"),
+      returned: z.int().describe("本页实际条数"),
       has_more: z.boolean().describe("仅表示本次聚合窗口内是否还有章节。"),
-      next_offset: z.int().nullable(),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
       source: z
         .enum(["local_d1", "upstream"])
@@ -666,34 +741,57 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      kind: z.string(),
-      total: z.int().optional(),
+      kind: z.string().describe("本次查询的内容分类"),
+      total: z.int().optional().describe("符合条件的记录总数"),
       score_summary: z
-        .strictObject({ score_count: z.int(), score_text: z.string() })
-        .optional(),
-      forum_id: z.string().optional(),
+        .strictObject({
+          score_count: z.int().describe("参与评分的人数"),
+          score_text: z.string().describe("平台格式化的分数"),
+        })
+        .optional()
+        .describe("作品评分与参与人数"),
+      forum_id: z.string().optional().describe("作品书圈定位编号"),
       para_counts: z
-        .array(z.strictObject({ para_index: z.int(), count: z.int() }))
-        .optional(),
-      comments: z.array(commentItem).optional(),
+        .array(
+          z.strictObject({
+            para_index: z.int().describe("从零起算的段落位置"),
+            count: z.int().describe("该段落的评论条数"),
+          }),
+        )
+        .optional()
+        .describe("各段落的讨论量"),
+      comments: z
+        .array(commentItem)
+        .optional()
+        .describe("当前页评论及回复信息"),
       highlights: z
         .array(
           z.strictObject({
-            text: z.string(),
-            para_index: z.int().optional(),
-            item_id: z.string().optional(),
-            comment_count: z.int().optional(),
-            tag: z.string().optional(),
-            tags: z.array(z.string()).optional(),
+            text: z.string().describe("热门原文片段"),
+            para_index: z.int().optional().describe("从零起算的段落位置"),
+            item_id: z
+              .string()
+              .optional()
+              .describe("平台章节号，保留数字字符串"),
+            comment_count: z.int().optional().describe("关联讨论条数"),
+            tag: z.string().optional().describe("话题分类标签"),
+            tags: z.array(z.string()).optional().describe("平台题材标签"),
           }),
         )
-        .optional(),
+        .optional()
+        .describe("热门段落及互动统计"),
       topics: z
-        .array(z.strictObject({ topic_id: z.string(), title: z.string() }))
-        .optional(),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+        .array(
+          z.strictObject({
+            topic_id: z.string().describe("书圈话题定位编号"),
+            title: z.string().describe("话题标题"),
+          }),
+        )
+        .optional()
+        .describe("当前书圈的话题列表"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       next_cursor: z
         .string()
         .nullable()
@@ -730,22 +828,26 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      view: z.string(),
+      view: z.string().describe("实际返回的资料分支"),
       unread: z
         .strictObject({
-          total: z.int(),
-          comments: z.int(),
-          likes: z.int(),
-          topics: z.int(),
-          notifications: z.int(),
-          fans: z.int().optional(),
-          im: z.int().optional(),
+          total: z.int().describe("全部类别未读数"),
+          comments: z.int().describe("评论互动未读数"),
+          likes: z.int().describe("点赞类未读数"),
+          topics: z.int().describe("话题互动未读数"),
+          notifications: z.int().describe("系统通知未读数"),
+          fans: z.int().optional().describe("新增关注未读数"),
+          im: z.int().optional().describe("私信类未读数"),
         })
-        .optional(),
-      items: z.array(messageItem).optional(),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_cursor: z.string().nullable(),
+        .optional()
+        .describe("各消息类别的未读统计"),
+      items: z.array(messageItem).optional().describe("当前页互动消息"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_cursor: z
+        .string()
+        .nullable()
+        .describe("同一视图的续页标记，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -823,14 +925,20 @@ export const tools = [
         .describe("删除回复时填写待删回复所属父评论的编号。"),
     }),
     output: z.strictObject({
-      action: z.string(),
-      ok: z.literal(true),
-      comment_id: z.string().optional(),
-      reply_id: z.string().optional(),
-      parent_comment_id: z.string().optional(),
-      service_id: z.int().optional(),
-      object_id: z.string().optional(),
-      reaction: z.string().optional(),
+      action: z.string().describe("实际执行的操作分支"),
+      ok: z.literal(true).describe("平台是否确认操作成功"),
+      comment_id: z
+        .string()
+        .optional()
+        .describe("平台评论编号，区别于回复编号"),
+      reply_id: z.string().optional().describe("楼内回复编号，区别于原评论"),
+      parent_comment_id: z
+        .string()
+        .optional()
+        .describe("回复所属的顶层评论编号"),
+      service_id: z.int().optional().describe("评论所属业务类型码"),
+      object_id: z.string().optional().describe("本次互动的目标编号"),
+      reaction: z.string().optional().describe("平台记录的互动类型"),
       ...baseOutputShape,
     }),
   }),
@@ -856,13 +964,13 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      view: z.string(),
-      total: z.int(),
-      groups: z.array(z.string()).optional(),
-      items: z.array(shelfItem),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+      view: z.string().describe("实际返回的资料分支"),
+      total: z.int().describe("符合条件的记录总数"),
+      groups: z.array(z.string()).optional().describe("可筛选的书架分组名"),
+      items: z.array(shelfItem).describe("当前页书架作品与阅读位置"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -893,10 +1001,10 @@ export const tools = [
         .describe("移动时辅助定位分组的编号。"),
     }),
     output: z.strictObject({
-      action: z.string(),
-      book_ids: z.array(z.string()),
-      group_name: z.string().optional(),
-      updated_count: z.int(),
+      action: z.string().describe("实际执行的操作分支"),
+      book_ids: z.array(z.string()).describe("本次操作涉及的平台书号"),
+      group_name: z.string().optional().describe("作品所在的书架分组名"),
+      updated_count: z.int().describe("本次更新的作品数"),
       ...baseOutputShape,
     }),
   }),
@@ -921,17 +1029,17 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      view: z.string(),
-      items: z.array(progressItem).optional(),
-      total_chapters: z.int().optional(),
+      view: z.string().describe("实际返回的资料分支"),
+      items: z.array(progressItem).optional().describe("各作品最近阅读位置"),
+      total_chapters: z.int().optional().describe("目录中的章节总数"),
       read_count: z.int().optional().describe("本次上游快照去重后的已读章数。"),
       read_item_ids: z
         .array(z.string())
         .optional()
         .describe("已读章节编号，缺项不证明未读。"),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -973,16 +1081,16 @@ export const tools = [
         .describe("阅读时间戳（毫秒），旧记录不会覆盖本地较新进度。"),
     }),
     output: z.strictObject({
-      book_id: z.string(),
-      item_id: z.string(),
-      paragraph_id: z.int().nullable(),
-      paragraph_offset: z.int(),
+      book_id: z.string().describe("平台书号，保留数字字符串"),
+      item_id: z.string().describe("平台章节号，保留数字字符串"),
+      paragraph_id: z.int().nullable().describe("章内段落位置，精度不足时为空"),
+      paragraph_offset: z.int().describe("段内阅读偏移量"),
       progress_rate: z
         .number()
         .describe(
           "按段落位置估算的章内比例，缺少总段数时采用已知段数或当前位置加一。",
         ),
-      read_timestamp_ms: z.int(),
+      read_timestamp_ms: z.int().describe("阅读发生时的毫秒时间戳"),
       synced_to_app: z
         .boolean()
         .describe("已成功上传，较旧记录可能未改本地进度。"),
@@ -1018,29 +1126,30 @@ export const tools = [
       force_refresh: forceInput,
     }),
     output: z.strictObject({
-      view: z.string(),
+      view: z.string().describe("实际返回的资料分支"),
       books: z
         .array(
           z.strictObject({
-            book_id: z.string(),
-            title: z.string(),
-            author: z.string().optional(),
-            cover_url: z.string().optional(),
+            book_id: z.string().describe("平台书号，保留数字字符串"),
+            title: z.string().describe("平台展示书名"),
+            author: z.string().optional().describe("作品署名"),
+            cover_url: z.string().optional().describe("封面图片地址"),
             last_mark_at: z
               .string()
               .optional()
               .describe("镜像内最近标注时间，ISO 格式。"),
-            remote_highlights: z.int(),
-            remote_bookmarks: z.int(),
-            local_notes: z.int(),
-            local_bookmarks: z.int(),
+            remote_highlights: z.int().describe("云端划线条数"),
+            remote_bookmarks: z.int().describe("云端书签条数"),
+            local_notes: z.int().describe("仅在本地保存的笔记数"),
+            local_bookmarks: z.int().describe("仅在本地保存的书签数"),
           }),
         )
-        .optional(),
-      items: z.array(markItem).optional(),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+        .optional()
+        .describe("按作品汇总的标注数"),
+      items: z.array(markItem).optional().describe("当前页标注及原文摘录"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
   }),
@@ -1096,10 +1205,10 @@ export const tools = [
         .describe("检索标签。"),
     }),
     output: z.strictObject({
-      action: z.string(),
+      action: z.string().describe("实际执行的操作分支"),
       mark_id: z.string().describe("云端标注显示本地镜像编号。"),
-      deleted: z.boolean().optional(),
-      mark: markItem.optional(),
+      deleted: z.boolean().optional().describe("是否已移除目标标注"),
+      mark: markItem.optional().describe("写入后的标注记录"),
       ...baseOutputShape,
     }),
   }),
@@ -1125,25 +1234,35 @@ export const tools = [
       limit: z.int().min(1).max(20).default(10).describe("每页命中数。"),
     }),
     output: z.strictObject({
-      query: z.string(),
-      scope: z.string(),
-      book_id: z.string().optional(),
-      items: z.array(
-        z.strictObject({
-          hit_type: z.enum(["book", "chapter_title", "body", "mark"]),
-          book_id: z.string(),
-          book_title: z.string(),
-          item_id: z.string().optional(),
-          chapter_order: z.int().optional(),
-          chapter_title: z.string().optional(),
-          para_index: z.int().optional(),
-          snippet: z.string(),
-          score: z.number(),
-        }),
-      ),
-      returned: z.int(),
-      has_more: z.boolean(),
-      next_offset: z.int().nullable(),
+      query: z.string().describe("本次匹配使用的检索词"),
+      scope: z.string().describe("实际搜索的索引范围"),
+      book_id: z.string().optional().describe("平台书号，保留数字字符串"),
+      items: z
+        .array(
+          z.strictObject({
+            hit_type: z
+              .enum(["book", "chapter_title", "body", "mark"])
+              .describe("命中的作品、章节或标注类型"),
+            book_id: z.string().describe("平台书号，保留数字字符串"),
+            book_title: z.string().describe("命中章节所属的书名"),
+            item_id: z
+              .string()
+              .optional()
+              .describe("平台章节号，保留数字字符串"),
+            chapter_order: z
+              .int()
+              .optional()
+              .describe("命中章节在目录中的位置"),
+            chapter_title: z.string().optional().describe("对应章节的展示名"),
+            para_index: z.int().optional().describe("从零起算的段落位置"),
+            snippet: z.string().describe("含命中词的上下文摘录"),
+            score: z.number().describe("全文检索相关度分值"),
+          }),
+        )
+        .describe("当前页命中记录"),
+      returned: z.int().describe("本页实际条数"),
+      has_more: z.boolean().describe("是否还有后续页"),
+      next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
       source: z
         .enum(["local_d1"])
@@ -1164,52 +1283,71 @@ export const tools = [
         .describe("是否在线验证登录态并刷新状态。"),
     }),
     output: z.strictObject({
-      account: z.strictObject({
-        connected: z.boolean(),
-        status: z.string(),
-        display_name: z.string().optional(),
-        account_id: z.string().optional(),
-        verified_at: z.string().optional(),
-        connected_at: ms.optional(),
-        auth_method: z.enum(["qr", "cookie"]).optional(),
-        last_error_code: z.string().optional(),
-        connect_url: z.string(),
-      }),
-      library: z.strictObject({
-        total_books: z.int(),
-        shelf_books: z.int(),
-        archived_chapters: z.int(),
-        fulltext_indexed_books: z.int(),
-        local_marks: z.int(),
-        shelf_fetched_at: ms.optional(),
-        progress_fetched_at: ms.optional(),
-        history_fetched_at: ms.optional(),
-        marks_fetched_at: ms.optional(),
-        chapter_body_fts_bytes: z.int(),
-        batch_backoff_until: ms.optional(),
-        snapshot_week: z.string().optional(),
-        snapshot_at: ms.optional(),
-      }),
+      account: z
+        .strictObject({
+          connected: z.boolean().describe("当前绑定是否可用"),
+          status: z.string().describe("当前账号会话状态"),
+          display_name: z.string().optional().describe("绑定账号的展示昵称"),
+          account_id: z.string().optional().describe("绑定的平台账号编号"),
+          verified_at: z.string().optional().describe("最近验证时间，ISO格式"),
+          connected_at: ms.optional().describe("完成绑定的毫秒时间戳"),
+          auth_method: z
+            .enum(["qr", "cookie"])
+            .optional()
+            .describe("最近绑定采用的认证方式"),
+          last_error_code: z
+            .string()
+            .optional()
+            .describe("最近一次失败的分类码"),
+          connect_url: z.string().describe("连接或重新授权的页面地址"),
+        })
+        .describe("当前绑定与会话状态"),
+      library: z
+        .strictObject({
+          total_books: z.int().describe("本地收录的作品数"),
+          shelf_books: z.int().describe("本地书架镜像中的作品数"),
+          archived_chapters: z.int().describe("已保存正文的章节数"),
+          fulltext_indexed_books: z.int().describe("已开启正文索引的作品数"),
+          local_marks: z.int().describe("本地保存的标注条数"),
+          shelf_fetched_at: ms.optional().describe("书架同步的毫秒时间戳"),
+          progress_fetched_at: ms.optional().describe("进度同步的毫秒时间戳"),
+          history_fetched_at: ms.optional().describe("历史同步的毫秒时间戳"),
+          marks_fetched_at: ms.optional().describe("标注同步的毫秒时间戳"),
+          chapter_body_fts_bytes: z.int().describe("正文全文索引估算字节数"),
+          batch_backoff_until: ms
+            .optional()
+            .describe("批量请求可恢复的毫秒时间戳"),
+          snapshot_week: z
+            .string()
+            .optional()
+            .describe("备份所属周，格式为年加周号"),
+          snapshot_at: ms.optional().describe("最近备份的毫秒时间戳"),
+        })
+        .describe("本地资料规模和同步进度"),
       jobs: z
         .array(jobSummary)
         .describe("最近更新的归档任务，单书进度以 book_status 为准。"),
       book_status: z
         .strictObject({
-          book_id: z.string(),
-          title: z.string().optional(),
-          creation_status: z.string().optional(),
-          latest_chapter_title: z.string().optional(),
-          latest_chapter_at: ms.optional(),
-          detail_fetched_at: ms.optional(),
-          toc_fetched_at: ms.optional(),
-          total_chapters: z.int(),
-          archived_chapters: z.int(),
+          book_id: z.string().describe("平台书号，保留数字字符串"),
+          title: z.string().optional().describe("平台展示书名"),
+          creation_status: z.string().optional().describe("平台连载或完结状态"),
+          latest_chapter_title: z
+            .string()
+            .optional()
+            .describe("最近发布的章节名"),
+          latest_chapter_at: ms.optional().describe("最近更新的毫秒时间戳"),
+          detail_fetched_at: ms.optional().describe("作品详情采集的毫秒时间戳"),
+          toc_fetched_at: ms.optional().describe("目录同步的毫秒时间戳"),
+          total_chapters: z.int().describe("目录中的章节总数"),
+          archived_chapters: z.int().describe("已保存正文的章节数"),
           fulltext_indexed: z
             .boolean()
             .describe("索引开关开启不保证正文全部入索引。"),
-          job: jobSummary.optional(),
+          job: jobSummary.optional().describe("该书最近的归档任务"),
         })
-        .optional(),
+        .optional()
+        .describe("指定作品的归档及索引进度"),
       ...baseOutputShape,
     }),
   }),
@@ -1262,10 +1400,10 @@ export const tools = [
         .describe("只有确认要清空正文和索引时，才将此项设为 true。"),
     }),
     output: z.strictObject({
-      action: z.string(),
-      book_id: z.string(),
-      job: jobSummary.optional(),
-      indexed_chapters: z.int().optional(),
+      action: z.string().describe("实际执行的操作分支"),
+      book_id: z.string().describe("平台书号，保留数字字符串"),
+      job: jobSummary.optional().describe("该书最近的归档任务"),
+      indexed_chapters: z.int().optional().describe("已建立正文索引的章节数"),
       purged_objects: z
         .int()
         .optional()

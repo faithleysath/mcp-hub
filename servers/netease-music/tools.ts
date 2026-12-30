@@ -34,35 +34,39 @@ const kind = z
   .enum(["track", "playlist", "album", "mv", "episode"])
   .describe("评论所在资源类型");
 const base = {
-  freshness: freshnessSchema,
-  lane: z.enum(["anon", "user", "local"]),
-  stale: z.boolean(),
+  freshness: freshnessSchema.describe("数据采集时间与缓存有效期"),
+  lane: z.enum(["anon", "user", "local"]).describe("本次读取所用的身份通道"),
+  stale: z.boolean().describe("数据是否已超过有效期"),
 };
-const list = { ...base, items: z.array(card), next_offset: z.int().nullable() };
+const list = {
+  ...base,
+  items: z.array(card).describe("本页资源卡片"),
+  next_offset: z.int().nullable().describe("续页起点，末页为空"),
+};
 const text = z.string().nullable(),
   num = z.int().nullable();
-const write = { ...base, id };
+const write = { ...base, id: id.describe("平台资源编号，保留数字字符串") };
 const imageFile = fileId
   .optional()
   .describe("储物柜图片编号，仅支持不超过 2 MiB 的 JPEG 或 PNG");
 
 const playback = z.strictObject({
-  id,
-  url: text,
+  id: id.describe("平台资源编号，保留数字字符串"),
+  url: text.describe("临时播放地址，不可用时为空"),
   status: z
     .enum(["available", "trial", "unavailable", "missing"])
     .describe("missing 表示无记录，unavailable 表示有记录但无可用地址。"),
-  is_trial: z.boolean(),
-  trial_start_ms: num,
-  trial_end_ms: num,
+  is_trial: z.boolean().describe("是否仅提供试听片段"),
+  trial_start_ms: num.describe("试听起点，距曲首毫秒数"),
+  trial_end_ms: num.describe("试听终点，距曲首毫秒数"),
   actual_quality: text.describe("实际提供的音质，可能与请求不同。"),
   br: num.describe("实际码率，位每秒"),
   type: text.describe("实际音频格式"),
   time: num.describe("实际音频时长，毫秒"),
   cannot_listen_reason: num.describe("上游试听限制原因码"),
-  size_bytes: num,
-  md5: text,
-  expires_in_sec: num,
+  size_bytes: num.describe("当前音质的文件字节数"),
+  md5: text.describe("音频文件校验摘要"),
+  expires_in_sec: num.describe("播放地址剩余有效秒数"),
 });
 function fields(args: object, required: string[], optional: string[] = []) {
   const keys = Object.keys(args).filter(
@@ -130,25 +134,27 @@ export const tools = [
       hot_details: z
         .array(
           z.strictObject({
-            keyword: z.string(),
+            keyword: z.string().describe("榜单展示的搜索词"),
             score: num.describe("热搜热度"),
             description: z.string().describe("榜单副标题"),
             icon_type: num.describe("图标类型码"),
           }),
         )
-        .optional(),
-      keywords: z.array(z.string()).optional(),
+        .optional()
+        .describe("热搜排行与热度信息"),
+      keywords: z.array(z.string()).optional().describe("可继续搜索的候选词"),
       matches: z
         .array(
           z.strictObject({
-            query: z.string(),
-            track: card.nullable(),
+            query: z.string().describe("对应的原始检索词"),
+            track: card.nullable().describe("首个匹配曲目，无匹配时为空"),
             failed: z
               .boolean()
               .describe("true 为单项请求失败，false 且 track 为空表示未匹配。"),
           }),
         )
-        .optional(),
+        .optional()
+        .describe("与批量检索词逐项对应"),
     }),
   }),
   readTool({
@@ -192,7 +198,10 @@ export const tools = [
               ]),
         "请核对所选分支的参数与确认条件",
       ),
-    output: z.strictObject({ ...list, tags: z.array(z.string()).optional() }),
+    output: z.strictObject({
+      ...list,
+      tags: z.array(z.string()).optional().describe("可用于筛选歌单的标签"),
+    }),
   }),
   readTool({
     name: "get_track",
@@ -246,29 +255,37 @@ export const tools = [
       ),
     output: z.strictObject({
       ...base,
-      items: z.array(card).optional(),
-      playback: z.array(playback).optional(),
-      lyrics: lyrics.optional(),
+      items: z.array(card).optional().describe("本页资源卡片"),
+      playback: z
+        .array(playback)
+        .optional()
+        .describe("当前通道的播放地址及限制"),
+      lyrics: lyrics.optional().describe("按版本区分的歌词内容"),
       original: z
         .strictObject({
-          id,
-          name: z.string(),
-          artists: z.array(z.string()).optional(),
-          album_id: id.optional(),
+          id: id.describe("平台资源编号，保留数字字符串"),
+          name: z.string().describe("资源展示名"),
+          artists: z
+            .array(z.string())
+            .optional()
+            .describe("按署名顺序排列的艺人"),
+          album_id: id.optional().describe("原曲所属专辑编号"),
         })
         .optional()
         .describe("原曲，资料缺失时仅含编号"),
       relations: z
         .array(
           z.strictObject({
-            type: z.enum(["artist", "similar", "version", "playlist"]),
-            id,
-            name: z.string(),
+            type: z
+              .enum(["artist", "similar", "version", "playlist"])
+              .describe("关联资源的分类"),
+            id: id.describe("平台资源编号，保留数字字符串"),
+            name: z.string().describe("资源展示名"),
           }),
         )
         .optional()
         .describe("百科关联艺人、相似歌曲、其他版本和歌单，各最多五项"),
-      summary: z.string().optional(),
+      summary: z.string().optional().describe("曲目百科摘要"),
       truncated: z
         .boolean()
         .optional()
@@ -381,16 +398,17 @@ export const tools = [
         .describe(
           "分享链接中的类型。song 对应歌曲，program 对应单集，djradio 对应播客。",
         ),
-      id: id.optional(),
-      entity: card.optional(),
+      id: id.optional().describe("平台资源编号，保留数字字符串"),
+      entity: card.optional().describe("目标资源的详情卡片"),
       playback: z
         .strictObject({
-          id,
+          id: id.describe("平台资源编号，保留数字字符串"),
           url: text.describe("本人临时播放链接，不可用时为空"),
           resolution: num.describe("实际清晰度，像素高度"),
           expires_in_sec: num.describe("有效秒数"),
         })
-        .optional(),
+        .optional()
+        .describe("当前通道的播放地址及限制"),
     }),
   }),
   readTool({
@@ -429,31 +447,33 @@ export const tools = [
       ),
     output: z.strictObject({
       ...base,
-      items: z.array(
-        z.strictObject({
-          id,
-          content: z.string().describe("评论摘要，长文本按单页预算截短"),
-          author_id: id.nullable().describe("评论作者编号"),
-          reply_count: num.describe("楼层回复数"),
-          be_replied: z
-            .strictObject({
-              id: id.nullable(),
-              author: text,
-              content: z.string(),
-            })
-            .optional()
-            .describe("被回复评论的摘要"),
-          author: text,
-          time_ms: num,
-          likes: num,
-        }),
-      ),
+      items: z
+        .array(
+          z.strictObject({
+            id: id.describe("当前评论的平台编号"),
+            content: z.string().describe("评论摘要，长文本按单页预算截短"),
+            author_id: id.nullable().describe("评论作者编号"),
+            reply_count: num.describe("楼层回复数"),
+            be_replied: z
+              .strictObject({
+                id: id.nullable().describe("被回复的评论编号"),
+                author: text.describe("发布者昵称"),
+                content: z.string().describe("被回复的原文摘录"),
+              })
+              .optional()
+              .describe("被回复评论的摘要"),
+            author: text.describe("发布者昵称"),
+            time_ms: num.describe("发布时刻，毫秒时间戳"),
+            likes: num.describe("评论收到的点赞数"),
+          }),
+        )
+        .describe("当前页评论或楼内回复"),
       actual_sort: z
         .enum(["recommended", "hot", "latest"])
         .optional()
         .describe("上游实际排序，游客推荐可能返回热评"),
       total_count: num.describe("当前评论区或楼层总条数"),
-      next_cursor: text,
+      next_cursor: text.describe("同一视图的续页标记，末页为空"),
     }),
   }),
   readTool({
@@ -471,9 +491,9 @@ export const tools = [
     }),
     output: z.strictObject({
       ...base,
-      connected: z.boolean(),
-      session_status: z.string(),
-      connect_url: z.string(),
+      connected: z.boolean().describe("当前绑定是否可用"),
+      session_status: z.string().describe("本地记录的授权状态"),
+      connect_url: z.string().describe("连接或重新授权的页面地址"),
       account_id: id.nullable().optional().describe("已绑定账号编号"),
       display_name: text.optional().describe("绑定昵称"),
       auth_method: text.optional().describe("连接方式"),
@@ -488,29 +508,34 @@ export const tools = [
       red_vip_level: num.optional().describe("黑胶会员等级"),
       level_progress: z
         .strictObject({
-          plays: num,
-          required_plays: num,
-          login_days: num,
-          required_days: num,
+          plays: num.describe("当前等级累计听歌数"),
+          required_plays: num.describe("升至下一级所需听歌数"),
+          login_days: num.describe("已累计登录天数"),
+          required_days: num.describe("升至下一级所需登录天数"),
         })
         .optional()
         .describe("当前听歌数、登录天数与下一级门槛"),
       subscriptions: z
-        .strictObject({ artists: num, podcasts: num, mvs: num, programs: num })
+        .strictObject({
+          artists: num.describe("收藏歌手数"),
+          podcasts: num.describe("已订阅播客数"),
+          mvs: num.describe("已收藏音乐视频数"),
+          programs: num.describe("已收藏单集数"),
+        })
         .optional()
         .describe("收藏歌手、播客、视频及节目数"),
-      vip_type: num,
-      liked_playlist_id: id.nullable(),
-      liked_count: num,
+      vip_type: num.describe("平台会员类型码"),
+      liked_playlist_id: id.nullable().describe("本人红心歌单编号"),
+      liked_count: num.describe("本人红心曲目数"),
       playlist_count: num.describe("未连接或列表未取全时为空。"),
       snapshots: z
         .array(
           z.strictObject({
-            snapshot_id: z.string(),
-            playlist_id: id,
-            action: z.string(),
-            track_count: z.int(),
-            created_at: z.int(),
+            snapshot_id: z.string().describe("撤回时定位本次操作的标识"),
+            playlist_id: id.describe("操作涉及的歌单编号"),
+            action: z.string().describe("快照记录的曲目变更类型"),
+            track_count: z.int().describe("快照保存的曲目数"),
+            created_at: z.int().describe("快照创建的毫秒时间戳"),
           }),
         )
         .describe("处于可撤回状态的近期记录，执行前仍核对歌单。"),
@@ -587,7 +612,10 @@ export const tools = [
         (a) => a.mode === "personal_fm" || !a.sub_mode,
         "请核对所选分支的参数与确认条件",
       ),
-    output: z.strictObject({ ...base, items: z.array(card) }),
+    output: z.strictObject({
+      ...base,
+      items: z.array(card).describe("本页资源卡片"),
+    }),
   }),
   readTool({
     name: "get_listening_history",
@@ -619,14 +647,20 @@ export const tools = [
       scope: z.literal("top_all").optional().describe("累计排行样本"),
       total_plays: z.int().optional().describe("样本播放总次数，合唱只计一次"),
       top_tracks: z
-        .array(z.strictObject({ id, name: z.string(), play_count: z.int() }))
+        .array(
+          z.strictObject({
+            id: id.describe("平台资源编号，保留数字字符串"),
+            name: z.string().describe("资源展示名"),
+            play_count: z.int().describe("本人在统计样本中的播放次数"),
+          }),
+        )
         .optional()
         .describe("样本中播放次数最高的五首"),
       sample_size: z.int().optional().describe("本次累计排行样本的曲目数。"),
       artists: z
         .array(
           z.strictObject({
-            name: z.string(),
+            name: z.string().describe("艺人署名"),
             artist_id: id.nullable().describe("艺人编号，缺失时按名称归组"),
             plays: z.int().describe("参与曲目的播放次数之和"),
             tracks: z
@@ -634,7 +668,8 @@ export const tools = [
               .describe("该艺人出现的曲目条目数，不按播放次数加权。"),
           }),
         )
-        .optional(),
+        .optional()
+        .describe("按艺人聚合的播放统计"),
     }),
   }),
   readTool({
@@ -674,29 +709,35 @@ export const tools = [
       ),
     output: z.strictObject({
       ...base,
-      items: z.array(
-        z.strictObject({
-          id,
-          type: z.string(),
-          text: z.string().max(400).describe("消息摘要，可能截短或为空。"),
-          author: text,
-          author_id: id.nullable(),
-          time_ms: num,
-          resource: z
-            .strictObject({ id: id.nullable(), name: z.string(), type: text })
-            .optional()
-            .describe("关联或分享资源，仅保留编号、名称和类型或上游类型码"),
-          liked_count: num.optional().describe("动态点赞数"),
-          comment_count: num.optional().describe("动态评论数"),
-          share_count: num.optional().describe("动态分享数"),
-          peer_uid: id
-            .nullable()
-            .optional()
-            .describe("会话对方的账号编号，可能为空，区别于条目 id。"),
-          unread: num.optional(),
-        }),
-      ),
-      new_count: num.optional(),
+      items: z
+        .array(
+          z.strictObject({
+            id: id.describe("消息条目标识，区别于会话对方"),
+            type: z.string().describe("消息或动态类别"),
+            text: z.string().max(400).describe("消息摘要，可能截短或为空。"),
+            author: text.describe("发布者昵称"),
+            author_id: id.nullable().describe("发布者账号编号"),
+            time_ms: num.describe("发布时刻，毫秒时间戳"),
+            resource: z
+              .strictObject({
+                id: id.nullable().describe("平台资源编号，保留数字字符串"),
+                name: z.string().describe("资源展示名"),
+                type: text.describe("关联资源的分类"),
+              })
+              .optional()
+              .describe("关联或分享资源，仅保留编号、名称和类型或上游类型码"),
+            liked_count: num.optional().describe("动态点赞数"),
+            comment_count: num.optional().describe("动态评论数"),
+            share_count: num.optional().describe("动态分享数"),
+            peer_uid: id
+              .nullable()
+              .optional()
+              .describe("会话对方的账号编号，可能为空，区别于条目 id。"),
+            unread: num.optional().describe("会话未读消息数"),
+          }),
+        )
+        .describe("当前页消息或动态摘要"),
+      new_count: num.optional().describe("当前视图的新消息数"),
       next_cursor: text.describe("仅在同视图、同一用户下续页。"),
     }),
   }),
@@ -879,7 +920,7 @@ export const tools = [
       snapshot_id: z
         .string()
         .describe("本次曲目变更的撤回凭据，仅对应当前歌单。"),
-      track_count: z.int(),
+      track_count: z.int().describe("变更后的歌单曲目数"),
     }),
   }),
   writeTool({

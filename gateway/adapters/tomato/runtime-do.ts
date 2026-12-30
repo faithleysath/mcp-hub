@@ -1,3 +1,4 @@
+import { sql } from "../../../shared/d1";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../../env";
 import { libraryStore } from "../../policy/library";
@@ -57,10 +58,9 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, { TOMATO_DB: env.TOMATO_DB });
     this.library = libraryStore(env);
-    this.sql("DROP TABLE IF EXISTS credential");
-    this.sql("DROP TABLE IF EXISTS login_attempts");
-    this.sql(
-      `CREATE TABLE IF NOT EXISTS devices (
+    this.rows(sql`DROP TABLE IF EXISTS credential`);
+    this.rows(sql`DROP TABLE IF EXISTS login_attempts`);
+    this.rows(sql`CREATE TABLE IF NOT EXISTS devices (
         profile_kind TEXT NOT NULL,
         slot INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'active',
@@ -68,20 +68,17 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (profile_kind, slot)
-      )`,
-    );
+      )`);
     if (
-      this.sql("PRAGMA table_info(devices)").some(
+      this.rows(sql`PRAGMA table_info(devices)`).some(
         (row) => row.name === "payload_cipher",
       )
     )
-      this.sql("ALTER TABLE devices DROP COLUMN payload_cipher");
-    this.sql(
-      `CREATE TABLE IF NOT EXISTS runtime_state (
+      this.rows(sql`ALTER TABLE devices DROP COLUMN payload_cipher`);
+    this.rows(sql`CREATE TABLE IF NOT EXISTS runtime_state (
         k TEXT PRIMARY KEY,
         v TEXT NOT NULL
-      )`,
-    );
+      )`);
 
     const self = this;
     this.lanePorts = {
@@ -96,13 +93,11 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     };
   }
 
-  private sql<T extends SqlRow = SqlRow>(
-    query: string,
-    ...params: unknown[]
-  ): T[] {
-    return this.ctx.storage.sql
-      .exec(query, ...(params as never[]))
-      .toArray() as T[];
+  private rows<T extends SqlRow = SqlRow>({
+    text,
+    params,
+  }: ReturnType<typeof sql>): T[] {
+    return this.ctx.storage.sql.exec(text, ...params).toArray() as T[];
   }
 
   private runInLane<T>(
@@ -124,9 +119,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     const current = await this.ctx.storage.getAlarm();
     if (force || current === null || nextMs < current) {
       await this.ctx.storage.setAlarm(nextMs);
-      this.sql(
-        "INSERT OR REPLACE INTO runtime_state (k, v) VALUES ('alarm_meta', ?)",
-        JSON.stringify({ next_expected_at: nextMs, updated_at: Date.now() }),
+      this.rows(
+        sql`INSERT OR REPLACE INTO runtime_state (k, v) VALUES ('alarm_meta', ${JSON.stringify({ next_expected_at: nextMs, updated_at: Date.now() })})`,
       );
     }
   }
@@ -162,16 +156,10 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   ): void {
     const now = Date.now();
     const until = now + cooldownMs;
-    this.sql(
-      `INSERT INTO devices (profile_kind, slot, status, cooldown_until, created_at, updated_at)
-       VALUES (?,?,'cooldown',?,?,?)
-       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='cooldown', cooldown_until=excluded.cooldown_until, updated_at=excluded.updated_at`,
-      kind,
-      slot,
-      until,
-      now,
-      now,
-    );
+    this
+      .rows(sql`INSERT INTO devices (profile_kind, slot, status, cooldown_until, created_at, updated_at)
+       VALUES (${kind},${slot},'cooldown',${until},${now},${now})
+       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='cooldown', cooldown_until=excluded.cooldown_until, updated_at=excluded.updated_at`);
     this.deviceMem.delete(`${kind}:${slot}`);
   }
 
@@ -196,9 +184,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       }
       if (signal?.aborted) throw cancelledError();
       const listRows = () =>
-        this.sql<DeviceSqlRow>(
-          "SELECT slot, status, cooldown_until FROM devices WHERE profile_kind = ?",
-          kind,
+        this.rows<DeviceSqlRow>(
+          sql`SELECT slot, status, cooldown_until FROM devices WHERE profile_kind = ${kind}`,
         );
       const rows = listRows();
       const openSlots = usableDeviceSlots(rows, [0, 1], Date.now());
@@ -269,15 +256,10 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     dev.keyBytes = keyRes.keyBytes;
     dev.keyver = keyRes.keyver;
     const now = Date.now();
-    this.sql(
-      `INSERT INTO devices (profile_kind, slot, status, cooldown_until, created_at, updated_at)
-       VALUES (?,?,'active',0,?,?)
-       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='active', cooldown_until=0, updated_at=excluded.updated_at`,
-      kind,
-      slot,
-      now,
-      now,
-    );
+    this
+      .rows(sql`INSERT INTO devices (profile_kind, slot, status, cooldown_until, created_at, updated_at)
+       VALUES (${kind},${slot},'active',0,${now},${now})
+       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='active', cooldown_until=0, updated_at=excluded.updated_at`);
     const out = this.attachDeviceSlot(kind, slot, dev);
     this.deviceMem.set(`${kind}:${slot}`, out);
     return out;
@@ -307,12 +289,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     _reason?: string,
   ) {
     const now = Date.now();
-    this.sql(
-      "UPDATE devices SET status = 'cooldown', cooldown_until = ?, updated_at = ? WHERE profile_kind = ? AND slot = ? AND status = 'active'",
-      now + 300_000,
-      now,
-      kind,
-      slot,
+    this.rows(
+      sql`UPDATE devices SET status = 'cooldown', cooldown_until = ${now + 300_000}, updated_at = ${now} WHERE profile_kind = ${kind} AND slot = ${slot} AND status = 'active'`,
     );
     this.deviceMem.delete(`${kind}:${slot}`);
   }
@@ -387,8 +365,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
 
   async getRuntimeSummary() {
     const now = Date.now();
-    const rows = this.sql(
-      "SELECT profile_kind, slot, status, cooldown_until FROM devices",
+    const rows = this.rows(
+      sql`SELECT profile_kind, slot, status, cooldown_until FROM devices`,
     );
     return {
       maicy_ready: rows.filter(
@@ -414,10 +392,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     snapshot_week: string | null;
   }> {
     const now = Date.now();
-    await this.env.TOMATO_DB.prepare(
-      "UPDATE tomato_archive_jobs SET status = 'queued', updated_at = ? WHERE status = 'running' AND heartbeat_at < ?",
-    )
-      .bind(now, now - 10 * 60_000)
+    await sql`UPDATE tomato_archive_jobs SET status = 'queued', updated_at = ${now} WHERE status = 'running' AND heartbeat_at < ${now - 10 * 60_000}`
+      .prepare(this.env.TOMATO_DB)
       .run();
     let rearmed = 0;
     const due = this.env.TOMATO_DB
@@ -428,8 +404,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
           .first<{ n: number }>()
       : null;
     const currentAlarm = await this.ctx.storage.getAlarm();
-    const meta = this.sql(
-      "SELECT json_extract(v, '$.next_expected_at') AS expected FROM runtime_state WHERE k = 'alarm_meta' AND json_valid(v)",
+    const meta = this.rows(
+      sql`SELECT json_extract(v, '$.next_expected_at') AS expected FROM runtime_state WHERE k = 'alarm_meta' AND json_valid(v)`,
     )[0];
     if (
       currentAlarm === null ||

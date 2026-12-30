@@ -1,3 +1,4 @@
+import { sql } from "../../../shared/d1";
 import { TomatoError } from "../errors";
 import { parseChapterHtml, type ParsedChapter } from "../protocol/device";
 import type { NormalizedTocItem } from "../protocol/engine-public";
@@ -16,7 +17,9 @@ export const MIN_IP_BACKOFF_MS = 30_000;
 export const MAX_IP_BACKOFF_MS = 15 * 60_000;
 
 export type ArchiveUpstream = {
-  directory(bookId: string): Promise<{ items: NormalizedTocItem[]; tocMd5: string }>;
+  directory(
+    bookId: string,
+  ): Promise<{ items: NormalizedTocItem[]; tocMd5: string }>;
   fetchBatch155(
     bookId: string,
     itemIds: string[],
@@ -86,11 +89,8 @@ export async function runArchiveSlice(
   const db = deps.db;
 
   // Revive due cooldown jobs and persist backoff mirror.
-  await db
-    .prepare(
-      "UPDATE tomato_archive_jobs SET status = 'queued', updated_at = ? WHERE status = 'cooldown' AND next_run_at <= ?",
-    )
-    .bind(clock(), clock())
+  await sql`UPDATE tomato_archive_jobs SET status = 'queued', updated_at = ${clock()} WHERE status = 'cooldown' AND next_run_at <= ${clock()}`
+    .prepare(db)
     .run();
 
   const state = await db
@@ -180,11 +180,8 @@ export async function runArchiveSlice(
       await syncDirectoryRows(db, bookId, dir.items, dir.tocMd5, clock());
     } catch (e) {
       const code = e instanceof TomatoError ? e.code : "REQUEST_FAILED";
-      await db
-        .prepare(
-          "UPDATE tomato_archive_jobs SET status = 'failed', last_error_code = ?, updated_at = ?, finished_at = ? WHERE book_id = ?",
-        )
-        .bind(code, clock(), clock(), bookId)
+      await sql`UPDATE tomato_archive_jobs SET status = 'failed', last_error_code = ${code}, updated_at = ${clock()}, finished_at = ${clock()} WHERE book_id = ${bookId}`
+        .prepare(db)
         .run();
       return {
         ranBatches: 0,
@@ -213,11 +210,8 @@ export async function runArchiveSlice(
       ? Math.min(totalChapters, Number(job.end_order))
       : totalChapters;
 
-  await db
-    .prepare(
-      "UPDATE tomato_archive_jobs SET status = 'running', total_chapters = ?, heartbeat_at = ?, started_at = COALESCE(started_at, ?), updated_at = ? WHERE book_id = ?",
-    )
-    .bind(totalChapters, clock(), clock(), clock(), bookId)
+  await sql`UPDATE tomato_archive_jobs SET status = 'running', total_chapters = ${totalChapters}, heartbeat_at = ${clock()}, started_at = COALESCE(started_at, ${clock()}), updated_at = ${clock()} WHERE book_id = ${bookId}`
+    .prepare(db)
     .run();
 
   let ranBatches = 0;
@@ -243,44 +237,30 @@ export async function runArchiveSlice(
     }
 
     const cursorOrder = Number(cur.cursor_order);
-    const targets = await db
-      .prepare(
-        `SELECT item_id, chapter_order, title, upstream_version FROM tomato_chapters
-         WHERE book_id = ? AND chapter_order >= ? AND chapter_order < ?
+    const targets =
+      await sql`SELECT item_id, chapter_order, title, upstream_version FROM tomato_chapters
+         WHERE book_id = ${bookId} AND chapter_order >= ${cursorOrder} AND chapter_order < ${endOrder}
            AND (active_r2_key IS NULL OR body_source_version != upstream_version)
-         ORDER BY chapter_order ASC LIMIT ?`,
-      )
-      .bind(bookId, cursorOrder, endOrder, batchSize)
-      .all<{
-        item_id: string;
-        chapter_order: number;
-        title: string;
-        upstream_version: string;
-      }>();
+         ORDER BY chapter_order ASC LIMIT ${batchSize}`
+        .prepare(db)
+        .all<{
+          item_id: string;
+          chapter_order: number;
+          title: string;
+          upstream_version: string;
+        }>();
 
     if (!targets.results.length) {
-      const missing = await db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND chapter_order >= ? AND chapter_order < ? AND (active_r2_key IS NULL OR body_source_version != upstream_version)",
-        )
-        .bind(bookId, startOrder, endOrder)
-        .first<{ n: number }>();
+      const missing =
+        await sql`SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ${bookId} AND chapter_order >= ${startOrder} AND chapter_order < ${endOrder} AND (active_r2_key IS NULL OR body_source_version != upstream_version)`
+          .prepare(db)
+          .first<{ n: number }>();
       const missingN = missing?.n ?? 0;
       if (missingN === 0) {
         await finishJob(db, bookId, "completed", null, clock());
       } else if (Number(cur.retry_pass) < 3) {
-        await db
-          .prepare(
-            "UPDATE tomato_archive_jobs SET status = 'queued', retry_pass = retry_pass + 1, cursor_order = ?, consecutive_errors = 0, degraded_streak = 0, failed_chapters = ?, next_run_at = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ?",
-          )
-          .bind(
-            startOrder,
-            missingN,
-            clock() + 60_000,
-            clock(),
-            clock(),
-            bookId,
-          )
+        await sql`UPDATE tomato_archive_jobs SET status = 'queued', retry_pass = retry_pass + 1, cursor_order = ${startOrder}, consecutive_errors = 0, degraded_streak = 0, failed_chapters = ${missingN}, next_run_at = ${clock() + 60_000}, heartbeat_at = ${clock()}, updated_at = ${clock()} WHERE book_id = ${bookId}`
+          .prepare(db)
           .run();
       } else {
         await finishJob(
@@ -304,11 +284,8 @@ export async function runArchiveSlice(
     const targetStart = lastStart + pacingMs;
     const nowMs = clock();
     if (targetStart > nowMs) await sleep(targetStart - nowMs);
-    await db
-      .prepare(
-        "UPDATE tomato_app_state SET last_batch_start_at = ?, updated_at = ? WHERE id = 1",
-      )
-      .bind(clock(), clock())
+    await sql`UPDATE tomato_app_state SET last_batch_start_at = ${clock()}, updated_at = ${clock()} WHERE id = 1`
+      .prepare(db)
       .run();
 
     const itemIds = targets.results.map((t) => t.item_id);
@@ -361,11 +338,8 @@ export async function runArchiveSlice(
           );
           break;
         }
-        await db
-          .prepare(
-            "UPDATE tomato_archive_jobs SET degraded_streak = ?, last_error_code = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ?",
-          )
-          .bind(streak, code, clock(), clock(), bookId)
+        await sql`UPDATE tomato_archive_jobs SET degraded_streak = ${streak}, last_error_code = ${code}, heartbeat_at = ${clock()}, updated_at = ${clock()} WHERE book_id = ${bookId}`
+          .prepare(db)
           .run();
         ranBatches++;
         continue;
@@ -404,18 +378,16 @@ export async function runArchiveSlice(
     }
 
     // Contiguous verified cursor advance only.
-    const allWindow = await db
-      .prepare(
-        "SELECT chapter_order, item_id, active_r2_key, upstream_version, body_source_version FROM tomato_chapters WHERE book_id = ? AND chapter_order >= ? AND chapter_order < ? ORDER BY chapter_order ASC LIMIT ?",
-      )
-      .bind(bookId, cursorOrder, endOrder, batchSize + 1)
-      .all<{
-        chapter_order: number;
-        item_id: string;
-        active_r2_key: string | null;
-        upstream_version: string;
-        body_source_version: string;
-      }>();
+    const allWindow =
+      await sql`SELECT chapter_order, item_id, active_r2_key, upstream_version, body_source_version FROM tomato_chapters WHERE book_id = ${bookId} AND chapter_order >= ${cursorOrder} AND chapter_order < ${endOrder} ORDER BY chapter_order ASC LIMIT ${batchSize + 1}`
+        .prepare(db)
+        .all<{
+          chapter_order: number;
+          item_id: string;
+          active_r2_key: string | null;
+          upstream_version: string;
+          body_source_version: string;
+        }>();
     const okIds = new Set(
       allWindow.results
         .filter(
@@ -448,11 +420,8 @@ export async function runArchiveSlice(
     if (!madeProgress && targets.results[0]) {
       const stuckCount = Number(cur.consecutive_errors) + 1;
       if (stuckCount < 2) {
-        await db
-          .prepare(
-            "UPDATE tomato_archive_jobs SET status = 'queued', degraded_streak = 0, consecutive_errors = ?, heartbeat_at = ?, next_run_at = ?, updated_at = ? WHERE book_id = ?",
-          )
-          .bind(stuckCount, clock(), clock(), clock(), bookId)
+        await sql`UPDATE tomato_archive_jobs SET status = 'queued', degraded_streak = 0, consecutive_errors = ${stuckCount}, heartbeat_at = ${clock()}, next_run_at = ${clock()}, updated_at = ${clock()} WHERE book_id = ${bookId}`
+          .prepare(db)
           .run();
         finished = true;
         break;
@@ -491,28 +460,14 @@ export async function runArchiveSlice(
       }
     }
 
-    const doneRow = await db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND chapter_order >= ? AND chapter_order < ? AND active_r2_key IS NOT NULL",
-      )
-      .bind(bookId, startOrder, endOrder)
-      .first<{ n: number }>();
+    const doneRow =
+      await sql`SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ${bookId} AND chapter_order >= ${startOrder} AND chapter_order < ${endOrder} AND active_r2_key IS NOT NULL`
+        .prepare(db)
+        .first<{ n: number }>();
 
     ranBatches++;
-    await db
-      .prepare(
-        `UPDATE tomato_archive_jobs SET status = 'running', cursor_order = ?, contiguous_item_id = ?, completed_chapters = ?, degraded_streak = ?, consecutive_errors = 0, heartbeat_at = ?, next_run_at = ?, updated_at = ? WHERE book_id = ?`,
-      )
-      .bind(
-        cursorForSave,
-        contiguousForSave,
-        doneRow?.n ?? 0,
-        degradedStreak,
-        clock(),
-        clock(),
-        clock(),
-        bookId,
-      )
+    await sql`UPDATE tomato_archive_jobs SET status = 'running', cursor_order = ${cursorForSave}, contiguous_item_id = ${contiguousForSave}, completed_chapters = ${doneRow?.n ?? 0}, degraded_streak = ${degradedStreak}, consecutive_errors = 0, heartbeat_at = ${clock()}, next_run_at = ${clock()}, updated_at = ${clock()} WHERE book_id = ${bookId}`
+      .prepare(db)
       .run();
 
     if (degradedStreak >= 2) {
@@ -529,11 +484,8 @@ export async function runArchiveSlice(
   }
 
   if (!finished && !backoffUntil) {
-    await db
-      .prepare(
-        "UPDATE tomato_archive_jobs SET status = 'queued', next_run_at = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ? AND status = 'running'",
-      )
-      .bind(clock(), clock(), clock(), bookId)
+    await sql`UPDATE tomato_archive_jobs SET status = 'queued', next_run_at = ${clock()}, heartbeat_at = ${clock()}, updated_at = ${clock()} WHERE book_id = ${bookId} AND status = 'running'`
+      .prepare(db)
       .run();
   }
 
@@ -648,16 +600,12 @@ async function applyCooldown(
   const base = degradedOnly ? MIN_IP_BACKOFF_MS : nextBackoffMs(prevErrors);
   const until = now + Math.max(MIN_IP_BACKOFF_MS, base);
   await db.batch([
-    db
-      .prepare(
-        `UPDATE tomato_archive_jobs SET status = 'cooldown', next_run_at = ?, consecutive_errors = consecutive_errors + 1, degraded_streak = 0, last_error_code = ?, updated_at = ? WHERE book_id = ?`,
-      )
-      .bind(until, errorCode, now, bookId),
-    db
-      .prepare(
-        "UPDATE tomato_app_state SET batch_backoff_until = MAX(batch_backoff_until, ?), updated_at = ? WHERE id = 1",
-      )
-      .bind(until, now),
+    sql`UPDATE tomato_archive_jobs SET status = 'cooldown', next_run_at = ${until}, consecutive_errors = consecutive_errors + 1, degraded_streak = 0, last_error_code = ${errorCode}, updated_at = ${now} WHERE book_id = ${bookId}`.prepare(
+      db,
+    ),
+    sql`UPDATE tomato_app_state SET batch_backoff_until = MAX(batch_backoff_until, ${until}), updated_at = ${now} WHERE id = 1`.prepare(
+      db,
+    ),
   ]);
   return until;
 }
@@ -670,11 +618,8 @@ async function finishJob(
   now: number,
   failedCount = 0,
 ) {
-  await db
-    .prepare(
-      "UPDATE tomato_archive_jobs SET status = ?, last_error_code = ?, failed_chapters = ?, finished_at = ?, heartbeat_at = ?, updated_at = ? WHERE book_id = ?",
-    )
-    .bind(status, errorCode, failedCount, now, now, now, bookId)
+  await sql`UPDATE tomato_archive_jobs SET status = ${status}, last_error_code = ${errorCode}, failed_chapters = ${failedCount}, finished_at = ${now}, heartbeat_at = ${now}, updated_at = ${now} WHERE book_id = ${bookId}`
+    .prepare(db)
     .run();
 }
 

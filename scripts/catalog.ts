@@ -1,4 +1,5 @@
-import { contractErrors, dialect } from "../shared/tool-contract";
+import { format } from "prettier";
+import { contractErrors } from "../shared/tool-contract";
 import { readFile, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { services, type ServiceSlug } from "../shared/services";
@@ -17,34 +18,6 @@ export const manifests: { [S in ServiceSlug]: ServiceManifest<S> } = {
   "netease-music": music,
 };
 
-function checkBusinessSchema(node: unknown, label: string, output: boolean) {
-  if (!node || typeof node !== "object") return;
-  const schema = node as Record<string, unknown>;
-  if ("$schema" in schema)
-    assert.equal(schema.$schema, dialect, "catalog-schema: 2020-12");
-  if (
-    schema.type === "object" ||
-    (Array.isArray(schema.type) && schema.type.includes("object"))
-  ) {
-    const extra = schema.additionalProperties;
-    const dictionary =
-      !output &&
-      extra &&
-      typeof extra === "object" &&
-      "type" in extra &&
-      !schema.properties;
-    assert.ok(extra === false || dictionary, "catalog-schema: open " + label);
-  }
-  for (const key of Object.keys(schema.properties ?? {})) {
-    assert.ok(
-      /^[a-z][a-z0-9_]*$/.test(key) &&
-        !["alias_of", "promoted", "include_aliases"].includes(key),
-      "catalog-schema: " + label + "." + key,
-    );
-  }
-  for (const value of Object.values(schema))
-    checkBusinessSchema(value, label, output);
-}
 export function buildCatalog(registry = manifests) {
   const names = new Set<string>();
   const meta = Object.fromEntries(
@@ -107,19 +80,9 @@ export function buildCatalog(registry = manifests) {
           /^(echo|get|list|search|discover|put|create|complete|extend|delete|revoke|post|update|manage)(_[a-z0-9]+)*$/.test(
             t.name,
           )) &&
-          !names.has(slug + "." + t.name) &&
-          t.inputSchema.$schema === dialect &&
-          t.outputSchema.$schema === dialect &&
-          t.inputSchema.additionalProperties === false &&
-          t.outputSchema.type === "object",
+          !names.has(slug + "." + t.name),
         "catalog-schema: " + slug + "/" + t.name,
       );
-      assert.ok(
-        !Object.hasOwn(t.inputSchema.properties ?? {}, "count"),
-        "catalog-schema: use limit",
-      );
-      checkBusinessSchema(t.inputSchema, t.name, false);
-      checkBusinessSchema(t.outputSchema, t.name, true);
       const id = slug + "." + t.name;
       names.add(id);
       return { id, service: slug, ...t };
@@ -128,11 +91,11 @@ export function buildCatalog(registry = manifests) {
   return { meta, tools };
 }
 async function snapshot(file: string, value: unknown) {
-  const data = JSON.stringify(value, null, 2) + "\n";
+  const data = await format(JSON.stringify(value), { filepath: file });
   if (process.argv.includes("--check"))
-    assert.deepEqual(
-      JSON.parse(await readFile(file, "utf8")),
-      JSON.parse(data),
+    assert.ok(
+      (await readFile(file, "utf8")) === data,
+      file + " 已过期，请运行 npm run catalog",
     );
   else await writeFile(file, data);
 }

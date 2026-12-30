@@ -1,3 +1,4 @@
+import { sql } from "../shared/d1";
 import type { ToolResponse } from "./codemode/images";
 import { failureCode } from "../shared/failure";
 export function preview(args: unknown) {
@@ -66,31 +67,9 @@ export function recorder(
             : "—";
         try {
           rows.push(
-            db
-              .prepare(
-                "INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-              )
-              .bind(
-                call_id,
-                trace,
-                parent,
-                service,
-                tool,
-                endpoint,
-                auth.kind,
-                auth.id,
-                label,
-                status,
-                res.status,
-                reason,
-                reason?.toLowerCase().replaceAll("_", " ") ?? null,
-                cache === "hit" || cache === "miss" ? cache : "bypass",
-                Date.now() - time,
-                bytes,
-                size,
-                preview(args),
-                time,
-              ),
+            sql`INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at) VALUES(${call_id},${trace},${parent},${service},${tool},${endpoint},${auth.kind},${auth.id},${label},${status},${res.status},${reason},${reason?.toLowerCase().replaceAll("_", " ") ?? null},${cache === "hit" || cache === "miss" ? cache : "bypass"},${Date.now() - time},${bytes},${size},${preview(args)},${time})`.prepare(
+              db,
+            ),
           );
           if (!parent)
             ctx.waitUntil(

@@ -1,4 +1,4 @@
-import { selectByIds } from "../../../shared/d1";
+import { sql, selectByIds } from "../../../shared/d1";
 import { sha256hex, gunzipBytes, gzipBytes } from "../protocol/crypto";
 import { TomatoError } from "../errors";
 import type { ParsedChapter } from "../protocol/device";
@@ -191,7 +191,7 @@ export function collectBookCards(json: unknown, max = 100): BookCardRow[] {
 }
 
 // Decide once per UPSERT against the current row, including earlier cards in this batch.
-const replaceChapter = `CASE
+const replaceChapter = sql`CASE
  WHEN excluded.latest_chapter_id IS NOT NULL THEN excluded.latest_chapter_id IS NOT tomato_books.latest_chapter_id
  WHEN excluded.latest_chapter_title IS NOT NULL THEN excluded.latest_chapter_title IS NOT tomato_books.latest_chapter_title
  ELSE excluded.latest_chapter_at > tomato_books.latest_chapter_at END`;
@@ -223,19 +223,16 @@ export async function upsertBooks(
       category: string;
       tags_json: string;
     }>(db, bookIds, {
-      before:
-        "SELECT id, book_id, title, author, abstract, category, tags_json FROM tomato_books WHERE book_id",
+      before: sql`SELECT id, book_id, title, author, abstract, category, tags_json FROM tomato_books WHERE book_id`,
     });
   const before = new Map((await loadBooks()).map((r) => [r.book_id, r]));
   const bookStmts: D1PreparedStatement[] = [];
   for (const c of cards) {
     bookStmts.push(
-      db
-        .prepare(
-          `INSERT INTO tomato_books (book_id, title, author, author_id, cover_url, abstract, category, tags_json, score, word_count, chapter_count, creation_status, latest_chapter_id,latest_chapter_title,latest_chapter_at,detail_fetched_at, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      sql`INSERT INTO tomato_books (book_id, title, author, author_id, cover_url, abstract, category, tags_json, score, word_count, chapter_count, creation_status, latest_chapter_id,latest_chapter_title,latest_chapter_at,detail_fetched_at, created_at, updated_at)
+           VALUES (${c.book_id},${c.title},${c.author},${c.author_id ?? ""},${c.cover_url},${c.abstract},${c.category},${JSON.stringify(parseTags(c.tags))},${c.score ?? null},${c.word_count ?? null},${c.chapter_count ?? null},${c.creation_status ?? "unknown"},${c.latest_chapter_id ?? null},${c.latest_chapter_title ?? null},${c.latest_chapter_at ?? null},${opts.fullDetail ? now : 0},${now},${now})
            ON CONFLICT(book_id) DO UPDATE SET
-             title=CASE WHEN ? = 1 AND tomato_books.title != '' THEN tomato_books.title WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
+             title=CASE WHEN ${opts.preserveExistingTitle ? 1 : 0} = 1 AND tomato_books.title != '' THEN tomato_books.title WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
              author=CASE WHEN excluded.author != '' THEN excluded.author ELSE tomato_books.author END,
              author_id=CASE WHEN excluded.author_id != '' THEN excluded.author_id ELSE tomato_books.author_id END,
              cover_url=CASE WHEN excluded.cover_url != '' THEN excluded.cover_url ELSE tomato_books.cover_url END,
@@ -249,38 +246,14 @@ export async function upsertBooks(
              latest_chapter_id=CASE WHEN ${replaceChapter} THEN excluded.latest_chapter_id ELSE COALESCE(excluded.latest_chapter_id,tomato_books.latest_chapter_id) END,
              latest_chapter_title=CASE WHEN ${replaceChapter} THEN excluded.latest_chapter_title ELSE COALESCE(excluded.latest_chapter_title,tomato_books.latest_chapter_title) END,
              latest_chapter_at=CASE WHEN ${replaceChapter} THEN excluded.latest_chapter_at ELSE COALESCE(excluded.latest_chapter_at,tomato_books.latest_chapter_at) END,
-             detail_fetched_at=CASE WHEN ? = 1 THEN excluded.detail_fetched_at ELSE tomato_books.detail_fetched_at END,
-             updated_at=excluded.updated_at`,
-        )
-        .bind(
-          c.book_id,
-          c.title,
-          c.author,
-          c.author_id ?? "",
-          c.cover_url,
-          c.abstract,
-          c.category,
-          JSON.stringify(parseTags(c.tags)),
-          c.score ?? null,
-          c.word_count ?? null,
-          c.chapter_count ?? null,
-          c.creation_status ?? "unknown",
-          c.latest_chapter_id ?? null,
-          c.latest_chapter_title ?? null,
-          c.latest_chapter_at ?? null,
-          opts.fullDetail ? now : 0,
-          now,
-          now,
-          opts.preserveExistingTitle ? 1 : 0,
-          opts.fullDetail ? 1 : 0,
-        ),
+             detail_fetched_at=CASE WHEN ${opts.fullDetail ? 1 : 0} = 1 THEN excluded.detail_fetched_at ELSE tomato_books.detail_fetched_at END,
+             updated_at=excluded.updated_at`.prepare(db),
     );
   }
   await runBatches(db, bookStmts);
   const idRowsAll = await loadBooks();
   const existing = await selectByIds<{ book_id: string }>(db, bookIds, {
-    before:
-      "SELECT b.book_id FROM tomato_books b JOIN tomato_book_fts f ON f.rowid = b.id WHERE b.book_id",
+    before: sql`SELECT b.book_id FROM tomato_books b JOIN tomato_book_fts f ON f.rowid = b.id WHERE b.book_id`,
   });
   const indexed = new Set(existing.map((r) => r.book_id));
   const ftsStmts: D1PreparedStatement[] = [];
@@ -298,17 +271,9 @@ export async function upsertBooks(
       continue;
     ftsStmts.push(
       db.prepare("DELETE FROM tomato_book_fts WHERE rowid = ?").bind(r.id),
-      db
-        .prepare(
-          "INSERT INTO tomato_book_fts (rowid, title_bi, author_bi, abstract_bi, tags_bi) VALUES (?,?,?,?,?)",
-        )
-        .bind(
-          r.id,
-          tokenizeForIndex(r.title),
-          tokenizeForIndex(r.author),
-          tokenizeForIndex(r.abstract),
-          tokenizeForIndex(r.category + " " + r.author + " " + r.tags_json),
-        ),
+      sql`INSERT INTO tomato_book_fts (rowid, title_bi, author_bi, abstract_bi, tags_bi) VALUES (${r.id},${tokenizeForIndex(r.title)},${tokenizeForIndex(r.author)},${tokenizeForIndex(r.abstract)},${tokenizeForIndex(r.category + " " + r.author + " " + r.tags_json)})`.prepare(
+        db,
+      ),
     );
   }
   await runBatches(db, ftsStmts);
@@ -350,10 +315,8 @@ export async function syncDirectoryRows(
       return;
     changedIds.push(it.item_id);
     stmts.push(
-      db
-        .prepare(
-          `INSERT INTO tomato_chapters (book_id, item_id, chapter_order, volume_name, title, upstream_version, word_count, content_md5, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?)
+      sql`INSERT INTO tomato_chapters (book_id, item_id, chapter_order, volume_name, title, upstream_version, word_count, content_md5, updated_at)
+           VALUES (${bookId},${it.item_id},${order},${it.volume_name ?? ""},${it.title},${it.version ?? ""},${it.word_count ?? null},${it.content_md5 ?? ""},${now})
            ON CONFLICT(item_id) DO UPDATE SET
              book_id=excluded.book_id,
              chapter_order=excluded.chapter_order,
@@ -362,27 +325,13 @@ export async function syncDirectoryRows(
              upstream_version=excluded.upstream_version,
              word_count=COALESCE(excluded.word_count, tomato_chapters.word_count),
              content_md5=COALESCE(excluded.content_md5, tomato_chapters.content_md5),
-             updated_at=excluded.updated_at`,
-        )
-        .bind(
-          bookId,
-          it.item_id,
-          order,
-          it.volume_name ?? "",
-          it.title,
-          it.version ?? "",
-          it.word_count ?? null,
-          it.content_md5 ?? "",
-          now,
-        ),
+             updated_at=excluded.updated_at`.prepare(db),
     );
   });
   stmts.push(
-    db
-      .prepare(
-        "UPDATE tomato_books SET chapter_count = ?, toc_md5 = CASE WHEN ? != '' THEN ? ELSE toc_md5 END, toc_fetched_at = ?, updated_at = ? WHERE book_id = ?",
-      )
-      .bind(items.length, tocMd5, tocMd5, now, now, bookId),
+    sql`UPDATE tomato_books SET chapter_count = ${items.length}, toc_md5 = CASE WHEN ${tocMd5} != '' THEN ${tocMd5} ELSE toc_md5 END, toc_fetched_at = ${now}, updated_at = ${now} WHERE book_id = ${bookId}`.prepare(
+      db,
+    ),
   );
   await runBatches(db, stmts);
 
@@ -393,9 +342,7 @@ export async function syncDirectoryRows(
       title: string;
       volume_name: string;
     }>(db, changedIds, {
-      before:
-        "SELECT id, item_id, title, volume_name FROM tomato_chapters WHERE book_id = ? AND item_id",
-      prefix: [bookId],
+      before: sql`SELECT id, item_id, title, volume_name FROM tomato_chapters WHERE book_id = ${bookId} AND item_id`,
     });
     const ftsStmts: D1PreparedStatement[] = [];
     for (const r of merged) {
@@ -403,15 +350,9 @@ export async function syncDirectoryRows(
         db
           .prepare("DELETE FROM tomato_chapter_title_fts WHERE rowid = ?")
           .bind(r.id),
-        db
-          .prepare(
-            "INSERT INTO tomato_chapter_title_fts (rowid, title_bi, volume_bi) VALUES (?,?,?)",
-          )
-          .bind(
-            r.id,
-            tokenizeForIndex(r.title),
-            tokenizeForIndex(r.volume_name),
-          ),
+        sql`INSERT INTO tomato_chapter_title_fts (rowid, title_bi, volume_bi) VALUES (${r.id},${tokenizeForIndex(r.title)},${tokenizeForIndex(r.volume_name)})`.prepare(
+          db,
+        ),
       );
     }
     await runBatches(db, ftsStmts);
@@ -425,11 +366,8 @@ export async function ensureBookRow(
   now: number,
   title = "",
 ): Promise<void> {
-  await db
-    .prepare(
-      "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?,?,?,?)",
-    )
-    .bind(bookId, title.slice(0, 200), now, now)
+  await sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${bookId},${title.slice(0, 200)},${now},${now})`
+    .prepare(db)
     .run();
 }
 
@@ -531,10 +469,9 @@ export async function saveChapterBody(
     .bind(input.bookId)
     .first<{ id: number; fulltext_indexed: number }>();
   // Ensure a chapter row exists (FK for versions) and get its rowid + old FTS bytes.
-  const chapterUp = db
-    .prepare(
-      `INSERT INTO tomato_chapters (book_id, item_id, chapter_order, title, upstream_version, body_source_version, active_r2_key, active_content_hash, active_para_count, active_char_count, body_source_route, body_fetched_at, updated_at)
-       VALUES (?, ?, COALESCE((SELECT MAX(chapter_order)+1 FROM tomato_chapters WHERE book_id=?), 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const chapterUp =
+    sql`INSERT INTO tomato_chapters (book_id, item_id, chapter_order, title, upstream_version, body_source_version, active_r2_key, active_content_hash, active_para_count, active_char_count, body_source_route, body_fetched_at, updated_at)
+       VALUES (${input.bookId}, ${input.itemId}, COALESCE((SELECT MAX(chapter_order)+1 FROM tomato_chapters WHERE book_id=${input.bookId}), 0), ${title}, ${input.upstreamVersion ?? ""}, ${input.upstreamVersion ?? ""}, ${r2Key}, ${contentHash}, ${parsed.paragraphs.length}, ${parsed.plainText.length}, ${input.sourceRoute}, ${now}, ${now})
        ON CONFLICT(item_id) DO UPDATE SET
          active_r2_key=excluded.active_r2_key,
          active_content_hash=excluded.active_content_hash,
@@ -544,40 +481,11 @@ export async function saveChapterBody(
          body_fetched_at=excluded.body_fetched_at,
          body_source_version=CASE WHEN excluded.body_source_version != '' THEN excluded.body_source_version ELSE tomato_chapters.body_source_version END,
          title=CASE WHEN excluded.title != '' THEN excluded.title ELSE tomato_chapters.title END,
-         updated_at=excluded.updated_at`,
-    )
-    .bind(
-      input.bookId,
-      input.itemId,
-      input.bookId,
-      title,
-      input.upstreamVersion ?? "",
-      input.upstreamVersion ?? "",
-      r2Key,
-      contentHash,
-      parsed.paragraphs.length,
-      parsed.plainText.length,
-      input.sourceRoute,
-      now,
-      now,
-    );
+         updated_at=excluded.updated_at`.prepare(db);
   await chapterUp.run();
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO tomato_chapter_versions (book_id, item_id, upstream_version, content_hash, r2_key, byte_size, char_count, para_count, source_route, fetched_at)
-       SELECT book_id, item_id, ?, ?, ?, ?, ?, ?, ?, ? FROM tomato_chapters WHERE item_id = ?`,
-    )
-    .bind(
-      input.upstreamVersion ?? "",
-      contentHash,
-      r2Key,
-      jsonBytes.byteLength,
-      parsed.plainText.length,
-      parsed.paragraphs.length,
-      input.sourceRoute,
-      now,
-      input.itemId,
-    )
+  await sql`INSERT OR IGNORE INTO tomato_chapter_versions (book_id, item_id, upstream_version, content_hash, r2_key, byte_size, char_count, para_count, source_route, fetched_at)
+       SELECT book_id, item_id, ${input.upstreamVersion ?? ""}, ${contentHash}, ${r2Key}, ${jsonBytes.byteLength}, ${parsed.plainText.length}, ${parsed.paragraphs.length}, ${input.sourceRoute}, ${now} FROM tomato_chapters WHERE item_id = ${input.itemId}`
+    .prepare(db)
     .run();
 
   const ch = await db
@@ -611,21 +519,15 @@ export async function saveChapterBody(
         db
           .prepare("DELETE FROM tomato_chapter_body_fts WHERE rowid = ?")
           .bind(ch!.id),
-        db
-          .prepare(
-            "INSERT INTO tomato_chapter_body_fts (rowid, body_bi) VALUES (?, ?)",
-          )
-          .bind(ch!.id, tokens),
-        db
-          .prepare(
-            "UPDATE tomato_chapters SET body_indexed_hash = ?, body_indexed_bytes = ? WHERE id = ?",
-          )
-          .bind(contentHash, estBytes, ch!.id),
-        db
-          .prepare(
-            "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes + ?), updated_at = ? WHERE id = 1",
-          )
-          .bind(delta, now),
+        sql`INSERT INTO tomato_chapter_body_fts (rowid, body_bi) VALUES (${ch!.id}, ${tokens})`.prepare(
+          db,
+        ),
+        sql`UPDATE tomato_chapters SET body_indexed_hash = ${contentHash}, body_indexed_bytes = ${estBytes} WHERE id = ${ch!.id}`.prepare(
+          db,
+        ),
+        sql`UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes + ${delta}), updated_at = ${now} WHERE id = 1`.prepare(
+          db,
+        ),
       ]);
     }
     return { contentHash, r2Key, indexed: true, budgetLimited: false };
@@ -641,11 +543,9 @@ export async function saveChapterBody(
           "UPDATE tomato_chapters SET body_indexed_hash = NULL, body_indexed_bytes = 0 WHERE id = ?",
         )
         .bind(ch.id),
-      db
-        .prepare(
-          "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes - ?), updated_at = ? WHERE id = 1",
-        )
-        .bind(ch.body_indexed_bytes, now),
+      sql`UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes - ${ch.body_indexed_bytes}), updated_at = ${now} WHERE id = 1`.prepare(
+        db,
+      ),
     ]);
   }
   return {
@@ -686,11 +586,9 @@ export async function removeBodyFtsForBook(
       .bind(bookId),
   );
   stmts.push(
-    db
-      .prepare(
-        "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes - ?), updated_at = ? WHERE id = 1",
-      )
-      .bind(freed, now),
+    sql`UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes - ${freed}), updated_at = ${now} WHERE id = 1`.prepare(
+      db,
+    ),
   );
   await runBatches(db, stmts);
   return rows.results.length;

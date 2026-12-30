@@ -1,3 +1,4 @@
+import { sql } from "../../../../shared/d1";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot } from "../../freshness/coordinator";
@@ -39,18 +40,14 @@ async function readLocalProgress(
   limit: number,
 ) {
   const since = bindingStart(ctx);
-  const where = "WHERE p.synced_at >= ?" + (bookId ? " AND p.book_id = ?" : "");
-  const binds = bookId ? [since, bookId] : [since];
-  const rows = await ctx.db
-    .prepare(
-      `SELECT p.*,b.chapter_count,b.creation_status,b.latest_chapter_id, COALESCE(b.title,'') AS btitle FROM tomato_progress p LEFT JOIN tomato_books b ON b.book_id = p.book_id
-       ${where} ORDER BY p.read_timestamp_ms DESC LIMIT ? OFFSET ?`,
-    )
-    .bind(...binds, limit, offset)
-    .all<ProgressRow>();
-  const count = await ctx.db
-    .prepare(`SELECT COUNT(*) AS n FROM tomato_progress p ${where}`)
-    .bind(...binds)
+  const where = sql`WHERE p.synced_at >= ${since}${bookId ? sql` AND p.book_id = ${bookId}` : sql``}`;
+  const rows =
+    await sql`SELECT p.*,b.chapter_count,b.creation_status,b.latest_chapter_id, COALESCE(b.title,'') AS btitle FROM tomato_progress p LEFT JOIN tomato_books b ON b.book_id = p.book_id
+       ${where} ORDER BY p.read_timestamp_ms DESC LIMIT ${limit} OFFSET ${offset}`
+      .prepare(ctx.db)
+      .all<ProgressRow>();
+  const count = await sql`SELECT COUNT(*) AS n FROM tomato_progress p ${where}`
+    .prepare(ctx.db)
     .first<{ n: number }>();
   return { items: rows.results.map(mapProgressRow), total: count?.n ?? 0 };
 }
@@ -69,20 +66,31 @@ function progressTsMs(x: JsonRecord): number {
   return sec > 0 ? sec * 1000 : 0;
 }
 
-// ?10 is the binding start. Only rows from this binding participate in precision merging.
-const PROGRESS_UPSERT_SQL = `INSERT INTO tomato_progress (book_id, item_id, chapter_order, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
-VALUES (?,?,?,?,?,?,?,?, 'upstream', ?)
+// Only rows from this binding participate in precision merging.
+const progressUpsert = (p: {
+  bookId: string;
+  itemId: string;
+  order: number | null;
+  title: string;
+  paragraphId: string;
+  paragraphOffset: number;
+  rate: number;
+  timestamp: number;
+  now: number;
+  since: number;
+}) => sql`INSERT INTO tomato_progress (book_id, item_id, chapter_order, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
+VALUES (${p.bookId},${p.itemId},${p.order},${p.title},${p.paragraphId},${p.paragraphOffset},${p.rate},${p.timestamp}, 'upstream', ${p.now})
 ON CONFLICT(book_id) DO UPDATE SET
   item_id=excluded.item_id,
   chapter_order=excluded.chapter_order,
   chapter_title=excluded.chapter_title,
-  paragraph_id=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_id WHEN tomato_progress.synced_at >= ?10 AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_id ELSE '' END,
-  paragraph_offset=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_offset WHEN tomato_progress.synced_at >= ?10 AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_offset ELSE 0 END,
+  paragraph_id=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_id WHEN tomato_progress.synced_at >= ${p.since} AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_id ELSE '' END,
+  paragraph_offset=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_offset WHEN tomato_progress.synced_at >= ${p.since} AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_offset ELSE 0 END,
   progress_rate=excluded.progress_rate,
   read_timestamp_ms=excluded.read_timestamp_ms,
-  source=CASE WHEN tomato_progress.synced_at < ?10 OR excluded.paragraph_id != '' OR excluded.item_id != tomato_progress.item_id OR tomato_progress.read_timestamp_ms < excluded.read_timestamp_ms THEN 'upstream' ELSE tomato_progress.source END,
+  source=CASE WHEN tomato_progress.synced_at < ${p.since} OR excluded.paragraph_id != '' OR excluded.item_id != tomato_progress.item_id OR tomato_progress.read_timestamp_ms < excluded.read_timestamp_ms THEN 'upstream' ELSE tomato_progress.source END,
   synced_at=excluded.synced_at
-WHERE tomato_progress.synced_at < ?10 OR excluded.read_timestamp_ms > tomato_progress.read_timestamp_ms OR (excluded.read_timestamp_ms = tomato_progress.read_timestamp_ms AND (NULLIF(excluded.paragraph_id, '') IS NOT NULL OR NULLIF(tomato_progress.paragraph_id, '') IS NULL))`;
+WHERE tomato_progress.synced_at < ${p.since} OR excluded.read_timestamp_ms > tomato_progress.read_timestamp_ms OR (excluded.read_timestamp_ms = tomato_progress.read_timestamp_ms AND (NULLIF(excluded.paragraph_id, '') IS NOT NULL OR NULLIF(tomato_progress.paragraph_id, '') IS NULL))`;
 
 function mapProgressRow(r: ProgressRow) {
   const paragraphId = parseParagraphId(r.paragraph_id);
@@ -131,12 +139,10 @@ async function backfillSingleBookProgress(
   if (!/^\d{1,24}$/.test(itemId)) return r.trace;
   const now = ctx.now();
   const paraId = parseParagraphId(rec.paragraph_id);
-  const chRow = await ctx.db
-    .prepare(
-      "SELECT chapter_order, title FROM tomato_chapters WHERE book_id = ? AND item_id = ?",
-    )
-    .bind(bookId, itemId)
-    .first<{ chapter_order: number | null; title: string }>();
+  const chRow =
+    await sql`SELECT chapter_order, title FROM tomato_chapters WHERE book_id = ${bookId} AND item_id = ${itemId}`
+      .prepare(ctx.db)
+      .first<{ chapter_order: number | null; title: string }>();
   const order =
     rec.real_chapter_order !== undefined && rec.real_chapter_order !== null
       ? toInt(rec.real_chapter_order)
@@ -152,25 +158,21 @@ async function backfillSingleBookProgress(
   const tsMs = progressTsMs(rec);
   await withActiveBinding(ctx, async () => {
     await ctx.db.batch([
-      ctx.db
-        .prepare(
-          "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-        )
-        .bind(bookId, btitle, now, now),
-      ctx.db
-        .prepare(PROGRESS_UPSERT_SQL)
-        .bind(
-          bookId,
-          itemId,
-          order,
-          title,
-          paraId !== null ? String(paraId) : "",
-          paraId !== null ? toInt(rec.paragraph_offset, 0) : 0,
-          rate,
-          tsMs,
-          now,
-          bindingStart(ctx),
-        ),
+      sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${bookId}, ${btitle}, ${now}, ${now})`.prepare(
+        ctx.db,
+      ),
+      progressUpsert({
+        bookId,
+        itemId,
+        order,
+        title,
+        paragraphId: paraId !== null ? String(paraId) : "",
+        paragraphOffset: paraId !== null ? toInt(rec.paragraph_offset, 0) : 0,
+        rate,
+        timestamp: tsMs,
+        now,
+        since: bindingStart(ctx),
+      }).prepare(ctx.db),
     ]);
   });
   return r.trace;
@@ -214,20 +216,16 @@ export async function handleGetProgress(
           const now = ctx.now();
           await withActiveBinding(ctx, async () => {
             await ctx.db.batch([
-              ctx.db
-                .prepare(
-                  "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
-                )
-                .bind(bookId, now, now),
+              sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${bookId}, '', ${now}, ${now})`.prepare(
+                ctx.db,
+              ),
               ctx.db
                 .prepare("DELETE FROM tomato_read_chapters WHERE book_id = ?")
                 .bind(bookId),
               ...ids.map((iid) =>
-                ctx.db
-                  .prepare(
-                    "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
-                  )
-                  .bind(bookId, iid, now),
+                sql`INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (${bookId},${iid},${now})`.prepare(
+                  ctx.db,
+                ),
               ),
             ]);
           });
@@ -322,46 +320,39 @@ export async function handleGetProgress(
         });
       const paraId = parseParagraphId(x?.paragraph_id);
       stmts.push(
-        ctx.db
-          .prepare(
-            "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-          )
-          .bind(bid, btitle, now, now),
-        ctx.db
-          .prepare(PROGRESS_UPSERT_SQL)
-          .bind(
-            bid,
-            String(x?.item_id ?? ""),
+        sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${bid}, ${btitle}, ${now}, ${now})`.prepare(
+          ctx.db,
+        ),
+        progressUpsert({
+          bookId: bid,
+          itemId: String(x?.item_id ?? ""),
+          order:
             x?.real_chapter_order !== undefined
               ? toInt(x.real_chapter_order)
               : x?.chapter_index !== undefined
                 ? toInt(x.chapter_index)
                 : null,
-            cleanText(x?.chapter_title ?? x?.item_title, 200),
-            paraId !== null ? String(paraId) : "",
+          title: cleanText(x?.chapter_title ?? x?.item_title, 200),
+          paragraphId: paraId !== null ? String(paraId) : "",
+          paragraphOffset:
             paraId !== null
               ? toInt(x?.paragraph_offset, 0) ||
-                  toInt(
-                    dig(x, "progress_pos_info_v2", "start_element_offset"),
-                    0,
-                  )
+                toInt(dig(x, "progress_pos_info_v2", "start_element_offset"), 0)
               : 0,
-            Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
-            progressTsMs(x),
-            now,
-            bindingStart(ctx),
-          ),
+          rate: Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
+          timestamp: progressTsMs(x),
+          now,
+          since: bindingStart(ctx),
+        }).prepare(ctx.db),
       );
     }
     await withActiveBinding(ctx, async () => {
       if (cards.length)
         await upsertBooks(ctx.db, cards, now, { preserveExistingTitle: true });
       stmts.push(
-        ctx.db
-          .prepare(
-            "UPDATE tomato_app_state SET progress_fetched_at = ?, updated_at = ? WHERE id = 1",
-          )
-          .bind(now, now),
+        sql`UPDATE tomato_app_state SET progress_fetched_at = ${now}, updated_at = ${now} WHERE id = 1`.prepare(
+          ctx.db,
+        ),
       );
       for (let i = 0; i < stmts.length; i += 40)
         await ctx.db.batch(stmts.slice(i, i + 40));
@@ -446,39 +437,22 @@ export async function handlePutProgress(
   });
   const now = ctx.now();
   await withActiveBinding(ctx, async () => {
+    const since = bindingStart(ctx);
     await ctx.db.batch([
-      ctx.db
-        .prepare(
-          "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
-        )
-        .bind(args.book_id, now, now),
-      ctx.db
-        .prepare(
-          `INSERT INTO tomato_progress (book_id, item_id, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
-         VALUES (?,?,?,?,?,?,?, 'local_write', ?)
-         ON CONFLICT(book_id) DO UPDATE SET chapter_order=CASE WHEN tomato_progress.synced_at >= ?9 THEN tomato_progress.chapter_order ELSE excluded.chapter_order END,chapter_title=CASE WHEN tomato_progress.synced_at >= ?9 THEN tomato_progress.chapter_title ELSE excluded.chapter_title END,item_id=excluded.item_id, paragraph_id=excluded.paragraph_id, paragraph_offset=excluded.paragraph_offset, progress_rate=excluded.progress_rate, read_timestamp_ms=excluded.read_timestamp_ms, source='local_write', synced_at=excluded.synced_at WHERE tomato_progress.synced_at < ?9 OR tomato_progress.read_timestamp_ms <= excluded.read_timestamp_ms`,
-        )
-        .bind(
-          args.book_id,
-          args.item_id,
-          "",
-          String(args.paragraph_id),
-          args.paragraph_offset ?? 0,
-          rate,
-          ts,
-          now,
-          bindingStart(ctx),
-        ),
-      ctx.db
-        .prepare(
-          "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
-        )
-        .bind(args.book_id, args.item_id, now),
-      ctx.db
-        .prepare(
-          "UPDATE tomato_app_state SET progress_fetched_at = ?, updated_at = ? WHERE id = 1",
-        )
-        .bind(now, now),
+      sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${args.book_id}, '', ${now}, ${now})`.prepare(
+        ctx.db,
+      ),
+      sql`INSERT INTO tomato_progress (book_id, item_id, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
+         VALUES (${args.book_id},${args.item_id},${""},${String(args.paragraph_id)},${args.paragraph_offset ?? 0},${rate},${ts}, 'local_write', ${now})
+         ON CONFLICT(book_id) DO UPDATE SET chapter_order=CASE WHEN tomato_progress.synced_at >= ${since} THEN tomato_progress.chapter_order ELSE excluded.chapter_order END,chapter_title=CASE WHEN tomato_progress.synced_at >= ${since} THEN tomato_progress.chapter_title ELSE excluded.chapter_title END,item_id=excluded.item_id, paragraph_id=excluded.paragraph_id, paragraph_offset=excluded.paragraph_offset, progress_rate=excluded.progress_rate, read_timestamp_ms=excluded.read_timestamp_ms, source='local_write', synced_at=excluded.synced_at WHERE tomato_progress.synced_at < ${since} OR tomato_progress.read_timestamp_ms <= excluded.read_timestamp_ms`.prepare(
+        ctx.db,
+      ),
+      sql`INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (${args.book_id},${args.item_id},${now})`.prepare(
+        ctx.db,
+      ),
+      sql`UPDATE tomato_app_state SET progress_fetched_at = ${now}, updated_at = ${now} WHERE id = 1`.prepare(
+        ctx.db,
+      ),
     ]);
   });
   return {

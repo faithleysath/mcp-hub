@@ -1,3 +1,4 @@
+import { sql } from "../../../shared/d1";
 import { TomatoError } from "../errors";
 import type { LibraryBlobStore } from "../ports";
 import { buildFtsQuery } from "./bigram";
@@ -60,35 +61,30 @@ export async function searchLibraryIndex(opts: {
   const CAND_CAP = 32;
   const R2_READ_CAP = 32;
 
-  const counts = await opts.db
-    .prepare(
-      `SELECT
+  const counts = await sql`SELECT
          SUM(CASE WHEN c.active_r2_key IS NOT NULL THEN 1 ELSE 0 END) AS local_bodies,
          SUM(CASE WHEN c.active_r2_key IS NOT NULL AND c.body_indexed_hash IS NOT NULL THEN 1 ELSE 0 END) AS body_fts_chapters
        FROM tomato_chapters c JOIN tomato_books b ON b.book_id = c.book_id
-       WHERE b.fulltext_indexed = 1 AND (?1 IS NULL OR c.book_id = ?1)`,
-    )
-    .bind(bookId)
+       WHERE b.fulltext_indexed = 1 AND (${bookId} IS NULL OR c.book_id = ${bookId})`
+    .prepare(opts.db)
     .first<{ local_bodies: number | null; body_fts_chapters: number | null }>();
   const localBodies = counts?.local_bodies ?? 0;
   const ftsChapters = counts?.body_fts_chapters ?? 0;
   const ratio = localBodies === 0 ? 1 : ftsChapters / localBodies;
 
   if (scopes.includes("books")) {
-    const rows = await opts.db
-      .prepare(
-        `SELECT b.book_id, b.title, b.abstract, bm25(tomato_book_fts) AS score
+    const rows =
+      await sql`SELECT b.book_id, b.title, b.abstract, bm25(tomato_book_fts) AS score
          FROM tomato_book_fts JOIN tomato_books b ON b.id = tomato_book_fts.rowid
-         WHERE tomato_book_fts MATCH ? AND (? IS NULL OR b.book_id = ?)
-         ORDER BY score ASC LIMIT ?`,
-      )
-      .bind(q.match, bookId, bookId, CAND_CAP)
-      .all<{
-        book_id: string;
-        title: string;
-        abstract: string;
-        score: number;
-      }>();
+         WHERE tomato_book_fts MATCH ${q.match} AND (${bookId} IS NULL OR b.book_id = ${bookId})
+         ORDER BY score ASC LIMIT ${CAND_CAP}`
+        .prepare(opts.db)
+        .all<{
+          book_id: string;
+          title: string;
+          abstract: string;
+          score: number;
+        }>();
     if (rows.results.length >= CAND_CAP) candidateCapHit = true;
     for (const r of rows.results)
       hits.push({
@@ -105,23 +101,21 @@ export async function searchLibraryIndex(opts: {
   }
 
   if (scopes.includes("chapters")) {
-    const rows = await opts.db
-      .prepare(
-        `SELECT c.book_id, c.item_id, c.chapter_order, c.title, COALESCE(b.title, '') AS book_title, bm25(tomato_chapter_title_fts) AS score
+    const rows =
+      await sql`SELECT c.book_id, c.item_id, c.chapter_order, c.title, COALESCE(b.title, '') AS book_title, bm25(tomato_chapter_title_fts) AS score
          FROM tomato_chapter_title_fts JOIN tomato_chapters c ON c.id = tomato_chapter_title_fts.rowid
          LEFT JOIN tomato_books b ON b.book_id = c.book_id
-         WHERE tomato_chapter_title_fts MATCH ? AND (? IS NULL OR c.book_id = ?)
-         ORDER BY score ASC LIMIT ?`,
-      )
-      .bind(q.match, bookId, bookId, CAND_CAP)
-      .all<{
-        book_id: string;
-        item_id: string;
-        chapter_order: number;
-        title: string;
-        book_title: string;
-        score: number;
-      }>();
+         WHERE tomato_chapter_title_fts MATCH ${q.match} AND (${bookId} IS NULL OR c.book_id = ${bookId})
+         ORDER BY score ASC LIMIT ${CAND_CAP}`
+        .prepare(opts.db)
+        .all<{
+          book_id: string;
+          item_id: string;
+          chapter_order: number;
+          title: string;
+          book_title: string;
+          score: number;
+        }>();
     if (rows.results.length >= CAND_CAP) candidateCapHit = true;
     for (const r of rows.results)
       hits.push({
@@ -137,24 +131,22 @@ export async function searchLibraryIndex(opts: {
   }
 
   if (scopes.includes("marks")) {
-    const rows = await opts.db
-      .prepare(
-        `SELECT m.book_id, m.item_id, m.para_index, m.quote_text, m.note_text, COALESCE(b.title, '') AS book_title, bm25(tomato_mark_fts) AS score
+    const rows =
+      await sql`SELECT m.book_id, m.item_id, m.para_index, m.quote_text, m.note_text, COALESCE(b.title, '') AS book_title, bm25(tomato_mark_fts) AS score
          FROM tomato_mark_fts JOIN tomato_marks m ON m.seq = tomato_mark_fts.rowid
          LEFT JOIN tomato_books b ON b.book_id = m.book_id
-         WHERE tomato_mark_fts MATCH ? AND m.deleted_at IS NULL AND (? IS NULL OR m.book_id = ?)
-         ORDER BY score ASC LIMIT ?`,
-      )
-      .bind(q.match, bookId, bookId, CAND_CAP)
-      .all<{
-        book_id: string;
-        item_id: string;
-        para_index: number | null;
-        quote_text: string;
-        note_text: string;
-        book_title: string;
-        score: number;
-      }>();
+         WHERE tomato_mark_fts MATCH ${q.match} AND m.deleted_at IS NULL AND (${bookId} IS NULL OR m.book_id = ${bookId})
+         ORDER BY score ASC LIMIT ${CAND_CAP}`
+        .prepare(opts.db)
+        .all<{
+          book_id: string;
+          item_id: string;
+          para_index: number | null;
+          quote_text: string;
+          note_text: string;
+          book_title: string;
+          score: number;
+        }>();
     if (rows.results.length >= CAND_CAP) candidateCapHit = true;
     for (const r of rows.results)
       hits.push({
@@ -171,27 +163,25 @@ export async function searchLibraryIndex(opts: {
   }
 
   if (scopes.includes("bodies")) {
-    const candidates = await opts.db
-      .prepare(
-        `SELECT c.id, c.book_id, c.item_id, c.chapter_order, c.title, c.active_r2_key, COALESCE(b.title, '') AS book_title,
+    const candidates =
+      await sql`SELECT c.id, c.book_id, c.item_id, c.chapter_order, c.title, c.active_r2_key, COALESCE(b.title, '') AS book_title,
                 bm25(tomato_chapter_body_fts) AS score
          FROM tomato_chapter_body_fts JOIN tomato_chapters c ON c.id = tomato_chapter_body_fts.rowid
          LEFT JOIN tomato_books b ON b.book_id = c.book_id
-         WHERE tomato_chapter_body_fts MATCH ? AND (? IS NULL OR c.book_id = ?)
+         WHERE tomato_chapter_body_fts MATCH ${q.match} AND (${bookId} IS NULL OR c.book_id = ${bookId})
            AND c.active_r2_key IS NOT NULL
-         ORDER BY score ASC LIMIT ?`,
-      )
-      .bind(q.match, bookId, bookId, CAND_CAP)
-      .all<{
-        id: number;
-        book_id: string;
-        item_id: string;
-        chapter_order: number;
-        title: string;
-        active_r2_key: string;
-        book_title: string;
-        score: number;
-      }>();
+         ORDER BY score ASC LIMIT ${CAND_CAP}`
+        .prepare(opts.db)
+        .all<{
+          id: number;
+          book_id: string;
+          item_id: string;
+          chapter_order: number;
+          title: string;
+          active_r2_key: string;
+          book_title: string;
+          score: number;
+        }>();
     if (candidates.results.length >= CAND_CAP) candidateCapHit = true;
     const slice = candidates.results.slice(0, R2_READ_CAP);
     const loaded = await Promise.all(

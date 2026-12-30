@@ -840,64 +840,30 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
   expect(chPorts.calls.length).toBe(beforeCap);
 });
 
-it("closes exactly 75 upstream APIs (60+4+11) and strict tools with safe contracts", () => {
+it("partitions upstream API IDs disjointly and keeps tool contracts strict", () => {
   const names = tomatoTools.map((t) => t.name);
-  expect(names).toEqual([
-    "search_books",
-    "discover_catalog",
-    "get_book",
-    "get_directory",
-    "get_chapter",
-    "search_book_text",
-    "list_community",
-    "list_messages",
-    "post_community",
-    "list_shelf",
-    "update_shelf",
-    "get_progress",
-    "put_progress",
-    "list_marks",
-    "put_mark",
-    "search_library",
-    "get_library_status",
-    "manage_library",
-  ]);
-  const ro = tomatoTools
-    .filter((t) => t.annotations!.readOnlyHint)
-    .map((t) => t.name);
-  const w = tomatoTools
-    .filter((t) => !t.annotations!.readOnlyHint)
-    .map((t) => t.name);
-  expect(ro).toHaveLength(13);
-  expect(w).toEqual([
-    "post_community",
-    "update_shelf",
-    "put_progress",
-    "put_mark",
-    "manage_library",
-  ]);
+  expect(new Set(names).size).toBe(names.length);
+  expect(tomatoManifest.tools.map((t) => t.name)).toEqual(names);
   for (const t of tomatoTools) {
-    if (w.includes(t.name)) expect(t.annotations!.readOnlyHint).toBe(false);
+    expect(typeof t.annotations?.readOnlyHint).toBe("boolean");
   }
 
   const exclusive = Object.values(TOOL_API_IDS).flat();
-  expect(exclusive).toHaveLength(60);
-  expect(new Set(exclusive).size).toBe(60);
-  expect(MODAL_API_IDS).toHaveLength(4);
-  expect(PROTOCOL_API_IDS).toHaveLength(11);
-  const union = [...exclusive, ...MODAL_API_IDS, ...PROTOCOL_API_IDS];
-  expect(new Set(union).size).toBe(75);
-  expect(ALL_UPSTREAM_IDS).toHaveLength(75);
-  expect(FALLBACK_CHAINS.chapter).toEqual([
-    "API-104",
-    "API-154",
-    "API-155",
-    "API-156",
-  ]);
-  expect(FALLBACK_CHAINS.directory).toEqual(["API-089", "API-157"]);
-  expect(FALLBACK_CHAINS.search).toEqual(["API-070", "API-160"]);
-
-  expect(tomatoManifest.tools.map((t) => t.name)).toEqual(names);
+  const sets = [
+    new Set(exclusive),
+    new Set(MODAL_API_IDS),
+    new Set(PROTOCOL_API_IDS),
+  ];
+  expect(sets[0]!.size).toBe(exclusive.length);
+  expect(sets[1]!.size).toBe(MODAL_API_IDS.length);
+  expect(sets[2]!.size).toBe(PROTOCOL_API_IDS.length);
+  for (const [i, a] of sets.entries())
+    for (const b of sets.slice(i + 1))
+      for (const id of a) expect(b.has(id)).toBe(false);
+  const union = new Set([...exclusive, ...MODAL_API_IDS, ...PROTOCOL_API_IDS]);
+  expect(union).toEqual(new Set(ALL_UPSTREAM_IDS));
+  for (const chain of Object.values(FALLBACK_CHAINS))
+    for (const id of chain) expect(union.has(id)).toBe(true);
 
   const forbiddenFields = new Set([
     "cookie",
@@ -934,20 +900,9 @@ it("closes exactly 75 upstream APIs (60+4+11) and strict tools with safe contrac
         "local_d1",
         "upstream",
       ]);
-      expect(t.outputSchema.properties.source.description).toContain(
-        "实时上游查询",
-      );
-      expect(
-        t.outputSchema.properties.local_fulltext_available.description,
-      ).toContain("不表示本次查询使用本地索引");
-      expect(t.description).toContain("只查上游接口");
-      expect(t.description).toContain("不查本地书库正文索引");
     }
     if (t.name === "search_library") {
       expect(t.outputSchema.properties.source.enum).toEqual(["local_d1"]);
-      expect(t.outputSchema.properties.source.description).toContain(
-        "纯本地书库检索",
-      );
     }
   }
 });

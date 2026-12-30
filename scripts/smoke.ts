@@ -4,6 +4,7 @@ export async function smoke(
   base = process.env.SMOKE_BASE ?? "https://mcp.isok.dev",
   dl = "https://dl.isok.dev",
 ) {
+  const expectedOrigin = new URL(base).origin;
   for (const host of [base, dl]) {
     const health = await fetch(host + "/health", { redirect: "error" });
     assert.equal(health.status, 200, host);
@@ -24,6 +25,16 @@ export async function smoke(
       asset = html.match(/src="(\/assets\/main\.[a-f0-9]{16}\.js)"/)?.[1];
   }
   assert.ok(asset, "Missing fingerprinted main script");
+  const script = await fetch(base + asset, { redirect: "error" });
+  assert.equal(script.status, 200, asset);
+  const mediaType = (script.headers.get("Content-Type") ?? "")
+    .split(";")[0]
+    ?.trim()
+    .toLowerCase();
+  assert.ok(
+    mediaType === "text/javascript" || mediaType === "application/javascript",
+    `Unexpected JS Content-Type for ${asset}: ${mediaType ?? ""}`,
+  );
   for (const path of ["/", "/account", "/mcp", asset])
     assert.equal(
       (await fetch(dl + path, { redirect: "manual" })).status,
@@ -40,9 +51,7 @@ export async function smoke(
     assert.equal(r.status, 401, path);
     assert.equal(
       r.headers.get("WWW-Authenticate"),
-      'Bearer resource_metadata="https://mcp.isok.dev/.well-known/oauth-protected-resource' +
-        path +
-        '", scope="mcp:use"',
+      `Bearer resource_metadata="${expectedOrigin}/.well-known/oauth-protected-resource${path}", scope="mcp:use"`,
     );
   }
 }

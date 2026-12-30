@@ -25,19 +25,23 @@ function verify() {
   const capture = join(scratch, "discovery.json");
   const exits: number[] = [];
   let code = 0;
+  let built = false;
   try {
     if (!values.plan)
       for (const args of plan.tasks) {
+        const isBuild = args[0] === "run" && args[1] === "build";
         const result = spawnSync("npm", args, {
           stdio: "inherit",
           env: {
             ...process.env,
             VERIFY_CAPTURE: prefix && args[0] === "test" ? capture : "",
+            VERIFY_BUILD_DIR: isBuild || built ? scratch : "",
           },
         });
         code = result.status ?? 1;
         exits.push(code);
         if (code) break;
+        if (isBuild) built = true;
       }
     if (prefix)
       try {

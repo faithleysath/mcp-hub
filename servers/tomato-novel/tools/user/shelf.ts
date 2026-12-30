@@ -1,3 +1,4 @@
+import { sql } from "../../../../shared/d1";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot, runSingleflight } from "../../freshness/coordinator";
@@ -42,7 +43,7 @@ type ShelfRow = {
   progress_rate: number | null;
   archived_chapters: number;
 };
-const shelfColumns = `b.title,b.author,b.creation_status,b.chapter_count AS serial_count,b.cover_url,b.category,b.score,b.word_count,b.tags_json,b.latest_chapter_id,b.latest_chapter_title,b.latest_chapter_at,
+const shelfColumns = sql`b.title,b.author,b.creation_status,b.chapter_count AS serial_count,b.cover_url,b.category,b.score,b.word_count,b.tags_json,b.latest_chapter_id,b.latest_chapter_title,b.latest_chapter_at,
 p.item_id AS current_item_id,p.chapter_title AS current_chapter_title,p.read_timestamp_ms AS last_read_ms,p.chapter_order,p.progress_rate,
 (SELECT COUNT(*) FROM tomato_chapters c WHERE c.book_id=b.book_id AND c.active_r2_key IS NOT NULL) AS archived_chapters`;
 type RemoteRow = {
@@ -109,12 +110,10 @@ function shelfItem(r: ShelfRow, x?: RemoteRow) {
 }
 async function remoteShelf(ctx: TomatoToolContext, page: RemoteRow[]) {
   if (!page.length) return [];
-  const rows = await ctx.db
-    .prepare(
-      `SELECT j.value AS book_id,${shelfColumns} FROM json_each(?) j LEFT JOIN tomato_books b ON b.book_id=j.value LEFT JOIN tomato_progress p ON p.book_id=j.value AND p.synced_at>=? ORDER BY j.key`,
-    )
-    .bind(JSON.stringify(page.map((x) => x.book_id)), bindingStart(ctx))
-    .all<ShelfRow>();
+  const rows =
+    await sql`SELECT j.value AS book_id,${shelfColumns} FROM json_each(${JSON.stringify(page.map((x) => x.book_id))}) j LEFT JOIN tomato_books b ON b.book_id=j.value LEFT JOIN tomato_progress p ON p.book_id=j.value AND p.synced_at>=${bindingStart(ctx)} ORDER BY j.key`
+      .prepare(ctx.db)
+      .all<ShelfRow>();
   return rows.results.map((r, i) => shelfItem(r, page[i]));
 }
 
@@ -125,24 +124,18 @@ async function readLocalShelf(
   limit: number,
 ) {
   const since = bindingStart(ctx);
-  const where =
-    "s.in_shelf = 1 AND s.synced_at >= ?" +
-    (groupName ? " AND s.group_name = ?" : "");
-  const binds = groupName ? [since, groupName] : [since];
-  const rows = await ctx.db
-    .prepare(
-      `SELECT s.*, ${shelfColumns}
+  const where = sql`s.in_shelf = 1 AND s.synced_at >= ${since}${groupName ? sql` AND s.group_name = ${groupName}` : sql``}`;
+  const rows = await sql`SELECT s.*, ${shelfColumns}
        FROM tomato_shelf s
        LEFT JOIN tomato_books b ON b.book_id = s.book_id
-       LEFT JOIN tomato_progress p ON p.book_id = s.book_id AND p.synced_at >= ?
-       WHERE ${where} ORDER BY s.modify_time DESC LIMIT ? OFFSET ?`,
-    )
-    .bind(since, ...binds, limit, offset)
+       LEFT JOIN tomato_progress p ON p.book_id = s.book_id AND p.synced_at >= ${since}
+       WHERE ${where} ORDER BY s.modify_time DESC LIMIT ${limit} OFFSET ${offset}`
+    .prepare(ctx.db)
     .all<ShelfRow>();
-  const countRow = await ctx.db
-    .prepare(`SELECT COUNT(*) AS n FROM tomato_shelf s WHERE ${where}`)
-    .bind(...binds)
-    .first<{ n: number }>();
+  const countRow =
+    await sql`SELECT COUNT(*) AS n FROM tomato_shelf s WHERE ${where}`
+      .prepare(ctx.db)
+      .first<{ n: number }>();
   const groups = await ctx.db
     .prepare(
       "SELECT DISTINCT group_name FROM tomato_shelf WHERE in_shelf = 1 AND synced_at >= ? AND group_name != '' ORDER BY group_name ASC LIMIT 50",
@@ -432,31 +425,17 @@ export async function handleListShelf(
             Number.isFinite(sc) && sc > 0 ? Math.floor(sc) : null;
           const creationStatus = bookStatus(x, now) ?? "unknown";
           stmts.push(
-            ctx.db
-              .prepare(
-                `INSERT INTO tomato_books (book_id, title, chapter_count, creation_status, created_at, updated_at)
-                 VALUES (?, '', ?, ?, ?, ?)
+            sql`INSERT INTO tomato_books (book_id, title, chapter_count, creation_status, created_at, updated_at)
+                 VALUES (${bid}, '', ${chapterCount}, ${creationStatus}, ${now}, ${now})
                  ON CONFLICT(book_id) DO UPDATE SET
                    chapter_count = COALESCE(excluded.chapter_count, tomato_books.chapter_count),
                    creation_status = CASE WHEN excluded.creation_status != 'unknown' THEN excluded.creation_status ELSE tomato_books.creation_status END,
-                   updated_at = excluded.updated_at`,
-              )
-              .bind(bid, chapterCount, creationStatus, now, now),
-            ctx.db
-              .prepare(
-                `INSERT INTO tomato_shelf (book_id, group_id, group_name, in_shelf, add_shelf_time, last_operate_time, modify_time, synced_at)
-                 VALUES (?,?,?,1,?,?,?,?)
-                 ON CONFLICT(book_id) DO UPDATE SET group_id=excluded.group_id, group_name=excluded.group_name, in_shelf=1, add_shelf_time=excluded.add_shelf_time, last_operate_time=excluded.last_operate_time, modify_time=excluded.modify_time, synced_at=excluded.synced_at`,
-              )
-              .bind(
-                bid,
-                String(x?.group_id ?? ""),
-                String(x?.group_name ?? ""),
-                toInt(x?.add_shelf_time, 0),
-                toInt(x?.last_operate_time, 0),
-                toInt(x?.modify_time ?? x?.last_operate_time, 0),
-                now,
-              ),
+                   updated_at = excluded.updated_at`.prepare(ctx.db),
+            sql`INSERT INTO tomato_shelf (book_id, group_id, group_name, in_shelf, add_shelf_time, last_operate_time, modify_time, synced_at)
+                 VALUES (${bid},${String(x?.group_id ?? "")},${String(x?.group_name ?? "")},1,${toInt(x?.add_shelf_time, 0)},${toInt(x?.last_operate_time, 0)},${toInt(x?.modify_time ?? x?.last_operate_time, 0)},${now})
+                 ON CONFLICT(book_id) DO UPDATE SET group_id=excluded.group_id, group_name=excluded.group_name, in_shelf=1, add_shelf_time=excluded.add_shelf_time, last_operate_time=excluded.last_operate_time, modify_time=excluded.modify_time, synced_at=excluded.synced_at`.prepare(
+              ctx.db,
+            ),
           );
         }
         await withActiveBinding(ctx, async () => {
@@ -472,11 +451,9 @@ export async function handleListShelf(
           for (let i = 0; i < removedIds.length; i += 50) {
             const part = removedIds.slice(i, i + 50);
             removalStmts.push(
-              ctx.db
-                .prepare(
-                  `UPDATE tomato_shelf SET in_shelf = 0, modify_time = ?, synced_at = ? WHERE book_id IN (${part.map(() => "?").join(",")})`,
-                )
-                .bind(now, now, ...part),
+              sql`UPDATE tomato_shelf SET in_shelf = 0, modify_time = ${now}, synced_at = ${now} WHERE book_id IN (${sql.list(part)})`.prepare(
+                ctx.db,
+              ),
             );
           }
           if (removalStmts.length) {
@@ -487,12 +464,10 @@ export async function handleListShelf(
 
         if (shouldEnrich) {
           checkAborted();
-          const missing = await ctx.db
-            .prepare(
-              "SELECT book_id FROM tomato_books WHERE (title = '' OR author = '') AND book_id IN (SELECT book_id FROM tomato_shelf WHERE in_shelf = 1 AND synced_at >= ?) AND NOT EXISTS (SELECT 1 FROM tomato_snapshots s WHERE s.api_id = 'API-130' AND s.account_scope=? AND s.entity_id = tomato_books.book_id AND s.fetched_at > ? ) LIMIT 60",
-            )
-            .bind(bindingStart(ctx), scope, ctx.now() - 86_400_000)
-            .all<{ book_id: string }>();
+          const missing =
+            await sql`SELECT book_id FROM tomato_books WHERE (title = '' OR author = '') AND book_id IN (SELECT book_id FROM tomato_shelf WHERE in_shelf = 1 AND synced_at >= ${bindingStart(ctx)}) AND NOT EXISTS (SELECT 1 FROM tomato_snapshots s WHERE s.api_id = 'API-130' AND s.account_scope=${scope} AND s.entity_id = tomato_books.book_id AND s.fetched_at > ${ctx.now() - 86_400_000} ) LIMIT 60`
+              .prepare(ctx.db)
+              .all<{ book_id: string }>();
           const ids = missing.results.map((x) => x.book_id);
           for (let i = 0; i < ids.length; i += 20) {
             checkAborted();
@@ -548,11 +523,9 @@ export async function handleListShelf(
                 checkAborted();
                 await ctx.db.batch(
                   batchIds.map(({ book_id }) =>
-                    ctx.db
-                      .prepare(
-                        "INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, fetched_at) VALUES (?, 'user', ?, 'API-130', 'F5', ?, '{}', ?) ON CONFLICT(cache_key) DO UPDATE SET fetched_at = excluded.fetched_at",
-                      )
-                      .bind(`enrich:${scope}:${book_id}`, scope, book_id, now),
+                    sql`INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, fetched_at) VALUES (${`enrich:${scope}:${book_id}`}, 'user', ${scope}, 'API-130', 'F5', ${book_id}, '{}', ${now}) ON CONFLICT(cache_key) DO UPDATE SET fetched_at = excluded.fetched_at`.prepare(
+                      ctx.db,
+                    ),
                   ),
                 );
               });
@@ -572,11 +545,8 @@ export async function handleListShelf(
         const completedAt = ctx.now();
         await withActiveBinding(ctx, async () => {
           checkAborted();
-          await ctx.db
-            .prepare(
-              "UPDATE tomato_app_state SET shelf_fetched_at = ?, updated_at = ? WHERE id = 1",
-            )
-            .bind(completedAt, completedAt)
+          await sql`UPDATE tomato_app_state SET shelf_fetched_at = ${completedAt}, updated_at = ${completedAt} WHERE id = 1`
+            .prepare(ctx.db)
             .run();
         });
         return { emptyPreserved: false, trace: r.trace, completedAt };
@@ -682,54 +652,42 @@ export async function handleUpdateShelf(
     now,
   });
   const stmts: D1PreparedStatement[] = bookIds.map((bid) =>
-    ctx.db
-      .prepare(
-        "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
-      )
-      .bind(bid, now, now),
+    sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${bid}, '', ${now}, ${now})`.prepare(
+      ctx.db,
+    ),
   );
   // Partial mutations must start from column defaults for a previous binding's row.
   stmts.push(
-    ctx.db
-      .prepare(
-        "DELETE FROM tomato_shelf WHERE synced_at < ? AND book_id IN (SELECT value FROM json_each(?))",
-      )
-      .bind(bindingStart(ctx), JSON.stringify(bookIds)),
+    sql`DELETE FROM tomato_shelf WHERE synced_at < ${bindingStart(ctx)} AND book_id IN (SELECT value FROM json_each(${JSON.stringify(bookIds)}))`.prepare(
+      ctx.db,
+    ),
   );
   if (action === "add")
     for (const bid of bookIds)
       stmts.push(
-        ctx.db
-          .prepare(
-            `INSERT INTO tomato_shelf (book_id, in_shelf, modify_time, synced_at) VALUES (?, 1, ?, ?)
-             ON CONFLICT(book_id) DO UPDATE SET in_shelf = 1, modify_time = excluded.modify_time, synced_at = excluded.synced_at`,
-          )
-          .bind(bid, now, now),
+        sql`INSERT INTO tomato_shelf (book_id, in_shelf, modify_time, synced_at) VALUES (${bid}, 1, ${now}, ${now})
+             ON CONFLICT(book_id) DO UPDATE SET in_shelf = 1, modify_time = excluded.modify_time, synced_at = excluded.synced_at`.prepare(
+          ctx.db,
+        ),
       );
   else if (action === "remove")
     stmts.push(
-      ctx.db
-        .prepare(
-          "UPDATE tomato_shelf SET in_shelf = 0, modify_time = ?, synced_at = ? WHERE book_id IN (SELECT value FROM json_each(?))",
-        )
-        .bind(now, now, JSON.stringify(bookIds)),
+      sql`UPDATE tomato_shelf SET in_shelf = 0, modify_time = ${now}, synced_at = ${now} WHERE book_id IN (SELECT value FROM json_each(${JSON.stringify(bookIds)}))`.prepare(
+        ctx.db,
+      ),
     );
   else
     for (const bid of bookIds)
       stmts.push(
-        ctx.db
-          .prepare(
-            `INSERT INTO tomato_shelf (book_id, group_id, group_name, in_shelf, modify_time, synced_at) VALUES (?,?,?,1,?,?)
-             ON CONFLICT(book_id) DO UPDATE SET group_id=excluded.group_id, group_name=excluded.group_name, modify_time=excluded.modify_time, synced_at=excluded.synced_at`,
-          )
-          .bind(bid, args.group_id ?? "", args.group_name, now, now),
+        sql`INSERT INTO tomato_shelf (book_id, group_id, group_name, in_shelf, modify_time, synced_at) VALUES (${bid},${args.group_id ?? ""},${args.group_name!},1,${now},${now})
+             ON CONFLICT(book_id) DO UPDATE SET group_id=excluded.group_id, group_name=excluded.group_name, modify_time=excluded.modify_time, synced_at=excluded.synced_at`.prepare(
+          ctx.db,
+        ),
       );
   stmts.push(
-    ctx.db
-      .prepare(
-        "UPDATE tomato_app_state SET shelf_fetched_at = ?, updated_at = ? WHERE id = 1",
-      )
-      .bind(now, now),
+    sql`UPDATE tomato_app_state SET shelf_fetched_at = ${now}, updated_at = ${now} WHERE id = 1`.prepare(
+      ctx.db,
+    ),
   );
   await withActiveBinding(ctx, async () => {
     await ctx.db.batch(stmts);

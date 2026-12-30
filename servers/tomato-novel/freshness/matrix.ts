@@ -17,12 +17,16 @@ export const FRESHNESS_SECONDS = {
 } as const;
 
 export const baseOutputShape = {
-  freshness: freshnessSchema,
-  source: z.enum(["local_d1", "local_r2", "local_mixed", "upstream"]),
-  lane: z.enum(["public", "user", "local", "mixed"]),
-  stale: z.boolean(),
-  degraded: z.boolean(),
-  message: z.string().nullable(),
+  freshness: freshnessSchema.describe("数据采集时间与缓存有效期"),
+  source: z
+    .enum(["local_d1", "local_r2", "local_mixed", "upstream"])
+    .describe("数据来自本地存储或平台"),
+  lane: z
+    .enum(["public", "user", "local", "mixed"])
+    .describe("本次读取所用的身份通道"),
+  stale: z.boolean().describe("数据是否已超过有效期"),
+  degraded: z.boolean().describe("是否因异常退回旧数据或部分结果"),
+  message: z.string().nullable().describe("降级原因或操作提示"),
 };
 
 export const tomatoFreshnessSchema = freshnessSchema;

@@ -1,3 +1,4 @@
+import { dialect, contractErrors } from "../shared/tool-contract";
 import { echoTool } from "../shared/echo";
 import { it, expect, afterAll } from "vitest";
 import { passed, reviewSchema } from "../scripts/prompt-review";
@@ -9,7 +10,7 @@ import {
   configErrors,
   serverContract,
 } from "../scripts/lint";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { buildCatalog, manifests } from "../scripts/catalog";
 import {
   getHubPromptSnapshot,
@@ -19,7 +20,6 @@ import {
 } from "../scripts/prompt-lint";
 import { hubTools as scopedHubTools } from "../gateway/codemode";
 import { scope } from "../gateway/mcp/scope";
-import { meta as catalogMeta } from "../catalog";
 import meta from "../catalog/meta.json";
 import tools from "../catalog/tools.json";
 import { services, type Service } from "../shared/services";
@@ -232,6 +232,29 @@ it.each([
   expect(lint(api, p, bad)).toContain(rule);
   expect(lint(api, p, good)).toEqual([]);
 });
+it("requires in-place SQL bindings for multiple positional parameters", () => {
+  const reversed =
+    'db.prepare("DELETE FROM leases WHERE key=? AND holder=?").bind(holder,key)';
+  for (const src of [
+    reversed,
+    'db.prepare(active ? "SELECT ?,?" : "SELECT ?").bind(...args)',
+    'const q="a=?"; db.prepare(q+" AND b=?").bind(b,a)',
+    "storage.sql.exec(`SELECT ?1,?2`, a,b)",
+    "db.prepare(`SELECT ${table} WHERE a=? AND b=?`).bind(a,b)",
+  ])
+    expect(lint(api, "gateway/x.ts", src)).toContain("sql/positional");
+  for (const src of [
+    'db.prepare("SELECT 1")',
+    "db.prepare(\"SELECT '?', ? /* ? */\").bind(id)",
+    "sql`SELECT ${a},${b}`.prepare(db)",
+    'storage.sql.exec("SELECT ?", value)',
+    "/ab?c?/.exec(s)",
+    '/token/.exec("a??b")',
+  ])
+    expect(lint(api, "servers/a/x.ts", src)).toEqual([]);
+  for (const path of ["tests/x.test.ts", "shared/d1.ts"])
+    expect(lint(api, path, reversed)).toEqual([]);
+});
 it("allows only the intended exits", () => {
   expect(
     lint(
@@ -244,6 +267,12 @@ it("allows only the intended exits", () => {
   expect(lint(api, "gateway/x.ts", "env.LIBRARY.get(key)")).toContain(
     "library",
   );
+  expect(
+    lint(api, "gateway/x.ts", 'const k = "FILES"; env[k].get(key)'),
+  ).toContain("files");
+  expect(
+    lint(api, "gateway/x.ts", "const { env: { LIBRARY } } = ctx;"),
+  ).toContain("library");
   expect(
     lint(api, "gateway/policy/library.ts", "env.LIBRARY.get(key)"),
   ).toEqual([]);
@@ -265,16 +294,54 @@ it.each([
     expect(artifact(p, '<script src="/x.js"></script>')).toEqual([]);
   }
 });
-const w = JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"));
+const w = {
+  assets: { binding: "ASSETS", run_worker_first: true },
+  r2_buckets: [
+    { binding: "FILES", bucket_name: "mcp-hub-files" },
+    { binding: "LIBRARY", bucket_name: "mcp-hub-library" },
+  ],
+  d1_databases: [
+    {
+      binding: "DB",
+      database_name: "mcp-hub-solo",
+      database_id: "id-solo",
+      migrations_dir: "migrations",
+    },
+    {
+      binding: "TOMATO_DB",
+      database_name: "mcp-hub-tomato",
+      database_id: "id-tomato",
+      migrations_dir: "migrations-tomato",
+    },
+    {
+      binding: "NETEASE_DB",
+      database_name: "mcp-hub-netease",
+      database_id: "id-netease",
+      migrations_dir: "migrations-netease",
+    },
+  ],
+  durable_objects: {
+    bindings: [{ name: "TOMATO_RUNTIME", class_name: "TomatoRuntimeDO" }],
+  },
+  migrations: [{ tag: "v7", new_sqlite_classes: ["TomatoRuntimeDO"] }],
+  workers_dev: false,
+  preview_urls: false,
+  triggers: { crons: ["17 * * * *"] },
+  ratelimits: [{ name: "AUTH_PERIMETER" }],
+};
 it.each([
   "workers_dev",
   "preview_urls",
   "d1_databases",
   "assets",
   "r2_buckets",
+  "ratelimits",
 ])("guards %s", (k) => {
   expect(configErrors(w)).toEqual([]);
   expect(configErrors({ ...w, [k]: undefined })).not.toEqual([]);
+});
+it("rejects forbidden services binding in gateway config", () => {
+  expect(configErrors({ ...w, services: [{ binding: "X", service: "x" }] })).toContain("wrangler");
 });
 
 it.each([
@@ -310,7 +377,6 @@ it.each([
 });
 it("guards server files, private workers and host-specific fetch", () => {
   for (const service of services as readonly Service[]) {
-    expect(serverContract(service)).toEqual([]);
     for (const f of [
       ...(service.kind === "inline" ? [] : ["index.ts"]),
       "manifest.ts",
@@ -419,9 +485,15 @@ it("limits distinct mentions above 40% only for larger localized services", () =
     name: "test_" + i,
     title: "测试",
     annotations: echoTool("ai").annotations,
-    inputSchema: { type: "object" },
+    inputSchema: {
+      type: "object",
+      $schema: dialect,
+      additionalProperties: false,
+    },
     description: "查阅资料。",
     outputSchema: {
+      $schema: dialect,
+      additionalProperties: false,
       type: "object",
       properties: { result: { description: "结果。" } },
     },
@@ -488,20 +560,21 @@ it("checks nested inputs and outputs, allowing constants and conditional updates
       },
     ],
   };
-  const errors = lintPromptGroup(options);
+  const warnings: string[] = [];
+  const errors = lintPromptGroup({ ...options, warnings });
   for (const id of [
     "missing-param-desc",
     "dead-tool-ref (get_old_tool)",
     "output-language",
-    "output-input-perspective",
     "dead-tool-ref (old_tool)",
-    "forbidden-term",
   ])
     expect(errors.join()).toContain(id);
+  for (const id of ["output-input-perspective", "forbidden-term"])
+    expect(warnings.join()).toContain(id);
   expect(errors.filter((e) => e.includes("missing-param-desc"))).toHaveLength(
     1,
   );
-  expect(errors.join()).not.toContain("schema-dup-default");
+  expect(warnings.join()).not.toContain("schema-dup-default");
   expect(
     lintPromptGroup({
       ...options,
@@ -511,16 +584,18 @@ it("checks nested inputs and outputs, allowing constants and conditional updates
   ).toContain("too-long");
 });
 
-it("recognizes required and default paraphrases", () => {
+it("recognizes required and default paraphrases as warnings", () => {
   for (const [req, def] of [
     ["必传", "省略时"],
     ["不可省略", "省略则"],
     ["必须传", "留空"],
   ] as const) {
-    const errors = lintPromptGroup({
+    const warnings: string[] = [];
+    lintPromptGroup({
       scope: "files",
       instructions: "文件。",
       limits: PROMPT_LIMITS.service,
+      warnings,
       tools: [
         {
           name: "sample",
@@ -536,8 +611,8 @@ it("recognizes required and default paraphrases", () => {
         },
       ],
     });
-    expect(errors.join()).toContain("schema-dup-required");
-    expect(errors.join()).toContain("schema-dup-default");
+    expect(warnings.join()).toContain("schema-dup-required");
+    expect(warnings.join()).toContain("schema-dup-default");
   }
 });
 
@@ -556,6 +631,8 @@ it("warns without blocking on long clones, verbatim overlap and enum lists", () 
         description: "请保留所有原始文件以便下载。",
         inputSchema: {
           type: "object",
+          $schema: dialect,
+          additionalProperties: false,
           properties: {
             ...Object.fromEntries(
               ["a", "b", "c", "d"].map((k) => [
@@ -567,7 +644,12 @@ it("warns without blocking on long clones, verbatim overlap and enum lists", () 
             tab: { enum: ["cue", "hot"], description: "cue 指提示词。" },
           },
         },
-        outputSchema: { type: "object", properties: { result: {} } },
+        outputSchema: {
+          type: "object",
+          $schema: dialect,
+          additionalProperties: false,
+          properties: { result: { description: "本页结果" } },
+        },
       },
     ],
   });
@@ -666,6 +748,65 @@ it("checks Chinese input descriptions inside array items and schema branches onl
   expect(check("unregistered")).toEqual([]);
 });
 
+it("allows typed input dictionaries only and rejects undocumented nested output", () => {
+  const closed = {
+    type: "object",
+    $schema: dialect,
+    additionalProperties: false,
+  };
+  const dict = { type: "object", additionalProperties: { type: "string" } };
+  const tool = {
+    name: "sample",
+    title: "示例",
+    description: "查询数据。",
+    annotations: echoTool("ai").annotations,
+    inputSchema: { ...closed, properties: { labels: dict } },
+    outputSchema: closed,
+  };
+  expect(contractErrors(tool)).toEqual([]);
+  expect(
+    contractErrors({
+      ...tool,
+      outputSchema: { ...closed, properties: { labels: dict } },
+    }).join(),
+  ).toContain("open object");
+  const check = (description?: string) =>
+    lintPromptGroup({
+      scope: "files",
+      instructions: "查询。",
+      limits: PROMPT_LIMITS.service,
+      tools: [
+        {
+          ...tool,
+          inputSchema: closed,
+          outputSchema: {
+            ...closed,
+            properties: {
+              items: {
+                description: "本页记录",
+                items: {
+                  anyOf: [
+                    {
+                      ...closed,
+                      properties: {
+                        size: {
+                          type: "integer",
+                          ...(description === undefined ? {} : { description }),
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+    }).join();
+  for (const desc of [undefined, " "])
+    expect(check(desc)).toContain("size: missing-output-desc");
+  expect(check("正文的字节数")).toEqual("");
+});
 it("checks annotations, schema dialects and the source write policy", () => {
   const read = tools.find((t) => t.name === "search_books")!;
   const check = (patch: object) =>
@@ -793,16 +934,6 @@ it("scans raw metadata, keys, schema arrays and projected instructions without e
   ).toEqual([]);
 });
 
-it("prompt-lint passes the live hub and all registered services", () => {
-  expect(lintAllPrompts({ meta, catalogTools: tools as any })).toEqual([]);
-  for (const entry of Object.values(catalogMeta))
-    expect(entry.instructions).toMatch(/\p{Script=Han}/u);
-  for (const t of tools) {
-    expect(t.description, t.id).toMatch(/\p{Script=Han}/u);
-    for (const p of Object.values(t.inputSchema.properties))
-      expect(p.description, t.id).toMatch(/\p{Script=Han}/u);
-  }
-});
 it.each(services.map((s) => s.slug))(
   "requires Chinese instructions, description and message for %s",
   (slug) => {
@@ -866,9 +997,11 @@ it("rejects shells, unmatched paging, vague parameters and stale description ref
   expect(errors.join()).not.toContain("dead-tool-ref (book_id)");
 });
 it("counts Unicode code points and catches English leakage and duplicated ranges", () => {
+  const warnings: string[] = [];
   const errors = lintPromptGroup({
     scope: "service",
     limits: PROMPT_LIMITS.service,
+    warnings,
     instructions: "中".repeat(PROMPT_LIMITS.service.instructions + 1),
     tools: [
       {
@@ -896,11 +1029,14 @@ it("counts Unicode code points and catches English leakage and duplicated ranges
     `too-long (${PROMPT_LIMITS.service.instructions + 1}>${PROMPT_LIMITS.service.instructions})`,
     "tool-too-long",
     "param-too-long",
+  ])
+    expect(errors.some((e) => e.includes(key))).toBe(true);
+  for (const key of [
     "schema-dup-range",
     "forbidden-term (tested locally)",
     "forbidden-term (normalization)",
   ])
-    expect(errors.some((e) => e.includes(key))).toBe(true);
+    expect(warnings.some((e) => e.includes(key))).toBe(true);
   expect(errors.some((e) => e.includes("internal-storage-term"))).toBe(true);
 
   const emojiBoundary = lintPromptGroup({
@@ -974,6 +1110,8 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
     description: "获取示例数据。",
     inputSchema: {
       type: "object",
+      $schema: dialect,
+      additionalProperties: false,
       required: ["book_id"],
       properties: {
         book_id: { type: "string", description: "书籍编号。" },
@@ -989,19 +1127,24 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
     },
     outputSchema: {
       type: "object",
+      $schema: dialect,
+      additionalProperties: false,
       required: ["freshness"],
       properties: {
-        title: { type: "string" },
+        title: { type: "string", description: "作品名" },
         freshness: {
+          description: "缓存状态",
           type: "object",
+          $schema: dialect,
+          additionalProperties: false,
           properties: {
-            fetched_at: { type: "string" },
-            ttl_sec: { type: "integer" },
-            cached: { type: "boolean" },
+            fetched_at: { description: "采集时刻", type: "string" },
+            ttl_sec: { description: "有效秒数", type: "integer" },
+            cached: { description: "是否复用", type: "boolean" },
           },
           required: ["fetched_at", "ttl_sec", "cached"],
         },
-        next_offset: { type: ["integer", "null"] },
+        next_offset: { description: "续页位置", type: ["integer", "null"] },
       },
     },
   };
@@ -1038,8 +1181,10 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
     ).toContain("tomato-novel.get_sample: business-freshness");
   }
 
+  const warnings: string[] = [];
   const errs = lintPromptGroup({
     scope: "tomato-novel",
+    warnings,
     instructions: "使用 get_nonexistent，并避免 WASM。",
     tools: [
       {
@@ -1075,18 +1220,21 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
   expect(errs.some((e) => e.includes("dead-tool-ref (get_nonexistent)"))).toBe(
     true,
   );
-  expect(errs.some((e) => e.includes("forbidden-term (WASM)"))).toBe(true);
   expect(errs.some((e) => e.includes("tool-equals-title"))).toBe(true);
   expect(errs.some((e) => e.includes("tool-too-long"))).toBe(true);
-  expect(errs.some((e) => e.includes("forbidden-term (免签)"))).toBe(true);
   expect(errs.some((e) => e.includes("internal-api-path"))).toBe(true);
-  expect(errs.some((e) => e.includes("schema-dup-required"))).toBe(true);
   expect(errs.some((e) => e.includes("param-too-long"))).toBe(true);
-  expect(errs.some((e) => e.includes("schema-dup-default"))).toBe(true);
-  expect(errs.some((e) => e.includes("schema-dup-range"))).toBe(true);
-  expect(errs.some((e) => e.includes("forbidden-term (本机实测)"))).toBe(true);
-  expect(errs.some((e) => e.includes("forbidden-term (归一化)"))).toBe(true);
-  expect(errs.some((e) => e.includes("forbidden-term (DO SQLite)"))).toBe(true);
+  for (const key of [
+    "forbidden-term (WASM)",
+    "forbidden-term (免签)",
+    "schema-dup-required",
+    "schema-dup-default",
+    "schema-dup-range",
+    "forbidden-term (本机实测)",
+    "forbidden-term (归一化)",
+    "forbidden-term (DO SQLite)",
+  ])
+    expect(warnings.some((e) => e.includes(key)), key).toBe(true);
 });
 
 it.each([

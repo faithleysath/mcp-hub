@@ -82,19 +82,85 @@ it("requires exact score coverage and independently enforces contradiction block
     grades: [{ total: 4.05, grade: "A", nit: false }],
   });
   expect(check({ ...s, P: 1 })).toMatchObject({
-    ok: true,
-    grades: [{ nit: true }],
+    ok: false,
+    grades: [{ blocked: true }],
   });
   expect(reviewSchema.parse(ok)).toEqual(ok);
   expect(reviewSchema.safeParse({ ...ok, scores: [s] }).success).toBe(false);
 });
 
+it("blocks low weighted scores and weak dimensions even on PASS", () => {
+  const base = { ...score("a"), P: 3, U: 3, B: 3, A: 3, C: 3, K: 3 };
+  const check = (patch: object) =>
+    assess({ ...ok, scores: [{ ...base, ...patch }] }, ["a"]);
+  expect(check({ C: 2 })).toMatchObject({
+    ok: false,
+    grades: [{ total: 2.9 }],
+  });
+  expect(check({ C: 2, K: 4 })).toMatchObject({
+    ok: true,
+    grades: [{ total: 3 }],
+  });
+  expect(check({ P: 5, U: 4, K: 1 })).toMatchObject({
+    ok: false,
+    grades: [{ total: 3.5 }],
+  });
+  for (const A of [undefined, null, "4", NaN, Infinity])
+    expect(() => check({ A })).toThrow();
+  expect(() => assess(ok, ["a"])).toThrow();
+});
+
+it.each([
+  [10, [10]],
+  [11, [6, 5]],
+  [21, [7, 7, 7]],
+] as const)("partitions %i tools", (n, sizes) => {
+  const sample = snapshot.tools.find((t) => t.service === "ai")!;
+  const tools = Array.from({ length: n }, (_, i) => ({
+    ...sample,
+    name: "sample_" + i,
+    id: "ai.sample_" + i,
+  }));
+  const batches = reviewBatches({ ...snapshot, tools }).filter(
+    (b) => b.scope === "ai",
+  );
+  expect(batches.map((b) => b.targets.length)).toEqual(sizes);
+});
+it("splits large services and preserves sibling purposes without full schemas", () => {
+  for (const entry of catalog) {
+    const batches = reviewBatches(snapshot).filter(
+      (b) => b.scope === entry.slug,
+    );
+    const own = tools.filter((t) => t.service === entry.slug);
+    expect(batches.length).toBe(
+      own.length <= 10 ? 1 : Math.min(3, Math.ceil(own.length / 10)),
+    );
+    expect(batches.flatMap((b) => b.targets)).toEqual(own.map((t) => t.id));
+    for (const batch of batches) {
+      expect(batch.group.tools).toEqual(
+        own.filter((t) => batch.targets.includes(t.id)),
+      );
+      for (const t of own.filter((t) => !batch.targets.includes(t.id))) {
+        expect(batch.siblings.find((s) => s.id === t.id)).toEqual({
+          id: t.id,
+          name: t.name,
+          description: t.description.split(/(?<=[。！？])/u, 1)[0],
+        });
+      }
+    }
+  }
+});
 it("selects sibling consumers, metadata changes, removals and keyword-only changes", () => {
   const before = structuredClone(snapshot);
   before.tools.find((t) => t.id === "files.create_link")!.description = "旧文";
   const groups = reviewBatches(snapshot, before);
   const music = groups.find((g) => g.scope === "netease-music")!;
-  expect(music.siblings.map((t) => t.id).sort()).toEqual([
+  expect(
+    music.siblings
+      .filter((t) => t.id.startsWith("files."))
+      .map((t) => t.id)
+      .sort(),
+  ).toEqual([
     "files.complete_upload",
     "files.create_link",
     "files.create_upload",
@@ -108,11 +174,13 @@ it("selects sibling consumers, metadata changes, removals and keyword-only chang
       .filter((t) => t.id.endsWith(".list_messages"))
       .map((t) => t.id),
   ).toEqual(["tomato-novel.list_messages", "netease-music.list_messages"]);
-  expect(groups[0]!.siblings.every((t) => t.keywords)).toBe(true);
+  expect(groups[0]!.siblings.every((t) => "keywords" in t && t.keywords)).toBe(
+    true,
+  );
   expect(reviewBatches(snapshot, snapshot)).toHaveLength(1);
   expect(
     reviewBatches(snapshot, snapshot, ["shared/tool-keywords.ts"]),
-  ).toHaveLength(catalog.length + 1);
+  ).toHaveLength(reviewBatches(snapshot).length);
   const changed = structuredClone(snapshot);
   changed.meta.ai!.instructions = "测试";
   expect(reviewBatches(changed, snapshot).at(-1)!.scope).toBe("ai");
@@ -176,7 +244,7 @@ function mockIO(changed = "gateway/codemode/prompts.ts") {
 it("all checks disk before reviewing every target without git or ticket IO", async () => {
   const io = mockIO();
   await review("all", io);
-  expect(io.ask).toHaveBeenCalledTimes(catalog.length + 1);
+  expect(io.ask).toHaveBeenCalledTimes(reviewBatches(snapshot).length);
   const ids = io.log.mock.calls.flatMap(([r]) =>
     r.grades.map((g: { id: string }) => g.id),
   );
@@ -191,11 +259,10 @@ it("all checks disk before reviewing every target without git or ticket IO", asy
   );
   io.read.mockReturnValueOnce("{}");
   await expect(review("all", io)).rejects.toThrow("目录");
-  expect(io.ask).toHaveBeenCalledTimes(catalog.length + 1);
+  expect(io.ask).toHaveBeenCalledTimes(reviewBatches(snapshot).length);
 });
 
 it("caps concurrency at CONCURRENCY and logs all-mode results in batch order", async () => {
-  expect(CONCURRENCY).toBe(6);
   let active = 0;
   let peak = 0;
   const visited: number[] = [];
@@ -224,7 +291,9 @@ it("caps concurrency at CONCURRENCY and logs all-mode results in batch order", a
   let inFlight = 0;
   let maxInFlight = 0;
   io.ask.mockImplementation(async (_config, _system, data) => {
-    const idx = expected.findIndex((b) => batchLabel(b) === batchLabel(data));
+    const idx = expected.findIndex(
+      (b) => b.targets[0] === (data as { targets: string[] }).targets[0],
+    );
     inFlight += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
     const result = await batchGates[idx]!.promise;
@@ -232,7 +301,9 @@ it("caps concurrency at CONCURRENCY and logs all-mode results in batch order", a
     return result;
   });
   const pending = review("all", io);
-  await vi.waitFor(() => expect(inFlight).toBe(expected.length));
+  await vi.waitFor(() =>
+    expect(inFlight).toBe(Math.min(CONCURRENCY, expected.length)),
+  );
   expect(maxInFlight).toBe(Math.min(CONCURRENCY, expected.length));
   for (let i = expected.length - 1; i >= 0; i--) {
     batchGates[i]!.resolve(passFor(expected[i]));
@@ -246,11 +317,11 @@ it("caps concurrency at CONCURRENCY and logs all-mode results in batch order", a
 
 it("staged revalidates cached verdict, scores and global context across all batches", async () => {
   const io = mockIO("shared/tool-keywords.ts");
-  const total = catalog.length + 1;
+  const total = reviewBatches(snapshot).length;
   await review("staged", io);
   expect(io.ask).toHaveBeenCalledTimes(total);
   const ticket = io.getTicket();
-  expect(ticket.version).toBe("TDQS-1");
+  expect(ticket.version).toBe("TDQS-2");
   expect(Object.keys(ticket.batches)).toHaveLength(total);
 
   io.ask.mockClear();
@@ -270,6 +341,11 @@ it("staged revalidates cached verdict, scores and global context across all batc
   await review("staged", io);
   expect(io.ask).toHaveBeenCalledTimes(2);
   ticket.batches[targetKey].scores.push(dropped);
+  dropped.K = 1;
+  io.setTicket(JSON.stringify(ticket));
+  await review("staged", io);
+  expect(io.ask).toHaveBeenCalledTimes(3);
+  dropped.K = 4;
 
   io.setTicket(JSON.stringify({ ...ticket, version: "TDQS-0" }));
   io.ask.mockClear();
@@ -337,7 +413,7 @@ it("staged revalidates cached verdict, scores and global context across all batc
 });
 
 it("persists passing batches on partial failure or block and retries only unfinished batches", async () => {
-  const total = catalog.length + 1;
+  const total = reviewBatches(snapshot).length;
   const io = mockIO("shared/tool-keywords.ts");
   let failOnce = true;
   io.ask.mockImplementation(async (_config, _system, data) => {
@@ -411,6 +487,17 @@ it("invalidates only affected batches when batch content changes", async () => {
   });
   await review("staged", io);
 
+  const first = currentTools.find((t) => t.service === "tomato-novel")!;
+  Object.assign(first.outputSchema, { description: "当前查询结果。" });
+  io.ask.mockClear();
+  await review("staged", io);
+  expect(
+    io.ask.mock.calls.map(([, , data]) => batchLabel(data)).sort(),
+  ).toEqual(["hub", "tomato-novel"]);
+  io.ask.mockClear();
+  await review("staged", io);
+  expect(io.ask).not.toHaveBeenCalled();
+
   currentMeta = structuredClone(meta);
   currentMeta.ai = {
     ...currentMeta.ai,
@@ -423,7 +510,6 @@ it("invalidates only affected batches when batch content changes", async () => {
   ]);
 
   currentMeta = structuredClone(meta);
-  currentTools = structuredClone(tools);
   currentTools.find((t) => t.id === "ai.echo")!.description += "用于连通确认。";
   io.ask.mockClear();
   await review("staged", io);
@@ -435,11 +521,17 @@ it("invalidates only affected batches when batch content changes", async () => {
     "用于临时分享。";
   io.ask.mockClear();
   await review("staged", io);
+  // The appended sentence leaves the other files batch’s one-sentence summary unchanged.
   const expectedFileConsumers = [
     "hub",
+    "files",
     ...catalog
-      .filter((entry) => entry.slug === "files" || entry.fileIO)
-      .map((entry) => entry.slug),
+      .filter((entry) => entry.fileIO)
+      .flatMap((entry) =>
+        reviewBatches(snapshot)
+          .filter((b) => b.scope === entry.slug)
+          .map(() => entry.slug),
+      ),
   ].sort();
   expect(
     io.ask.mock.calls.map(([, , data]) => batchLabel(data)).sort(),
@@ -447,7 +539,7 @@ it("invalidates only affected batches when batch content changes", async () => {
 });
 
 it("recovers from legacy or corrupted ticket files and prunes stale entries", async () => {
-  const total = catalog.length + 1;
+  const total = reviewBatches(snapshot).length;
   for (const raw of [
     "{broken",
     "",
@@ -465,7 +557,7 @@ it("recovers from legacy or corrupted ticket files and prunes stale entries", as
     await review("staged", io);
     expect(io.ask, raw).toHaveBeenCalledTimes(total);
     const saved = io.getTicket();
-    expect(saved.version).toBe("TDQS-1");
+    expect(saved.version).toBe("TDQS-2");
     expect(Object.keys(saved.batches)).toHaveLength(total);
   }
 

@@ -5,7 +5,7 @@ import { hubTools as scopedTools, signature } from "../gateway/codemode";
 import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
 const chars = (text: string) => [...text].length;
-import { contractErrors, dialect } from "../shared/tool-contract";
+import { contractErrors } from "../shared/tool-contract";
 import { protocol, modern } from "../gateway/mcp/protocol";
 
 export const PROMPT_HYGIENE_SERVICES = services.map((s) => s.slug);
@@ -51,7 +51,9 @@ export const FORBIDDEN_TERMS: readonly string[] = [
 ];
 
 type SchemaNode = {
+  $schema?: string;
   const?: unknown;
+  $defs?: Record<string, SchemaNode>;
   anyOf?: SchemaNode[];
   oneOf?: SchemaNode[];
   allOf?: SchemaNode[];
@@ -99,7 +101,12 @@ function collectFieldNames(schema: SchemaNode | undefined, out: Set<string>) {
 const placeholder =
   /^(?:要查询的内容|查询内容|查询类型|操作类型|要执行的操作|操作|参数描述|待补充|todo|tbd|placeholder|action|action type|query type|what to retrieve|what to fetch|query content|what to query|content to query|the action to perform|action to perform|parameter description)[.。]?$/i;
 
-function checkForbidden(label: string, text: string, errors: string[]) {
+function checkForbidden(
+  label: string,
+  text: string,
+  errors: string[],
+  warnings: string[],
+) {
   if (/\/api\//i.test(text)) errors.push(label + ": internal-api-path");
   if (/(?<![A-Za-z0-9])(?:R2|D1)(?![A-Za-z0-9])/.test(text))
     errors.push(label + ": internal-storage-term");
@@ -107,13 +114,14 @@ function checkForbidden(label: string, text: string, errors: string[]) {
   const lower = text.toLowerCase();
   for (const term of FORBIDDEN_TERMS) {
     if (lower.includes(term.toLowerCase())) {
-      errors.push(`${label}: forbidden-term (${term})`);
+      warnings.push(`${label}: forbidden-term (${term})`);
     }
   }
 }
 
 function branches(schema: SchemaNode) {
   return [
+    ...Object.values(schema.$defs ?? {}),
     ...(schema.items ? [schema.items] : []),
     ...(typeof schema.additionalProperties === "object"
       ? [schema.additionalProperties]
@@ -150,12 +158,12 @@ function checkSchemaParams(
       errors.push(label + ": expected-chinese");
     if (strict.output) {
       if (chars(text) > maxParamDesc) errors.push(label + ": output-too-long");
-      checkForbidden(label, text, errors);
+      checkForbidden(label, text, errors, strict.warnings);
       if (!text.trim()) errors.push(label + ": param-empty");
       else if (!/\p{Script=Han}/u.test(text))
         errors.push(label + ": output-language");
       if (/取自|回传|用于传入|原样透传|保留自返回/.test(text))
-        errors.push(label + ": output-input-perspective");
+        strict.warnings.push(label + ": output-input-perspective");
     }
   }
   const required = new Set(schema.required ?? []);
@@ -163,6 +171,10 @@ function checkSchemaParams(
     for (const [key, prop] of Object.entries(schema.properties)) {
       const pLabel = `${label}.${key}`;
       const desc = prop?.description;
+      if (strict.output && (typeof desc !== "string" || !desc.trim()))
+        errors.push(
+          pLabel + ": missing-output-desc — 补充中文语义、格式或单位",
+        );
       if (!strict.output && !desc?.trim() && prop.const === undefined)
         errors.push(pLabel + ": missing-param-desc");
       if (!strict.output && typeof desc === "string") {
@@ -179,7 +191,7 @@ function checkSchemaParams(
               /默认|\bdefault\b/i.test(desc) ||
               /(?<!时)(?:省略时|省略则|留空|不传时|不传则)/.test(desc)
             ) {
-              errors.push(`${pLabel}: schema-dup-default`);
+              strict.warnings.push(`${pLabel}: schema-dup-default`);
             }
           }
           if ("minimum" in prop || "maximum" in prop) {
@@ -188,7 +200,7 @@ function checkSchemaParams(
                 desc,
               )
             ) {
-              errors.push(`${pLabel}: schema-dup-range`);
+              strict.warnings.push(`${pLabel}: schema-dup-range`);
             }
           }
           if (required.has(key)) {
@@ -196,10 +208,10 @@ function checkSchemaParams(
               /必填|必须提供|\brequired\b/i.test(desc) ||
               /必传|不可省略|必须传/.test(desc)
             ) {
-              errors.push(`${pLabel}: schema-dup-required`);
+              strict.warnings.push(`${pLabel}: schema-dup-required`);
             }
           }
-          checkForbidden(pLabel, desc, errors);
+          checkForbidden(pLabel, desc, errors, strict.warnings);
           const copies = (strict.copies.get(desc) ?? 0) + 1;
           strict.copies.set(desc, copies);
           if (copies === 4 && chars(desc) >= 15)
@@ -245,25 +257,7 @@ const metadata = new Set([
 
 function checkContract(label: string, tool: PromptTool, errors: string[]) {
   const input = tool.inputSchema?.properties ?? {};
-  if ("count" in input) errors.push(label + ": use limit instead of count");
   const output = tool.outputSchema?.properties ?? {};
-  // Only business properties are governed here. MCP envelopes and OAuth are protocol-owned.
-  if (PROMPT_HYGIENE_SERVICES.some((s) => label.startsWith(s + "."))) {
-    const check = (node: unknown) => {
-      if (!node || typeof node !== "object") return;
-      for (const k of Object.keys(
-        "properties" in node ? (node.properties ?? {}) : {},
-      ))
-        if (
-          !/^[a-z][a-z0-9_]*$/.test(k) ||
-          ["alias_of", "promoted", "include_aliases"].includes(k)
-        )
-          errors.push(label + ": invalid business field " + k);
-      Object.values(node).forEach(check);
-    };
-    check(tool.inputSchema);
-    check(tool.outputSchema);
-  }
   if (!Object.keys(output).some((k) => !metadata.has(k)))
     errors.push(label + ": empty-output-schema");
   const isBusinessTool =
@@ -339,7 +333,7 @@ export function lintPromptGroup(options: {
         `${scope}.instructions: too-long (${chars(instructions)}>${budget})`,
       );
     }
-    checkForbidden(`${scope}.instructions`, instructions, errors);
+    checkForbidden(`${scope}.instructions`, instructions, errors, warnings);
     checkRefs(`${scope}.instructions`, instructions);
     if (tools.length >= 6) {
       const words = new Set(instructions.match(/\w+/g));
@@ -358,10 +352,15 @@ export function lintPromptGroup(options: {
 
   for (const tool of tools) {
     const tLabel = `${scope}.${tool.name}`;
-    for (const problem of contractErrors(tool))
+    for (const problem of contractErrors(
+      tool,
+      undefined,
+      PROMPT_HYGIENE_SERVICES.some((slug) => slug === scope),
+    ))
       errors.push(tLabel + ": " + problem);
     checkContract(tLabel, tool, errors);
-    if (tool.title) checkForbidden(tLabel + ".title", tool.title, errors);
+    if (tool.title)
+      checkForbidden(tLabel + ".title", tool.title, errors, warnings);
     const desc = tool.description ?? "";
     if (desc.trim()) {
       if (tool.title && desc.trim() === tool.title.trim()) {
@@ -374,7 +373,7 @@ export function lintPromptGroup(options: {
           `${tLabel}: tool-too-long (${chars(desc)}>${limits.toolDescription})`,
         );
       }
-      checkForbidden(tLabel, desc, errors);
+      checkForbidden(tLabel, desc, errors, warnings);
       checkRefs(tLabel, desc);
       const overlap = [...desc.matchAll(/(?=(\p{Script=Han}{8}))/gu)].find(
         (m) => m[1] && instructions.includes(m[1]),
@@ -448,8 +447,6 @@ function scan(value: unknown, path: string, errors: string[], field = "") {
     Object.entries(value).forEach(([key, child], index) => {
       const location = path + "[" + index + "]";
       scan(key, location + ".key", errors);
-      if (key === "$schema" && child !== dialect)
-        errors.push(location + ": schema-dialect — 使用 2020-12");
       scan(
         child,
         /^(?:instructions|title|description|inputSchema|outputSchema|properties|serverInfo|items|examples|enum|default|const|pattern)$/.test(

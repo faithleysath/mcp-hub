@@ -1,4 +1,4 @@
-import { selectByIds } from "../../../shared/d1";
+import { sql, selectByIds } from "../../../shared/d1";
 import { z } from "zod";
 import { card, lyrics } from "../cards";
 const versionPrefix = "2:";
@@ -15,18 +15,13 @@ const views = {
 type Scope =
   { lane: "anon"; binding_epoch: 0 } | { lane: "user"; binding_epoch: number };
 export function musicCache(db: D1Database, scope: Scope) {
-  const prefix = [scope.lane, scope.binding_epoch];
-  const key =
-    "lane=? AND binding_epoch=? AND resource=? AND view=? AND params=?";
   return {
     async cards(ids: string[]) {
       const rows = await selectByIds<{
         value_json: string;
         fetched_at: number;
       }>(db, ids, {
-        before:
-          "SELECT value_json,fetched_at FROM netease_cache WHERE lane=? AND binding_epoch=? AND view='detail' AND params=? AND expires_at>? AND resource",
-        prefix: [...prefix, versionPrefix, Date.now()],
+        before: sql`SELECT value_json,fetched_at FROM netease_cache WHERE lane=${scope.lane} AND binding_epoch=${scope.binding_epoch} AND view='detail' AND params=${versionPrefix} AND expires_at>${Date.now()} AND resource`,
       });
       return rows.map((row) => ({
         item: card.parse(JSON.parse(row.value_json)[0]),
@@ -36,18 +31,8 @@ export function musicCache(db: D1Database, scope: Scope) {
     async storeCards(items: z.input<typeof card>[]) {
       if (!items.length) return;
       const now = Date.now();
-      await db
-        .prepare(
-          `INSERT INTO netease_cache SELECT ?,?,json_extract(value,'$.id'),'detail',?,json_array(json(value)),?,?,? FROM json_each(?) WHERE true ON CONFLICT DO UPDATE SET value_json=excluded.value_json,resource_version=excluded.resource_version,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE netease_cache.fetched_at<=excluded.fetched_at`,
-        )
-        .bind(
-          ...prefix,
-          versionPrefix,
-          crypto.randomUUID(),
-          now,
-          now + 21600000,
-          JSON.stringify(views.detail[1].parse(items)),
-        )
+      await sql`INSERT INTO netease_cache SELECT ${scope.lane},${scope.binding_epoch},json_extract(value,'$.id'),'detail',${versionPrefix},json_array(json(value)),${crypto.randomUUID()},${now},${now + 21600000} FROM json_each(${JSON.stringify(views.detail[1].parse(items))}) WHERE true ON CONFLICT DO UPDATE SET value_json=excluded.value_json,resource_version=excluded.resource_version,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE netease_cache.fetched_at<=excluded.fetched_at`
+        .prepare(db)
         .run();
     },
     async lookup<V extends keyof typeof views>(
@@ -57,17 +42,13 @@ export function musicCache(db: D1Database, scope: Scope) {
     ) {
       if (!Object.hasOwn(views, view)) throw Error("UNCACHEABLE");
       const [ttl, schema] = views[view],
-        args = [...prefix, resource, view, versionPrefix + params],
+        key = sql`lane=${scope.lane} AND binding_epoch=${scope.binding_epoch} AND resource=${resource} AND view=${view} AND params=${versionPrefix + params}`,
         now = Date.now(),
         version = crypto.randomUUID();
-      const hit = await db
-        .prepare(
-          "SELECT value_json,fetched_at FROM netease_cache WHERE " +
-            key +
-            " AND expires_at>? AND fetched_at>0",
-        )
-        .bind(...args, now)
-        .first<{ value_json: string; fetched_at: number }>();
+      const hit =
+        await sql`SELECT value_json,fetched_at FROM netease_cache WHERE ${key} AND expires_at>${now} AND fetched_at>0`
+          .prepare(db)
+          .first<{ value_json: string; fetched_at: number }>();
       if (hit)
         return {
           hit: true as const,
@@ -76,11 +57,8 @@ export function musicCache(db: D1Database, scope: Scope) {
           >,
           fetched_at: hit.fetched_at,
         };
-      await db
-        .prepare(
-          `INSERT INTO netease_cache VALUES(?,?,?,?,?,'null',?,0,?) ON CONFLICT DO UPDATE SET resource_version=excluded.resource_version,expires_at=excluded.expires_at,fetched_at=0,value_json='null' WHERE netease_cache.expires_at<=? OR netease_cache.fetched_at=0`,
-        )
-        .bind(...args, version, now + 60000, now)
+      await sql`INSERT INTO netease_cache VALUES(${scope.lane},${scope.binding_epoch},${resource},${view},${versionPrefix + params},'null',${version},0,${now + 60000}) ON CONFLICT DO UPDATE SET resource_version=excluded.resource_version,expires_at=excluded.expires_at,fetched_at=0,value_json='null' WHERE netease_cache.expires_at<=${now} OR netease_cache.fetched_at=0`
+        .prepare(db)
         .run();
       return {
         hit: false as const,
@@ -88,20 +66,8 @@ export function musicCache(db: D1Database, scope: Scope) {
           const fetched = Date.now();
           return (
             (
-              await db
-                .prepare(
-                  "UPDATE netease_cache SET value_json=?,fetched_at=?,expires_at=? WHERE " +
-                    key +
-                    " AND resource_version=? AND fetched_at=0 AND expires_at>?",
-                )
-                .bind(
-                  JSON.stringify(schema.parse(value)),
-                  fetched,
-                  fetched + ttl * 1000,
-                  ...args,
-                  version,
-                  fetched,
-                )
+              await sql`UPDATE netease_cache SET value_json=${JSON.stringify(schema.parse(value))},fetched_at=${fetched},expires_at=${fetched + ttl * 1000} WHERE ${key} AND resource_version=${version} AND fetched_at=0 AND expires_at>${fetched}`
+                .prepare(db)
                 .run()
             ).meta.changes === 1
           );
@@ -109,11 +75,8 @@ export function musicCache(db: D1Database, scope: Scope) {
       };
     },
     invalidate: (resource: string) =>
-      db
-        .prepare(
-          "DELETE FROM netease_cache WHERE lane=? AND binding_epoch=? AND resource=?",
-        )
-        .bind(...prefix, resource)
+      sql`DELETE FROM netease_cache WHERE lane=${scope.lane} AND binding_epoch=${scope.binding_epoch} AND resource=${resource}`
+        .prepare(db)
         .run(),
   };
 }

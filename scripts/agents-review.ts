@@ -11,6 +11,7 @@ import {
   passed,
   requestReview,
   reviewConfig,
+  reviewEffort,
   reviewSchema,
 } from "./prompt-review";
 
@@ -78,7 +79,7 @@ export function agentsTicketKey(
 ) {
   return {
     sha256: hash(document),
-    context: hash(JSON.stringify({ system, facts, model, base })),
+    context: hash(JSON.stringify({ system, facts, model, base, reviewEffort })),
   };
 }
 const ticketSchema = z.strictObject({

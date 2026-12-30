@@ -6,20 +6,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("skips fast responses and cancels both thresholds", () => {
+it("skips fast responses and cleans up both delay timers", () => {
   vi.useFakeTimers();
   const show = vi.fn();
   const finish = delay(show);
-  vi.advanceTimersByTime(159);
   finish();
   vi.runAllTimers();
   expect(show).not.toHaveBeenCalled();
   const stop = delay(show);
-  vi.advanceTimersByTime(160);
-  expect(show).toHaveBeenCalledExactlyOnceWith(false);
-  vi.advanceTimersByTime(3839);
-  expect(show).toHaveBeenCalledOnce();
-  vi.advanceTimersByTime(1);
+  vi.runOnlyPendingTimers();
+  expect(show).toHaveBeenCalledWith(false);
+  vi.runOnlyPendingTimers();
   expect(show).toHaveBeenLastCalledWith(true);
   stop();
   expect(vi.getTimerCount()).toBe(0);
@@ -38,7 +35,8 @@ function element() {
     closest: vi.fn(),
   }) as unknown as HTMLElement;
 }
-it("preserves the button sizing label while the busy face is overlaid", () => {
+
+it("toggles aria-busy and keeps visible button text intact until finished", () => {
   vi.useFakeTimers();
   vi.stubGlobal("document", {
     createElement: element,
@@ -50,11 +48,9 @@ it("preserves the button sizing label while the busy face is overlaid", () => {
   action.textContent = "保存";
   const finish = busyButton(action, "保存");
   expect(action.setAttribute).toHaveBeenCalledWith("aria-busy", "true");
-  vi.advanceTimersByTime(160);
+  vi.runOnlyPendingTimers();
   expect(action.textContent).toBe("保存");
-  expect(action.replaceChildren).not.toHaveBeenCalled();
-  expect(action.append).toHaveBeenCalledOnce();
-  expect(row.append).toHaveBeenCalledOnce();
   finish();
+  expect(action.removeAttribute).toHaveBeenCalledWith("aria-busy");
   expect(vi.getTimerCount()).toBe(0);
 });

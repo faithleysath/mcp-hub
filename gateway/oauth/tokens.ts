@@ -1,3 +1,4 @@
+import { sql } from "../../shared/d1";
 import { sha256Hex, s256 } from "../../shared/crypto";
 import { randomId } from "../../shared/crypto";
 import { origin } from "../account/identity";
@@ -26,25 +27,20 @@ export async function bearer(
   )?.[1];
   if (!raw) return false;
   const now = Date.now();
-  const row = await db
-    .prepare(
-      `SELECT g.id AS grantId,g.scope,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
- WHERE t.hash=? AND t.kind='access' AND t.expires_at>? AND g.expires_at>? AND g.resource=?`,
-    )
-    .bind(await sha256Hex(raw), now, now, origin + path)
-    .first<{
-      last_used_at: number | null;
-      scope: string;
-      grantId: string;
-      label: string;
-    }>();
+  const row =
+    await sql`SELECT g.id AS grantId,g.scope,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
+ WHERE t.hash=${await sha256Hex(raw)} AND t.kind='access' AND t.expires_at>${now} AND g.expires_at>${now} AND g.resource=${origin + path}`
+      .prepare(db)
+      .first<{
+        last_used_at: number | null;
+        scope: string;
+        grantId: string;
+        label: string;
+      }>();
   if (!row || !normalizeScope(row.scope)) return false;
   if (!row.last_used_at || now - row.last_used_at >= 60000)
-    await db
-      .prepare(
-        "UPDATE oauth_grants SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)",
-      )
-      .bind(now, row.grantId, now)
+    await sql`UPDATE oauth_grants SET last_used_at=${now} WHERE id=${row.grantId} AND (last_used_at IS NULL OR last_used_at<${now})`
+      .prepare(db)
       .run();
   return { kind: "oauth", grantId: row.grantId, label: row.label };
 }
@@ -63,11 +59,8 @@ export async function exchange(
   if (revoke) {
     const token = p.get("token");
     if (!token) return failure("invalid_request");
-    await db
-      .prepare(
-        "DELETE FROM oauth_grants WHERE client_id=? AND id=(SELECT grant_id FROM oauth_tokens WHERE hash=? AND kind IN ('access','refresh'))",
-      )
-      .bind(c.id, await sha256Hex(token))
+    await sql`DELETE FROM oauth_grants WHERE client_id=${c.id} AND id=(SELECT grant_id FROM oauth_tokens WHERE hash=${await sha256Hex(token)} AND kind IN ('access','refresh'))`
+      .prepare(db)
       .run();
     return new Response(null);
   }
@@ -81,21 +74,19 @@ export async function exchange(
     return failure("invalid_grant");
   const hash = await sha256Hex(raw),
     now = Date.now();
-  const g = await db
-    .prepare(
-      `SELECT g.*,t.consumed_by FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id
- WHERE t.hash=? AND t.kind=? AND g.client_id=?`,
-    )
-    .bind(hash, refresh ? "refresh" : "code", c.id)
-    .first<{
-      id: string;
-      created_at: number;
-      resource: string;
-      scope: string;
-      challenge: string;
-      redirect_uri: string;
-      consumed_by: string | null;
-    }>();
+  const g =
+    await sql`SELECT g.*,t.consumed_by FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id
+ WHERE t.hash=${hash} AND t.kind=${refresh ? "refresh" : "code"} AND g.client_id=${c.id}`
+      .prepare(db)
+      .first<{
+        id: string;
+        created_at: number;
+        resource: string;
+        scope: string;
+        challenge: string;
+        redirect_uri: string;
+        consumed_by: string | null;
+      }>();
   if (!g) return failure("invalid_grant");
   if (g.consumed_by) {
     if (refresh)
@@ -123,35 +114,28 @@ export async function exchange(
       now + (offline ? 30 * day : lifetime),
     );
   // 每次尝试用新 access 哈希标记赢家；同一事务内只有赢家能延长授权、插入后继。
-  const won =
-    "EXISTS(SELECT 1 FROM oauth_tokens WHERE hash=? AND consumed_by=?)";
+  const won = sql`EXISTS(SELECT 1 FROM oauth_tokens WHERE hash=${hash} AND consumed_by=${accessHash})`;
   const insert = (value: string, kind: string, end: number) =>
-    db
-      .prepare(
-        `INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) SELECT ?,?,?,? WHERE ${won}`,
-      )
-      .bind(value, g.id, kind, end, hash, accessHash);
+    sql`INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) SELECT ${value},${g.id},${kind},${end} WHERE ${won}`.prepare(
+      db,
+    );
   const batch = [
-    db
-      .prepare(
-        `UPDATE oauth_tokens SET consumed_by=? WHERE hash=? AND consumed_by IS NULL AND expires_at>? AND grant_id IN
- (SELECT g.id FROM oauth_grants g WHERE g.id=? AND g.expires_at>?)`,
-      )
-      .bind(accessHash, hash, now, g.id, now),
-    db
-      .prepare(`UPDATE oauth_grants SET expires_at=? WHERE id=? AND ${won}`)
-      .bind(until, g.id, hash, accessHash),
+    sql`UPDATE oauth_tokens SET consumed_by=${accessHash} WHERE hash=${hash} AND consumed_by IS NULL AND expires_at>${now} AND grant_id IN
+ (SELECT g.id FROM oauth_grants g WHERE g.id=${g.id} AND g.expires_at>${now})`.prepare(
+      db,
+    ),
+    sql`UPDATE oauth_grants SET expires_at=${until} WHERE id=${g.id} AND ${won}`.prepare(
+      db,
+    ),
     insert(accessHash, "access", Math.min(until, now + lifetime)),
   ];
   if (next) batch.push(insert(await sha256Hex(next), "refresh", until));
   // 两次刷新都读到未消费时，输家也必须在轮换事务中撤销整条授权。
   if (refresh)
     batch.unshift(
-      db
-        .prepare(
-          "DELETE FROM oauth_grants WHERE id=? AND EXISTS(SELECT 1 FROM oauth_tokens WHERE hash=? AND consumed_by IS NOT NULL)",
-        )
-        .bind(g.id, hash),
+      sql`DELETE FROM oauth_grants WHERE id=${g.id} AND EXISTS(SELECT 1 FROM oauth_tokens WHERE hash=${hash} AND consumed_by IS NOT NULL)`.prepare(
+        db,
+      ),
     );
   const result = await db.batch(batch);
   if (!result.slice(refresh ? 1 : 0).every((x) => x.meta.changes === 1))

@@ -37,7 +37,7 @@ description: 验证 MCP Hub 的 Worker、OAuth、单挂服务、存储与门户�
 
 ## 终验与发布前核对
 
-依次执行 `npm run verify-mcp-hub`、`git diff --check`、`gitleaks dir --redact .` 和 `gitleaks git --redact --log-opts=--all`。全验依次跑 lint、typecheck、catalog:check、test、build、dry，遇失败即停。审阅代码、视觉证据、契约语义与未覆盖项。
+依次执行 `npm run verify-mcp-hub`、`git diff --check`、`gitleaks dir --redact .` 和 `gitleaks git --redact --log-opts=--all`。全验依次跑 build、lint、typecheck、catalog:check、test、dry，遇失败即停。审阅代码、视觉证据、契约语义与未覆盖项。
 
 推送 main 自动发布，先核对明确授权、目标 SHA、可信基线、`node_modules/.bin/tsx scripts/migrations.ts` 的计划、绑定、认证配置、域名和关闭的预览开关。记录上一可回退 Worker 版本，确认兼容新表结构，回退代码不会撤销已应用迁移。CI 逐库处理待执行项，失败核对已生效范围。部署后由 release 执行 `node scripts/smoke.ts`，仅证明公开页面、下载隔离与匿名挑战。失败单列已部署未验收，不推断已回滚。普通本地验证禁止运行线上 smoke。
 

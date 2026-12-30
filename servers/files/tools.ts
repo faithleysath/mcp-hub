@@ -18,9 +18,15 @@ import {
 } from "../../shared/files";
 
 function output<S extends z.ZodRawShape>(shape: S) {
-  return z.strictObject({ ...shape, freshness: freshnessSchema });
+  return z.strictObject({
+    ...shape,
+    freshness: freshnessSchema.describe("数据采集时间与缓存有效期"),
+  });
 }
 const file = fileSchema.extend({
+  kind: fileSchema.shape.kind.describe("决定可用预览方式的文件类别"),
+  created_at: fileSchema.shape.created_at.describe("文件创建的毫秒时间戳"),
+  expires_at: fileSchema.shape.expires_at.describe("文件失效的毫秒时间戳"),
   mime_type: mime.describe("媒体类型。"),
   size_bytes: size.describe("文件字节数。"),
   content_index: fileSchema.shape.content_index.describe(
@@ -28,11 +34,13 @@ const file = fileSchema.extend({
   ),
   source_service:
     fileSchema.shape.source_service.describe("产出文件的服务标识。"),
-  file_id: fileId.describe("文件编号。"),
-  name: name.describe("文件名。"),
+  file_id: fileId.describe("储物柜内的稳定引用，区别于下载短链。"),
+  name: name.describe("入库时保留的名称，不含路径。"),
 });
 const linkFields = {
-  link_id: linkId.describe("短链编号。"),
+  created_at: linkSchema.shape.created_at.describe("签发短链的毫秒时间戳"),
+  expires_at: linkSchema.shape.expires_at.describe("短链失效的毫秒时间戳"),
+  link_id: linkId.describe("撤销单条分享时使用的标识。"),
   filename: name.describe("下载文件名。"),
 };
 const link = linkSchema.extend(linkFields);
@@ -42,7 +50,10 @@ const issued = issuedSchema.extend({
     "完整下载地址仅在本次签发时显示。请勿记录到日志或未经授权分享。",
   ),
 });
-const saved = { file, link: issued.optional() };
+const saved = {
+  file: file.describe("入库文件的元数据"),
+  link: issued.optional().describe("已签发的下载短链"),
+};
 
 export const tools = [
   writeTool({
@@ -64,7 +75,7 @@ export const tools = [
         ),
       ttl_sec: ttl.optional().describe("保留时长，单位为秒。"),
     }),
-    output: output({ file }),
+    output: output({ file: file.describe("入库文件的元数据") }),
     openWorld: true,
     destructive: false,
     idempotent: false,
@@ -93,7 +104,9 @@ export const tools = [
         .boolean()
         .default(false)
         .describe("入库时一并签发下载短链。"),
-      link_ttl_sec: linkTTL.describe("短链有效秒数，仅在 create_link 为 true 时生效。"),
+      link_ttl_sec: linkTTL.describe(
+        "短链有效秒数，仅在 create_link 为 true 时生效。",
+      ),
     }),
     output: output(saved),
     openWorld: false,
@@ -148,7 +161,9 @@ export const tools = [
         .boolean()
         .default(false)
         .describe("确认入库时顺带签发下载短链。"),
-      link_ttl_sec: linkTTL.describe("短链有效秒数，仅在 create_link 为 true 时生效。"),
+      link_ttl_sec: linkTTL.describe(
+        "短链有效秒数，仅在 create_link 为 true 时生效。",
+      ),
     }),
     output: output(saved),
     openWorld: false,
@@ -187,7 +202,7 @@ export const tools = [
         .describe("本页返回的文件条数。"),
     }),
     output: output({
-      items: z.array(file),
+      items: z.array(file).describe("当前页已入库文件"),
       next_cursor: listing.shape.cursor
         .unwrap()
         .nullable()
@@ -219,7 +234,7 @@ export const tools = [
         .describe("目标字符数，实际长度受响应体积影响。"),
     }),
     output: output({
-      file,
+      file: file.describe("入库文件的元数据"),
       links: z.array(link).describe("当前有效的下载短链摘要列表。"),
       text: z.string().optional().describe("文本模式返回的当前分段正文。"),
       next_offset: z
@@ -237,30 +252,38 @@ export const tools = [
       "查看储物柜当前已用空间、文件槽位、按来源服务的占用分布、大文件直传是否就绪以及各项体积与期限限制。",
     input: z.strictObject({}),
     output: output({
-      storage: z.strictObject({
-        used_bytes: z.int().describe("当前已占用的总字节数。"),
-        max_bytes: z.int().describe("储物柜总容量上限字节数。"),
-        available_bytes: z.int().describe("当前剩余可用字节数。"),
-        ready_files: z.int().describe("已入库且未过期的文件数量。"),
-        pending_files: z.int().describe("等待确认的预留上传数量。"),
-        deleting_files: z.int().describe("等待清理的删除占位数量。"),
-        total_slots_used: z.int().describe("已占用的文件槽位总数。"),
-        max_files: z.int().describe("储物柜文件槽位总数上限。"),
-        active_links: z.int().describe("当前有效的下载短链数量。"),
-      }),
-      limits: z.strictObject({
-        fetch_max_bytes: z.int().describe("从公开地址拉取的单文件最大字节数。"),
-        max_file_bytes: z.int().describe("单文件最大字节数。"),
-        put_utf8_max_bytes: z.int().describe("直存 UTF-8 文本的字节上限。"),
-        put_base64_max_bytes: z.int().describe("直存二进制解码后的字节上限。"),
-        append_max_bytes: z.int().describe("支持追加文本的文件总字节上限。"),
-        image_preview_max_bytes: z
-          .int()
-          .describe("单张图片内联预览的字节上限。"),
-        default_ttl_sec: z.int().describe("未指定保留期时的默认秒数。"),
-        max_ttl_sec: z.int().describe("文件距创建时刻的最长保留秒数。"),
-        max_link_ttl_sec: z.int().describe("单条下载短链的最长有效秒数。"),
-      }),
+      storage: z
+        .strictObject({
+          used_bytes: z.int().describe("当前已占用的总字节数。"),
+          max_bytes: z.int().describe("储物柜总容量上限字节数。"),
+          available_bytes: z.int().describe("当前剩余可用字节数。"),
+          ready_files: z.int().describe("已入库且未过期的文件数量。"),
+          pending_files: z.int().describe("等待确认的预留上传数量。"),
+          deleting_files: z.int().describe("等待清理的删除占位数量。"),
+          total_slots_used: z.int().describe("已占用的文件槽位总数。"),
+          max_files: z.int().describe("储物柜文件槽位总数上限。"),
+          active_links: z.int().describe("当前有效的下载短链数量。"),
+        })
+        .describe("文件容量与槽位占用"),
+      limits: z
+        .strictObject({
+          fetch_max_bytes: z
+            .int()
+            .describe("从公开地址拉取的单文件最大字节数。"),
+          max_file_bytes: z.int().describe("单文件最大字节数。"),
+          put_utf8_max_bytes: z.int().describe("直存 UTF-8 文本的字节上限。"),
+          put_base64_max_bytes: z
+            .int()
+            .describe("直存二进制解码后的字节上限。"),
+          append_max_bytes: z.int().describe("支持追加文本的文件总字节上限。"),
+          image_preview_max_bytes: z
+            .int()
+            .describe("单张图片内联预览的字节上限。"),
+          default_ttl_sec: z.int().describe("未指定保留期时的默认秒数。"),
+          max_ttl_sec: z.int().describe("文件距创建时刻的最长保留秒数。"),
+          max_link_ttl_sec: z.int().describe("单条下载短链的最长有效秒数。"),
+        })
+        .describe("各种存取方式的大小限制"),
       presign_available: z
         .boolean()
         .describe("大文件分步直传能力当前是否可用。"),
@@ -288,7 +311,11 @@ export const tools = [
         mime_type: mime
           .optional()
           .describe("新的小写无参数媒体类型，会同步刷新文件类别。"),
-        ttl_sec: ttl.optional().describe("从当前时刻起算的保留秒数。较短值不缩短期限，超过创建后 30 天会被拒绝。"),
+        ttl_sec: ttl
+          .optional()
+          .describe(
+            "从当前时刻起算的保留秒数。较短值不缩短期限，超过创建后 30 天会被拒绝。",
+          ),
         append_text: z
           .string()
           .min(1)
@@ -302,7 +329,7 @@ export const tools = [
           a.ttl_sec !== undefined ||
           a.append_text !== undefined,
       ),
-    output: output({ file }),
+    output: output({ file: file.describe("入库文件的元数据") }),
     openWorld: false,
     destructive: true,
     idempotent: false,
@@ -343,7 +370,7 @@ export const tools = [
         .optional()
         .describe("下载时显示的文件名，省略则沿用原名。"),
     }),
-    output: output({ link: issued }),
+    output: output({ link: issued.describe("已签发的下载短链") }),
     openWorld: false,
     destructive: false,
     idempotent: false,

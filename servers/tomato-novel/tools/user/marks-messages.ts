@@ -1,4 +1,4 @@
-import { selectByIds } from "../../../../shared/d1";
+import { sql, selectByIds } from "../../../../shared/d1";
 import { createHash } from "node:crypto";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { FRESHNESS_SECONDS } from "../../freshness/matrix";
@@ -289,38 +289,24 @@ export async function handleListMarks(
     };
   }
 
-  const originSql =
-    origin === "all"
-      ? "1=1"
-      : origin === "remote"
-        ? "origin = 'remote'"
-        : "origin = 'local'";
-  const kindSql = kind === "all" ? "1=1" : "kind = ?";
-  const binds: (string | number)[] = [];
-  if (kind !== "all") binds.push(kind);
-  let extraWhere = "";
-  if (args.book_id) {
-    extraWhere = " AND book_id = ?";
-    binds.push(args.book_id);
-  }
-  const remoteVisibility = !ctx.account || ctx.account.connected ? "1" : "0";
-  const visibleOriginSql =
+  const remote = !ctx.account || ctx.account.connected ? 1 : 0;
+  const visible =
     origin === "local"
-      ? "origin = 'local'"
+      ? sql`origin = 'local'`
       : origin === "remote"
-        ? `origin = 'remote' AND ${remoteVisibility} = 1`
-        : `(origin = 'local' OR (origin = 'remote' AND ${remoteVisibility} = 1))`;
-  const whereClause = `${visibleOriginSql} AND ${kindSql} AND deleted_at IS NULL${extraWhere}`;
-  const countRow = await ctx.db
-    .prepare(`SELECT COUNT(*) AS n FROM tomato_marks WHERE ${whereClause}`)
-    .bind(...binds)
-    .first<{ n: number }>();
-  const rows = await ctx.db
-    .prepare(
-      `SELECT * FROM tomato_marks WHERE ${whereClause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`,
-    )
-    .bind(...binds, limit, offset)
-    .all<MarkRow>();
+        ? sql`origin = 'remote' AND ${remote} = 1`
+        : sql`(origin = 'local' OR (origin = 'remote' AND ${remote} = 1))`;
+  const kindFilter = kind === "all" ? sql`` : sql` AND kind = ${kind}`;
+  const bookFilter = args.book_id ? sql` AND book_id = ${args.book_id}` : sql``;
+  const whereClause = sql`${visible}${kindFilter} AND deleted_at IS NULL${bookFilter}`;
+  const countRow =
+    await sql`SELECT COUNT(*) AS n FROM tomato_marks WHERE ${whereClause}`
+      .prepare(ctx.db)
+      .first<{ n: number }>();
+  const rows =
+    await sql`SELECT * FROM tomato_marks WHERE ${whereClause} ORDER BY updated_at DESC LIMIT ${limit} OFFSET ${offset}`
+      .prepare(ctx.db)
+      .all<MarkRow>();
   const items = rows.results.map(mapMarkRow);
   const total = countRow?.n ?? items.length;
   const hasMore = offset + items.length < total;
@@ -356,11 +342,9 @@ async function isolateRemoteMarksBinding(ctx: TomatoToolContext) {
         "DELETE FROM tomato_mark_fts WHERE rowid IN (SELECT seq FROM tomato_marks WHERE origin = 'remote')",
       ),
       ctx.db.prepare("DELETE FROM tomato_marks WHERE origin = 'remote'"),
-      ctx.db
-        .prepare(
-          "INSERT INTO tomato_snapshots (cache_key,lane,account_scope,api_id,tier,entity_id,payload_json,fetched_at) VALUES (?, 'user', ?, 'MARKS-BINDING', 'F5', '', '{}', ?)",
-        )
-        .bind(marker, scope, ctx.now()),
+      sql`INSERT INTO tomato_snapshots (cache_key,lane,account_scope,api_id,tier,entity_id,payload_json,fetched_at) VALUES (${marker}, 'user', ${scope}, 'MARKS-BINDING', 'F5', '', '{}', ${ctx.now()})`.prepare(
+        ctx.db,
+      ),
     ]);
   });
 }
@@ -370,20 +354,18 @@ async function mergeMarkedBooks(
   remoteBooks: RemoteBook[],
   origin: string,
 ) {
-  const rows = await ctx.db
-    .prepare(
-      `SELECT m.book_id, COALESCE(MAX(b.title), '') AS title,MAX(b.author) AS author,MAX(b.cover_url) AS cover_url,MAX(CASE WHEN ?='all' OR m.origin=? THEN m.updated_at END) AS last_mark_at,
+  const rows =
+    await sql`SELECT m.book_id, COALESCE(MAX(b.title), '') AS title,MAX(b.author) AS author,MAX(b.cover_url) AS cover_url,MAX(CASE WHEN ${origin}='all' OR m.origin=${origin} THEN m.updated_at END) AS last_mark_at,
          SUM(CASE WHEN m.origin='remote' AND m.kind='highlight' THEN 1 ELSE 0 END) AS rh,
          SUM(CASE WHEN m.origin='remote' AND m.kind='bookmark' THEN 1 ELSE 0 END) AS rb,
          SUM(CASE WHEN m.origin='local' AND m.kind='note' THEN 1 ELSE 0 END) AS ln,
          SUM(CASE WHEN m.origin='local' AND m.kind='bookmark' THEN 1 ELSE 0 END) AS lb
        FROM tomato_marks m LEFT JOIN tomato_books b ON b.book_id = m.book_id
        WHERE m.deleted_at IS NULL
-         AND (m.origin = 'local' OR (? = 1 AND m.origin = 'remote'))
-       GROUP BY m.book_id`,
-    )
-    .bind(origin, origin, !ctx.account || ctx.account.connected ? 1 : 0)
-    .all<MarkedBookRow>();
+         AND (m.origin = 'local' OR (${!ctx.account || ctx.account.connected ? 1 : 0} = 1 AND m.origin = 'remote'))
+       GROUP BY m.book_id`
+      .prepare(ctx.db)
+      .all<MarkedBookRow>();
   const map = new Map<string, MarkedBookRow>();
   for (const r of rows.results) map.set(String(r.book_id), r);
   const missing = remoteBooks
@@ -393,8 +375,7 @@ async function mergeMarkedBooks(
     const books = await selectByIds<
       Pick<MarkedBookRow, "book_id" | "title" | "author" | "cover_url">
     >(ctx.db, missing, {
-      before:
-        "SELECT book_id,title,author,cover_url FROM tomato_books WHERE book_id",
+      before: sql`SELECT book_id,title,author,cover_url FROM tomato_books WHERE book_id`,
     });
     for (const b of books)
       map.set(b.book_id, { ...b, rh: 0, rb: 0, ln: 0, lb: 0 });
@@ -479,24 +460,11 @@ async function upsertRemoteMarks(
         ? Number(rawPara)
         : null;
     stmts.push(
-      db
-        .prepare(
-          `INSERT INTO tomato_marks (id, origin, kind, book_id, item_id, para_index, quote_text, note_text, tags_json, created_at, updated_at, deleted_at)
-           VALUES (?, 'remote', ?, ?, ?, ?, ?, ?, '[]', ?, ?, NULL)
-           ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, item_id=excluded.item_id, quote_text=excluded.quote_text, note_text=excluded.note_text, para_index=excluded.para_index, created_at=MIN(tomato_marks.created_at,excluded.created_at), updated_at=COALESCE(?,CASE WHEN tomato_marks.note_text!=excluded.note_text OR tomato_marks.quote_text!=excluded.quote_text OR tomato_marks.kind!=excluded.kind OR tomato_marks.item_id!=excluded.item_id OR tomato_marks.para_index IS NOT excluded.para_index OR tomato_marks.deleted_at IS NOT NULL THEN excluded.updated_at ELSE tomato_marks.updated_at END), deleted_at=NULL RETURNING seq,quote_text,note_text`,
-        )
-        .bind(
-          id,
-          kind,
-          bookId,
-          String(x?.item_id ?? ""),
-          paraIdx,
-          quote,
-          note,
-          modified ?? now,
-          modified ?? now,
-          modified ?? null,
-        ),
+      sql`INSERT INTO tomato_marks (id, origin, kind, book_id, item_id, para_index, quote_text, note_text, tags_json, created_at, updated_at, deleted_at)
+           VALUES (${id}, 'remote', ${kind}, ${bookId}, ${String(x?.item_id ?? "")}, ${paraIdx}, ${quote}, ${note}, '[]', ${modified ?? now}, ${modified ?? now}, NULL)
+           ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, item_id=excluded.item_id, quote_text=excluded.quote_text, note_text=excluded.note_text, para_index=excluded.para_index, created_at=MIN(tomato_marks.created_at,excluded.created_at), updated_at=COALESCE(${modified ?? null},CASE WHEN tomato_marks.note_text!=excluded.note_text OR tomato_marks.quote_text!=excluded.quote_text OR tomato_marks.kind!=excluded.kind OR tomato_marks.item_id!=excluded.item_id OR tomato_marks.para_index IS NOT excluded.para_index OR tomato_marks.deleted_at IS NOT NULL THEN excluded.updated_at ELSE tomato_marks.updated_at END), deleted_at=NULL RETURNING seq,quote_text,note_text`.prepare(
+        db,
+      ),
     );
   }
   const fts: D1PreparedStatement[] = [];
@@ -509,16 +477,9 @@ async function upsertRemoteMarks(
     for (const r of batches.flatMap((b) => b.results)) {
       fts.push(
         db.prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?").bind(r.seq),
-        db
-          .prepare(
-            "INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?,?,?,?)",
-          )
-          .bind(
-            r.seq,
-            tokenizeForIndex(r.quote_text),
-            tokenizeForIndex(r.note_text),
-            "",
-          ),
+        sql`INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (${r.seq},${tokenizeForIndex(r.quote_text)},${tokenizeForIndex(r.note_text)},${""})`.prepare(
+          db,
+        ),
       );
     }
   }
@@ -544,11 +505,9 @@ async function reconcileRemoteMarks(
   for (const row of existing.results) {
     if (incomingIds.has(row.id)) continue;
     stmts.push(
-      db
-        .prepare(
-          "UPDATE tomato_marks SET deleted_at = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(now, now, row.id),
+      sql`UPDATE tomato_marks SET deleted_at = ${now}, updated_at = ${now} WHERE id = ${row.id}`.prepare(
+        db,
+      ),
       db.prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?").bind(row.seq),
     );
   }
@@ -691,11 +650,9 @@ export async function handleRemotePutMark(
       );
     await withActiveBinding(ctx, async () => {
       await ctx.db.batch([
-        ctx.db
-          .prepare(
-            "UPDATE tomato_marks SET deleted_at = ?, updated_at = ? WHERE id = ?",
-          )
-          .bind(now, now, String(args.mark_id)),
+        sql`UPDATE tomato_marks SET deleted_at = ${now}, updated_at = ${now} WHERE id = ${String(args.mark_id)}`.prepare(
+          ctx.db,
+        ),
         ctx.db
           .prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?")
           .bind(Number(local.seq)),

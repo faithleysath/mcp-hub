@@ -1,3 +1,4 @@
+import { sql } from "../../../shared/d1";
 import { TomatoError, TomatoInputError } from "../errors";
 import {
   readStoredChapter,
@@ -30,11 +31,9 @@ export async function handlePutMark(
     if (existing && existing.origin !== "local")
       throw new TomatoInputError("此处只能删除本地标注");
     await ctx.db.batch([
-      ctx.db
-        .prepare(
-          "UPDATE tomato_marks SET deleted_at = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(now, now, args.mark_id),
+      sql`UPDATE tomato_marks SET deleted_at = ${now}, updated_at = ${now} WHERE id = ${args.mark_id}`.prepare(
+        ctx.db,
+      ),
       ctx.db
         .prepare(
           "DELETE FROM tomato_mark_fts WHERE rowid = (SELECT seq FROM tomato_marks WHERE id = ?)",
@@ -53,7 +52,7 @@ export async function handlePutMark(
     ? await ctx.db
         .prepare("SELECT * FROM tomato_marks WHERE id = ?")
         .bind(args.mark_id)
-        .first<Record<string, unknown>>()
+        .first<Record<string, unknown> & { kind: string }>()
     : null;
   if (existing && existing.origin !== "local")
     throw new TomatoInputError("无法覆盖云端标注");
@@ -76,24 +75,10 @@ export async function handlePutMark(
     ? JSON.stringify(args.tags)
     : String(existing?.tags_json ?? "[]");
 
-  await ctx.db
-    .prepare(
-      `INSERT INTO tomato_marks (id, origin, kind, book_id, item_id, para_index, quote_text, note_text, tags_json, created_at, updated_at, deleted_at)
-       VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-       ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, book_id=excluded.book_id, item_id=excluded.item_id, para_index=excluded.para_index, quote_text=excluded.quote_text, note_text=excluded.note_text, tags_json=excluded.tags_json, updated_at=excluded.updated_at, deleted_at=NULL`,
-    )
-    .bind(
-      markId,
-      kind,
-      bookId,
-      itemId,
-      paraIdx,
-      quote,
-      note,
-      tagsJson,
-      existing?.created_at ? Number(existing.created_at) : now,
-      now,
-    )
+  await sql`INSERT INTO tomato_marks (id, origin, kind, book_id, item_id, para_index, quote_text, note_text, tags_json, created_at, updated_at, deleted_at)
+       VALUES (${markId}, 'local', ${kind}, ${bookId}, ${itemId}, ${paraIdx}, ${quote}, ${note}, ${tagsJson}, ${existing?.created_at ? Number(existing.created_at) : now}, ${now}, NULL)
+       ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, book_id=excluded.book_id, item_id=excluded.item_id, para_index=excluded.para_index, quote_text=excluded.quote_text, note_text=excluded.note_text, tags_json=excluded.tags_json, updated_at=excluded.updated_at, deleted_at=NULL`
+    .prepare(ctx.db)
     .run();
 
   const row = await ctx.db
@@ -105,16 +90,9 @@ export async function handlePutMark(
       ctx.db
         .prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?")
         .bind(row.seq),
-      ctx.db
-        .prepare(
-          "INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?,?,?,?)",
-        )
-        .bind(
-          row.seq,
-          tokenizeForIndex(quote),
-          tokenizeForIndex(note),
-          tokenizeForIndex(JSON.parse(tagsJson).join(" ")),
-        ),
+      sql`INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (${row.seq},${tokenizeForIndex(quote)},${tokenizeForIndex(note)},${tokenizeForIndex(JSON.parse(tagsJson).join(" "))})`.prepare(
+        ctx.db,
+      ),
     ]);
   }
   const full = await ctx.db
@@ -295,7 +273,7 @@ async function backfillBookBodyFts(
         "SELECT id, item_id, title, upstream_version, active_r2_key, body_indexed_bytes FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL AND body_indexed_hash IS NULL ORDER BY chapter_order ASC LIMIT 100",
       )
       .bind(bookId)
-      .all<Record<string, unknown>>();
+      .all<Record<string, unknown> & { id: number }>();
     const pending = rows.results.filter(
       (r) => !attempted.has(String(r.item_id)),
     );
@@ -354,21 +332,15 @@ async function backfillBookBodyFts(
         ctx.db
           .prepare("DELETE FROM tomato_chapter_body_fts WHERE rowid = ?")
           .bind(r.id),
-        ctx.db
-          .prepare(
-            "INSERT INTO tomato_chapter_body_fts (rowid, body_bi) VALUES (?,?)",
-          )
-          .bind(r.id, tokens),
-        ctx.db
-          .prepare(
-            "UPDATE tomato_chapters SET body_indexed_hash = active_content_hash, body_indexed_bytes = ? WHERE id = ?",
-          )
-          .bind(est, r.id),
-        ctx.db
-          .prepare(
-            "UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes + ?), updated_at = ? WHERE id = 1",
-          )
-          .bind(delta, now),
+        sql`INSERT INTO tomato_chapter_body_fts (rowid, body_bi) VALUES (${r.id},${tokens})`.prepare(
+          ctx.db,
+        ),
+        sql`UPDATE tomato_chapters SET body_indexed_hash = active_content_hash, body_indexed_bytes = ${est} WHERE id = ${r.id}`.prepare(
+          ctx.db,
+        ),
+        sql`UPDATE tomato_app_state SET chapter_body_fts_bytes = MAX(0, chapter_body_fts_bytes + ${delta}), updated_at = ${now} WHERE id = 1`.prepare(
+          ctx.db,
+        ),
       ]);
     }
   }
@@ -399,27 +371,13 @@ export async function handleManageLibrary(
   const now = ctx.now();
 
   if (action === "start_archive") {
-    await ctx.db
-      .prepare(
-        "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
-      )
-      .bind(bookId, now, now)
+    await sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${bookId}, '', ${now}, ${now})`
+      .prepare(ctx.db)
       .run();
-    await ctx.db
-      .prepare(
-        `INSERT INTO tomato_archive_jobs (book_id, status, start_order, end_order, cursor_order, contiguous_item_id, total_chapters, completed_chapters, failed_chapters, retry_pass, build_fulltext_index, batch_size, batches_per_slice, pacing_ms, next_run_at, consecutive_errors, degraded_streak, heartbeat_at, created_at, updated_at)
-         VALUES (?, 'queued', ?, ?, ?, '', 0, 0, 0, 0, ?, 30, 6, 1350, 0, 0, 0, 0, ?, ?)
-         ON CONFLICT(book_id) DO UPDATE SET status='queued', start_order=excluded.start_order, end_order=excluded.end_order, cursor_order=excluded.cursor_order, contiguous_item_id='', total_chapters=0, completed_chapters=0, failed_chapters=0, retry_pass=0, build_fulltext_index=excluded.build_fulltext_index, batch_size=30, batches_per_slice=6, pacing_ms=1350, next_run_at=0, consecutive_errors=0, degraded_streak=0, heartbeat_at=0, last_error_code=NULL, started_at=NULL, finished_at=NULL, created_at=excluded.created_at, updated_at=excluded.updated_at`,
-      )
-      .bind(
-        bookId,
-        args.start_order ?? 0,
-        args.end_order ?? null,
-        args.start_order ?? 0,
-        args.build_fulltext_index === false ? 0 : 1,
-        now,
-        now,
-      )
+    await sql`INSERT INTO tomato_archive_jobs (book_id, status, start_order, end_order, cursor_order, contiguous_item_id, total_chapters, completed_chapters, failed_chapters, retry_pass, build_fulltext_index, batch_size, batches_per_slice, pacing_ms, next_run_at, consecutive_errors, degraded_streak, heartbeat_at, created_at, updated_at)
+         VALUES (${bookId}, 'queued', ${args.start_order ?? 0}, ${args.end_order ?? null}, ${args.start_order ?? 0}, '', 0, 0, 0, 0, ${args.build_fulltext_index === false ? 0 : 1}, 30, 6, 1350, 0, 0, 0, 0, ${now}, ${now})
+         ON CONFLICT(book_id) DO UPDATE SET status='queued', start_order=excluded.start_order, end_order=excluded.end_order, cursor_order=excluded.cursor_order, contiguous_item_id='', total_chapters=0, completed_chapters=0, failed_chapters=0, retry_pass=0, build_fulltext_index=excluded.build_fulltext_index, batch_size=30, batches_per_slice=6, pacing_ms=1350, next_run_at=0, consecutive_errors=0, degraded_streak=0, heartbeat_at=0, last_error_code=NULL, started_at=NULL, finished_at=NULL, created_at=excluded.created_at, updated_at=excluded.updated_at`
+      .prepare(ctx.db)
       .run();
     if (args.build_fulltext_index !== false) {
       await ctx.db
@@ -444,26 +402,17 @@ export async function handleManageLibrary(
   let statusMessage: string | null = null;
 
   if (action === "pause_archive") {
-    await ctx.db
-      .prepare(
-        "UPDATE tomato_archive_jobs SET status = 'paused', updated_at = ? WHERE book_id = ? AND status IN ('queued','running','cooldown')",
-      )
-      .bind(now, bookId)
+    await sql`UPDATE tomato_archive_jobs SET status = 'paused', updated_at = ${now} WHERE book_id = ${bookId} AND status IN ('queued','running','cooldown')`
+      .prepare(ctx.db)
       .run();
   } else if (action === "resume_archive") {
-    await ctx.db
-      .prepare(
-        "UPDATE tomato_archive_jobs SET status = 'queued', cursor_order = CASE WHEN status IN ('partial','failed','cancelled') THEN start_order ELSE cursor_order END, contiguous_item_id = CASE WHEN status IN ('partial','failed','cancelled') THEN '' ELSE contiguous_item_id END, retry_pass = 0, consecutive_errors = 0, degraded_streak = 0, next_run_at = 0, last_error_code = NULL, finished_at = NULL, updated_at = ? WHERE book_id = ? AND status IN ('paused','cooldown','failed','partial','cancelled')",
-      )
-      .bind(now, bookId)
+    await sql`UPDATE tomato_archive_jobs SET status = 'queued', cursor_order = CASE WHEN status IN ('partial','failed','cancelled') THEN start_order ELSE cursor_order END, contiguous_item_id = CASE WHEN status IN ('partial','failed','cancelled') THEN '' ELSE contiguous_item_id END, retry_pass = 0, consecutive_errors = 0, degraded_streak = 0, next_run_at = 0, last_error_code = NULL, finished_at = NULL, updated_at = ${now} WHERE book_id = ${bookId} AND status IN ('paused','cooldown','failed','partial','cancelled')`
+      .prepare(ctx.db)
       .run();
     await ctx.wakeArchive();
   } else if (action === "cancel_archive") {
-    await ctx.db
-      .prepare(
-        "UPDATE tomato_archive_jobs SET status = 'cancelled', finished_at = ?, updated_at = ? WHERE book_id = ? AND status IN ('queued','running','paused','cooldown')",
-      )
-      .bind(now, now, bookId)
+    await sql`UPDATE tomato_archive_jobs SET status = 'cancelled', finished_at = ${now}, updated_at = ${now} WHERE book_id = ${bookId} AND status IN ('queued','running','paused','cooldown')`
+      .prepare(ctx.db)
       .run();
   } else if (action === "step_archive") {
     if (!ctx.runArchiveSliceNow)
@@ -474,18 +423,12 @@ export async function handleManageLibrary(
     action === "disable_fulltext_index"
   ) {
     const enable = action === "enable_fulltext_index";
-    await ctx.db
-      .prepare(
-        "UPDATE tomato_books SET fulltext_indexed = ?, updated_at = ? WHERE book_id = ?",
-      )
-      .bind(enable ? 1 : 0, now, bookId)
+    await sql`UPDATE tomato_books SET fulltext_indexed = ${enable ? 1 : 0}, updated_at = ${now} WHERE book_id = ${bookId}`
+      .prepare(ctx.db)
       .run();
     if (!enable) {
-      await ctx.db
-        .prepare(
-          "UPDATE tomato_archive_jobs SET build_fulltext_index = 0, updated_at = ? WHERE book_id = ?",
-        )
-        .bind(now, bookId)
+      await sql`UPDATE tomato_archive_jobs SET build_fulltext_index = 0, updated_at = ${now} WHERE book_id = ${bookId}`
+        .prepare(ctx.db)
         .run();
       await removeBodyFtsForBook(ctx.db, bookId, now);
     } else {
@@ -520,16 +463,12 @@ export async function handleManageLibrary(
           "UPDATE tomato_chapters SET active_r2_key = NULL, active_content_hash = NULL, body_source_version = '', body_indexed_hash = NULL, body_indexed_bytes = 0 WHERE book_id = ?",
         )
         .bind(bookId),
-      ctx.db
-        .prepare(
-          "UPDATE tomato_books SET fulltext_indexed = 0, updated_at = ? WHERE book_id = ?",
-        )
-        .bind(now, bookId),
-      ctx.db
-        .prepare(
-          "UPDATE tomato_archive_jobs SET status = 'cancelled', cursor_order = start_order, contiguous_item_id = '', completed_chapters = 0, failed_chapters = 0, retry_pass = 0, next_run_at = 0, consecutive_errors = 0, degraded_streak = 0, heartbeat_at = 0, build_fulltext_index = 0, last_error_code = 'PURGED', finished_at = ?, updated_at = ? WHERE book_id = ?",
-        )
-        .bind(now, now, bookId),
+      sql`UPDATE tomato_books SET fulltext_indexed = 0, updated_at = ${now} WHERE book_id = ${bookId}`.prepare(
+        ctx.db,
+      ),
+      sql`UPDATE tomato_archive_jobs SET status = 'cancelled', cursor_order = start_order, contiguous_item_id = '', completed_chapters = 0, failed_chapters = 0, retry_pass = 0, next_run_at = 0, consecutive_errors = 0, degraded_streak = 0, heartbeat_at = 0, build_fulltext_index = 0, last_error_code = 'PURGED', finished_at = ${now}, updated_at = ${now} WHERE book_id = ${bookId}`.prepare(
+        ctx.db,
+      ),
     ]);
     return {
       action,

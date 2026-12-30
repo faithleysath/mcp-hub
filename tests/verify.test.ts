@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -10,7 +11,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedPaths, features, select } from "../scripts/verify-plan";
+import {
+  changedPaths,
+  features,
+  select,
+  suites,
+  toolingPattern,
+} from "../scripts/verify-plan";
 import {
   cards,
   contractDiff,
@@ -18,24 +25,50 @@ import {
   report,
 } from "../scripts/verify-report";
 
-it("keeps the index and runnable journeys in sync", () => {
-  const dir = ".agents/skills/verify-mcp-hub/features";
-  const index = readFileSync(dir + "/README.md", "utf8");
-  expect(readdirSync(dir).sort()).toEqual(
-    ["README.md", ...features.map((f) => f.id + ".md")].sort(),
-  );
+it("selects each journey cleanly and maps every test file and suite entry", () => {
   for (const f of features) {
-    expect(index.split("(" + f.id + ".md)")).toHaveLength(2);
-    for (const field of [f.drive, f.expect, f.entry])
-      expect(field).toBeTruthy();
     expect(select([f.id]).full).toBe(false);
   }
   expect(() => select(["unknown"])).toThrow();
   expect(select(["auth-revocation", "app-account-connect"]).checks).toEqual(
     expect.arrayContaining(["auth", "accounts"]),
   );
+  expect(select([], ["web/client/connect.ts"]).tasks.flat()).toContain(
+    "web/client/ui.test.ts",
+  );
+  for (const [name, entries] of Object.entries(suites)) {
+    for (const entry of entries) {
+      expect(entry.endsWith("-"), `${name}: ${entry}`).toBe(false);
+      expect(
+        ["", ".ts", ".tsx", ".test.ts", ".test.tsx"].some((ext) =>
+          existsSync(entry + ext),
+        ),
+        `missing suite target ${name}: ${entry}`,
+      ).toBe(true);
+    }
+  }
+  const allTests = [
+    ...readdirSync("tests", { recursive: true, encoding: "utf8" })
+      .filter((p) => /\.test\.tsx?$/.test(p))
+      .map((p) => "tests/" + p),
+    ...readdirSync("web/client", { encoding: "utf8" })
+      .filter((p) => /\.test\.tsx?$/.test(p))
+      .map((p) => "web/client/" + p),
+  ];
+  for (const file of allTests) {
+    if (toolingPattern.test(file)) continue;
+    const matched = features.filter((f) =>
+      f.paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p)),
+    );
+    expect(matched.length, `unmapped or ambiguous test: ${file}`).toBe(1);
+  }
 });
 it.each([
+  ["web/client/app-account.ts", "accounts"],
+  ["web/client/app-account-qr-state.ts", "accounts"],
+  ["web/client/app-account.test.ts", "accounts"],
+  ["web/views/pages/detail.tsx", "accounts"],
+  ["web/client/connect.ts", "auth"],
   ["gateway/apps/provider.ts", "accounts"],
   ["gateway/adapters/netease-music/account.ts", "accounts"],
   ["servers/netease-music/tools.ts", "discovery"],
@@ -107,11 +140,11 @@ it("falls back to the full ordered gate", () => {
     ["servers/new/tools.ts"],
   ]) {
     expect(select([], paths).tasks.map((a) => a.join(" "))).toEqual([
+      "run build",
       "run lint",
       "run typecheck",
       "run catalog:check",
       "test",
-      "run build",
       "run dry",
     ]);
   }

@@ -1,4 +1,4 @@
-import { selectByIds } from "../../../../shared/d1";
+import { sql, selectByIds } from "../../../../shared/d1";
 import { jsonBytes } from "../../../../shared/search-budget";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { bookWindowSec, FRESHNESS_SECONDS } from "../../freshness/matrix";
@@ -94,19 +94,15 @@ export async function handleGetBook(
   if (view === "detail") {
     const bookId = requireId(args.book_id, "book_id");
     const load = () =>
-      ctx.db
-        .prepare(
-          `SELECT b.*,s.payload_json,h.in_shelf FROM tomato_books b
+      sql`SELECT b.*,s.payload_json,h.in_shelf FROM tomato_books b
       LEFT JOIN tomato_snapshots s ON s.cache_key='detail:'||b.book_id AND s.fetched_at=b.detail_fetched_at
-      LEFT JOIN tomato_shelf h ON h.book_id=b.book_id AND h.synced_at>=?
-      WHERE b.book_id=?`,
-        )
-        .bind(
-          ctx.account && !ctx.account.connected
-            ? Number.MAX_SAFE_INTEGER
-            : (ctx.account?.connected_at ?? 0),
-          bookId,
-        )
+      LEFT JOIN tomato_shelf h ON h.book_id=b.book_id AND h.synced_at>=${
+        ctx.account && !ctx.account.connected
+          ? Number.MAX_SAFE_INTEGER
+          : (ctx.account?.connected_at ?? 0)
+      }
+      WHERE b.book_id=${bookId}`
+        .prepare(ctx.db)
         .first<BookRow>();
     const local = await load();
     const card = (row: BookRow) => ({
@@ -139,16 +135,8 @@ export async function handleGetBook(
       await upsertBooks(ctx.db, [detailBook(bookId, data, now)], now, {
         fullDetail: true,
       });
-      await ctx.db
-        .prepare(
-          `INSERT INTO tomato_snapshots(cache_key,lane,api_id,tier,entity_id,payload_json,fetched_at) VALUES(?,'public','API-088','F2',?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`,
-        )
-        .bind(
-          "detail:" + bookId,
-          bookId,
-          JSON.stringify(detailFields(data)),
-          now,
-        )
+      await sql`INSERT INTO tomato_snapshots(cache_key,lane,api_id,tier,entity_id,payload_json,fetched_at) VALUES(${"detail:" + bookId},'public','API-088','F2',${bookId},${JSON.stringify(detailFields(data))},${now}) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`
+        .prepare(ctx.db)
         .run();
       const row = await load();
       if (!row) throw new TomatoError("REQUEST_FAILED", "Book unavailable");
@@ -448,12 +436,10 @@ export async function handleGetDirectory(
       )
       .bind(bookId)
       .first<{ n: number }>();
-    const rows = await ctx.db
-      .prepare(
-        "SELECT * FROM tomato_chapters WHERE book_id = ? ORDER BY chapter_order ASC LIMIT ? OFFSET ?",
-      )
-      .bind(bookId, args.limit ?? 50, args.offset ?? 0)
-      .all<Record<string, unknown>>();
+    const rows =
+      await sql`SELECT * FROM tomato_chapters WHERE book_id = ${bookId} ORDER BY chapter_order ASC LIMIT ${args.limit ?? 50} OFFSET ${args.offset ?? 0}`
+        .prepare(ctx.db)
+        .all<Record<string, unknown>>();
     let chapters = rows.results.map((r) => ({
       ...directoryEntry(r),
       summary_text: r.summary_text || undefined,
@@ -482,8 +468,7 @@ export async function handleGetDirectory(
     const r = await ctx.api.pub.itemInfo(ids, args.book_id);
     const data = asArray(r.data);
     const localRes = await selectByIds<Record<string, unknown>>(ctx.db, ids, {
-      before:
-        "SELECT item_id,book_id,content_md5, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id",
+      before: sql`SELECT item_id,book_id,content_md5, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id`,
     });
     const localMap = new Map(localRes.map((row) => [String(row.item_id), row]));
     const items = data.map((it: unknown, i: number) => {
@@ -541,7 +526,7 @@ export async function handleGetDirectory(
     });
   const stmts: D1PreparedStatement[] = [];
   const localRows = await selectByIds<Record<string, unknown>>(ctx.db, ids, {
-    before: "SELECT * FROM tomato_chapters WHERE item_id",
+    before: sql`SELECT * FROM tomato_chapters WHERE item_id`,
   });
   const localMap = new Map(
     localRows
@@ -564,11 +549,9 @@ export async function handleGetDirectory(
     );
     if (summary) {
       stmts.push(
-        ctx.db
-          .prepare(
-            "UPDATE tomato_chapters SET summary_text = ?, summary_fetched_at = ?, updated_at = ? WHERE item_id = ? AND book_id=?",
-          )
-          .bind(summary, ctx.now(), ctx.now(), id, bookId),
+        sql`UPDATE tomato_chapters SET summary_text = ${summary}, summary_fetched_at = ${ctx.now()}, updated_at = ${ctx.now()} WHERE item_id = ${id} AND book_id=${bookId}`.prepare(
+          ctx.db,
+        ),
       );
     }
     const local = localMap.get(id);

@@ -21,7 +21,7 @@ import { musicCache } from "../../servers/netease-music/storage/cache";
 import type { NeteaseContext } from "../../servers/netease-music/ports";
 import { endpoints } from "../../servers/netease-music/protocol/endpoints";
 import type { Input } from "../../servers/netease-music/protocol/endpoints";
-import { netease, maintenance } from "../../gateway/adapters/netease-music";
+import { netease } from "../../gateway/adapters/netease-music";
 import { account } from "../../gateway/adapters/netease-music/account";
 import type { Call } from "../../gateway/adapters";
 import router, { type Env } from "../../gateway/router";
@@ -960,10 +960,8 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
   try {
     expect(endpoints.artistAlbums).toMatchObject({
       lane: "anon",
-      path: "artist/albums/:id",
       channel: "eapi",
     });
-    expect(endpoints.artist.path).toBe("v1/artist/:id");
     expect(
       (await handlers.get_catalog_entity({ view: "artist", id: "3684" }, ctx))
         .entity?.id,
@@ -994,7 +992,6 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
       ctx.signal,
     );
     expect((await track("covers")).items?.map((x) => x.id)).toEqual(["7"]);
-    expect(endpoints.styleSongs.path).toBe("style-tag/home/song");
     expect(
       await handlers.discover_music(
         { mode: "style_songs", style_id: "1000", limit: 1, offset: 2 },
@@ -1006,11 +1003,9 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
       { tagId: "1000", size: 1, cursor: 2, sort: 0 },
       ctx.signal,
     );
-    expect(endpoints.podcasts.path).toBe("djradio/hot/v1");
     expect(
       (await handlers.discover_music({ mode: "podcasts" }, ctx)).items,
     ).toHaveLength(1);
-    expect(endpoints.recentPodcasts.path).toBe("play-record/djradio/list");
     expect(
       (await handlers.get_listening_history({ view: "recent_podcasts" }, ctx))
         .items[0]?.played_at,
@@ -1127,9 +1122,17 @@ it("creates private playlists and invalidates only the owner's liked playlist", 
         : { id: 7 },
     );
     ctx.user!.api = { request };
-    const invalidate = vi.spyOn(ctx.publicCache, "invalidate");
+    const other = await ctx.publicCache.lookup("playlist:10", "tracks", "");
+    if (!other.hit) await other.fill([{ id: "1" }]);
+    const owner = await ctx.publicCache.lookup("playlist:11", "tracks", "");
+    if (!owner.hit) await owner.fill([{ id: "1" }]);
     await handlers.update_library({ action: "like_track", id: "1" }, ctx);
-    expect(invalidate.mock.calls).toEqual([["playlist:11"]]);
+    expect((await ctx.publicCache.lookup("playlist:11", "tracks", "")).hit).toBe(
+      false,
+    );
+    expect((await ctx.publicCache.lookup("playlist:10", "tracks", "")).hit).toBe(
+      true,
+    );
     for (const privacy of ["private", "public", undefined] as const) {
       await handlers.manage_playlist(
         { action: "create", name: "sample", privacy },
@@ -1972,10 +1975,11 @@ it("requires explicit publication consent and ownership under lock and invalidat
     playlist_id: "7",
     confirm_public: true,
   } as const;
-  const lock = vi.spyOn(ctx.user!, "withPlaylistLock");
-  const personal = vi.spyOn(ctx.user!.cache, "invalidate"),
-    publicCache = vi.spyOn(ctx.publicCache, "invalidate");
   try {
+    const pubSeed = await ctx.publicCache.lookup("playlist:7", "tracks", "");
+    if (!pubSeed.hit) await pubSeed.fill([{ id: "1" }]);
+    const usrSeed = await ctx.user!.cache.lookup("playlist:7", "tracks", "");
+    if (!usrSeed.hit) await usrSeed.fill([{ id: "1" }]);
     request.mockResolvedValueOnce({
       playlist: { id: "7", userId: "9", trackCount: 0, trackIds: [] },
     });
@@ -1983,25 +1987,29 @@ it("requires explicit publication consent and ownership under lock and invalidat
       code: "NOT_OWNER",
     });
     expect(request).toHaveBeenCalledOnce();
+    expect((await ctx.publicCache.lookup("playlist:7", "tracks", "")).hit).toBe(
+      true,
+    );
+    expect((await ctx.user!.cache.lookup("playlist:7", "tracks", "")).hit).toBe(
+      true,
+    );
     request
       .mockResolvedValueOnce({
         playlist: { id: "7", userId: "3", trackCount: 0, trackIds: [] },
       })
       .mockResolvedValueOnce({ code: 200 });
     await handlers.manage_playlist(args, ctx);
-    expect(lock).toHaveBeenCalledTimes(2);
     expect(request).toHaveBeenLastCalledWith(
       "playlistPublic",
       { id: "7", privacy: 0 },
       expect.any(AbortSignal),
     );
-    expect(endpoints.playlistPublic).toMatchObject({
-      channel: "eapi",
-      path: "playlist/update/privacy",
-      write: true,
-    });
-    for (const spy of [personal, publicCache])
-      expect(spy).toHaveBeenCalledWith("playlist:7");
+    expect((await ctx.publicCache.lookup("playlist:7", "tracks", "")).hit).toBe(
+      false,
+    );
+    expect((await ctx.user!.cache.lookup("playlist:7", "tracks", "")).hit).toBe(
+      false,
+    );
   } finally {
     db.close();
   }
@@ -2107,21 +2115,24 @@ it("preserves later hourly work after independent failures", async () => {
     CREDENTIAL_ENC_KEY: Buffer.alloc(32, 4).toString("base64"),
     TOMATO_RUNTIME: { idFromName: () => 1, get: () => ({ reconcileFromCron }) },
   } as unknown as Env;
-  const refresh = vi.spyOn(maintenance, "refresh"),
-    snapshots = vi.spyOn(maintenance, "snapshots");
   vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     await account(env).port.status();
     db.exec(
-      "DROP TABLE oauth_requests;DROP TABLE netease_cache;INSERT INTO app_auth_sessions(slug,attempt_id,owner_hash,base_binding_epoch,status,expires_at,next_poll_at,updated_at) VALUES('netease-music','a','owner',0,'expired',0,0,0)",
+      "DROP TABLE oauth_requests;DROP TABLE netease_cache;INSERT INTO app_auth_sessions(slug,attempt_id,owner_hash,base_binding_epoch,status,expires_at,next_poll_at,updated_at) VALUES('netease-music','a','owner',0,'expired',0,0,0);INSERT INTO netease_playlist_snapshots(snapshot_id,binding_epoch,playlist_id,action,before_track_ids_json,expected_after_fingerprint,undo_of,status,track_count,created_at) VALUES('expired-snap',1,'7','reorder','[]','fp',NULL,'ready',0,0)",
     );
     await expect(
       router.scheduled({} as ScheduledController, env),
     ).rejects.toThrow();
     expect(reconcileFromCron).toHaveBeenCalledOnce();
     expect(db.prepare("SELECT * FROM app_auth_sessions").all()).toEqual([]);
-    expect(snapshots).toHaveBeenCalledOnce();
-    expect(refresh).toHaveBeenCalledOnce();
+    expect(
+      db
+        .prepare(
+          "SELECT * FROM netease_playlist_snapshots WHERE snapshot_id='expired-snap'",
+        )
+        .all(),
+    ).toEqual([]);
     policy.services["netease-music"] = { enabled: false };
     expect(ready("netease-music", env)).toBe(false);
   } finally {

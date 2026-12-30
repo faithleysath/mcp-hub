@@ -10,19 +10,19 @@ export const profileFields = {
   signature: z.string().optional().describe("个人简介，最多一百六十字"),
 };
 export const lyrics = z.strictObject({
-  lrc: z.string(),
-  translation: z.string().optional(),
-  romanization: z.string().optional(),
-  yrc: z.string().optional(),
+  lrc: z.string().describe("带时间标签的原文歌词"),
+  translation: z.string().optional().describe("译文歌词，可能含时间标签"),
+  romanization: z.string().optional().describe("按发音转写的歌词"),
+  yrc: z.string().optional().describe("逐字时间轴歌词"),
   nolyric: z.boolean().optional().describe("上游明确标为纯音乐"),
   uncollected: z.boolean().optional().describe("上游未收录歌词"),
   lyric_user: z.string().optional().describe("歌词贡献者"),
   trans_user: z.string().optional().describe("翻译贡献者"),
 });
 export const card = z.strictObject({
-  id,
-  name: z.string(),
-  artists: z.array(z.string()).optional(),
+  id: id.describe("平台资源编号，保留数字字符串"),
+  name: z.string().describe("资源展示名"),
+  artists: z.array(z.string()).optional().describe("按署名顺序排列的艺人"),
   added_at: z
     .int()
     .nullable()
@@ -33,19 +33,19 @@ export const card = z.strictObject({
     .nullable()
     .optional()
     .describe("红心歌单中的加入时刻，毫秒时间戳。"),
-  played_at: z.int().nullable().optional(),
+  played_at: z.int().nullable().optional().describe("本人播放的毫秒时间戳"),
   play_count: z
     .int()
     .optional()
     .describe("资源播放次数，听歌排行中为本人播放次数"),
-  liked: z.boolean().optional(),
+  liked: z.boolean().optional().describe("本人是否已标红心"),
   description: z
     .string()
     .optional()
     .describe("简介，列表最多八十字，详情最多一千字"),
   track_count: z.int().optional().describe("歌单、专辑或艺人的曲目总数"),
   duration_ms: z.int().optional().describe("歌曲或节目时长，毫秒"),
-  album: z.string().optional(),
+  album: z.string().optional().describe("所属专辑名"),
   album_id: id.optional().describe("所属专辑编号"),
   artist_ids: z.array(id).optional().describe("有编号的艺人，顺序与署名一致"),
   alias: z.array(z.string()).optional().describe("别名或译名"),
@@ -64,7 +64,8 @@ export const card = z.strictObject({
         .describe("当前通道有可播码率，不代表本人完整权益"),
       cannot_listen_reason: z.int().optional().describe("上游限制原因码"),
     })
-    .optional(),
+    .optional()
+    .describe("当前通道的版权与音质限制"),
   recommend_reason: z.string().optional().describe("日推理由"),
   copywriter: z.string().optional().describe("歌单推荐语"),
   recommended: z.boolean().optional().describe("心动模式是否为新推荐"),

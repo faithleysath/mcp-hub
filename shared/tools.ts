@@ -45,42 +45,82 @@ export const tools = [
         "service_instructions",
       ],
       properties: {
-        total: { type: "integer", minimum: 0 },
-        limit: { type: "integer" },
-        returned: { type: "integer" },
-        cursor: { type: ["string", "null"] },
-        next_cursor: { type: ["string", "null"] },
-        notice: { type: "string" },
+        total: {
+          description: "匹配条件的工具总数",
+          type: "integer",
+          minimum: 0,
+        },
+        limit: { description: "本次请求的条数上限", type: "integer" },
+        returned: {
+          description: "本页实际条数，受字节预算影响",
+          type: "integer",
+        },
+        cursor: { description: "当前页的起始位置", type: ["string", "null"] },
+        next_cursor: {
+          description: "沿用检索条件续页，末页为空",
+          type: ["string", "null"],
+        },
+        notice: { description: "当前可见范围的补充说明", type: "string" },
         service_instructions: {
+          description: "按服务标识索引的调用约定",
           type: "object",
           additionalProperties: { type: "string" },
         },
         items: {
+          description: "按匹配度排列的工具定义",
           type: "array",
           items: {
             type: "object",
             additionalProperties: false,
             required: ["id", "signature", "title"],
             properties: {
-              signature: { type: "string" },
-              title: { type: "string" },
-              id: { type: "string" },
-              service: { type: "string" },
-              name: { type: "string" },
-              description: { type: "string" },
+              signature: {
+                description: "代码沙箱内的调用路径和参数、返回类型",
+                type: "string",
+              },
+              title: { description: "面向用户的工具短名", type: "string" },
+              id: { description: "服务与工具组成的限定名", type: "string" },
+              service: {
+                description: "工具所属服务的挂载标识",
+                type: "string",
+              },
+              name: { description: "服务内的调用名", type: "string" },
+              description: {
+                description: "选择时机与行为边界",
+                type: "string",
+              },
               annotations: {
+                description: "工具的读写与外部访问提示",
                 type: "object",
                 additionalProperties: false,
                 required: Object.keys(readOnly),
-                properties: Object.fromEntries(
-                  Object.keys(readOnly).map((key) => [
-                    key,
-                    { type: "boolean" },
-                  ]),
-                ),
+                properties: {
+                  readOnlyHint: {
+                    type: "boolean",
+                    description: "是否只读业务数据",
+                  },
+                  destructiveHint: {
+                    type: "boolean",
+                    description: "是否可能造成破坏性变更",
+                  },
+                  idempotentHint: {
+                    type: "boolean",
+                    description: "重复执行是否无额外影响",
+                  },
+                  openWorldHint: {
+                    type: "boolean",
+                    description: "是否可能接触外部实体",
+                  },
+                },
               },
-              inputSchema: { type: "object" },
-              outputSchema: { type: "object" },
+              inputSchema: {
+                description: "详情模式的参数约束",
+                type: "object",
+              },
+              outputSchema: {
+                description: "详情模式的结构化结果约束",
+                type: "object",
+              },
             },
           },
         },
@@ -102,8 +142,13 @@ export const tools = [
       required: ["value", "logs"],
       properties: {
         value: {},
-        logs: { type: "array", items: { type: "string" } },
+        logs: {
+          description: "按执行顺序收集的控制台输出",
+          type: "array",
+          items: { type: "string" },
+        },
         failed_calls: {
+          description: "包括被代码捕获的子调用失败",
           type: "array",
           minItems: 1,
           maxItems: 16,
@@ -112,9 +157,18 @@ export const tools = [
             additionalProperties: false,
             required: ["seq", "tool", "code"],
             properties: {
-              seq: { type: "integer", minimum: 1, maximum: 16 },
-              tool: { type: "string" },
-              code: { type: "string", enum: [...failureCodes] },
+              seq: {
+                description: "从一开始的子调用序号",
+                type: "integer",
+                minimum: 1,
+                maximum: 16,
+              },
+              tool: { description: "失败子调用的工具标识", type: "string" },
+              code: {
+                description: "失败分类，供判断后续处理",
+                type: "string",
+                enum: [...failureCodes],
+              },
             },
           },
         },

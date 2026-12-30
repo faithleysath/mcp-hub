@@ -15,7 +15,7 @@ export function echoTool(service: ServiceSlug) {
     output: z.strictObject({
       echo: z.string().describe("请求中发送的原文。"),
       service: z.literal(service).describe("收到请求的服务标识。"),
-      freshness: freshnessSchema,
+      freshness: freshnessSchema.describe("数据采集时间与缓存有效期"),
     }),
     openWorld: false,
   });

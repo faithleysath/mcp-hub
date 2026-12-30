@@ -1,3 +1,4 @@
+import { sql } from "../../../shared/d1";
 import { createHash } from "node:crypto";
 import { makeFreshness } from "../../../shared/contracts";
 import { TomatoError } from "../errors";
@@ -135,17 +136,15 @@ export async function readWithSnapshot<T>(opts: {
   const accountScope =
     opts.lane === "user" ? (opts.accountScope ?? "bound") : "";
   const cacheKey = `${opts.lane}:${opts.apiId}:${accountScope}:${opts.entityId ?? ""}:${snapshotKey(opts.params)}`;
-  const row = await opts.db
-    .prepare(
-      "SELECT payload_json, stale_hint, fetched_at, lane FROM tomato_snapshots WHERE cache_key = ? AND lane = ?",
-    )
-    .bind(cacheKey, opts.lane)
-    .first<{
-      payload_json: string;
-      stale_hint: number;
-      fetched_at: number;
-      lane: string;
-    }>();
+  const row =
+    await sql`SELECT payload_json, stale_hint, fetched_at, lane FROM tomato_snapshots WHERE cache_key = ${cacheKey} AND lane = ${opts.lane}`
+      .prepare(opts.db)
+      .first<{
+        payload_json: string;
+        stale_hint: number;
+        fetched_at: number;
+        lane: string;
+      }>();
 
   const fetchedMs = row?.fetched_at ?? opts.now;
   const { ageSec, fresh } = judgeFreshness({
@@ -214,20 +213,8 @@ export async function readWithSnapshot<T>(opts: {
         if (meaningful) {
           if (flightSignal.aborted)
             throw new TomatoError("INTERRUPTED", "Cancelled");
-          await opts.db
-            .prepare(
-              "INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, stale_hint, fetched_at) VALUES (?,?,?,?,?,?,?,0,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json, stale_hint=0, fetched_at=excluded.fetched_at",
-            )
-            .bind(
-              cacheKey,
-              opts.lane,
-              accountScope,
-              opts.apiId,
-              opts.tier,
-              opts.entityId ?? "",
-              JSON.stringify(freshResult.value),
-              fetchedAtMs,
-            )
+          await sql`INSERT INTO tomato_snapshots (cache_key, lane, account_scope, api_id, tier, entity_id, payload_json, stale_hint, fetched_at) VALUES (${cacheKey},${opts.lane},${accountScope},${opts.apiId},${opts.tier},${opts.entityId ?? ""},${JSON.stringify(freshResult.value)},0,${fetchedAtMs}) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json, stale_hint=0, fetched_at=excluded.fetched_at`
+            .prepare(opts.db)
             .run();
         }
         return { freshResult, meaningful, fetchedAtMs };

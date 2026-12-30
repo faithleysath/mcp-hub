@@ -20,7 +20,16 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      - run: ./node_modules/.bin/tsx scripts/migrations.ts
+      - name: Secret scan (gitleaks)
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL -o "$tmp/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$tmp/gitleaks.tgz" -C "$tmp" gitleaks
+          "$tmp/gitleaks" dir --redact .
+          "$tmp/gitleaks" git --redact --log-opts=--all
       - run: npm run verify-mcp-hub
         env:
           VERIFY_REPORT: ${{ runner.temp }}/mcp-verify/report
@@ -58,7 +67,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
-        run: ./node_modules/.bin/wrangler deploy --config gateway/wrangler.jsonc >/dev/null 2>&1
+        run: |
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          set +e
+          ./node_modules/.bin/wrangler deploy --config gateway/wrangler.jsonc >"$log" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            codes="$(grep -Eo '\[code: ?[0-9]{4,5}\]' "$log" | grep -Eo '[0-9]{4,5}' | sort -u | paste -sd, - || true)"
+            if [ -n "$codes" ]; then
+              echo "stage=deploy exit=$status cf_codes=$codes" >&2
+            else
+              echo "stage=deploy exit=$status" >&2
+            fi
+            exit "$status"
+          fi
       - name: Verify public pages, isolation and OAuth challenges
         id: smoke
         run: |

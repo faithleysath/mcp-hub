@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import map from "../.agents/skills/verify-mcp-hub/feature-map.json" with { type: "json" };
 
-const suites = {
+export const suites = {
   discovery: [
     "tests/unit/codemode",
     "tests/unit/prompt-localization",
@@ -15,7 +15,7 @@ const suites = {
     "tests/unit/oauth",
     "tests/unit/http",
     "tests/unit/protocol",
-    "tests/unit/connect",
+    "web/client/ui.test.ts",
   ],
   accounts: [
     "tests/integration/netease-accounts",
@@ -26,11 +26,22 @@ const suites = {
     "tests/unit/tomato-vault-qr",
   ],
   business: [
-    "tests/unit/netease-",
-    "tests/integration/netease-",
+    "tests/unit/netease-foundation",
+    "tests/unit/netease-music",
+    "tests/integration/netease-accounts",
     "tests/unit/codemode",
-    "tests/integration/tomato-",
-    "tests/unit/tomato-",
+    "tests/integration/tomato-accounts",
+    "tests/integration/tomato-capabilities",
+    "tests/integration/tomato-handlers",
+    "tests/integration/tomato-library",
+    "tests/integration/tomato-upstream-contract",
+    "tests/unit/tomato-delivery-regressions",
+    "tests/unit/tomato-do",
+    "tests/unit/tomato-expansion",
+    "tests/unit/tomato-golden-parsers",
+    "tests/unit/tomato-model",
+    "tests/unit/tomato-protocol",
+    "tests/unit/tomato-vault-qr",
     "tests/unit/d1",
     "tests/unit/migrations",
   ],
@@ -49,9 +60,10 @@ const suites = {
     "tests/unit/jsx",
     "tests/unit/style-lint",
     "tests/unit/app-account-page",
-    "tests/unit/connect",
   ],
 };
+export const toolingPattern =
+  /^(scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:verify|lint|agents|guardrails|prompt-review))/;
 export const features = map.map((f) => {
   if (
     !/^[a-z]+(?:-[a-z]+)+$/.test(f.id) ||
@@ -102,11 +114,7 @@ export function select(ids: string[], paths?: string[] | null) {
           matched = true;
         }
       }
-    if (
-      /^(scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/verify)/.test(
-        file,
-      )
-    )
+    if (toolingPattern.test(file))
       reasons.add("tooling or shared configuration");
     else if (!matched) reasons.add("unmapped path");
   }
@@ -126,11 +134,11 @@ export function select(ids: string[], paths?: string[] | null) {
   if (!checks.length) throw Error("Empty plan");
   const filters = [...new Set(checks.flatMap((k) => suites[k]))];
   const tasks = [
+    ...(full || checks.includes("portal") ? [["run", "build"]] : []),
     ["run", "lint"],
     ["run", "typecheck"],
     ["run", "catalog:check"],
     full ? ["test"] : ["test", "--", ...filters],
-    ...(full || checks.includes("portal") ? [["run", "build"]] : []),
     ...(full ? [["run", "dry"]] : []),
   ];
   const uncovered = journeys.filter((j) => !j.selected).map((j) => j.id);

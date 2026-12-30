@@ -2,7 +2,11 @@ import { it, expect } from "vitest";
 import { catalog } from "../../catalog";
 import { hub } from "../../shared/tools";
 import { scope } from "../../gateway/mcp/scope";
-import { negotiate, protocol } from "../../gateway/mcp/protocol";
+import {
+  companionNames,
+  negotiate,
+  protocol,
+} from "../../gateway/mcp/protocol";
 
 import {
   InitializeResultSchema,
@@ -90,8 +94,10 @@ it.each(versions)(
           wire.control(modern ? "server/discover" : "initialize", access),
         ),
       );
-      if (e.kind === "hub")
-        expect(hello.instructions).toMatch(/search_tools.*run_code/);
+      if (e.kind === "hub") {
+        expect(hello.instructions).toContain("search_tools");
+        expect(hello.instructions).toContain("run_code");
+      }
       if (!modern) {
         expect(SUPPORTED_PROTOCOL_VERSIONS).toContain(version);
         expect(InitializeResultSchema.parse(hello).instructions).toBe(
@@ -101,18 +107,16 @@ it.each(versions)(
       if (validate)
         expect(validate(hello), JSON.stringify(validate.errors)).toBe(true);
       const list: any = wire.control("tools/list", access);
+      const companion =
+        "fileIO" in e && e.fileIO
+          ? (catalog
+              .find((s) => s.slug === "files")
+              ?.tools.map((t) => t.name)
+              .filter((name) => companionNames.has(name)) ?? [])
+          : [];
       expect(list.tools.map((t: any) => t.name)).toEqual([
         ...e.tools.map((t) => t.name),
-        ...(e.slug === "netease-music"
-          ? [
-              "fetch_file",
-              "put_file",
-              "create_upload",
-              "complete_upload",
-              "get_file",
-              "create_link",
-            ]
-          : []),
+        ...companion,
       ]);
       for (const t of list.tools) {
         expect(!!t.annotations).toBe(version >= "2025-03-26");

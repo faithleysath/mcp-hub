@@ -1,3 +1,4 @@
+import { sql } from "../../../shared/d1";
 import { MusicError } from "../errors";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -25,12 +26,14 @@ type Summary = {
   created_at: number;
 };
 export function snapshotStore(db: D1Database, epoch: number) {
-  const table = "netease_playlist_snapshots";
-  const where =
-    "binding_epoch=? AND playlist_id=? AND snapshot_id=? AND created_at>=?";
+  const table = sql`netease_playlist_snapshots`;
+  const where = (playlist: string, id: string, since: number) =>
+    sql`binding_epoch=${epoch} AND playlist_id=${playlist} AND snapshot_id=${id} AND created_at>=${since}`;
   // Include every status so a later edit cannot expose an older matching fingerprint.
-  const latest = `rowid=(SELECT max(rowid) FROM ${table} WHERE binding_epoch=? AND playlist_id=?)`;
-  const beforeDeadline = "CAST(unixepoch('subsec')*1000 AS INTEGER) < ?";
+  const latest = (playlist: string) =>
+    sql`rowid=(SELECT max(rowid) FROM ${table} WHERE binding_epoch=${epoch} AND playlist_id=${playlist})`;
+  const beforeDeadline = (deadline: number) =>
+    sql`CAST(unixepoch('subsec')*1000 AS INTEGER) < ${deadline}`;
   async function save(
     playlist: string,
     action: Action,
@@ -39,26 +42,15 @@ export function snapshotStore(db: D1Database, epoch: number) {
     original: string | null,
   ) {
     const id = crypto.randomUUID();
-    const insert = db
-      .prepare(`INSERT INTO ${table} VALUES(?,?,?,?,?,?,?,'pending',?,?)`)
-      .bind(
-        id,
-        epoch,
-        playlist,
-        action,
-        JSON.stringify(ids.parse(before)),
-        fingerprint(after),
-        original,
-        before.length,
-        Date.now(),
+    const insert =
+      sql`INSERT INTO ${table} VALUES(${id},${epoch},${playlist},${action},${JSON.stringify(ids.parse(before))},${fingerprint(after)},${original},'pending',${before.length},${Date.now()})`.prepare(
+        db,
       );
     // Keep the source of an undo until its result can be checked, even at the retention limit.
     const prune = original
-      ? db
-          .prepare(
-            `DELETE FROM ${table} WHERE created_at<? OR rowid IN (SELECT rowid FROM ${table} WHERE snapshot_id!=? ORDER BY created_at DESC,rowid DESC LIMIT -1 OFFSET 29)`,
-          )
-          .bind(cutoff(), original)
+      ? sql`DELETE FROM ${table} WHERE created_at<${cutoff()} OR rowid IN (SELECT rowid FROM ${table} WHERE snapshot_id!=${original} ORDER BY created_at DESC,rowid DESC LIMIT -1 OFFSET 29)`.prepare(
+          db,
+        )
       : trim(db);
     await db.batch([insert, prune]);
     return id;
@@ -73,19 +65,13 @@ export function snapshotStore(db: D1Database, epoch: number) {
       return save(playlist, action, before, after, null);
     },
     async discard(playlist: string, deadline: number) {
-      await db
-        .prepare(
-          `DELETE FROM ${table} WHERE binding_epoch=? AND playlist_id=? AND ${beforeDeadline}`,
-        )
-        .bind(epoch, playlist, deadline)
+      await sql`DELETE FROM ${table} WHERE binding_epoch=${epoch} AND playlist_id=${playlist} AND ${beforeDeadline(deadline)}`
+        .prepare(db)
         .run();
     },
     async pending(playlist: string) {
-      return db
-        .prepare(
-          `SELECT snapshot_id,expected_after_fingerprint FROM ${table} WHERE ${latest} AND status='pending' AND created_at>=?`,
-        )
-        .bind(epoch, playlist, cutoff())
+      return sql`SELECT snapshot_id,expected_after_fingerprint FROM ${table} WHERE ${latest(playlist)} AND status='pending' AND created_at>=${cutoff()}`
+        .prepare(db)
         .first<{ snapshot_id: string; expected_after_fingerprint: string }>();
     },
     async confirm(
@@ -96,29 +82,15 @@ export function snapshotStore(db: D1Database, epoch: number) {
     ) {
       const hash = fingerprint(actual),
         since = cutoff();
-      const ready = db
-        .prepare(
-          `UPDATE ${table} SET status='ready' WHERE ${where} AND status='pending' AND expected_after_fingerprint=? AND ${latest} AND ${beforeDeadline} AND
- (undo_of IS NULL OR EXISTS(SELECT 1 FROM ${table} original WHERE original.snapshot_id=${table}.undo_of AND original.binding_epoch=? AND original.playlist_id=? AND original.status='ready' AND original.created_at>=?))`,
-        )
-        .bind(
-          epoch,
-          playlist,
-          id,
-          since,
-          hash,
-          epoch,
-          playlist,
-          deadline,
-          epoch,
-          playlist,
-          since,
+      const ready =
+        sql`UPDATE ${table} SET status='ready' WHERE ${where(playlist, id, since)} AND status='pending' AND expected_after_fingerprint=${hash} AND ${latest(playlist)} AND ${beforeDeadline(deadline)} AND
+ (undo_of IS NULL OR EXISTS(SELECT 1 FROM ${table} original WHERE original.snapshot_id=${table}.undo_of AND original.binding_epoch=${epoch} AND original.playlist_id=${playlist} AND original.status='ready' AND original.created_at>=${since}))`.prepare(
+          db,
         );
-      const consume = db
-        .prepare(
-          `UPDATE ${table} SET status='consumed' WHERE changes()=1 AND status='ready' AND snapshot_id=(SELECT undo_of FROM ${table} WHERE ${where} AND status='ready' AND expected_after_fingerprint=?)`,
-        )
-        .bind(epoch, playlist, id, since, hash);
+      const consume =
+        sql`UPDATE ${table} SET status='consumed' WHERE changes()=1 AND status='ready' AND snapshot_id=(SELECT undo_of FROM ${table} WHERE ${where(playlist, id, since)} AND status='ready' AND expected_after_fingerprint=${hash})`.prepare(
+          db,
+        );
       const [result] = await db.batch([ready, consume]);
       return result?.meta.changes === 1;
     },
@@ -130,42 +102,26 @@ export function snapshotStore(db: D1Database, epoch: number) {
     ) {
       if (fingerprint(actual) === pending.expected_after_fingerprint)
         return this.confirm(playlist, pending.snapshot_id, actual, deadline);
-      await db
-        .prepare(
-          `UPDATE ${table} SET status='rejected' WHERE ${where} AND status='pending' AND ${latest} AND ${beforeDeadline}`,
-        )
-        .bind(
-          epoch,
-          playlist,
-          pending.snapshot_id,
-          cutoff(),
-          epoch,
-          playlist,
-          deadline,
-        )
+      await sql`UPDATE ${table} SET status='rejected' WHERE ${where(playlist, pending.snapshot_id, cutoff())} AND status='pending' AND ${latest(playlist)} AND ${beforeDeadline(deadline)}`
+        .prepare(db)
         .run();
       return false;
     },
     async list() {
       return (
-        await db
-          .prepare(
-            `SELECT snapshot_id,playlist_id,action,track_count,created_at FROM ${table} WHERE binding_epoch=? AND created_at>=? AND status='ready' ORDER BY created_at DESC,rowid DESC LIMIT 30`,
-          )
-          .bind(epoch, cutoff())
+        await sql`SELECT snapshot_id,playlist_id,action,track_count,created_at FROM ${table} WHERE binding_epoch=${epoch} AND created_at>=${cutoff()} AND status='ready' ORDER BY created_at DESC,rowid DESC LIMIT 30`
+          .prepare(db)
           .all<Summary>()
       ).results;
     },
     async undo(playlist: string, id: string, current: string[]) {
-      const row = await db
-        .prepare(
-          `SELECT before_track_ids_json,expected_after_fingerprint FROM ${table} WHERE ${where} AND status='ready'`,
-        )
-        .bind(epoch, playlist, id, cutoff())
-        .first<{
-          before_track_ids_json: string;
-          expected_after_fingerprint: string;
-        }>();
+      const row =
+        await sql`SELECT before_track_ids_json,expected_after_fingerprint FROM ${table} WHERE ${where(playlist, id, cutoff())} AND status='ready'`
+          .prepare(db)
+          .first<{
+            before_track_ids_json: string;
+            expected_after_fingerprint: string;
+          }>();
       if (!row || fingerprint(current) !== row.expected_after_fingerprint)
         throw new MusicError("SNAPSHOT_CONFLICT");
       const target = ids.parse(JSON.parse(row.before_track_ids_json)),

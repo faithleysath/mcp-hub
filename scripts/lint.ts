@@ -19,7 +19,27 @@ import { assets, pages } from "./build";
 import { lintReadmes, readDocs } from "./readme-lint";
 import { agentsContext, lintAgentsDoc } from "./agents-lint";
 import { lintAllPrompts } from "./prompt-lint";
+import { features } from "./verify-plan";
 import meta from "../catalog/meta.json";
+export function verifyIndexErrors(
+  dir = ".agents/skills/verify-mcp-hub/features",
+) {
+  const errors: string[] = [];
+  const index = readFileSync(dir + "/README.md", "utf8");
+  const expected = ["README.md", ...features.map((f) => f.id + ".md")].sort();
+  const actual = readdirSync(dir).sort();
+  if (JSON.stringify(actual) !== JSON.stringify(expected))
+    errors.push(
+      `features directory mismatch: expected ${expected.join(",")}, got ${actual.join(",")}`,
+    );
+  for (const f of features) {
+    if (index.split("(" + f.id + ".md)").length !== 2)
+      errors.push(`features/README.md must link ${f.id}.md exactly once`);
+    for (const field of [f.drive, f.expect, f.entry])
+      if (!field) errors.push(`${f.id}: missing required journey field`);
+  }
+  return errors;
+}
 export function artifact(path: string, src: string) {
   const errors: string[] = [];
   if (/unsafe-(inline|eval)/i.test(src)) errors.push("unsafe");
@@ -43,6 +63,7 @@ export function configErrors(w: {
   workers_dev?: boolean;
   preview_urls?: boolean;
   triggers?: { crons: string[] };
+  ratelimits?: { name: string }[];
 }) {
   const errors: string[] = [];
   const r2 = w.r2_buckets ?? [];
@@ -77,7 +98,9 @@ export function configErrors(w: {
         b.name === "TOMATO_RUNTIME" && b.class_name === "TomatoRuntimeDO",
     ) ||
     !v7?.new_sqlite_classes?.includes("TomatoRuntimeDO") ||
-    JSON.stringify(w.triggers?.crons) !== JSON.stringify(["17 * * * *"])
+    JSON.stringify(w.triggers?.crons) !== JSON.stringify(["17 * * * *"]) ||
+    JSON.stringify((w.ratelimits ?? []).map((x) => x.name)) !==
+      JSON.stringify(["AUTH_PERIMETER"])
   )
     errors.push("wrangler");
 
@@ -179,44 +202,7 @@ export function lint(
     errors.add,
   );
   const raw = (n: Node) => n.getText(file);
-  if (path.startsWith("tests/")) {
-    function scan(n: Node, assignment = false) {
-      if (ast.isVariableDeclaration(n) && n.initializer)
-        vars.set(n.name.getText(file), n.initializer);
-      offset = n.getStart(file);
-      inspect(n);
-      // A fixture may inject a synthetic binding. Reads still go through the policy.
-      if (
-        readsKey(n) &&
-        !(
-          !assignment &&
-          ast.isPropertyAssignment(n) &&
-          ast.isIdentifier(n.name)
-        )
-      )
-        errors.add("credential-vault");
-      n.forEachChild((child) =>
-        scan(
-          child,
-          assignment || (ast.isBinaryExpression(n) && child === n.left),
-        ),
-      );
-    }
-    scan(file);
-    return [...ids];
-  }
-  if (
-    path !== "gateway/policy/files.ts" &&
-    /\{[^{}]*\bFILES\b[^{}]*\}\s*=/.test(src)
-  )
-    errors.add("files");
-  if (
-    path !== "gateway/policy/library.ts" &&
-    /\{[^{}]*\bLIBRARY\b[^{}]*\}\s*=/.test(src)
-  )
-    errors.add("library");
-  const vault = path === "gateway/policy/app-accounts.ts";
-  function readsKey(n: Node) {
+  function readsKey(n: Node, target: string) {
     let key: Node | undefined = ast.isBindingElement(n)
       ? (n.propertyName ?? n.name)
       : ast.isPropertyAccessExpression(n) ||
@@ -235,10 +221,36 @@ export function lint(
     while (ast.isParenthesizedExpression(key) || ast.isAsExpression(key))
       key = key.expression;
     return (
-      (ast.isStringLiteralLikeNode(key) ? key.text : raw(key)) ===
-      "CREDENTIAL_ENC_KEY"
+      (ast.isStringLiteralLikeNode(key) ? key.text : raw(key)) === target
     );
   }
+  if (path.startsWith("tests/")) {
+    function scan(n: Node, assignment = false) {
+      if (ast.isVariableDeclaration(n) && n.initializer)
+        vars.set(n.name.getText(file), n.initializer);
+      offset = n.getStart(file);
+      inspect(n);
+      // A fixture may inject a synthetic binding. Reads still go through the policy.
+      if (
+        readsKey(n, "CREDENTIAL_ENC_KEY") &&
+        !(
+          !assignment &&
+          ast.isPropertyAssignment(n) &&
+          ast.isIdentifier(n.name)
+        )
+      )
+        errors.add("credential-vault");
+      n.forEachChild((child) =>
+        scan(
+          child,
+          assignment || (ast.isBinaryExpression(n) && child === n.left),
+        ),
+      );
+    }
+    scan(file);
+    return [...ids];
+  }
+  const vault = path === "gateway/policy/app-accounts.ts";
   const [layer = "", sub] = path.split("/"),
     client = path.startsWith("web/client/"),
     worker =
@@ -439,7 +451,12 @@ export function lint(
         !typesOnly,
       );
     }
-    if (!vault && readsKey(n)) errors.add("credential-vault");
+    if (!vault && readsKey(n, "CREDENTIAL_ENC_KEY"))
+      errors.add("credential-vault");
+    if (path !== "gateway/policy/files.ts" && readsKey(n, "FILES"))
+      errors.add("files");
+    if (path !== "gateway/policy/library.ts" && readsKey(n, "LIBRARY"))
+      errors.add("library");
     if (ast.isCallExpression(n) || ast.isNewExpression(n)) {
       const fn = prop(n.expression),
         args = n.arguments ?? [];
@@ -474,10 +491,6 @@ export function lint(
       n.kind === K.ElementAccessExpression
     ) {
       const access = prop(n);
-      if (/\.FILES$/.test(access) && path !== "gateway/policy/files.ts")
-        errors.add("files");
-      if (/\.LIBRARY$/.test(access) && path !== "gateway/policy/library.ts")
-        errors.add("library");
       if (
         client &&
         /\.(innerHTML|outerHTML|cssText|style|insertAdjacentHTML)$/.test(access)
@@ -684,12 +697,24 @@ if (import.meta.main) {
     report(
       diagnostic("lintAgentsDoc", "AGENTS.md", error.match(/\d+/)?.[0] ?? "#"),
     );
-  const build = await assets();
-  for (const [p, src] of Object.entries(await pages(build)))
-    check(p, artifact("dist/" + p, src));
-  for (const html of Object.values(renderErrorPages(build.url)))
-    check("auth-error", artifact("auth-error.html", html));
-  check("consent", artifact("consent.html", renderConsentPage(build.url)));
+  for (const error of verifyIndexErrors())
+    report(
+      diagnostic(
+        "verifyIndex",
+        ".agents/skills/verify-mcp-hub/features/README.md",
+        "#",
+        error,
+      ),
+    );
+  const builtDir = process.env.VERIFY_BUILD_DIR;
+  if (!(builtDir && existsSync(join(builtDir, "urls.json")))) {
+    const build = await assets();
+    for (const [p, src] of Object.entries(await pages(build)))
+      check(p, artifact("dist/" + p, src));
+    for (const html of Object.values(renderErrorPages(build.url)))
+      check("auth-error", artifact("auth-error.html", html));
+    check("consent", artifact("consent.html", renderConsentPage(build.url)));
+  }
   check("_headers", artifact("_headers", headers));
   for (const p of [
     "dist/_headers",

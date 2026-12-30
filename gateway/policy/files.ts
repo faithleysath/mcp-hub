@@ -1,3 +1,4 @@
+import { sql } from "../../shared/d1";
 import type { Env } from "../env";
 import { policy } from "../../shared/policy";
 import { start } from "../usage";
@@ -82,11 +83,10 @@ export const meta = (r: Row) =>
     expires_at: r.expires_at,
   });
 export async function ready(env: Env, id: string) {
-  const row = await env.DB.prepare(
-    "SELECT * FROM files WHERE id=? AND state='ready' AND expires_at>?",
-  )
-    .bind(id, Date.now())
-    .first<Row>();
+  const row =
+    await sql`SELECT * FROM files WHERE id=${id} AND state='ready' AND expires_at>${Date.now()}`
+      .prepare(env.DB)
+      .first<Row>();
   if (!row) throw new Fault("NOT_FOUND");
   return row;
 }
@@ -121,25 +121,10 @@ export async function reserve(
       "/" +
       crypto.randomUUID();
   const kind = classifyMime(a.mime_type);
-  const row = await env.DB.prepare(
-    "INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ?,?,?,?,?,?,'pending',?,?,?,? WHERE (SELECT COALESCE(SUM(max_bytes),0) FROM files)+?<=? AND (SELECT COUNT(*) FROM files)<? RETURNING *",
-  )
-    .bind(
-      id,
-      key,
-      a.name,
-      a.mime_type,
-      kind,
-      source,
-      a.size_bytes,
-      now,
-      expires,
-      signed ? Math.min(now + 900000, expires) : 0,
-      a.size_bytes,
-      maxBytes,
-      maxFiles,
-    )
-    .first<Row>();
+  const row =
+    await sql`INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ${id},${key},${a.name},${a.mime_type},${kind},${source},'pending',${a.size_bytes},${now},${expires},${signed ? Math.min(now + 900000, expires) : 0} WHERE (SELECT COALESCE(SUM(max_bytes),0) FROM files)+${a.size_bytes}<=${maxBytes} AND (SELECT COUNT(*) FROM files)<${maxFiles} RETURNING *`
+      .prepare(env.DB)
+      .first<Row>();
   if (!row) throw new LocalRejection("LIMIT_EXCEEDED");
   return row;
 }
@@ -164,20 +149,10 @@ export async function fetchFile(
         new Date(now).toISOString().slice(0, 7) +
         "/" +
         crypto.randomUUID();
-    const row = await env.DB.prepare(
-      "INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ?,?,'download.bin','application/octet-stream','binary','files','pending',min(?,?-used),?,?,0 FROM (SELECT coalesce(sum(max_bytes),0) AS used,count(*) AS slots FROM files) WHERE used<? AND slots<? RETURNING *",
-    )
-      .bind(
-        shortId("f_"),
-        key,
-        limits.fetch_max_bytes,
-        maxBytes,
-        now,
-        now + (input.ttl_sec ?? policy.file_ttl_sec) * 1000,
-        maxBytes,
-        maxFiles,
-      )
-      .first<Row>();
+    const row =
+      await sql`INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ${shortId("f_")},${key},'download.bin','application/octet-stream','binary','files','pending',min(${limits.fetch_max_bytes},${maxBytes}-used),${now},${now + (input.ttl_sec ?? policy.file_ttl_sec) * 1000},0 FROM (SELECT coalesce(sum(max_bytes),0) AS used,count(*) AS slots FROM files) WHERE used<${maxBytes} AND slots<${maxFiles} RETURNING *`
+        .prepare(env.DB)
+        .first<Row>();
     if (!row) throw new LocalRejection("LIMIT_EXCEEDED");
     return await ingest(env, row, input, url, download, signal);
   } catch (e) {
@@ -275,22 +250,10 @@ async function ingest(
     await measured(env, "write_bytes", async () => true, total);
     signal.throwIfAborted();
     const { name, type } = details!;
-    const ready = await env.DB.prepare(
-      "UPDATE files SET name=?,mime_type=?,kind=?,etag=?,size_bytes=?,max_bytes=?,state='ready' WHERE id=? AND object_key=? AND state='pending' AND upload_until=0 AND expires_at>? AND max_bytes>=? RETURNING *",
-    )
-      .bind(
-        name,
-        type,
-        classifyMime(type),
-        obj.etag,
-        total,
-        total,
-        row.id,
-        key,
-        Date.now(),
-        total,
-      )
-      .first<Row>();
+    const ready =
+      await sql`UPDATE files SET name=${name},mime_type=${type},kind=${classifyMime(type)},etag=${obj.etag},size_bytes=${total},max_bytes=${total},state='ready' WHERE id=${row.id} AND object_key=${key} AND state='pending' AND upload_until=0 AND expires_at>${Date.now()} AND max_bytes>=${total} RETURNING *`
+        .prepare(env.DB)
+        .first<Row>();
     if (!ready) throw new Fault("INVALID_RESPONSE");
     signal.throwIfAborted();
     return { file: meta(ready) };
@@ -299,11 +262,10 @@ async function ingest(
     await multipart?.abort().catch(() => {});
     if (!committing) {
       try {
-        const claimed = await env.DB.prepare(
-          "UPDATE files SET state='deleting' WHERE id=? AND object_key=? AND state='pending' AND upload_until=0 RETURNING *",
-        )
-          .bind(row.id, key)
-          .first<Row>();
+        const claimed =
+          await sql`UPDATE files SET state='deleting' WHERE id=${row.id} AND object_key=${key} AND state='pending' AND upload_until=0 RETURNING *`
+            .prepare(env.DB)
+            .first<Row>();
         if (claimed) await purge(env, [claimed], Date.now());
       } catch {
         console.error("File cleanup deferred");
@@ -343,11 +305,10 @@ export async function complete(
   expected?: number,
   signal?: AbortSignal,
 ) {
-  const row = await env.DB.prepare(
-    "SELECT * FROM files WHERE id=? AND state IN ('ready','pending') AND expires_at>?",
-  )
-    .bind(id, Date.now())
-    .first<Row>();
+  const row =
+    await sql`SELECT * FROM files WHERE id=${id} AND state IN ('ready','pending') AND expires_at>${Date.now()}`
+      .prepare(env.DB)
+      .first<Row>();
   if (!row) throw new Fault("NOT_FOUND");
   if (row.state === "ready") return { file: meta(row), changed: false };
   if (
@@ -368,11 +329,10 @@ export async function complete(
     throw new Fault("INVALID_RESPONSE");
   const now = Date.now();
   signal?.throwIfAborted();
-  const updated = await env.DB.prepare(
-    "UPDATE files SET state='ready',size_bytes=?,max_bytes=?,etag=? WHERE id=? AND state='pending' AND expires_at>? AND (upload_until=0 OR upload_until>?) RETURNING *",
-  )
-    .bind(obj.size, obj.size, obj.etag, id, now, now)
-    .first<Row>();
+  const updated =
+    await sql`UPDATE files SET state='ready',size_bytes=${obj.size},max_bytes=${obj.size},etag=${obj.etag} WHERE id=${id} AND state='pending' AND expires_at>${now} AND (upload_until=0 OR upload_until>${now}) RETURNING *`
+      .prepare(env.DB)
+      .first<Row>();
   if (updated) {
     if (row.upload_until) await measured(env, "class_a", async () => true);
     await measured(env, "write_bytes", async () => true, obj.size);
@@ -447,16 +407,15 @@ export async function issue(
     hash = await sha256Hex(token),
     now = Date.now();
   signal?.throwIfAborted();
-  const row = await env.DB.prepare(
-    "INSERT INTO file_links(id,file_id,token_hash,filename,created_at,expires_at) SELECT ?,id,?,coalesce(?,name),?,min(?,expires_at) FROM files WHERE id=? AND state='ready' AND expires_at>? RETURNING id link_id,filename,created_at,expires_at",
-  )
-    .bind(shortId("l_"), hash, name ?? null, now, now + ttl * 1000, id, now)
-    .first<{
-      link_id: string;
-      filename: string;
-      created_at: number;
-      expires_at: number;
-    }>();
+  const row =
+    await sql`INSERT INTO file_links(id,file_id,token_hash,filename,created_at,expires_at) SELECT ${shortId("l_")},id,${hash},coalesce(${name ?? null},name),${now},min(${now + ttl * 1000},expires_at) FROM files WHERE id=${id} AND state='ready' AND expires_at>${now} RETURNING id link_id,filename,created_at,expires_at`
+      .prepare(env.DB)
+      .first<{
+        link_id: string;
+        filename: string;
+        created_at: number;
+        expires_at: number;
+      }>();
   if (!row) throw new Fault("NOT_FOUND");
   return { ...row, url: downloadOrigin(env) + "/d/" + token };
 }
@@ -558,22 +517,21 @@ export function createFilesPort(
 }
 export async function fileStatus(env: Env) {
   const now = Date.now();
-  const storage = await env.DB.prepare(
-    `SELECT coalesce(sum(max_bytes),0) used_bytes,count(*) total_slots_used,
- count(*) FILTER (WHERE state='ready' AND expires_at>?) ready_files,
+  const storage =
+    await sql`SELECT coalesce(sum(max_bytes),0) used_bytes,count(*) total_slots_used,
+ count(*) FILTER (WHERE state='ready' AND expires_at>${now}) ready_files,
  count(*) FILTER (WHERE state='pending') pending_files,
  count(*) FILTER (WHERE state='deleting') deleting_files,
- (SELECT count(*) FROM file_links l JOIN files f ON f.id=l.file_id WHERE l.revoked_at IS NULL AND l.expires_at>? AND f.expires_at>? AND f.state='ready') active_links FROM files`,
-  )
-    .bind(now, now, now)
-    .first<{
-      used_bytes: number;
-      total_slots_used: number;
-      ready_files: number;
-      pending_files: number;
-      deleting_files: number;
-      active_links: number;
-    }>();
+ (SELECT count(*) FROM file_links l JOIN files f ON f.id=l.file_id WHERE l.revoked_at IS NULL AND l.expires_at>${now} AND f.expires_at>${now} AND f.state='ready') active_links FROM files`
+      .prepare(env.DB)
+      .first<{
+        used_bytes: number;
+        total_slots_used: number;
+        ready_files: number;
+        pending_files: number;
+        deleting_files: number;
+        active_links: number;
+      }>();
   if (!storage) throw new Fault("INVALID_RESPONSE");
   const { results } = await env.DB.prepare(
     "SELECT source_service,count(*) file_count,sum(size_bytes) total_bytes FROM files WHERE state='ready' AND expires_at>? GROUP BY source_service",
@@ -646,31 +604,12 @@ export async function updateFile(
       await measured(env, "write_bytes", async () => true, size);
     }
     signal.throwIfAborted();
-    updated = await env.DB.prepare(
-      `UPDATE files SET object_key=?,name=?,mime_type=?,kind=?,expires_at=?,size_bytes=?,max_bytes=?,etag=?
- WHERE id=? AND state='ready' AND expires_at>? AND object_key=? AND etag=? AND name=? AND mime_type=? AND expires_at=?
- AND (SELECT sum(max_bytes) FROM files)+?<=? RETURNING *`,
-    )
-      .bind(
-        key,
-        a.name ?? row.name,
-        mime,
-        kind,
-        expires,
-        size,
-        size,
-        etag,
-        row.id,
-        Date.now(),
-        row.object_key,
-        row.etag,
-        row.name,
-        row.mime_type,
-        row.expires_at,
-        size - row.size_bytes,
-        maxBytes,
-      )
-      .first<Row>();
+    updated =
+      await sql`UPDATE files SET object_key=${key},name=${a.name ?? row.name},mime_type=${mime},kind=${kind},expires_at=${expires},size_bytes=${size},max_bytes=${size},etag=${etag}
+ WHERE id=${row.id} AND state='ready' AND expires_at>${Date.now()} AND object_key=${row.object_key} AND etag=${row.etag} AND name=${row.name} AND mime_type=${row.mime_type} AND expires_at=${row.expires_at}
+ AND (SELECT sum(max_bytes) FROM files)+${size - row.size_bytes}<=${maxBytes} RETURNING *`
+        .prepare(env.DB)
+        .first<Row>();
     if (!updated) {
       const current = await ready(env, row.id);
       if (
@@ -712,11 +651,10 @@ async function purge(env: Env, rows: Row[], now: number) {
 }
 export async function removeFiles(env: Env, ids: string[]) {
   const now = Date.now();
-  const { results } = await env.DB.prepare(
-    "UPDATE files SET state='deleting' WHERE id IN (SELECT value FROM json_each(?)) AND expires_at>? AND (state='ready' OR (state='pending' AND upload_until>?)) RETURNING *",
-  )
-    .bind(JSON.stringify(ids), now, now)
-    .all<Row>();
+  const { results } =
+    await sql`UPDATE files SET state='deleting' WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)})) AND expires_at>${now} AND (state='ready' OR (state='pending' AND upload_until>${now})) RETURNING *`
+      .prepare(env.DB)
+      .all<Row>();
   await purge(env, results, now);
   return {
     deleted_ids: [...new Set(ids)].filter((id) =>
@@ -727,19 +665,16 @@ export async function removeFiles(env: Env, ids: string[]) {
 }
 export async function cleanFiles(env: Env) {
   const now = Date.now();
-  await env.DB.prepare(
-    "DELETE FROM file_links WHERE id IN (SELECT id FROM file_links WHERE expires_at<? OR revoked_at<? LIMIT 2000)",
-  )
-    .bind(now - 86400000, now - 86400000)
+  await sql`DELETE FROM file_links WHERE id IN (SELECT id FROM file_links WHERE expires_at<${now - 86400000} OR revoked_at<${now - 86400000} LIMIT 2000)`
+    .prepare(env.DB)
     .run();
   const job = internal(env);
   let cursor = "";
   for (let batch = 0; batch < 10 && Date.now() - now < 60000; batch++) {
-    const { results } = await env.DB.prepare(
-      "UPDATE files SET state='deleting' WHERE id IN (SELECT id FROM files WHERE id>? AND upload_until<=? AND (state='deleting' OR (state='ready' AND expires_at<=?) OR (state='pending' AND created_at<?)) ORDER BY id LIMIT 100) RETURNING *",
-    )
-      .bind(cursor, now, now, now - 600000)
-      .all<Row>();
+    const { results } =
+      await sql`UPDATE files SET state='deleting' WHERE id IN (SELECT id FROM files WHERE id>${cursor} AND upload_until<=${now} AND (state='deleting' OR (state='ready' AND expires_at<=${now}) OR (state='pending' AND created_at<${now - 600000})) ORDER BY id LIMIT 100) RETURNING *`
+        .prepare(env.DB)
+        .all<Row>();
     try {
       await purge(job, results, now);
     } catch {

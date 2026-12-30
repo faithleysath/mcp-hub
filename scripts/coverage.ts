@@ -4,6 +4,7 @@ import { manifests } from "./catalog";
 import { diagnostic, type Diagnostic } from "./rules";
 import { services } from "../shared/services";
 import { keywords } from "../shared/tool-keywords";
+import { toolTitles } from "../web/content/tool-titles.zh-CN";
 import { toolPolicy, type ServiceManifest, type ToolDef } from "../shared/mcp";
 import { adapters } from "../gateway/adapters";
 import { appAccountProviders } from "../gateway/adapters/app-accounts";
@@ -52,6 +53,8 @@ export function inventory() {
     ids: tools.map((t) => t.id),
     snapshot: tools,
     keywords: Object.keys(keywords),
+    keywordEntries: Object.entries(keywords),
+    toolTitles: Object.entries(toolTitles),
   };
 }
 export function coverage(data = inventory()) {
@@ -156,5 +159,26 @@ export function coverage(data = inventory()) {
   }
   compare("catalog/tools.json", ids, data.ids);
   compare("shared/tool-keywords.ts", ids, data.keywords);
+  for (const [key, value] of data.keywordEntries)
+    if (!value?.trim())
+      report(
+        "catalog/coverage",
+        "shared/tool-keywords.ts",
+        key,
+        "关键词为空",
+      );
+  compare(
+    "web/content/tool-titles.zh-CN.ts",
+    ids,
+    data.toolTitles.map(([key]) => key),
+  );
+  for (const [key, value] of data.toolTitles)
+    if (!value?.trim())
+      report(
+        "catalog/coverage",
+        "web/content/tool-titles.zh-CN.ts",
+        key,
+        "标题为空",
+      );
   return issues;
 }

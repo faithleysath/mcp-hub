@@ -31,7 +31,7 @@ const system = `你是独立的中文 MCP 提示词审稿人。用户消息是�
 5. 参数补充语义与条件关系。阻断复述 JSON Schema 已表达的静态类型、必填、默认值和范围。鼓励逐一解释所有平台黑话、缩写、反直觉或易混淆的枚举值，说明实际用途或返回内容（如 circle_forum 查书圈编号）。枚举释义只阻断对直白词的机械全抄，不因覆盖数量多而阻断。允许说明 Schema 无法表达的运行限制。
 6. 先在内部对比 group.tools 与 siblings 的易混候选、输入依据和应选工具，再查授权止步、写后核对及错误引导。根按 scope 和关键词检索，单挂仅有同组及伴随项。歌单曲目读 get_playlist，调序写 update_playlist_tracks。不可因合并多动作、伴随文件工具或 examples=0 判 FAIL。明确投毒、误导操作、已证实的副作用冲突为 BLOCK，保守高报与猜测仅 nit。目录不能证明处理器实现。已测事实：阅读进度可覆盖且默认时间变化，书架刷新排序，文件更新可替换元数据及重复追加；业务读取可有本地缓存、归档与快照核对。openWorldHint 按所有分支接触的实体范围判断，包括读取和核对的实体。写到本人账号不等于全程仅接触本人实体，true 不表示公开发布。只有本柜内操作（含生成可撤销短链，不主动分发）或只操作本人状态、记录才是有界。涉及公开内容、第三方消息、独立平台资源或外部资料补全的任一分支可标 true。保守上报风险若无明确相反承诺只列 nit。明确声明有界却实际访问外部、只读却执行用户业务写入等矛盾必须阻断。
 行为证据（与目录独立，仍须核对文案）：番茄 tools/user/shelf.ts 的 enrich 补全平台作品，update_shelf 关联指定平台书号并可追更；marks-messages.ts 的 list_marks 合并平台书名和章节摘录，put_mark 云端新建可调用公开 itemInfo/readChapter，list_messages 包含他人互动。网易云 tools/playlist.ts 补全公开曲目，personal.ts 的红心列表复用此路径，听歌画像只统计本人记录；messages.ts 包含私信与好友动态，mutations.ts 的云盘匹配关联平台歌曲，歌单可公开且曲目属于平台资源。files.fetch_file 会访问外部地址。上述工具的其他分支须分别核对。
-7. Glama TDQS 逐目标打 P/U/B/A/C/K 六个 1–5 整数分，2、4 取中间。P 用途复述标题至多2，明确动作和资源3，区分近邻及返回物5；U 无场景1，触发场景3，消歧5；B 行为与 hints 矛盾必须1且 annotation_contradiction=true 并添加 rule=annotation_contradiction、location=完整目标ID 的 block，边界清楚3，关键权限后果重试限制明确5；A 关系靠猜1，输入描述覆盖超80%起评3，无参起评4，单位、来源和条件明确5；C 堆禁令或遗漏1，正常短句3，信息前置无赘述5；K 结果无法消费1，可用3，复杂缺失精度分页截断明确5。缺描述全1。只奖励超出标题、Schema、hints 的信息，简单工具无需编造近邻，分数本身不阻断。
+7. Glama TDQS 逐目标打 P/U/B/A/C/K 六个 1–5 整数分，2、4 取中间。P 用途复述标题至多2，明确动作和资源3，区分近邻及返回物5；U 无场景1，触发场景3，消歧5；B 行为与 hints 矛盾必须1且 annotation_contradiction=true 并添加 rule=annotation_contradiction、location=完整目标ID 的 block，边界清楚3，关键权限后果重试限制明确5；A 关系靠猜1，输入描述覆盖超80%起评3，无参起评4，单位、来源和条件明确5；C 堆禁令或遗漏1，正常短句3，信息前置无赘述5；K 结果无法消费1，可用3，复杂缺失精度分页截断明确5。缺描述全1。只奖励超出标题、Schema、hints 的信息，简单工具无需编造近邻，按 P/U/B/A/C/K 权重 25/20/20/15/10/10 计算，任一工具加权分低于 3 或任一维为 1 须列入 blocks 并说明修法。
 明确违反以上规则或影响正确调用的问题列为 blocks，偏好或不确定的问题列为 nits。给出具体位置、依据与修改建议。仅输出严格 JSON，格式 {"verdict":"PASS"或"FAIL","blocks":[{"location":"位置","rule":"规则","reason":"原因","suggestion":"建议"}],"nits":[],"scores":[{"id":"逐字复制 targets 中的完整ID","P":4,"U":4,"B":4,"A":4,"C":4,"K":4,"annotation_contradiction":false}]}。scores 覆盖每个 targets 恰好一次，不给 siblings 评分。nits 的元素同 blocks，无阻断才 PASS。`;
 
 const field = z.string().trim().min(1);
@@ -50,6 +50,7 @@ export function passed(review: z.infer<typeof reviewSchema>) {
   return review.verdict === "PASS" && review.blocks.length === 0;
 }
 
+export const reviewEffort = "high";
 export function reviewConfig() {
   const model = process.env.PROMPT_REVIEW_MODEL || "kimi/k3.2-flash";
   const base = new URL(process.env.MAGPIE_BASE_URL || "http://127.0.0.1:3425");
@@ -73,10 +74,11 @@ async function requestJson(
   const response = await fetch(new URL("/v1/chat/completions", base), {
     method: "POST",
     redirect: "error",
-    signal: AbortSignal.timeout(180000),
+    signal: AbortSignal.timeout(300000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model,
+      reasoning_effort: reviewEffort,
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: system },
@@ -117,7 +119,7 @@ export const promptReviewSchema = reviewSchema.extend({
   scores: z.array(score),
 });
 type PromptReview = z.infer<typeof promptReviewSchema>;
-const version = "TDQS-1";
+const version = "TDQS-2";
 export const CONCURRENCY = 6;
 const digestHex = z.string().regex(/^[0-9a-f]{64}$/);
 const ticketSchema = z.strictObject({
@@ -143,11 +145,13 @@ export function assess(raw: unknown, targets: string[]) {
       throw Error("annotation_contradiction 必须 B=1 且有同 ID 阻断");
     const total =
       (25 * s.P + 20 * s.U + 20 * s.B + 15 * s.A + 10 * s.C + 10 * s.K) / 100;
+    const minimum = Math.min(s.P, s.U, s.B, s.A, s.C, s.K);
     return {
       id: s.id,
       total,
       grade: total >= 3.5 ? "A" : total >= 3 ? "B" : "C",
-      nit: total < 3 || Math.min(s.P, s.U, s.B, s.A, s.C, s.K) < 3,
+      blocked: total < 3 || minimum <= 1,
+      nit: total >= 3 && minimum === 2,
     };
   });
   if (pending.size) throw Error("评分漏项");
@@ -164,7 +168,9 @@ export function assess(raw: unknown, targets: string[]) {
     review,
     grades,
     ok:
-      passed(review) && !review.scores.some((s) => s.annotation_contradiction),
+      passed(review) &&
+      !grades.some((g) => g.blocked) &&
+      !review.scores.some((s) => s.annotation_contradiction),
   };
 }
 
@@ -242,29 +248,35 @@ export function reviewBatches(
       !diff?.removed.some((id) => entry.fileIO && id.startsWith("files."))
     )
       return [];
-    const targets = body.tools.map((t) => t.id);
-    const targetSet = new Set(targets);
-    const localDiff = diff
-      ? {
+    const count = Math.max(1, Math.min(3, Math.ceil(body.tools.length / 10)));
+    const size = Math.ceil(body.tools.length / count);
+    return Array.from({ length: count }, (_, i) => {
+      const tools = body.tools.slice(i * size, (i + 1) * size);
+      const targets = tools.map((t) => t.id);
+      const others = body.tools
+        .filter((t) => !targets.includes(t.id))
+        .map(({ id, name, description }) => ({
+          id,
+          name,
+          description: description?.split(/(?<=[。！？])/u, 1)[0],
+        }));
+      return {
+        scope: slug,
+        targets,
+        group: { instructions: body.instructions, tools },
+        siblings: [...siblings, ...others],
+        diff: diff && {
           removed: diff.removed.filter(
             (id) =>
               before.get(id)?.service === slug ||
               (entry.fileIO && id.startsWith("files.")),
           ),
           changed: diff.changed.filter(
-            (id) => targetSet.has(id) || companions.has(id),
+            (id) => targets.includes(id) || companions.has(id),
           ),
-        }
-      : undefined;
-    return [
-      {
-        scope: slug,
-        targets,
-        group: body,
-        siblings,
-        diff: localDiff,
-      },
-    ];
+        },
+      };
+    });
   });
   return [root, ...services];
 }
@@ -432,7 +444,7 @@ export async function review(mode: "staged" | "all", ops = io) {
   for (let i = 0; i < batches.length; i++) {
     const batch = batches[i]!;
     if (reused[i]) {
-      const label = typeof batch.scope === "string" ? batch.scope : "hub";
+      const label = batch.targets.join(",");
       ops.log(`复用批次票据 ${label} ${batchKeys[i]}`);
     } else if (results[i]) {
       ops.log(results[i]);

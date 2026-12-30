@@ -1,3 +1,4 @@
+import { sql } from "../../shared/d1";
 import { services } from "../../shared/services";
 import { consent } from "#oauth-consent";
 import { consentCsp, pageHeaders } from "../../shared/security";
@@ -93,14 +94,8 @@ export async function authorize(r: Request, env: Env, url: URL) {
       challenge,
       scope,
     };
-  await db
-    .prepare("INSERT INTO oauth_requests VALUES(?,?,?,?)")
-    .bind(
-      await sha256Hex(nonce),
-      user.hash,
-      JSON.stringify(pending),
-      Date.now() + 600000,
-    )
+  await sql`INSERT INTO oauth_requests VALUES(${await sha256Hex(nonce)},${user.hash},${JSON.stringify(pending)},${Date.now() + 600000})`
+    .prepare(db)
     .run();
   const service = services.find((s) => resource === origin + "/mcp/" + s.slug);
   return page({
@@ -124,12 +119,10 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
   )
     return deny();
   const now = Date.now();
-  const row = await db
-    .prepare(
-      "DELETE FROM oauth_requests WHERE hash=? AND session_hash=? AND expires_at>? RETURNING payload",
-    )
-    .bind(await sha256Hex(p.get("nonce") ?? ""), user.hash, now)
-    .first<{ payload: string }>();
+  const row =
+    await sql`DELETE FROM oauth_requests WHERE hash=${await sha256Hex(p.get("nonce") ?? "")} AND session_hash=${user.hash} AND expires_at>${now} RETURNING payload`
+      .prepare(db)
+      .first<{ payload: string }>();
   if (!row) return deny();
   const { id, uri, state, resource, scope, challenge } = JSON.parse(
     row.payload,
@@ -142,16 +135,12 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
     code = "mcp_oac_" + randomId(43),
     expires = now + 90000;
   const issued = await db.batch([
-    db
-      .prepare(
-        `INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at) SELECT ?,id,?,?,?,?,?,? FROM oauth_clients WHERE id=?`,
-      )
-      .bind(grant, resource, scope, uri, challenge, now, expires, id),
-    db
-      .prepare(
-        "INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) SELECT ?,id,'code',? FROM oauth_grants WHERE id=?",
-      )
-      .bind(await sha256Hex(code), expires, grant),
+    sql`INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at) SELECT ${grant},id,${resource},${scope},${uri},${challenge},${now},${expires} FROM oauth_clients WHERE id=${id}`.prepare(
+      db,
+    ),
+    sql`INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) SELECT ${await sha256Hex(code)},id,'code',${expires} FROM oauth_grants WHERE id=${grant}`.prepare(
+      db,
+    ),
   ]);
   if (!issued.every((x) => x.meta.changes === 1)) return deny(409);
   return Response.json({ redirectUrl: callback(uri, state, { code }) });

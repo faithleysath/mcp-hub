@@ -1,5 +1,6 @@
 import { migrations } from "../migrations";
 import { consentCsp, pageHeaders, publicCsp } from "../../shared/security";
+import { artifact } from "../../scripts/lint";
 import { TooLarge } from "../../shared/crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi, afterEach } from "vitest";
@@ -55,11 +56,8 @@ async function checkError(res: Response) {
   for (const [key, value] of Object.entries(pageHeaders))
     expect(res.headers.get(key)).toBe(value);
   const html = await res.text();
-  expect(html).toContain("这次没有接上");
-  expect(html).toContain('href="/account">返回我的空间');
-  expect(html).not.toMatch(
-    /MiXeD|discard|private-marker|<script|<style| style=| on\w+=/,
-  );
+  expect(artifact("auth-error.html", html)).toEqual([]);
+  expect(html).not.toMatch(/MiXeD|discard|private-marker/);
 }
 
 it.each([429, 413, 503])(

@@ -1,4 +1,6 @@
 export const rules: Record<string, string> = {
+  "sql/positional":
+    "手写多个 SQL ? 容易绑定错位，改用 shared/d1.ts 的 sql tagged template 就地插值。",
   "d1/bind-budget":
     "动态 IN 改用 shared/d1.ts 的 selectByIds，单条绑定不超过 100。",
   "d1/registration":
@@ -20,7 +22,9 @@ export const rules: Record<string, string> = {
   "ts/no-double-cast":
     "在 RPC 或 adapter 边界提供强类型包装或类型守卫，移除双重强转。",
   "test/no-brittle-scale-assertions":
-    "从服务 manifest.tools.length 派生工具数，独立夹具显式命名为 fixture，保留产品预算断言。",
+    "从 manifest.tools.length/e.fileIO/catalog 派生断言，引用 searchPageBudget 常量替代贴身字节上限，移除 CSS 声明/选择器字面断言并将结构校验收口到 scripts/build.ts；独立夹具显式命名为 fixture。",
+  verifyIndex:
+    "同步 .agents/skills/verify-mcp-hub/features/ 与 features/README.md 索引。",
   files: "通过 gateway/policy/files.ts 访问 FILES。",
   library: "通过 gateway/policy/library.ts 访问 LIBRARY。",
   "credential-vault":

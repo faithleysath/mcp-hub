@@ -1,3 +1,4 @@
+import { sql } from "../shared/d1";
 import type { Env } from "./env";
 import { sha256Hex } from "../shared/crypto";
 import { internal, getObject, type Row } from "./policy/files";
@@ -25,11 +26,10 @@ export async function download(r: Request, env: Env, token: string) {
     return missing();
   const hash = await sha256Hex(token),
     now = Date.now();
-  const row = await env.DB.prepare(
-    "SELECT f.*,l.filename FROM file_links l JOIN files f ON l.file_id=f.id WHERE l.token_hash=? AND l.revoked_at IS NULL AND l.expires_at>? AND f.state='ready' AND f.expires_at>?",
-  )
-    .bind(hash, now, now)
-    .first<Row & { filename: string }>();
+  const row =
+    await sql`SELECT f.*,l.filename FROM file_links l JOIN files f ON l.file_id=f.id WHERE l.token_hash=${hash} AND l.revoked_at IS NULL AND l.expires_at>${now} AND f.state='ready' AND f.expires_at>${now}`
+      .prepare(env.DB)
+      .first<Row & { filename: string }>();
   if (!row) return missing();
   const name = row.filename,
     ascii = name.replace(/[^a-zA-Z0-9._ -]/g, "_"),

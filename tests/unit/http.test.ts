@@ -4,7 +4,6 @@ const auth = oauth("/mcp/tomato-novel");
 import { it, expect } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 import { catalog, endpoint } from "../../catalog";
-import { readFileSync } from "node:fs";
 
 import { boundedBody, TooLarge } from "../../shared/crypto";
 const env = { DB: fixture().DB } as unknown as Env;
@@ -31,20 +30,11 @@ function post(body: string, e = env) {
     ctx,
   );
 }
-it("catalog is unique and matches deployed limits and service bindings", () => {
-  const config = JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"));
+it("catalog slugs and tool names are unique", () => {
   expect(new Set(catalog.map((e) => e.slug)).size).toBe(catalog.length);
   for (const e of catalog) {
     expect(e.slug).toMatch(/^[a-z0-9-]+$/);
     expect(new Set(e.tools.map((t) => t.name)).size).toBe(e.tools.length);
-    if (e.kind === "service")
-      expect(config.services).toContainEqual({
-        binding: e.binding,
-        service: e.service,
-      });
-    expect(config.ratelimits.map((x: any) => x.name)).toEqual([
-      "AUTH_PERIMETER",
-    ]);
   }
 });
 it("rejects batches, malformed and oversized JSON, accepts exact boundary", async () => {

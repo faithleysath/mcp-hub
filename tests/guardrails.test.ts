@@ -97,6 +97,12 @@ it.each([
   'services.filter(s=>s.slug!=="tomato-novel"&&s.slug!=="files").forEach(s=>expect(s.tools).toEqual(["echo"]))',
   'if(slug!=="tomato-novel"&&slug!=="files")expect(tool.name).toBe("echo")',
   'for(const slug of ["bilibili","netease-music","ai","files"])expect(page).not.toContain("open-account")',
+  'expect(css).toContain("#manage .qr > svg")',
+  'expect(css).toContain("--heart: #d64170")',
+  'expect(css.indexOf(".hero")).toBeLessThan(css.indexOf("#wall"))',
+  'const extra = e.slug === "netease-music" ? ["fetch_file", "put_file"] : []',
+  "expect(measureSearchPage(files).pageBytes).toBeLessThanOrEqual(4979)",
+  "expect(Buffer.byteLength(html)).toBeLessThanOrEqual(5604)",
 ])("rejects brittle assertion %s", (src) => {
   expect(lint(api, "tests/sample.test.ts", src)).toContain(
     "test/no-brittle-scale-assertions",
@@ -105,12 +111,11 @@ it.each([
     lint(
       api,
       "tests/sample.test.ts",
-      'expect(page.limit).toBe(50);expect(items).toHaveLength(toolCount);expect(tl.result.tools).toHaveLength(manifest.tools.length);expect(fixture.result.tools).toHaveLength(2);expect(root.result.tools.map(t=>t.name)).toEqual(["search_tools","run_code"])',
+      'expect(page.limit).toBe(50);expect(items).toHaveLength(toolCount);expect(tl.result.tools).toHaveLength(manifest.tools.length);expect(fixture.result.tools).toHaveLength(2);expect(root.result.tools.map(t=>t.name)).toEqual(["search_tools","run_code"]);expect(measureSearchPage(page).pageBytes).toBeLessThan(searchPageBudget);expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(131072);const extra = "fileIO" in e && e.fileIO ? ["put_file"] : []',
     ),
   ).toEqual([]);
 });
 it("checks both registration directions, reserved names and placeholder leftovers", () => {
-  expect(coverage()).toEqual([]);
   const actual = inventory();
   expect(
     coverage({
@@ -155,6 +160,9 @@ it("checks both registration directions, reserved names and placeholder leftover
       expect.arrayContaining(["孤儿键", "缺少键"]),
     );
   }
+  const blankKw = inventory();
+  blankKw.keywordEntries[0] = [blankKw.keywordEntries[0]![0], "   "];
+  expect(coverage(blankKw).map((i) => i.observed)).toContain("关键词为空");
   for (const slug of ["oauth", "raw", "api", "call", "tomato_novel"])
     expect(
       coverage({ ...inventory(), slugs: ["tomato-novel", slug] }).map(

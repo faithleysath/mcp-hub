@@ -1,3 +1,4 @@
+import { sql } from "../../shared/d1";
 import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import { sha256Hex } from "../../shared/crypto";
@@ -73,22 +74,10 @@ export async function register(
   const id = randomId(32),
     secret = method === "none" ? undefined : randomId(48),
     now = Date.now();
-  const insert = db
-    .prepare(
-      `INSERT INTO oauth_clients(id,dynamic,name,redirects,method,secret_hash,created_at)
-SELECT ?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM oauth_pairing WHERE expires_at=? AND expires_at>?)`,
-    )
-    .bind(
-      id,
-      Number(windowUntil !== undefined),
-      client_name,
-      JSON.stringify(redirect_uris),
-      method,
-      secret ? await sha256Hex(secret) : null,
-      now,
-      windowUntil ?? null,
-      windowUntil ?? null,
-      Date.now(),
+  const insert =
+    sql`INSERT INTO oauth_clients(id,dynamic,name,redirects,method,secret_hash,created_at)
+SELECT ${id},${Number(windowUntil !== undefined)},${client_name},${JSON.stringify(redirect_uris)},${method},${secret ? await sha256Hex(secret) : null},${now} WHERE ${windowUntil ?? null} IS NULL OR EXISTS(SELECT 1 FROM oauth_pairing WHERE expires_at=${windowUntil ?? null} AND expires_at>${Date.now()})`.prepare(
+      db,
     );
   if (windowUntil === undefined) await insert.run();
   else {

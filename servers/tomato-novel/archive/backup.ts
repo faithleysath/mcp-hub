@@ -1,3 +1,4 @@
+import { sql } from "../../../shared/d1";
 import { gunzipBytes, gzipBytes, sha256hex } from "../protocol/crypto";
 import { tokenizeForIndex } from "../search/bigram";
 import type { LibraryBlobStore } from "../ports";
@@ -99,11 +100,8 @@ export async function exportWeeklySnapshot(
     { contentType: "application/json", onlyIfAbsent: false },
   );
 
-  await db
-    .prepare(
-      "UPDATE tomato_app_state SET snapshot_week = ?, snapshot_at = ?, updated_at = ? WHERE id = 1",
-    )
-    .bind(week, nowMs, nowMs)
+  await sql`UPDATE tomato_app_state SET snapshot_week = ${week}, snapshot_at = ${nowMs}, updated_at = ${nowMs} WHERE id = 1`
+    .prepare(db)
     .run();
 
   // Retain only the newest 8 weekly directories.
@@ -157,29 +155,23 @@ export async function restoreWeeklySnapshot(
     for (const line of lines) {
       const row = JSON.parse(line) as Record<string, unknown>;
       const cols = Object.keys(row).filter((c) => /^[a-z][a-z0-9_]*$/.test(c));
-      const updates = cols
-        .filter((c) => !pkCols.includes(c))
-        .map((c) => `${c}=excluded.${c}`)
-        .join(", ");
-      const sql = updates
-        ? `INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")}) ON CONFLICT(${pkCols.join(",")}) DO UPDATE SET ${updates}`
-        : `INSERT OR IGNORE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`;
-      stmts.push(
-        db
-          .prepare(sql)
-          .bind(...cols.map((c) => row[c] as string | number | null)),
+      const updates = cols.filter((c) => !pkCols.includes(c));
+      const values = sql.list(
+        cols.map((c) => row[c] as string | number | null),
       );
+      const target = sql`${sql.identifier(table)} (${sql.list(cols.map(sql.identifier))}) VALUES (${values})`;
+      const statement = updates.length
+        ? sql`INSERT INTO ${target} ON CONFLICT(${sql.list(pkCols.map(sql.identifier))}) DO UPDATE SET ${sql.list(updates.map((c) => sql`${sql.identifier(c)}=excluded.${sql.identifier(c)}`))}`
+        : sql`INSERT OR IGNORE INTO ${target}`;
+      stmts.push(statement.prepare(db));
     }
     for (let i = 0; i < stmts.length; i += 40)
       await db.batch(stmts.slice(i, i + 40));
     restored[table] = lines.length;
   }
   await rebuildMetadataFts(db);
-  await db
-    .prepare(
-      "UPDATE tomato_app_state SET snapshot_week = ?, snapshot_at = ?, updated_at = ? WHERE id = 1",
-    )
-    .bind(week, Date.now(), Date.now())
+  await sql`UPDATE tomato_app_state SET snapshot_week = ${week}, snapshot_at = ${Date.now()}, updated_at = ${Date.now()} WHERE id = 1`
+    .prepare(db)
     .run();
   return { week, restored };
 }
@@ -189,7 +181,7 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
     .prepare(
       "SELECT id, title, author, abstract, category, tags_json FROM tomato_books",
     )
-    .all<Record<string, unknown>>();
+    .all<Record<string, unknown> & { id: number }>();
   const bStmts: D1PreparedStatement[] = [];
   for (const b of books.results) {
     let tags = "";
@@ -199,17 +191,9 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
     } catch {}
     bStmts.push(
       db.prepare("DELETE FROM tomato_book_fts WHERE rowid = ?").bind(b.id),
-      db
-        .prepare(
-          "INSERT INTO tomato_book_fts (rowid, title_bi, author_bi, abstract_bi, tags_bi) VALUES (?,?,?,?,?)",
-        )
-        .bind(
-          b.id,
-          tokenizeForIndex(String(b.title ?? "")),
-          tokenizeForIndex(String(b.author ?? "")),
-          tokenizeForIndex(String(b.abstract ?? "")),
-          tokenizeForIndex(`${b.category ?? ""} ${tags}`),
-        ),
+      sql`INSERT INTO tomato_book_fts (rowid, title_bi, author_bi, abstract_bi, tags_bi) VALUES (${b.id},${tokenizeForIndex(String(b.title ?? ""))},${tokenizeForIndex(String(b.author ?? ""))},${tokenizeForIndex(String(b.abstract ?? ""))},${tokenizeForIndex(`${b.category ?? ""} ${tags}`)})`.prepare(
+        db,
+      ),
     );
   }
   for (let i = 0; i < bStmts.length; i += 40)
@@ -217,22 +201,16 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
 
   const chapters = await db
     .prepare("SELECT id, title, volume_name FROM tomato_chapters")
-    .all<Record<string, unknown>>();
+    .all<Record<string, unknown> & { id: number }>();
   const cStmts: D1PreparedStatement[] = [];
   for (const c of chapters.results)
     cStmts.push(
       db
         .prepare("DELETE FROM tomato_chapter_title_fts WHERE rowid = ?")
         .bind(c.id),
-      db
-        .prepare(
-          "INSERT INTO tomato_chapter_title_fts (rowid, title_bi, volume_bi) VALUES (?,?,?)",
-        )
-        .bind(
-          c.id,
-          tokenizeForIndex(String(c.title ?? "")),
-          tokenizeForIndex(String(c.volume_name ?? "")),
-        ),
+      sql`INSERT INTO tomato_chapter_title_fts (rowid, title_bi, volume_bi) VALUES (${c.id},${tokenizeForIndex(String(c.title ?? ""))},${tokenizeForIndex(String(c.volume_name ?? ""))})`.prepare(
+        db,
+      ),
     );
   for (let i = 0; i < cStmts.length; i += 40)
     await db.batch(cStmts.slice(i, i + 40));
@@ -241,7 +219,7 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
     .prepare(
       "SELECT seq, quote_text, note_text, tags_json, deleted_at FROM tomato_marks",
     )
-    .all<Record<string, unknown>>();
+    .all<Record<string, unknown> & { seq: number }>();
   const mStmts: D1PreparedStatement[] = [];
   for (const m of marks.results) {
     mStmts.push(
@@ -254,16 +232,9 @@ async function rebuildMetadataFts(db: D1Database): Promise<void> {
       if (Array.isArray(parsed)) tags = parsed.join(" ");
     } catch {}
     mStmts.push(
-      db
-        .prepare(
-          "INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?,?,?,?)",
-        )
-        .bind(
-          m.seq,
-          tokenizeForIndex(String(m.quote_text ?? "")),
-          tokenizeForIndex(String(m.note_text ?? "")),
-          tokenizeForIndex(tags),
-        ),
+      sql`INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (${m.seq},${tokenizeForIndex(String(m.quote_text ?? ""))},${tokenizeForIndex(String(m.note_text ?? ""))},${tokenizeForIndex(tags)})`.prepare(
+        db,
+      ),
     );
   }
   for (let i = 0; i < mStmts.length; i += 40)

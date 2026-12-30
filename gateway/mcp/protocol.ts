@@ -16,7 +16,7 @@ const legacy: [string, ...string[]] = [
 const supported = [modern, ...legacy];
 const prefix = "io.modelcontextprotocol/";
 type Endpoint = Entry | typeof hub;
-const companionNames = new Set([
+export const companionNames = new Set([
   "put_file",
   "fetch_file",
   "create_upload",

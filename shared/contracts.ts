@@ -1,10 +1,10 @@
 import { z } from "zod";
 
 export const freshnessSchema = z.strictObject({
-  cached: z.boolean(),
-  age_sec: z.int().min(0),
-  ttl_sec: z.int().min(0),
-  fetched_at: z.string(),
+  cached: z.boolean().describe("本次是否复用了缓存"),
+  age_sec: z.int().min(0).describe("距采集的秒数"),
+  ttl_sec: z.int().min(0).describe("采集后可复用的秒数"),
+  fetched_at: z.string().describe("采集时刻，ISO格式"),
 });
 
 export type Freshness = z.infer<typeof freshnessSchema>;

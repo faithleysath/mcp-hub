@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { on, showDialog } from "./ui";
+import { copyAddress } from "./address";
 import { connect } from "./connect";
 it("records the trigger before opening and only dismisses a complete backdrop gesture", () => {
   const focus = vi.fn(),
@@ -94,6 +95,7 @@ it.each(["hub", "bilibili"])("%s auth and copy", async (slug) => {
     const suffix = slug === "hub" ? "" : "/bilibili";
     const url = "https://mcp.isok.dev/mcp" + suffix;
     const oauth = url;
+    expect(copyAddress(url)).toBe(url);
     connect(root as unknown as HTMLElement, url);
     expect(address.textContent).toBe(url);
     expect(code.textContent).toBe(

@@ -4,14 +4,12 @@ import { services } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { scripts } from "../package.json";
 
-type StaleRule = { term: string; whenMissing?: string; reason: string };
 export type AgentsLintContext = {
   exists: (path: string) => boolean;
   isIgnored?: (path: string) => boolean;
   npmScripts: ReadonlySet<string>;
   envNames: ReadonlySet<string>;
   roots?: ReadonlySet<string>;
-  staleRules?: readonly StaleRule[];
 };
 
 export const localized = tools.filter((t) =>
@@ -42,22 +40,6 @@ export function agentsContext() {
     for (const match of source.matchAll(/\benv\.([A-Z][A-Z0-9_]+)\b/g))
       if (match[1]) envNames.add(match[1]);
   }
-  const staleRules: StaleRule[] = [];
-  for (const [path, ...terms] of [
-    ["shared/models.ts", "list_models"],
-    ["gateway/features/ai.ts", "ElevenLabs"],
-    ["gateway/adapters/hk-media.ts", "香港源站"],
-    ["gateway/policy/ai.ts", "AI.run"],
-  ] as const)
-    for (const term of [path, ...terms])
-      staleRules.push({ term, whenMissing: path, reason: `缺少 ${path}` });
-  if (localized)
-    staleRules.push({
-      term: "全英文机器契约",
-      reason: "目录包含中文标题或描述",
-    });
-  if (services.some((s) => s.slug === "tomato-novel" && s.kind === "inline"))
-    staleRules.push({ term: "番茄 Worker", reason: "番茄为 inline" });
   return {
     exists: existsSync,
     isIgnored: (path: string) => ignored.test(path),
@@ -69,7 +51,6 @@ export function agentsContext() {
     ),
     npmScripts: new Set(Object.keys(scripts)),
     envNames,
-    staleRules,
     migrationTags: config.migrations.map(
       (m: { tag: string }) => m.tag,
     ) as string[],
@@ -87,14 +68,18 @@ function checkPath(token: string, ctx: AgentsLintContext) {
       /^(?:AGENTS\.md|README\.md|package\.json|tsconfig\.json|LICENSE)$/.test(
         path,
       ) ||
-      (path.endsWith("/") && path !== "tomato/")) &&
+      path.endsWith("/")) &&
     !ctx.exists(path)
   )
     return path;
 }
 
-const counts =
-  /\d+\s*个?\s*(?:只读|写)?工具|\b(?:netease-music|bilibili|files|tomato-novel|ai)\s+\d+\b|最终\s*\d+\s*张?表|\d+\s*条上游接口/;
+const slugsPattern = services
+  .map((s) => s.slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  .join("|");
+const counts = new RegExp(
+  `\\d+\\s*个?\\s*(?:只读|写)?工具|\\b(?:${slugsPattern})\\s+\\d+\\b|最终\\s*\\d+\\s*张?表|\\d+\\s*条上游接口`,
+);
 export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
   const errors: string[] = [];
   const lines = src.replace(/\r?\n$/, "").split(/\r?\n/);
@@ -109,9 +94,6 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
   let titles = 0,
     level = 0;
   let fence: { marker: string; shell: boolean } | undefined;
-  const stale = (ctx.staleRules ?? []).filter(
-    (r) => !r.whenMissing || !ctx.exists(r.whenMissing),
-  );
   for (const [i, line] of lines.entries()) {
     const fail = (rule: string, detail: string) =>
       errors.push(`agents-${rule}:${i + 1}: ${detail}`);
@@ -120,8 +102,6 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
     if (/(?:^|[\s`'"(（])(?:\/(?:Users|home)\/|[A-Za-z]:\\)/.test(line))
       fail("no-local-path", "禁止本机路径");
     if (counts.test(line)) fail("no-volatile-counts", "从目录或迁移读取计数");
-    for (const r of stale)
-      if (line.includes(r.term)) fail("stale-terms", `${r.term}：${r.reason}`);
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
       if (
@@ -161,7 +141,7 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
         ((token.length >= 4 && /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(token)) ||
           (/secret|绑定|身份|环境变量/i.test(line) &&
             /^[A-Z][A-Z0-9]{3,}$/.test(token) &&
-            !/^(JSON|HTML|HTTP|HEAD|POST|DELETE|CSRF|CORS|ASCII|FTS5|PATCH|HTTPS|OPTIONS|UTF8|HMAC|UUID)$/.test(
+            !/^(JSON|HTML|HTTP|HEAD|POST|DELETE|CSRF|CORS|ASCII|FTS5|PATCH|HTTPS|OPTIONS|UTF8|HMAC|UUID|OAUTH|PKCE|YAML|TOML|MIME|CORS|GRPC|REST|WASM|TDQS|SCHEMA|REGEX)$/.test(
               token,
             ))) &&
         !ctx.envNames.has(token)

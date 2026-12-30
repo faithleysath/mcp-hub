@@ -36,6 +36,29 @@ export function staticRules(
     const value = ast.isIdentifier(n) && vars.get(raw(n));
     return value && depth < 5 ? resolve(value, depth + 1) : n;
   }
+  function queryText(node: Node, depth = 0): string {
+    if (depth > 6) return "";
+    const n = resolve(node);
+    const part = (child: Node) => queryText(child, depth + 1);
+    if (ast.isStringLiteralLikeNode(n)) return n.text;
+    if (ast.isParenthesizedExpression(n) || ast.isAsExpression(n))
+      return part(n.expression);
+    if (ast.isBinaryExpression(n) && raw(n.operatorToken) === "+")
+      return part(n.left) + part(n.right);
+    if (ast.isConditionalExpression(n)) {
+      const a = part(n.whenTrue),
+        b = part(n.whenFalse);
+      return a.split("?").length >= b.split("?").length ? a : b;
+    }
+    if (ast.isTemplateExpression(n))
+      return (
+        n.head.text +
+        n.templateSpans
+          .map((span) => part(span.expression) + span.literal.text)
+          .join("")
+      );
+    return "";
+  }
   function budget(n: ast.CallExpression) {
     const callee = n.expression;
     if (!ast.isPropertyAccessExpression(callee) || raw(callee.name) !== "bind")
@@ -77,6 +100,22 @@ export function staticRules(
   function brittle(n: Node) {
     const id = "test/no-brittle-scale-assertions";
     if (
+      ast.isConditionalExpression(n) &&
+      /\.slug\s*===?\s*['"][a-z0-9-]+['"]/.test(raw(n.condition)) &&
+      /\b(?:put_file|fetch_file|create_upload|complete_upload|get_file|create_link)\b/.test(
+        raw(n.whenTrue) + raw(n.whenFalse),
+      )
+    )
+      fail(id);
+    if (
+      !path.endsWith("/style-lint.test.ts") &&
+      ast.isCallExpression(n) &&
+      ast.isPropertyAccessExpression(n.expression) &&
+      raw(n.expression.name) === "indexOf" &&
+      /^(?:css|style|stylesheet)$/i.test(raw(n.expression.expression))
+    )
+      fail(id);
+    if (
       ast.isCallExpression(n) &&
       ast.isPropertyAccessExpression(n.expression) &&
       /^to[A-Z]/.test(raw(n.expression.name))
@@ -113,6 +152,35 @@ export function staticRules(
         (global ||
           (path.endsWith("/smoke.test.ts") &&
             /^(n|count|calls|fetch)$/.test(value)))
+      )
+        fail(id);
+      if (
+        /^(toBe|toBeLessThan|toBeLessThanOrEqual)$/.test(method) &&
+        /^\d+$/.test(literal)
+      ) {
+        const bytes = Number(literal);
+        if (
+          /measureSearchPage\(.*\)\.pageBytes$/.test(value) &&
+          bytes > 0 &&
+          bytes !== 24576 &&
+          bytes % 1024 !== 0
+        )
+          fail(id);
+        if (
+          /^Buffer\.byteLength\(/.test(value) &&
+          bytes > 0 &&
+          bytes % 1024 !== 0 &&
+          bytes % 1000 !== 0
+        )
+          fail(id);
+      }
+      if (
+        !path.endsWith("/style-lint.test.ts") &&
+        /^(toContain|toMatch)$/.test(method) &&
+        /^(?:css|style|stylesheet)$/i.test(value) &&
+        /(?:#[a-z][\w-]*|\.[a-z][\w-]*\s*\\?\{|--[\w-]+\s*:\s*#[0-9a-f]{3,8}|\\\s*\\?\{|\\s\*\\\{)/i.test(
+          literal,
+        )
       )
         fail(id);
       if (
@@ -190,6 +258,20 @@ export function staticRules(
     if (path.startsWith("tests/")) return brittle(n);
     if (ast.isCallExpression(n) && path !== "shared/d1.ts") budget(n);
     if (!/^(gateway|servers|shared)\//.test(path)) return;
+    if (
+      path !== "shared/d1.ts" &&
+      ast.isCallExpression(n) &&
+      ast.isPropertyAccessExpression(n.expression) &&
+      (raw(n.expression.name) === "prepare" ||
+        (raw(n.expression.name) === "exec" && n.arguments.length > 1)) &&
+      n.arguments[0]
+    ) {
+      const query = queryText(n.arguments[0]).replace(
+        /'(?:''|[^'])*'|"(?:""|[^"])*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?\*\//g,
+        "",
+      );
+      if (/\?[\s\S]*\?/.test(query)) fail("sql/positional");
+    }
     const message = (x: Node) =>
       [raw(x), raw(resolve(x))].some((v) => /^(?:[\w?.]+\.)?message$/.test(v));
     if (

@@ -1,3 +1,4 @@
+import { sql } from "../shared/d1";
 import type { Env } from "./env";
 type Metric = {
   units?: number;
@@ -19,19 +20,8 @@ export async function start(
   const id = crypto.randomUUID(),
     db = env.DB;
   try {
-    await db
-      .prepare(
-        "INSERT INTO usage_events(id,trace_id,call_id,provider,model_or_op,unit_type,status,meta_json,created_at) VALUES(?,?,?,?,?,?,'started','{}',?)",
-      )
-      .bind(
-        id,
-        env.trace.trace_id,
-        env.trace.call_id,
-        provider,
-        op,
-        type,
-        Date.now(),
-      )
+    await sql`INSERT INTO usage_events(id,trace_id,call_id,provider,model_or_op,unit_type,status,meta_json,created_at) VALUES(${id},${env.trace.trace_id},${env.trace.call_id},${provider},${op},${type},'started','{}',${Date.now()})`
+      .prepare(db)
       .run();
   } catch {
     console.error("Usage start failed", provider);
@@ -41,18 +31,8 @@ export async function start(
     try {
       const request =
         m.request && /^[a-zA-Z0-9-]{1,100}$/.test(m.request) ? m.request : null;
-      await db
-        .prepare(
-          "UPDATE usage_events SET status=?,units=?,estimated_usd=?,provider_request_id=?,meta_json=? WHERE id=? AND status='started'",
-        )
-        .bind(
-          status,
-          m.units ?? null,
-          m.usd ?? null,
-          request,
-          JSON.stringify(m.meta ?? {}),
-          id,
-        )
+      await sql`UPDATE usage_events SET status=${status},units=${m.units ?? null},estimated_usd=${m.usd ?? null},provider_request_id=${request},meta_json=${JSON.stringify(m.meta ?? {})} WHERE id=${id} AND status='started'`
+        .prepare(db)
         .run();
     } catch {
       console.error("Usage completion failed", provider, status);

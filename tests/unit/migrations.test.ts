@@ -16,17 +16,11 @@ it("upgrades history without counting completed events twice", () => {
   const before = rows();
   for (const sql of upgrades) db.exec(sql);
   expect(rows()).toEqual(before);
-  const ddl = String(
-    db.prepare("SELECT sql FROM sqlite_master WHERE name='usage_events'").get()
-      ?.sql,
-  );
-  const allowed = /CHECK\s*\(\s*provider\s+IN\s*\(([^)]+)\)/i.exec(ddl)?.[1];
-  expect(
-    allowed
-      ?.split(",")
-      .map((x) => x.trim().slice(1, -1))
-      .sort(),
-  ).toEqual(["elevenlabs", "hk_media", "r2", "workers_ai"]);
+  expect(() =>
+    db.exec(
+      "INSERT INTO usage_events VALUES('bad','t','c','invalid_provider','m',1,'ops',NULL,'started',NULL,'{}',1)",
+    ),
+  ).toThrow(/CHECK constraint/i);
   expect(
     db
       .prepare(

@@ -511,18 +511,16 @@ it("shows exact endpoint and duration without an account in consent", async () =
     ],
   ] as const) {
     const html = decodeURIComponent(await (await authorize(id, extra)).text());
-    expect(html).toContain('data-value="' + name + '"');
-    expect(html).toContain(
-      '<span data-value="' +
-        prefix +
-        '"></span><code id="amount" data-value="' +
-        amount +
-        '"></code> <span id="unit" data-value="' +
-        unit +
-        '"></span>',
+    const values = [...html.matchAll(/\bdata-value="([^"]*)"/g)].map(
+      (m) => m[1],
     );
-    expect(html).toContain('data-value="127.0.0.1:52221"');
-    expect(html).not.toContain("当前账号");
+    expect(values).toContain(name);
+    expect(values).toContain(prefix);
+    expect(values).toContain("127.0.0.1:52221");
+    expect(html.match(/id="amount"[^>]*data-value="([^"]*)"/)?.[1]).toBe(
+      amount,
+    );
+    expect(html.match(/id="unit"[^>]*data-value="([^"]*)"/)?.[1]).toBe(unit);
   }
 });
 

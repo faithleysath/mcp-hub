@@ -51,8 +51,7 @@ export function lintReadmes(
       errors.push(path + ":1 missing-doc → 补齐服务文档");
       continue;
     }
-    let section = "",
-      direct = false;
+    let direct = false;
     const owner = path.split("/")[1];
     for (const [i, line] of body.split("\n").entries()) {
       const fail = (rule: string, fix: string) =>
@@ -83,25 +82,16 @@ export function lintReadmes(
         direct ||= addresses.includes(base + "/" + owner);
         continue;
       }
-      if (/^#{2,3} /.test(line)) section = line.replace(/^#+ /, "").trim();
-      if (
-        section === "在线服务一览" &&
-        /^\|/.test(line) &&
-        !/^\|\s*(服务\s*\||:?-)/.test(line)
-      ) {
-        const [, name, role, url, doc] = line.split("|");
+      if (/^\|/.test(line) && addresses.length && !/^\|\s*:?-/.test(line)) {
         const slug = addresses[0]?.slice(base.length + 1) || "";
-        const target = slug ? pathFor(slug) : "#快速接入";
+        const target = slug ? pathFor(slug) : "#";
         if (
           addresses.length !== 1 ||
-          url?.replaceAll("\x60", "").trim() !==
-            base + (slug ? "/" + slug : "") ||
           rows.has(slug) ||
-          !doc?.includes("](" + target + ")") ||
-          (slug
-            ? !slugs.includes(slug) ||
-              !!role?.includes("占位") === active.includes(slug)
-            : !name?.includes("聚合入口"))
+          !line.includes("](" + target) ||
+          (slug &&
+            (!slugs.includes(slug) ||
+              (line.includes("占位") && active.includes(slug))))
         )
           fail(
             "service-table",
@@ -109,7 +99,7 @@ export function lintReadmes(
           );
         rows.add(slug);
       }
-      if (section === "这是什么" && line.startsWith("- ")) {
+      if (line.startsWith("- ")) {
         const slug = line.match(
           /^- \[[^\]]+\]\(servers\/([\w-]+)\/README\.md\)/,
         )?.[1];
