@@ -21,7 +21,7 @@ export const manage_playlist: MusicHandlers["manage_playlist"] = async (
   c,
 ) => {
   const u = user(c);
-  return u.withPlaylistLock(async (signal) => {
+  return u.withPlaylistLock(async (signal, checkedDeadline) => {
     const api = u.api;
     if (a.action === "create") {
       const d = obj(
@@ -61,6 +61,7 @@ export const manage_playlist: MusicHandlers["manage_playlist"] = async (
           { ids: JSON.stringify([id]) },
           signal,
         );
+        await u.snapshots.discard(id, await checkedDeadline());
       } else if (a.action === "recover")
         await api.request("recover", { ids: JSON.stringify([id]) }, signal);
       else {
@@ -98,7 +99,8 @@ export const update_playlist_tracks: MusicHandlers["update_playlist_tracks"] =
         const ids = need(a.track_ids);
         if (a.action === "add") {
           add = ids.filter((x) => !present.has(x));
-          target = [...add, ...before];
+          // manipulate/tracks prepends each submitted ID in turn.
+          target = [...add.toReversed(), ...before];
         } else if (a.action === "remove") {
           const drop = new Set(ids);
           remove = before.filter((x) => drop.has(x));

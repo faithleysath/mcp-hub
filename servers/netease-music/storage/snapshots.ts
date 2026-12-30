@@ -72,6 +72,14 @@ export function snapshotStore(db: D1Database, epoch: number) {
     ) {
       return save(playlist, action, before, after, null);
     },
+    async discard(playlist: string, deadline: number) {
+      await db
+        .prepare(
+          `DELETE FROM ${table} WHERE binding_epoch=? AND playlist_id=? AND ${beforeDeadline}`,
+        )
+        .bind(epoch, playlist, deadline)
+        .run();
+    },
     async pending(playlist: string) {
       return db
         .prepare(

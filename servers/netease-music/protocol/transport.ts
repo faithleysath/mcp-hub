@@ -54,6 +54,7 @@ export class DirectFetchTransport implements HttpTransport {
         response.ok
           ? "INVALID_RESPONSE"
           : (classify(response.status, 0) ?? "UPSTREAM_REJECTED"),
+        response.status,
       );
     }
     const reader = response.body.getReader(),

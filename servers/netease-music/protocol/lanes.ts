@@ -45,9 +45,10 @@ const response = z.looseObject({
   code: z.number(),
   reason: z.union([z.string(), z.number()]).nullish(),
 });
+// Tool calls create separate protocol instances. Only anonymous registration is shared.
+let guest:
+  { deviceId: string; until: number; session: Promise<Visitor> } | undefined;
 export function createProtocol(transport: HttpTransport, device: Device) {
-  let visitor: Visitor = {},
-    until = 0;
   async function send(
     endpoint: Endpoint,
     args: Input,
@@ -89,26 +90,58 @@ export function createProtocol(transport: HttpTransport, device: Device) {
     const data = parsed.data;
     if (endpoint !== "qrPoll" || ![800, 801, 802, 803].includes(data.code)) {
       const error = classify(200, data.code, data.reason ?? undefined);
-      if (error) throw new MusicError(error);
+      if (error) throw new MusicError(error, data.code);
     }
     return { data, cookies: reply.cookies };
+  }
+  async function register(): Promise<Visitor> {
+    const { cookies } = await send(
+      "register",
+      { username: guestName(device.deviceId) },
+      {},
+      AbortSignal.timeout(10000),
+    );
+    const { MUSIC_A, NMTID } = readCookies(cookies, true);
+    if (!MUSIC_A) throw new MusicError("GUEST_UNAVAILABLE");
+    return { MUSIC_A, ...(NMTID ? { NMTID } : {}) };
   }
   const anon: MusicApi<"anon"> = {
     async request(endpoint, input, signal) {
       if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
-      if (Date.now() >= until) {
-        const { cookies } = await send(
-          "register",
-          { username: guestName(device.deviceId) },
-          {},
-          signal,
-        );
-        const { MUSIC_A, NMTID } = readCookies(cookies, true);
-        if (!MUSIC_A) throw new MusicError("GUEST_UNAVAILABLE");
-        visitor = { MUSIC_A, ...(NMTID ? { NMTID } : {}) };
-        until = Date.now() + 300000;
+      signal.throwIfAborted();
+      if (
+        !guest ||
+        guest.deviceId !== device.deviceId ||
+        Date.now() >= guest.until
+      ) {
+        const session = register();
+        guest = {
+          deviceId: device.deviceId,
+          until: Date.now() + 300000,
+          session,
+        };
+        session.catch(() => {
+          if (guest?.session === session) guest = undefined;
+        });
       }
-      return (await send(endpoint, input, visitor, signal)).data;
+      const current = guest;
+      try {
+        const visitor = await new Promise<Visitor>((resolve, reject) => {
+          const abort = () => reject(signal.reason);
+          signal.addEventListener("abort", abort, { once: true });
+          current.session
+            .then(resolve, reject)
+            .finally(() => signal.removeEventListener("abort", abort));
+        });
+        return (await send(endpoint, input, visitor, signal)).data;
+      } catch (error) {
+        const expired =
+          error instanceof MusicError && error.code === "AUTH_EXPIRED";
+        if (guest === current && expired) guest = undefined;
+        if (expired)
+          throw new MusicError("GUEST_UNAVAILABLE", error.upstreamCode);
+        throw error;
+      }
     },
   };
   function user(

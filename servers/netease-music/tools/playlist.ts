@@ -176,6 +176,7 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
       await user(c).api.request(
         "intelligence",
         {
+          type: "fromPlayOne",
           playlistId: a.playlist_id,
           songId: need(a.track_id),
           startMusicId: need(a.track_id),
@@ -187,7 +188,7 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
     return {
       ...meta("user"),
       items: arr(data.data)
-        .slice(0, 30)
+        .slice(0, bounds(a).limit)
         .map((x) => card(obj(x).songInfo)),
       next_offset: null,
     };

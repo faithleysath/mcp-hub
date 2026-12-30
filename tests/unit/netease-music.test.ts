@@ -18,6 +18,7 @@ import { decode } from "../../servers/netease-music/protocol/crypto-eapi";
 import { snapshotStore } from "../../servers/netease-music/storage/snapshots";
 import { musicCache } from "../../servers/netease-music/storage/cache";
 import type { NeteaseContext } from "../../servers/netease-music/ports";
+import { endpoints } from "../../servers/netease-music/protocol/endpoints";
 import type { Input } from "../../servers/netease-music/protocol/endpoints";
 import { netease, maintenance } from "../../gateway/adapters/netease-music";
 import { account } from "../../gateway/adapters/netease-music/account";
@@ -93,6 +94,7 @@ function setup() {
   db.exec(migrations("NETEASE_DB").join("\n"));
   let ids = range(2000);
   const request = vi.fn(async (endpoint: string, input: Input) => {
+    if (endpoint === "removePlaylist") return { code: 200 };
     if (endpoint === "tracks")
       return {
         songs: JSON.parse(String(input.c))
@@ -108,7 +110,7 @@ function setup() {
         input.op === "update"
           ? values
           : input.op === "add"
-            ? [...values, ...ids]
+            ? [...values.reverse(), ...ids]
             : ids.filter((x) => !values.includes(x));
       return { code: 200 };
     }
@@ -141,6 +143,7 @@ function setup() {
   };
   return {
     ctx,
+    DB,
     db,
     request,
     set: (values: string[]) => {
@@ -176,6 +179,50 @@ it("filters 2000 ordered songs before paging, reuses cards and detects version c
     await expect(
       handlers.get_playlist({ ...args, version: first.version }, ctx),
     ).rejects.toThrow("PLAYLIST_CHANGED");
+  } finally {
+    db.close();
+  }
+});
+it("confirms reverse head insertion, then discards only deleted playlist snapshots in the current epoch", async () => {
+  const { ctx, DB, db, set, request } = setup();
+  try {
+    set(["9"]);
+    const store = ctx.user!.snapshots;
+    const add = (track_ids: string[]) =>
+      handlers.update_playlist_tracks(
+        { action: "add", playlist_id: "7", track_ids },
+        ctx,
+      );
+    const one = await add(["1"]);
+    const many = await add(["2", "1", "3", "4"]);
+    expect(request).toHaveBeenCalledWith(
+      "editTracks",
+      expect.objectContaining({ trackIds: '["2","3","4"]' }),
+      expect.any(AbortSignal),
+    );
+    expect((await store.list()).map((x) => x.snapshot_id)).toEqual([
+      many.snapshot_id,
+      one.snapshot_id,
+    ]);
+    expect(
+      (await store.undo("7", many.snapshot_id, ["4", "3", "2", "1", "9"]))
+        .target,
+    ).toEqual(["1", "9"]);
+    await expect(
+      store.undo("7", many.snapshot_id, ["2", "3", "4", "1", "9"]),
+    ).rejects.toThrow("SNAPSHOT_CONFLICT");
+    const other = snapshotStore(DB, 2);
+    await other.prepare("7", "add", [], ["1"]);
+    await store.prepare("8", "add", [], ["1"]);
+    await store.prepare("7", "add", [], ["1"]);
+    await handlers.manage_playlist(
+      { action: "delete", playlist_id: "7", confirm_delete: true },
+      ctx,
+    );
+    expect(await store.list()).toEqual([]);
+    expect(await store.pending("7")).toBeNull();
+    expect(await store.pending("8")).toBeTruthy();
+    expect(await other.pending("7")).toBeTruthy();
   } finally {
     db.close();
   }
@@ -251,6 +298,219 @@ it("rejects playback before touching any binding without disabling other calls",
     db.close();
   }
 });
+it("requests chronological comments with the returned timestamp and increasing page number", async () => {
+  const { ctx, db } = setup();
+  const request = vi.fn(async (_key: string, a: Input) => {
+    const page =
+      a.pageNo === 2 && a.cursor === "500" && a.sortType === 3 ? 2 : 1;
+    return {
+      data: {
+        comments: [{ commentId: page, time: 500 / page }],
+        cursor: String(500 / page),
+        hasMore: page === 1,
+      },
+    };
+  });
+  ctx.anon = { request };
+  try {
+    const args = {
+      view: "comments",
+      resource_type: "track",
+      id: "6",
+      limit: 1,
+    } as const;
+    const first = await handlers.list_comments(args, ctx);
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      cursor: "0",
+      sortType: 3,
+      pageNo: 1,
+      pageSize: 1,
+    });
+    const second = await handlers.list_comments(
+      { ...args, cursor: first.next_cursor! },
+      ctx,
+    );
+    expect(second.items[0]?.id).toBe("2");
+    expect(second.next_cursor).toBeNull();
+  } finally {
+    db.close();
+  }
+});
+it("uses the upstream catalog shapes, verifies artist identity and filters covers by original song", async () => {
+  const { ctx, db } = setup();
+  const song = { id: 6, name: "sample" };
+  const data: Record<string, object> = {
+    artist: { artist: { id: 3684, name: "林俊杰" } },
+    artistAlbums: { hotAlbums: [song], more: false },
+    wiki: {
+      data: {
+        blocks: [
+          {
+            code: "SONG_PLAY_ABOUT_SONG_BASIC",
+            creatives: [
+              {
+                uiElement: { mainTitle: { title: "曲风" } },
+                resources: [{ uiElement: { mainTitle: { title: "流行" } } }],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    similar: { songs: [song] },
+    tracks: { songs: [song] },
+    search: {
+      result: {
+        albums: [song],
+        albumCount: 1,
+        songs: [
+          song,
+          {
+            id: 7,
+            name: "sample",
+            originCoverType: 2,
+            originSongSimpleData: { songId: 6 },
+          },
+          {
+            id: 8,
+            name: "sample",
+            originCoverType: 2,
+            originSongSimpleData: { songId: 9 },
+          },
+        ],
+      },
+    },
+    styleSongs: { data: { songs: [song], page: { more: false, total: 1 } } },
+    podcasts: { djRadios: [song], hasMore: false },
+    recentPodcasts: { data: { list: [{ data: song, playTime: 123 }] } },
+    intelligence: { data: [{ songInfo: song }] },
+    hot: { result: { hots: [{ first: "a" }, { first: "b" }] } },
+    suggest: { result: { allMatch: [{ keyword: "a" }, { keyword: "b" }] } },
+    lyrics: {
+      lrc: { lyric: '{"t":0,"c":[]}\n[00:00]' },
+      yrc: { lyric: "timed" },
+    },
+  };
+  const request = vi.fn(async (key: string, _args: Input) => data[key]);
+  ctx.anon = { request };
+  ctx.user!.api = { request };
+  try {
+    expect(endpoints.artist.path).toBe("v1/artist/:id");
+    expect(
+      (await handlers.get_catalog_entity({ view: "artist", id: "3684" }, ctx))
+        .entity?.id,
+    ).toBe("3684");
+    await expect(
+      handlers.get_catalog_entity({ view: "artist", id: "11127" }, ctx),
+    ).rejects.toThrow("INVALID_RESPONSE");
+    expect(
+      (
+        await handlers.get_catalog_entity(
+          { view: "artist_albums", id: "3684" },
+          ctx,
+        )
+      ).items,
+    ).toHaveLength(1);
+    expect(request).toHaveBeenCalledWith(
+      "artistAlbums",
+      expect.objectContaining({ total: true }),
+      ctx.signal,
+    );
+    const track = (view: "wiki" | "similar" | "covers") =>
+      handlers.get_track({ view, track_id: "6" }, ctx);
+    expect((await track("wiki")).summary).toContain("曲风：流行");
+    expect((await track("similar")).items).toHaveLength(1);
+    expect(request).toHaveBeenCalledWith(
+      "similar",
+      { songid: "6", limit: 20, offset: 0 },
+      ctx.signal,
+    );
+    expect((await track("covers")).items?.map((x) => x.id)).toEqual(["7"]);
+    expect(endpoints.styleSongs.path).toBe("style-tag/home/song");
+    expect(
+      await handlers.discover_music(
+        { mode: "style_songs", style_id: "1000", limit: 1, offset: 2 },
+        ctx,
+      ),
+    ).toMatchObject({ items: [{ id: "6" }], next_offset: null });
+    expect(request).toHaveBeenCalledWith(
+      "styleSongs",
+      { tagId: "1000", size: 1, cursor: 2, sort: 0 },
+      ctx.signal,
+    );
+    expect(endpoints.podcasts.path).toBe("djradio/hot/v1");
+    expect(
+      (await handlers.discover_music({ mode: "podcasts" }, ctx)).items,
+    ).toHaveLength(1);
+    expect(endpoints.recentPodcasts.path).toBe("play-record/djradio/list");
+    expect(
+      (await handlers.get_listening_history({ view: "recent_podcasts" }, ctx))
+        .items[0]?.played_at,
+    ).toBe(123);
+    expect(
+      (await handlers.search_music({ mode: "albums", query: "a" }, ctx)).items,
+    ).toHaveLength(1);
+    expect(request).toHaveBeenCalledWith(
+      "search",
+      expect.objectContaining({ type: 10, total: true }),
+      ctx.signal,
+    );
+    for (const mode of ["hot", "suggest"] as const) {
+      const args = {
+        mode,
+        limit: 1,
+        ...(mode === "suggest" ? { query: "a" } : {}),
+      };
+      expect(schema("search_music").safeParse(args).success).toBe(true);
+      expect(
+        schema("search_music").safeParse({ ...args, offset: 1 }).success,
+      ).toBe(false);
+      expect((await handlers.search_music(args, ctx)).keywords).toEqual(["a"]);
+    }
+    const args = {
+      view: "intelligence",
+      private: true,
+      playlist_id: "7",
+      track_id: "6",
+    } as const;
+    expect(endpoints.intelligence).toMatchObject({
+      lane: "user",
+      channel: "eapi",
+    });
+    expect(schema("get_playlist").safeParse(args).success).toBe(true);
+    expect(await handlers.get_playlist(args, ctx)).toMatchObject({
+      lane: "user",
+      items: [{ id: "6" }],
+    });
+    expect(request).toHaveBeenCalledWith(
+      "intelligence",
+      {
+        songId: "6",
+        playlistId: "7",
+        startMusicId: "6",
+        count: 20,
+        type: "fromPlayOne",
+      },
+      ctx.signal,
+    );
+    expect(
+      (
+        await handlers.get_track(
+          { view: "lyrics", track_id: "6", include_yrc: true },
+          ctx,
+        )
+      ).lyrics,
+    ).toMatchObject({ lrc: expect.stringContaining('"t":0'), yrc: "timed" });
+    expect(endpoints.lyrics.channel).toBe("eapi");
+    expect(request).toHaveBeenCalledWith(
+      "lyrics",
+      expect.objectContaining({ yv: 0, lv: 0, tv: 0, rv: 0, cp: false }),
+      ctx.signal,
+    );
+  } finally {
+    db.close();
+  }
+});
 it("projects read and write results through the registered contracts", async () => {
   const { ctx, db } = setup();
   const track = { id: 6, name: "sample", ar: [{ name: "artist" }] };
@@ -258,7 +518,7 @@ it("projects read and write results through the registered contracts", async () 
     search: { result: { songs: [track], songCount: 1 } },
     charts: { list: [track] },
     lyrics: { lrc: { lyric: "synthetic" }, yrc: { lyric: "timed" } },
-    artist: { data: { artist: track } },
+    artist: { artist: track },
     comments: {
       data: {
         comments: [{ commentId: 8, content: "test" }],
@@ -572,6 +832,58 @@ it.each([
   } finally {
     main.db.close();
     music.db.close();
+  }
+});
+it("distinguishes incomplete reads, rejected guest requests and timeouts without leaking upstream messages", async () => {
+  const { DB, db } = fixture();
+  db.exec(migrations("NETEASE_DB").join("\n"));
+  const env = {
+    DB,
+    NETEASE_DB: DB,
+    CREDENTIAL_ENC_KEY: Buffer.alloc(32, 7).toString("base64"),
+  } as Env;
+  const invoke = async () =>
+    (
+      await netease({
+        env,
+        signal: new AbortController().signal,
+        id: 1,
+        tool: "get_playlist",
+        data: { params: { arguments: { view: "tracks", playlist_id: "7" } } },
+      } as Call)
+    ).inlineError;
+  let code = 200;
+  const send = vi
+    .spyOn(DirectFetchTransport.prototype, "send")
+    .mockImplementation(async ({ endpoint }) => {
+      if (endpoint === "register")
+        return { data: { code: 200 }, cookies: ["MUSIC_A=guest-test"] };
+      return {
+        data: {
+          code,
+          msg: "hidden",
+          playlist: { id: 7, trackCount: 2, trackIds: [{ id: 6 }] },
+        },
+        cookies: [],
+      };
+    });
+  try {
+    expect((await invoke())?.hint).toMatch(/不完整.*重新读取/);
+    code = -460;
+    const rejected = await invoke();
+    expect(rejected?.hint).toContain("-460");
+    expect(rejected?.hint).not.toContain("hidden");
+    code = 301;
+    expect((await invoke())?.hint).toContain("游客");
+    code = 405;
+    expect((await invoke())?.code).toBe("RATE_LIMITED");
+    expect(
+      send.mock.calls.filter(([s]) => s.endpoint === "register"),
+    ).toHaveLength(2);
+    send.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
+    expect((await invoke())?.code).toBe("TIMEOUT");
+  } finally {
+    db.close();
   }
 });
 it("never labels a dispatched timeout as a local rejection", async () => {

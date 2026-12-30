@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { MusicError } from "../../../servers/netease-music/errors";
 import type { Call } from "../index";
 import type { ToolResponse } from "../../codemode/images";
@@ -30,7 +31,12 @@ const hints = new Map([
   ["NOT_OWNER", "只能修改本人创建的歌单。"],
   ["NO_CHANGE", "曲目已符合目标状态。"],
   ["SNAPSHOT_CONFLICT", "歌单已变更或快照不可用，请重新读取。"],
-  ["INCOMPLETE_PLAYLIST", "歌单内容不完整，无法安全修改。"],
+  ["INCOMPLETE_PLAYLIST", "上游返回的歌单曲目不完整，请稍后重新读取。"],
+  ["GUEST_UNAVAILABLE", "网易云游客会话暂不可用。"],
+  ["RISK_REJECTED", "网易云拒绝了本次请求。"],
+  ["VERIFICATION_REQUIRED", "网易云要求额外验证。"],
+  ["UPSTREAM_UNAVAILABLE", "网易云服务暂不可用。"],
+  ["UPSTREAM_REJECTED", "网易云未接受请求。"],
   ["PLAYLIST_CHANGED", "歌单已变化，请从头重新读取。"],
   ["PLAYBACK_DISABLED", "播放链接暂未开放。"],
   ["BINDING_CHANGED", "连接已更改，请核实当前账号。"],
@@ -178,7 +184,18 @@ export async function netease(call: Call): Promise<ToolResponse> {
       { headers },
     );
   } catch (error) {
-    const name = error instanceof MusicError ? error.code : "";
+    const name =
+      error instanceof MusicError
+        ? error.code
+        : error instanceof z.ZodError
+          ? "INVALID_RESPONSE"
+          : error instanceof Error && error.name === "TimeoutError"
+            ? "TIMEOUT"
+            : "";
+    const status =
+      error instanceof MusicError && Number.isSafeInteger(error.upstreamCode)
+        ? `（上游码 ${error.upstreamCode}）`
+        : "";
     const reason =
       name === "CONNECT"
         ? "connect"
@@ -192,7 +209,8 @@ export async function netease(call: Call): Promise<ToolResponse> {
         : failureCode(name);
     const hint = sent
       ? undefined
-      : (accountHint("netease-music", reason) ?? hints.get(name) ?? code);
+      : (accountHint("netease-music", reason) ??
+        (hints.get(name) ?? code) + status);
     const response: ToolResponse = Response.json(
       {
         jsonrpc: "2.0",

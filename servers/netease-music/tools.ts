@@ -78,7 +78,7 @@ export const tools = [
     name: "search_music",
     title: "搜索音乐与热搜",
     description:
-      "按类型搜索。批量搜歌用查询词列表，每项返回首个匹配或失败状态。热搜无需关键词。",
+      "按类型搜索。批量搜歌用查询词列表，每项返回首个匹配或失败状态。热搜无需关键词。热搜和联想可限定条数，不能跳页。",
     openWorld: true,
     input: z
       .strictObject({
@@ -109,10 +109,10 @@ export const tools = [
       .refine(
         (a) =>
           a.mode === "hot"
-            ? fields(a, [])
+            ? fields(a, [], ["limit"])
             : a.mode === "batch_tracks"
               ? fields(a, ["queries"])
-              : fields(a, ["query"], a.mode === "suggest" ? [] : paging),
+              : fields(a, ["query"], a.mode === "suggest" ? ["limit"] : paging),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
@@ -176,7 +176,7 @@ export const tools = [
     name: "get_track",
     title: "歌曲详情、歌词与百科",
     description:
-      "详情与播放传歌曲编号列表，其他视图传单个编号。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+      "详情与播放传歌曲编号列表，其他视图传单个编号。翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
     openWorld: true,
     input: z
       .strictObject({
@@ -241,7 +241,7 @@ export const tools = [
     name: "get_playlist",
     title: "歌单详情与曲目检索",
     description:
-      "查歌单与有序曲目。私密歌单请指定本人身份，筛选至少提供关键词或时间条件。心动模式需起始歌曲。续页带回上页版本。",
+      "查歌单与有序曲目。私密歌单请指定本人身份，筛选至少提供关键词或时间条件。心动模式使用本人身份，需起始歌曲。续页带回上页版本。",
     openWorld: true,
     input: z
       .strictObject({
@@ -259,7 +259,8 @@ export const tools = [
         (a) =>
           validTime(a) &&
           (a.view === "intelligence"
-            ? fields(a, ["playlist_id", "track_id"])
+            ? fields(a, ["playlist_id", "track_id"], ["private"]) &&
+              a.private !== false
             : a.view === "detail"
               ? fields(a, ["playlist_id"], ["private"])
               : fields(
@@ -337,7 +338,7 @@ export const tools = [
     name: "list_comments",
     title: "音乐评论与楼层回复",
     description:
-      "只读查看评论或某条评论下的楼层回复。续页沿用相同资源和父评论。",
+      "按最新时间查看评论或某条评论下的楼层回复。续页沿用相同资源和父评论。",
     openWorld: true,
     input: z
       .strictObject({

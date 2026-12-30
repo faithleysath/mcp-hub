@@ -121,6 +121,65 @@ it("refuses redirects, oversized bodies and unexpected headers", async () => {
     vi.unstubAllGlobals();
   }
 });
+it("shares short-lived guest registration across calls without sending user credentials", async () => {
+  const device = await stateStore(music).device();
+  const send = vi.fn(
+    async ({ endpoint, cookie }: { endpoint: string; cookie: string }) => {
+      if (endpoint === "register")
+        return { data: { code: 200 }, cookies: ["MUSIC_A=guest-test"] };
+      expect(cookie).toBe("MUSIC_A=guest-test");
+      return { data: { code: 200 }, cookies: [] };
+    },
+  );
+  const read = () =>
+    createProtocol({ send }, device).anon.request(
+      "search",
+      {},
+      new AbortController().signal,
+    );
+  await Promise.all([read(), read()]);
+  await read();
+  expect(
+    send.mock.calls.filter(([s]) => s.endpoint === "register"),
+  ).toHaveLength(1);
+});
+it("cancels only the first waiter while shared guest registration continues", async () => {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = new AbortController(),
+    second = new AbortController();
+  const device = {
+    deviceId: crypto.randomUUID(),
+    sDeviceId: crypto.randomUUID(),
+  };
+  const send = vi.fn(
+    async ({ endpoint }: { endpoint: string }, signal: AbortSignal) => {
+      if (endpoint === "register") {
+        await ready;
+        signal.throwIfAborted();
+        return { data: { code: 200 }, cookies: ["MUSIC_A=guest-test"] };
+      }
+      return { data: { code: 200 }, cookies: [] };
+    },
+  );
+  const read = (signal: AbortSignal) =>
+    createProtocol({ send }, device).anon.request("search", {}, signal);
+  const a = read(first.signal),
+    b = read(second.signal);
+  first.abort();
+  expect(send.mock.calls[0]?.[1].aborted).toBe(false);
+  await expect(a).rejects.toBe(first.signal.reason);
+  release();
+  await expect(b).resolves.toEqual({ code: 200 });
+  await read(second.signal);
+  expect(send.mock.calls.map(([s]) => s.endpoint)).toEqual([
+    "register",
+    "search",
+    "search",
+  ]);
+});
 it("rejects unknown tags and never retries mutations", async () => {
   expect(playlistTagSchema.safeParse("华语").success).toBe(true);
   expect(playlistTagSchema.safeParse("unknown").success).toBe(false);

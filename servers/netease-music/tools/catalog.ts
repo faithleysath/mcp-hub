@@ -95,14 +95,22 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
     const entry = await c.publicCache.lookup(
       id,
       "lyrics",
-      String(!!a.include_yrc),
+      a.include_yrc ? "timed" : "plain",
     );
     const d = entry.hit
       ? null
       : obj(
           await c.anon.request(
             "lyrics",
-            { id, lv: -1, tv: -1, rv: -1, yv: a.include_yrc ? -1 : 0 },
+            {
+              id,
+              cp: false,
+              lv: 0,
+              tv: 0,
+              rv: 0,
+              kv: 0,
+              ...(a.include_yrc ? { yv: 0, ytv: 0, yrv: 0 } : {}),
+            },
             c.signal,
           ),
         );
@@ -131,36 +139,67 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
       truncated,
     };
   }
-  const d = obj(
+  if (a.view === "covers") {
+    const detail = obj(
+      await c.anon.request("tracks", { c: JSON.stringify([{ id }]) }, c.signal),
+    );
+    const song = obj(arr(detail.songs).find((x) => String(obj(x).id) === id));
+    const title = str(song.name);
+    if (!title) throw new MusicError("NOT_FOUND");
+    const original = rid(obj(song.originSongSimpleData).songId ?? id);
+    const d = obj(
       await c.anon.request(
-        a.view,
-        { songId: id, limit: 20, offset: 0 },
+        "search",
+        { type: 1, s: title, offset: 0, limit: 50, total: true },
         c.signal,
       ),
-    ),
-    data = obj(d.data);
-  if (a.view === "wiki") {
-    const block = Array.isArray(data.blocks)
-      ? obj(data.blocks.find((x) => obj(x).code === "SONG_WIKI_SUMMARY"))
-      : {};
-    const summary = str(
-      data.summary ??
-        obj(block.extInfo).summary ??
-        obj(obj(block.uiElement).mainTitle).title,
-      4001,
     );
-    if (!summary) throw new MusicError("NOT_FOUND");
-    return {
-      ...meta("anon"),
-      summary: summary.slice(0, 4000),
-      truncated: summary.length > 4000,
-    };
+    const items = arr(obj(d.result).songs ?? [])
+      .map(obj)
+      .filter(
+        (x) =>
+          x.originCoverType === 2 &&
+          String(x.id) !== id &&
+          String(obj(x.originSongSimpleData).songId) === original,
+      )
+      .slice(0, 20)
+      .map(card);
+    return { ...meta("anon"), items };
   }
+  if (a.view === "similar") {
+    const d = obj(
+      await c.anon.request(
+        "similar",
+        { songid: id, limit: 20, offset: 0 },
+        c.signal,
+      ),
+    );
+    return { ...meta("anon"), items: arr(d.songs).slice(0, 20).map(card) };
+  }
+  const d = obj(await c.anon.request("wiki", { songId: id }, c.signal));
+  const blocks = arr(obj(d.data).blocks);
+  const block = obj(
+    blocks.find((x) => obj(x).code === "SONG_PLAY_ABOUT_SONG_BASIC"),
+  );
+  const title = (x: unknown) => str(obj(obj(obj(x).uiElement).mainTitle).title);
+  const summary = arr(block.creatives ?? [])
+    .map((x) => {
+      const ui = obj(obj(x).uiElement);
+      const values = [
+        ...arr(obj(x).resources ?? []).map(title),
+        ...arr(ui.textLinks ?? []).map((link) => str(obj(link).text)),
+      ].filter(Boolean);
+      return values.length
+        ? [title(x), values.join("、")].filter(Boolean).join("：")
+        : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+  if (!summary) throw new MusicError("NOT_FOUND");
   return {
     ...meta("anon"),
-    items: arr(d.songs ?? data.songs ?? data.list ?? d.data)
-      .slice(0, 20)
-      .map((x) => card(obj(x).song ?? x)),
+    summary: summary.slice(0, 4000),
+    truncated: summary.length > 4000,
   };
 };
 async function resolve(link: string, signal: AbortSignal) {
@@ -235,7 +274,8 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
       endpoint,
       {
         id,
-        ...bounds(a),
+        ...(endpoint === "artist" ? {} : bounds(a)),
+        ...(endpoint === "artistAlbums" ? { total: true } : {}),
         ...(endpoint === "programs"
           ? { radioId: id }
           : endpoint === "mv"
@@ -248,6 +288,11 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
     ),
   );
   const base = meta("anon");
+  if (endpoint === "artist") {
+    const artist = entity(d.artist);
+    if (artist.id !== id) throw new MusicError("INVALID_RESPONSE");
+    return { ...base, entity: artist, items: [], next_offset: null };
+  }
   if (endpoint === "album") {
     const result = slice(arr(d.songs), a);
     return {
@@ -264,9 +309,7 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
     };
   return {
     ...base,
-    entity: entity(
-      d.artist ?? obj(d.data).artist ?? d.djRadio ?? d.program ?? d.data,
-    ),
+    entity: entity(d.djRadio ?? d.program ?? d.data),
     items: [],
     next_offset: null,
   };
@@ -280,10 +323,10 @@ export const list_comments: MusicHandlers["list_comments"] = async (a, c) => {
         z.strictObject({
           scope: z.literal(scope),
           value: z.string().min(1).max(128),
-          offset: z.int().min(0).max(100000),
+          page: z.int().min(1).max(100000),
         }),
       )
-    : { value: "-1", offset: 0 };
+    : { value: a.view === "comments" ? "0" : "-1", page: 1 };
   const limit = a.limit ?? 20;
   const d = obj(
     await c.anon.request(
@@ -292,9 +335,9 @@ export const list_comments: MusicHandlers["list_comments"] = async (a, c) => {
         ? {
             threadId,
             cursor: cursor.value,
-            offset: cursor.offset,
+            pageNo: cursor.page,
             pageSize: limit,
-            orderType: 3,
+            sortType: 3,
             showInner: true,
           }
         : {
@@ -319,19 +362,25 @@ export const list_comments: MusicHandlers["list_comments"] = async (a, c) => {
           likes: int(x.likedCount),
         };
       });
-  const value = data.cursor ?? items.at(-1)?.time_ms;
+  const value =
+    a.view === "comments" ? data.cursor : (data.time ?? items.at(-1)?.time_ms);
   return {
     ...meta("anon"),
     items,
     next_cursor:
-      (data.hasMore ?? data.more) && items.length
+      (data.hasMore ?? data.more) &&
+      items.length &&
+      value != null &&
+      String(value) !== "-1" &&
+      String(value) !== cursor.value &&
+      cursor.page < 100000
         ? encodeCursor({
             scope,
             value: z
               .union([z.string().min(1).max(128), z.int()])
               .transform(String)
               .parse(value),
-            offset: cursor.offset + items.length,
+            page: cursor.page + 1,
           })
         : null,
   };

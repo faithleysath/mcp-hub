@@ -1,3 +1,4 @@
+import { MusicError } from "../errors";
 import { Buffer } from "node:buffer";
 import { createHash, createCipheriv, createDecipheriv } from "node:crypto";
 import { gunzipSync } from "node:zlib";
@@ -48,7 +49,7 @@ export function decode(body: Buffer, encrypted: boolean): unknown {
     }
     return parse(bytes.toString());
   } catch {
-    throw Error("INVALID_RESPONSE");
+    throw new MusicError("INVALID_RESPONSE");
   }
 }
 function parse(text: string): unknown {

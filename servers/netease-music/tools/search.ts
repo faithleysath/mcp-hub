@@ -26,15 +26,20 @@ export const search_music: MusicHandlers["search_music"] = async (a, c) => {
     return {
       ...base,
       keywords: arr(obj(data.result)[mode === "hot" ? "hots" : "allMatch"])
-        .slice(0, 30)
+        .slice(0, a.limit ?? 30)
         .map((v) => str(obj(v).first ?? obj(v).keyword)),
     };
   }
   const [type, key] = types[mode === "batch_tracks" ? "tracks" : mode];
   const search = async (s: string, offset: number, limit: number) =>
     obj(
-      obj(await c.anon.request("search", { type, s, offset, limit }, c.signal))
-        .result,
+      obj(
+        await c.anon.request(
+          "search",
+          { type, s, offset, limit, total: true },
+          c.signal,
+        ),
+      ).result,
     );
   if (mode === "batch_tracks") {
     const matches = [];
@@ -86,11 +91,22 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
     offset,
     limit,
     ...(a.tag ? { cat: a.tag } : {}),
-    ...(a.style_id ? { tagId: a.style_id } : {}),
     ...(mode === "new_songs" ? { areaId: 0 } : {}),
     ...(mode === "artists" ? { type: -1, area: -1, initial: -1 } : {}),
   };
   const base = meta("anon");
+  if (mode === "style_songs") {
+    const d = obj(
+      await c.anon.request(
+        "styleSongs",
+        { tagId: need(a.style_id), size: limit, cursor: offset, sort: 0 },
+        c.signal,
+      ),
+    );
+    const data = obj(d.data),
+      pagination = obj(data.page);
+    return { ...base, ...page(pagination, data.songs, a, pagination.total) };
+  }
   if (mode === "highquality_playlists") {
     let lasttime = 0,
       skip = offset;

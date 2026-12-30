@@ -4779,7 +4779,7 @@
     "service": "netease-music",
     "name": "search_music",
     "title": "搜索音乐与热搜",
-    "description": "按类型搜索。批量搜歌用查询词列表，每项返回首个匹配或失败状态。热搜无需关键词。",
+    "description": "按类型搜索。批量搜歌用查询词列表，每项返回首个匹配或失败状态。热搜无需关键词。热搜和联想可限定条数，不能跳页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5406,7 +5406,7 @@
     "service": "netease-music",
     "name": "get_track",
     "title": "歌曲详情、歌词与百科",
-    "description": "详情与播放传歌曲编号列表，其他视图传单个编号。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+    "description": "详情与播放传歌曲编号列表，其他视图传单个编号。翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5742,7 +5742,7 @@
     "service": "netease-music",
     "name": "get_playlist",
     "title": "歌单详情与曲目检索",
-    "description": "查歌单与有序曲目。私密歌单请指定本人身份，筛选至少提供关键词或时间条件。心动模式需起始歌曲。续页带回上页版本。",
+    "description": "查歌单与有序曲目。私密歌单请指定本人身份，筛选至少提供关键词或时间条件。心动模式使用本人身份，需起始歌曲。续页带回上页版本。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6281,7 +6281,7 @@
     "service": "netease-music",
     "name": "list_comments",
     "title": "音乐评论与楼层回复",
-    "description": "只读查看评论或某条评论下的楼层回复。续页沿用相同资源和父评论。",
+    "description": "按最新时间查看评论或某条评论下的楼层回复。续页沿用相同资源和父评论。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
