@@ -59,7 +59,8 @@ export async function netease(call: Call): Promise<ToolResponse> {
     if (!def || !args?.success) throw new MusicError("INVALID_ARGUMENTS");
     const a = args.data;
     const playback =
-      tool === "get_track" && "view" in a && a.view === "playback_url";
+      "view" in a &&
+      (a.view === "playback_url" || a.view === "mv_playback_url");
     if (playback && !neteasePlaybackEnabled)
       throw new MusicError("PLAYBACK_DISABLED");
     signal.throwIfAborted();
@@ -77,7 +78,10 @@ export async function netease(call: Call): Promise<ToolResponse> {
       ].includes(tool) ||
       ("view" in a && a.view === "intelligence") ||
       ("private" in a && a.private);
-    const live = personal ? await runtime.current(signal) : null;
+    const publicLibrary =
+      tool === "list_library" && "uid" in a && a.uid !== undefined;
+    const live =
+      personal && !publicLibrary ? await runtime.current(signal) : null;
     const protocol = await runtime.protocol();
     const db = env.NETEASE_DB;
     let lease: Lease | undefined;
@@ -98,11 +102,28 @@ export async function netease(call: Call): Promise<ToolResponse> {
       signal,
       anon: protocol.anon,
       publicCache: musicCache(db, { lane: "anon", binding_epoch: 0 }),
-      sessionStatus: personal
-        ? live
-          ? "active"
-          : (await runtime.port.status()).session_status
-        : "unbound",
+      binding: async () => {
+        const row = await env.DB.prepare(
+          "SELECT account_id,display_name,auth_method,connected_at,last_verified_at,last_refreshed_at,last_error_code FROM app_accounts WHERE slug='netease-music'",
+        ).first<Awaited<ReturnType<NonNullable<NeteaseContext["binding"]>>>>();
+        return (
+          row ?? {
+            account_id: null,
+            display_name: null,
+            auth_method: null,
+            connected_at: null,
+            last_verified_at: null,
+            last_refreshed_at: null,
+            last_error_code: null,
+          }
+        );
+      },
+      sessionStatus:
+        personal && !publicLibrary
+          ? live
+            ? "active"
+            : (await runtime.port.status()).session_status
+          : "unbound",
       user: live
         ? {
             id: live.account.account_id!,

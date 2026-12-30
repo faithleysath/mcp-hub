@@ -6,7 +6,18 @@ import {
 } from "../../../shared/contracts";
 import { MusicError } from "../errors";
 import type { MusicHandlers } from "../tools";
-import { arr, int, meta, need, obj, rid, str, user, type Row } from "./common";
+import {
+  arr,
+  int,
+  trimSummaries,
+  meta,
+  need,
+  obj,
+  rid,
+  str,
+  user,
+  type Row,
+} from "./common";
 
 function summary(raw: unknown) {
   if (typeof raw !== "string") return obj(raw);
@@ -24,6 +35,27 @@ function plain(value: unknown) {
   if (typeof value !== "string" || /^\s*(?:\{|\[\s*[{"])/.test(value))
     return "";
   return str(value, 400).replace(/[\uD800-\uDBFF]$/, "");
+}
+function resourceSummary(view: string, x: Row, body: Row, nested: Row) {
+  const source = view === "forwards" ? nested : body;
+  for (const type of ["song", "playlist", "album"]) {
+    const item = obj(source[type]),
+      id = optionalId(item.id);
+    if (id && plain(item.name))
+      return { type, id, name: str(plain(item.name), 80) };
+  }
+  const resource =
+    view === "forwards" ? obj(nested.resource) : view === "comments" ? x : null;
+  if (!resource) return;
+  const data = summary(resource.resourceJson);
+  const name = plain(resource.resourceName) || plain(data.name);
+  const type = int(data.resourceType ?? resource.resourceType);
+  if (name)
+    return {
+      name: str(name, 80),
+      id: optionalId(data.id),
+      type: type === null ? null : String(type),
+    };
 }
 function item(view: string, x: Row, self: string) {
   const conversation = view === "private_users";
@@ -46,7 +78,9 @@ function item(view: string, x: Row, self: string) {
       : view === "notices"
         ? summary(obj(body.track).json)
         : {};
-  const type = int(x.type ?? body.type);
+  const type = int(x.type ?? body.type),
+    resource = resourceSummary(view, x, body, nested),
+    info = obj(x.info);
   return {
     id: rid(conversation ? obj(x.user).id : (x.commentId ?? x.id)),
     type: type === null ? view : String(type),
@@ -61,6 +95,14 @@ function item(view: string, x: Row, self: string) {
       plain(body.name),
     author: str(author.nickname) || null,
     author_id,
+    ...(resource ? { resource } : {}),
+    ...(view === "events"
+      ? {
+          liked_count: int(info.likedCount),
+          comment_count: int(info.commentCount),
+          share_count: int(info.shareCount),
+        }
+      : {}),
     time_ms: int(x.lastMsgTime ?? x.time ?? x.showTime),
     ...(conversation
       ? {
@@ -145,6 +187,7 @@ export const list_messages: MusicHandlers["list_messages"] = async (a, c) => {
   const items = arr(list)
     .slice(0, limit)
     .map((x) => item(view, obj(x), u.id));
+  trimSummaries(items, "text");
   const value = byOffset
     ? offset + items.length
     : view === "notices"

@@ -32,6 +32,11 @@ it("renders the account modal according to service capabilities with zero demo m
   const cssPath = [...build.files.keys()].find((k) => k.endsWith(".css"))!;
   const css = new TextDecoder().decode(build.files.get(cssPath)!);
   expect(css).toContain("#manage .qr > svg");
+  expect(css.match(/#manage \.scan-intro (?:> )?svg\s*\{[^}]*\}/g)).toEqual([
+    expect.stringMatching(
+      /^#manage \.scan-intro > svg\s*\{\s*display: block;\s*width: 158px;\s*margin: 26px auto 24px;/,
+    ),
+  ]);
   expect(css).toContain("#manage .seam::before");
   expect(css).toContain("#manage .seam::after");
   expect(tomato).toContain('<span id="app-name">番茄小说</span>');

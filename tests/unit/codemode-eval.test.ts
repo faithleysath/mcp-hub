@@ -100,7 +100,14 @@ function tasks(text: string): Task[] {
     author_id: "8",
     time_ms: now,
   };
-  const comment = { content: text, author: null, time_ms: now, likes: 9 };
+  const comment = {
+    content: text,
+    author: null,
+    author_id: null,
+    reply_count: 0,
+    time_ms: now,
+    likes: 9,
+  };
   return [
     {
       id: "T1",
@@ -305,12 +312,22 @@ function tasks(text: string): Task[] {
         [
           "netease-music.list_comments",
           { view: "comments", resource_type: "track", id: "5" },
-          { ...music, items: [{ ...comment, id: "82" }], next_cursor: null },
+          {
+            ...music,
+            total_count: 1,
+            items: [{ ...comment, id: "82", reply_count: 1 }],
+            next_cursor: null,
+          },
         ],
         [
           "netease-music.list_comments",
           { view: "replies", resource_type: "track", id: "5", parent_id: "82" },
-          { ...music, items: [{ ...comment, id: "83" }], next_cursor: null },
+          {
+            ...music,
+            total_count: 1,
+            items: [{ ...comment, id: "83" }],
+            next_cursor: null,
+          },
         ],
       ],
       code: `const r=await n.get_catalog_entity({view:"resolve_link",link:"https://music.163.com/song?id=5"});
@@ -417,8 +434,8 @@ function tasks(text: string): Task[] {
             ...page,
             sample_size: 3,
             artists: [
-              { name: "山", tracks: 1 },
-              { name: "海", tracks: 2 },
+              { name: "山", tracks: 1, artist_id: "1", plays: 3 },
+              { name: "海", tracks: 2, artist_id: "2", plays: 6 },
             ],
           },
         ],

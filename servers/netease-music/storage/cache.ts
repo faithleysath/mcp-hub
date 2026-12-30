@@ -1,27 +1,16 @@
 import { selectByIds } from "../../../shared/d1";
 import { z } from "zod";
-const id = z.string().regex(/^\d{1,24}$/);
+import { card, lyrics } from "../cards";
+const versionPrefix = "2:";
 const track = z.object({
-  id,
-  name: z.string().optional(),
-  artists: z.array(z.string()).optional(),
-  album: z.string().optional(),
-  duration_ms: z.int().optional(),
-  added_at: z.number().nullable().optional(),
+  id: card.shape.id,
+  added_at: z.int().nullable().optional(),
 });
 const views = {
   tracks: [300, z.array(track)],
-  detail: [21600, z.array(track)],
-  lyrics: [
-    86400,
-    z.object({
-      lrc: z.string(),
-      translation: z.string().optional(),
-      romanization: z.string().optional(),
-      yrc: z.string().optional(),
-    }),
-  ],
-  daily: [120, z.array(track)],
+  detail: [21600, z.array(card)],
+  lyrics: [86400, z.strictObject({ lyrics, truncated: z.boolean() })],
+  daily: [120, z.array(card)],
 } as const;
 type Scope =
   { lane: "anon"; binding_epoch: 0 } | { lane: "user"; binding_epoch: number };
@@ -36,23 +25,24 @@ export function musicCache(db: D1Database, scope: Scope) {
         fetched_at: number;
       }>(db, ids, {
         before:
-          "SELECT value_json,fetched_at FROM netease_cache WHERE lane=? AND binding_epoch=? AND view='detail' AND params='' AND expires_at>? AND resource",
-        prefix: [...prefix, Date.now()],
+          "SELECT value_json,fetched_at FROM netease_cache WHERE lane=? AND binding_epoch=? AND view='detail' AND params=? AND expires_at>? AND resource",
+        prefix: [...prefix, versionPrefix, Date.now()],
       });
       return rows.map((row) => ({
-        item: track.parse(JSON.parse(row.value_json)[0]),
+        item: card.parse(JSON.parse(row.value_json)[0]),
         at: row.fetched_at,
       }));
     },
-    async storeCards(items: z.input<typeof track>[]) {
+    async storeCards(items: z.input<typeof card>[]) {
       if (!items.length) return;
       const now = Date.now();
       await db
         .prepare(
-          `INSERT INTO netease_cache SELECT ?,?,json_extract(value,'$.id'),'detail','',json_array(json(value)),?,?,? FROM json_each(?) WHERE true ON CONFLICT DO UPDATE SET value_json=excluded.value_json,resource_version=excluded.resource_version,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE netease_cache.fetched_at<=excluded.fetched_at`,
+          `INSERT INTO netease_cache SELECT ?,?,json_extract(value,'$.id'),'detail',?,json_array(json(value)),?,?,? FROM json_each(?) WHERE true ON CONFLICT DO UPDATE SET value_json=excluded.value_json,resource_version=excluded.resource_version,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE netease_cache.fetched_at<=excluded.fetched_at`,
         )
         .bind(
           ...prefix,
+          versionPrefix,
           crypto.randomUUID(),
           now,
           now + 21600000,
@@ -67,7 +57,7 @@ export function musicCache(db: D1Database, scope: Scope) {
     ) {
       if (!Object.hasOwn(views, view)) throw Error("UNCACHEABLE");
       const [ttl, schema] = views[view],
-        args = [...prefix, resource, view, params],
+        args = [...prefix, resource, view, versionPrefix + params],
         now = Date.now(),
         version = crypto.randomUUID();
       const hit = await db

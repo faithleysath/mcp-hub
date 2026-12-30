@@ -165,9 +165,11 @@ export function createProtocol(transport: HttpTransport, device: Device) {
     return {
       async request(endpoint, input, signal) {
         if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
-        if (endpoint === "playback_url") {
+        if (endpoint === "playback_url" || endpoint === "mvPlayback") {
           if (!neteasePlaybackEnabled)
             throw new MusicError("PLAYBACK_DISABLED");
+        }
+        if (endpoint === "playback_url") {
           const ids = z
             .array(z.string().regex(/^\d{1,24}$/))
             .min(1)

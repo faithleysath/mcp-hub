@@ -2,6 +2,9 @@ import type { MusicHandlers } from "../tools";
 import type { NeteaseContext } from "../ports";
 import {
   arr,
+  array,
+  profile,
+  optionalId,
   obj,
   rid,
   int,
@@ -33,7 +36,14 @@ async function library(c: NeteaseContext) {
           x.specialType === 5 &&
           rid(x.userId ?? obj(x.creator).userId) === u.id,
       );
+  const owners = rows.map((v) =>
+    optionalId(obj(v).userId ?? obj(obj(v).creator).userId),
+  );
+  const complete = !d.more && owners.every(Boolean);
+  const created = owners.filter((id) => id === u.id).length;
   return {
+    created_playlist_count: complete ? created : null,
+    subscribed_playlist_count: complete ? rows.length - created : null,
     liked_playlist_id: liked ? rid(liked.id) : null,
     liked_count: int(liked?.trackCount),
     playlist_count: d.more ? null : rows.length,
@@ -51,24 +61,68 @@ export const get_account_status: MusicHandlers["get_account_status"] = async (
     return {
       ...base,
       ...meta("local"),
+      ...(await c.binding?.()),
       connected: false,
+      created_playlist_count: null,
+      subscribed_playlist_count: null,
       vip_type: null,
       liked_playlist_id: null,
       playlist_count: null,
       liked_count: null,
       snapshots: [],
     };
-  const status = await c.user.status(!!a.verify_account);
+  const u = c.user;
+  const extra = async () => {
+    const [detail, level, counts, vip] = await Promise.all([
+      u.api.request("myProfile", { id: u.id }, c.signal),
+      u.api.request("level", {}, c.signal),
+      u.api.request("subcount", {}, c.signal),
+      u.api.request("vip", { userId: u.id }, c.signal),
+    ]);
+    const l = obj(obj(level).data),
+      s = obj(counts),
+      v = obj(obj(vip).data);
+    return {
+      ...profile(obj(detail)),
+      red_vip_level: int(v.redVipLevel),
+      vip_expires_at: int(obj(v.associator).expireTime),
+      level_progress: {
+        plays: int(l.nowPlayCount),
+        required_plays: int(l.nextPlayCount),
+        login_days: int(l.nowLoginCount),
+        required_days: int(l.nextLoginCount),
+      },
+      subscriptions: {
+        artists: int(s.artistCount),
+        podcasts: int(s.djRadioCount),
+        mvs: int(s.mvCount),
+        programs: int(s.programCount),
+      },
+    };
+  };
+  const status = await u.status(!!a.verify_account);
   return {
     ...base,
     ...meta("user"),
     connected: true,
     ...status,
+    ...(await c.binding?.()),
+    ...(a.include_profile ? await extra() : {}),
     ...(await library(c)),
     snapshots: await c.user.snapshots.list(),
   };
 };
 export const list_library: MusicHandlers["list_library"] = async (a, c) => {
+  if (a.view === "playlists" && a.uid) {
+    const d = obj(
+      await c.anon.request(
+        "publicPlaylists",
+        { uid: a.uid, ...bounds(a) },
+        c.signal,
+      ),
+    );
+    return { ...meta("anon"), ...page(d, d.playlist, a) };
+  }
   const u = user(c),
     base = meta("user");
   if (a.view === "liked_tracks") {
@@ -104,17 +158,40 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
       albums: ["savedAlbums", "data"],
       podcasts: ["savedPodcasts", "djRadios"],
       follows: ["follows", "follow"],
+      followers: ["followers", "followeds"],
       cloud: ["cloud", "data"],
     } as const
   )[a.view];
   const d = obj(
     await u.api.request(
       endpoint,
-      { ...bounds(a), uid: u.id, id: u.id },
+      endpoint === "followers"
+        ? { ...bounds(a), id: u.id, userId: u.id, time: "0", getcounts: "true" }
+        : { ...bounds(a), uid: u.id, id: u.id },
       c.signal,
     ),
   );
-  return { ...base, ...page(d, d[key], a, d.count) };
+  const result = page(d, d[key], a, d.count);
+  if (a.view === "playlists")
+    for (const [i, item] of result.items.entries()) {
+      const owner =
+        optionalId(obj(array(d.playlist)[i]).userId) ?? item.creator_id;
+      if (owner) {
+        item.creator_id = owner;
+        item.subscribed = owner !== u.id;
+      }
+    }
+  return {
+    ...base,
+    ...result,
+    ...(a.view === "cloud"
+      ? {
+          used_bytes: int(d.size),
+          max_bytes: int(d.maxSize),
+          total_count: int(d.count),
+        }
+      : {}),
+  };
 };
 export const get_recommendations: MusicHandlers["get_recommendations"] = async (
   a,
@@ -149,9 +226,20 @@ export const get_recommendations: MusicHandlers["get_recommendations"] = async (
       c.signal,
     ),
   );
+  const reasons = new Map(
+    array(obj(d.data).recommendReasons).map((v) => [
+      String(obj(v).songId),
+      str(obj(v).reason),
+    ]),
+  );
   const items = arr(obj(d.data).dailySongs ?? d.recommend)
     .slice(0, 30)
-    .map(card);
+    .map((v) => {
+      const item = card(v),
+        reason = reasons.get(item.id) || str(obj(v).reason);
+      if (reason) item.recommend_reason = reason;
+      return item;
+    });
   await entry.fill(items);
   return { ...meta("user", 120), items };
 };
@@ -171,21 +259,53 @@ export const get_listening_history: MusicHandlers["get_listening_history"] =
       const rows = arr(week ? d.weekData : d.allData).map((v) => ({
         ...card(obj(v).song),
         play_count: int(obj(v).playCount) ?? 0,
+        score: int(obj(v).score) ?? undefined,
       }));
       if (a.view !== "profile") return { ...base, ...slice(rows, a) };
-      const counts = new Map<string, number>();
-      for (const row of rows)
-        for (const artist of row.artists ?? [])
-          counts.set(artist, (counts.get(artist) ?? 0) + 1);
+      const counts = new Map<
+        string,
+        {
+          artist_id: string | null;
+          name: string;
+          plays: number;
+          tracks: number;
+        }
+      >();
+      for (const v of arr(d.allData)) {
+        const song = obj(obj(v).song);
+        const seen = new Set<string>();
+        for (const raw of array(song.ar ?? song.artists)) {
+          const artist = obj(raw),
+            name = str(artist.name, 64),
+            artist_id = optionalId(artist.id) ?? null,
+            key = artist_id ?? "name:" + name;
+          if (!name || seen.has(key)) continue;
+          seen.add(key);
+          const entry = counts.get(key) ?? {
+            artist_id,
+            name,
+            plays: 0,
+            tracks: 0,
+          };
+          entry.plays += int(obj(v).playCount) ?? 0;
+          entry.tracks++;
+          counts.set(key, entry);
+        }
+      }
       return {
         ...base,
         items: [],
         next_offset: null,
+        scope: "top_all" as const,
         sample_size: rows.length,
-        artists: [...counts]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 20)
-          .map(([name, tracks]) => ({ name, tracks })),
+        total_plays: rows.reduce((sum, r) => sum + r.play_count, 0),
+        top_tracks: rows
+          .sort((a, b) => b.play_count - a.play_count)
+          .slice(0, 5)
+          .map(({ id, name, play_count }) => ({ id, name, play_count })),
+        artists: [...counts.values()]
+          .sort((a, b) => b.plays - a.plays)
+          .slice(0, 20),
       };
     }
     const endpoint = (

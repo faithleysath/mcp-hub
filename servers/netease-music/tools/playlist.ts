@@ -4,6 +4,7 @@ import type { NeteaseContext } from "../ports";
 import type { MusicHandlers } from "../tools";
 import {
   arr,
+  array,
   obj,
   rid,
   int,
@@ -14,6 +15,7 @@ import {
   need,
   slice,
   bounds,
+  compactPage,
 } from "./common";
 export async function songs(
   c: NeteaseContext,
@@ -34,8 +36,16 @@ export async function songs(
         c.signal,
       ),
     );
+    const rights = new Map(
+      array(d.privileges).map((v) => [String(obj(v).id), v]),
+    );
     const rows = arr(d.songs)
-      .map(card)
+      .map((v) =>
+        card({
+          ...obj(v),
+          privilege: rights.get(String(obj(v).id)) ?? obj(v).privilege,
+        }),
+      )
       .filter((x) => part.includes(x.id));
     await cache.storeCards(rows);
     out.push(...rows);
@@ -121,7 +131,8 @@ export async function tracks(c: NeteaseContext, a: Selection, liked = false) {
       (a.before === undefined || (x.added_at != null && x.added_at < a.before)),
   );
   const query = a.query?.toLowerCase(),
-    selected = query ? filtered : slice(filtered, a).items;
+    window = slice(filtered, a),
+    selected = query ? filtered : window.items;
   const details = new Map(
     (
       await songs(
@@ -141,14 +152,14 @@ export async function tracks(c: NeteaseContext, a: Selection, liked = false) {
   const result = query
     ? slice(
         items.filter((x) =>
-          [x.name, ...(details.get(x.id)?.artists ?? [])]
+          [x.name, x.album, ...(details.get(x.id)?.artists ?? [])]
             .join(" ")
             .toLowerCase()
             .includes(query),
         ),
         a,
       )
-    : { items, next_offset: slice(filtered, a).next_offset };
+    : compactPage(items, a.offset ?? 0, window.next_offset);
   return {
     ...meta(
       personal ? "user" : "anon",
@@ -197,7 +208,12 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
       const id = song.id ?? song.songId ?? entry.songId ?? entry.id;
       if (id == null && (row == null || entry.songInfo === null)) continue;
       if (id == null) throw new MusicError("INVALID_RESPONSE");
-      items.push(card({ ...song, id }));
+      items.push({
+        ...card({ ...song, id }),
+        ...(typeof entry.recommended === "boolean"
+          ? { recommended: entry.recommended }
+          : {}),
+      });
       if (items.length === limit) break;
     }
     return {

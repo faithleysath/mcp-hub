@@ -1,3 +1,4 @@
+import { card, lyrics, profileFields } from "./cards";
 import { fileId } from "../../shared/files";
 import { z } from "zod";
 import { readTool, writeTool, type Handlers } from "../../shared/mcp";
@@ -15,7 +16,7 @@ const page = {
   limit,
 };
 const filter = {
-  query: query.optional().describe("按歌名或艺人筛选"),
+  query: query.optional().describe("按歌名、艺人或专辑筛选"),
   since: z.int().nonnegative().optional().describe("加入时间下限，毫秒时间戳"),
   before: z
     .int()
@@ -37,28 +38,6 @@ const base = {
   lane: z.enum(["anon", "user", "local"]),
   stale: z.boolean(),
 };
-const card = z.strictObject({
-  id,
-  name: z.string(),
-  artists: z.array(z.string()).optional(),
-  added_at: z
-    .int()
-    .nullable()
-    .optional()
-    .describe("加入时刻，毫秒时间戳，未知为空。"),
-  liked_at: z
-    .int()
-    .nullable()
-    .optional()
-    .describe("红心歌单中的加入时刻，毫秒时间戳。"),
-  played_at: z.int().nullable().optional(),
-  play_count: z.int().optional(),
-  liked: z.boolean().optional(),
-  description: z.string().optional(),
-  track_count: z.int().optional(),
-  duration_ms: z.int().optional(),
-  album: z.string().optional(),
-});
 const list = { ...base, items: z.array(card), next_offset: z.int().nullable() };
 const text = z.string().nullable(),
   num = z.int().nullable();
@@ -77,6 +56,10 @@ const playback = z.strictObject({
   trial_start_ms: num,
   trial_end_ms: num,
   actual_quality: text.describe("实际提供的音质，可能与请求不同。"),
+  br: num.describe("实际码率，位每秒"),
+  type: text.describe("实际音频格式"),
+  time: num.describe("实际音频时长，毫秒"),
+  cannot_listen_reason: num.describe("上游试听限制原因码"),
   size_bytes: num,
   md5: text,
   expires_in_sec: num,
@@ -97,7 +80,7 @@ export const tools = [
     name: "search_music",
     title: "搜索音乐与热搜",
     description:
-      "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，热搜和联想可限条数，不能跳页。",
+      "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
     openWorld: true,
     input: z
       .strictObject({
@@ -113,7 +96,9 @@ export const tools = [
             "mvs",
             "users",
             "suggest",
+            "suggest_entities",
             "hot",
+            "hot_detail",
           ])
           .describe("查询模式"),
         query: query.optional().describe("单次搜索词"),
@@ -127,15 +112,31 @@ export const tools = [
       })
       .refine(
         (a) =>
-          a.mode === "hot"
+          a.mode === "hot" || a.mode === "hot_detail"
             ? fields(a, [], ["limit"])
             : a.mode === "batch_tracks"
               ? fields(a, ["queries"])
-              : fields(a, ["query"], a.mode === "suggest" ? ["limit"] : paging),
+              : fields(
+                  a,
+                  ["query"],
+                  a.mode === "suggest" || a.mode === "suggest_entities"
+                    ? ["limit"]
+                    : paging,
+                ),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
       ...list,
+      hot_details: z
+        .array(
+          z.strictObject({
+            keyword: z.string(),
+            score: num.describe("热搜热度"),
+            description: z.string().describe("榜单副标题"),
+            icon_type: num.describe("图标类型码"),
+          }),
+        )
+        .optional(),
       keywords: z.array(z.string()).optional(),
       matches: z
         .array(
@@ -154,7 +155,7 @@ export const tools = [
     name: "discover_music",
     title: "榜单、精选与曲风",
     description:
-      "浏览榜单、新歌、新专辑、歌手和播客。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
+      "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
     openWorld: true,
     input: z
       .strictObject({
@@ -197,7 +198,7 @@ export const tools = [
     name: "get_track",
     title: "歌曲详情、歌词与百科",
     description:
-      "详情与播放传歌曲编号列表，其他视图传单个编号。翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+      "详情与播放传歌曲编号列表，其他视图传单个编号。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
     openWorld: true,
     input: z
       .strictObject({
@@ -206,6 +207,7 @@ export const tools = [
             "detail",
             "lyrics",
             "wiki",
+            "relations",
             "similar",
             "covers",
             "playback_url",
@@ -246,14 +248,26 @@ export const tools = [
       ...base,
       items: z.array(card).optional(),
       playback: z.array(playback).optional(),
-      lyrics: z
+      lyrics: lyrics.optional(),
+      original: z
         .strictObject({
-          lrc: z.string(),
-          translation: z.string().optional(),
-          romanization: z.string().optional(),
-          yrc: z.string().optional(),
+          id,
+          name: z.string(),
+          artists: z.array(z.string()).optional(),
+          album_id: id.optional(),
         })
-        .optional(),
+        .optional()
+        .describe("原曲，资料缺失时仅含编号"),
+      relations: z
+        .array(
+          z.strictObject({
+            type: z.enum(["artist", "similar", "version", "playlist"]),
+            id,
+            name: z.string(),
+          }),
+        )
+        .optional()
+        .describe("百科关联艺人、相似歌曲、其他版本和歌单，各最多五项"),
       summary: z.string().optional(),
       truncated: z
         .boolean()
@@ -313,7 +327,7 @@ export const tools = [
     name: "get_catalog_entity",
     title: "歌手、专辑、播客与链接",
     description:
-      "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目与音乐视频。按名称找编号用 search_music。",
+      "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目、音乐视频或用户公开主页。mv_playback_url 按本人权益获取临时链接。按名称找编号用 search_music。",
     openWorld: true,
     input: z
       .strictObject({
@@ -327,6 +341,8 @@ export const tools = [
             "podcast",
             "podcast_programs",
             "podcast_episode",
+            "user",
+            "mv_playback_url",
             "mv",
           ])
           .describe("查看内容"),
@@ -367,13 +383,21 @@ export const tools = [
         ),
       id: id.optional(),
       entity: card.optional(),
+      playback: z
+        .strictObject({
+          id,
+          url: text.describe("本人临时播放链接，不可用时为空"),
+          resolution: num.describe("实际清晰度，像素高度"),
+          expires_in_sec: num.describe("有效秒数"),
+        })
+        .optional(),
     }),
   }),
   readTool({
     name: "list_comments",
     title: "音乐评论与楼层回复",
     description:
-      "按资源查最新公开评论与楼层回复，续页沿用相同资源和父评论。收到的回复用 list_messages。",
+      "查公开评论或楼层回复。顶层默认最新，续页沿用资源、排序和父评论。收到的回复用 list_messages。",
     openWorld: true,
     input: z
       .strictObject({
@@ -382,7 +406,13 @@ export const tools = [
           "评论所属资源类型，歌曲选 track，节目单集选 episode。",
         ),
         id: target,
-        parent_id: id.optional().describe("查 replies 时提供所属评论编号，查顶层评论时省略"),
+        sort: z
+          .enum(["recommended", "hot", "latest"])
+          .optional()
+          .describe("仅顶层，依次为推荐、热评、最新"),
+        parent_id: id
+          .optional()
+          .describe("查 replies 时提供所属评论编号，查顶层评论时省略"),
         limit,
         cursor: z
           .string()
@@ -392,7 +422,9 @@ export const tools = [
           .describe("上一页的后续游标"),
       })
       .refine(
-        (a) => (a.view === "replies") === (a.parent_id !== undefined),
+        (a) =>
+          (a.view === "replies") === (a.parent_id !== undefined) &&
+          (a.view === "comments" || !a.sort),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
@@ -400,12 +432,27 @@ export const tools = [
       items: z.array(
         z.strictObject({
           id,
-          content: z.string(),
+          content: z.string().describe("评论摘要，长文本按单页预算截短"),
+          author_id: id.nullable().describe("评论作者编号"),
+          reply_count: num.describe("楼层回复数"),
+          be_replied: z
+            .strictObject({
+              id: id.nullable(),
+              author: text,
+              content: z.string(),
+            })
+            .optional()
+            .describe("被回复评论的摘要"),
           author: text,
           time_ms: num,
           likes: num,
         }),
       ),
+      actual_sort: z
+        .enum(["recommended", "hot", "latest"])
+        .optional()
+        .describe("上游实际排序，游客推荐可能返回热评"),
+      total_count: num.describe("当前评论区或楼层总条数"),
       next_cursor: text,
     }),
   }),
@@ -413,9 +460,13 @@ export const tools = [
     name: "get_account_status",
     title: "账号状态与撤回快照",
     description:
-      "查看连接状态、会员类型、收藏信息和可撤回的歌单曲目变更。未连接时返回连接页面。",
+      "查看本人绑定状态、会员、歌单统计和可撤回的曲目变更。未连接时返回连接页面。查他人主页用 get_catalog_entity。",
     openWorld: false,
     input: z.strictObject({
+      include_profile: z
+        .boolean()
+        .optional()
+        .describe("额外查询本人主页、等级进度、会员与收藏统计"),
       verify_account: z.boolean().optional().describe("是否立即验证连接"),
     }),
     output: z.strictObject({
@@ -423,6 +474,31 @@ export const tools = [
       connected: z.boolean(),
       session_status: z.string(),
       connect_url: z.string(),
+      account_id: id.nullable().optional().describe("已绑定账号编号"),
+      display_name: text.optional().describe("绑定昵称"),
+      auth_method: text.optional().describe("连接方式"),
+      connected_at: num.optional().describe("连接时间，毫秒时间戳"),
+      last_verified_at: num.optional().describe("最近验证时间，毫秒时间戳"),
+      last_refreshed_at: num.optional().describe("最近续期时间，毫秒时间戳"),
+      last_error_code: text.optional().describe("最近连接错误码"),
+      created_playlist_count: num.describe("自建歌单数，未取全时为空"),
+      subscribed_playlist_count: num.describe("收藏歌单数，未取全时为空"),
+      ...profileFields,
+      vip_expires_at: num.optional().describe("黑胶会员到期时间，毫秒时间戳"),
+      red_vip_level: num.optional().describe("黑胶会员等级"),
+      level_progress: z
+        .strictObject({
+          plays: num,
+          required_plays: num,
+          login_days: num,
+          required_days: num,
+        })
+        .optional()
+        .describe("当前听歌数、登录天数与下一级门槛"),
+      subscriptions: z
+        .strictObject({ artists: num, podcasts: num, mvs: num, programs: num })
+        .optional()
+        .describe("收藏歌手、播客、视频及节目数"),
       vip_type: num,
       liked_playlist_id: id.nullable(),
       liked_count: num,
@@ -444,7 +520,7 @@ export const tools = [
     name: "list_library",
     title: "个人歌单、红心、收藏与云盘",
     description:
-      "查看个人歌单、红心、收藏、关注与云盘。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
+      "查个人歌单、红心、收藏、关注、粉丝与云盘，指定 uid 可查公开歌单。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
     openWorld: true,
     input: z
       .strictObject({
@@ -457,11 +533,15 @@ export const tools = [
             "albums",
             "podcasts",
             "follows",
+            "followers",
             "cloud",
           ])
           .describe("查看内容"),
         ...page,
         ...filter,
+        uid: id
+          .optional()
+          .describe("仅 playlists 可传，匿名查指定用户公开歌单"),
         track_ids: ids.max(30).optional().describe("待检查红心的歌曲编号列表"),
       })
       .refine(
@@ -472,17 +552,26 @@ export const tools = [
             : fields(
                 a,
                 [],
-                a.view === "liked_tracks" ? [...paging, ...filters] : paging,
+                a.view === "liked_tracks"
+                  ? [...paging, ...filters]
+                  : a.view === "playlists"
+                    ? [...paging, "uid"]
+                    : paging,
               )),
         "请核对所选分支的参数与确认条件",
       ),
-    output: z.strictObject({ ...list }),
+    output: z.strictObject({
+      ...list,
+      used_bytes: num.optional().describe("云盘已用字节数"),
+      max_bytes: num.optional().describe("云盘容量，字节"),
+      total_count: num.optional().describe("云盘歌曲总数"),
+    }),
   }),
   readTool({
     name: "get_recommendations",
     title: "每日推荐与私人漫游",
     description:
-      "查询每日歌曲、推荐歌单，或获取一批私人漫游歌曲。漫游每次可能换批。",
+      "查询本人的每日歌曲和推荐歌单，附上游提供的理由。私人漫游每次可能换批，浏览公开榜单用 discover_music。",
     openWorld: true,
     input: z
       .strictObject({
@@ -504,7 +593,7 @@ export const tools = [
     name: "get_listening_history",
     title: "听歌排行、记录与画像",
     description:
-      "查询近期播放、周榜、累计排行。画像按本次取得的累计排行歌曲统计艺人出现次数，不代表完整历史。",
+      "查询近期播放、周榜、累计排行。画像按累计排行样本的播放次数统计艺人，合唱各计全额，不代表完整历史。",
     openWorld: false,
     input: z
       .strictObject({
@@ -527,11 +616,19 @@ export const tools = [
       ),
     output: z.strictObject({
       ...list,
+      scope: z.literal("top_all").optional().describe("累计排行样本"),
+      total_plays: z.int().optional().describe("样本播放总次数，合唱只计一次"),
+      top_tracks: z
+        .array(z.strictObject({ id, name: z.string(), play_count: z.int() }))
+        .optional()
+        .describe("样本中播放次数最高的五首"),
       sample_size: z.int().optional().describe("本次累计排行样本的曲目数。"),
       artists: z
         .array(
           z.strictObject({
             name: z.string(),
+            artist_id: id.nullable().describe("艺人编号，缺失时按名称归组"),
+            plays: z.int().describe("参与曲目的播放次数之和"),
             tracks: z
               .int()
               .describe("该艺人出现的曲目条目数，不按播放次数加权。"),
@@ -585,6 +682,13 @@ export const tools = [
           author: text,
           author_id: id.nullable(),
           time_ms: num,
+          resource: z
+            .strictObject({ id: id.nullable(), name: z.string(), type: text })
+            .optional()
+            .describe("关联或分享资源，仅保留编号、名称和类型或上游类型码"),
+          liked_count: num.optional().describe("动态点赞数"),
+          comment_count: num.optional().describe("动态评论数"),
+          share_count: num.optional().describe("动态分享数"),
           peer_uid: id
             .nullable()
             .optional()

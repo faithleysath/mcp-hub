@@ -4799,7 +4799,7 @@
     "service": "netease-music",
     "name": "search_music",
     "title": "搜索音乐与热搜",
-    "description": "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，热搜和联想可限条数，不能跳页。",
+    "description": "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4823,7 +4823,9 @@
             "mvs",
             "users",
             "suggest",
-            "hot"
+            "suggest_entities",
+            "hot",
+            "hot_detail"
           ],
           "description": "查询模式"
         },
@@ -4963,6 +4965,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -4971,19 +4974,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -5005,6 +5318,54 @@
               "type": "null"
             }
           ]
+        },
+        "hot_details": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "keyword": {
+                "type": "string"
+              },
+              "score": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "热搜热度"
+              },
+              "description": {
+                "type": "string",
+                "description": "榜单副标题"
+              },
+              "icon_type": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "图标类型码"
+              }
+            },
+            "required": [
+              "keyword",
+              "score",
+              "description",
+              "icon_type"
+            ],
+            "additionalProperties": false
+          }
         },
         "keywords": {
           "type": "array",
@@ -5077,6 +5438,7 @@
                         ]
                       },
                       "play_count": {
+                        "description": "资源播放次数，听歌排行中为本人播放次数",
                         "type": "integer",
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
@@ -5085,19 +5447,329 @@
                         "type": "boolean"
                       },
                       "description": {
+                        "description": "简介，列表最多八十字，详情最多一千字",
                         "type": "string"
                       },
                       "track_count": {
+                        "description": "歌单、专辑或艺人的曲目总数",
                         "type": "integer",
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
                       },
                       "duration_ms": {
+                        "description": "歌曲或节目时长，毫秒",
                         "type": "integer",
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
                       },
                       "album": {
+                        "type": "string"
+                      },
+                      "album_id": {
+                        "description": "所属专辑编号",
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      "artist_ids": {
+                        "description": "有编号的艺人，顺序与署名一致",
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^\\d{1,24}$"
+                        }
+                      },
+                      "alias": {
+                        "description": "别名或译名",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "cover_url": {
+                        "description": "作品封面或歌手图片",
+                        "type": "string"
+                      },
+                      "mv_id": {
+                        "description": "关联音乐视频编号",
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      "publish_time_ms": {
+                        "description": "发行时间，毫秒时间戳",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "fee": {
+                        "description": "上游收费类型，实际权益以播放结果为准",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "privileges": {
+                        "type": "object",
+                        "properties": {
+                          "max_quality": {
+                            "description": "资源最高音质",
+                            "type": "string"
+                          },
+                          "play_quality": {
+                            "description": "当前通道最高播放音质",
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "上游版权状态码",
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "playable": {
+                            "description": "当前通道有可播码率，不代表本人完整权益",
+                            "type": "boolean"
+                          },
+                          "cannot_listen_reason": {
+                            "description": "上游限制原因码",
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "recommend_reason": {
+                        "description": "日推理由",
+                        "type": "string"
+                      },
+                      "copywriter": {
+                        "description": "歌单推荐语",
+                        "type": "string"
+                      },
+                      "recommended": {
+                        "description": "心动模式是否为新推荐",
+                        "type": "boolean"
+                      },
+                      "score": {
+                        "description": "听歌排行相对分值",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "creator_id": {
+                        "description": "歌单创建者或播客主播编号",
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      "creator_name": {
+                        "description": "歌单创建者或播客主播昵称",
+                        "type": "string"
+                      },
+                      "subscribed_count": {
+                        "description": "收藏或订阅人数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "comment_count": {
+                        "description": "评论数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "share_count": {
+                        "description": "分享数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "liked_count": {
+                        "description": "点赞数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "tags": {
+                        "description": "歌单标签",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "privacy": {
+                        "description": "歌单公开或私密",
+                        "type": "string",
+                        "enum": [
+                          "public",
+                          "private"
+                        ]
+                      },
+                      "subscribed": {
+                        "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                        "type": "boolean"
+                      },
+                      "special_type": {
+                        "description": "歌单类型，5 为红心歌单",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "update_time": {
+                        "description": "更新时间，毫秒时间戳",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "update_frequency": {
+                        "description": "榜单更新频率",
+                        "type": "string"
+                      },
+                      "preview": {
+                        "description": "榜单前三首及艺人",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "company": {
+                        "description": "发行公司",
+                        "type": "string"
+                      },
+                      "album_type": {
+                        "description": "专辑类型",
+                        "type": "string"
+                      },
+                      "album_count": {
+                        "description": "歌手专辑数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "mv_count": {
+                        "description": "歌手音乐视频数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "category": {
+                        "description": "播客分类",
+                        "type": "string"
+                      },
+                      "program_count": {
+                        "description": "节目总期数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "main_song_id": {
+                        "description": "播客单集音频对应的歌曲编号",
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      "serial_number": {
+                        "description": "节目期号",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "created_at": {
+                        "description": "创建时间，毫秒时间戳",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "resolutions": {
+                        "description": "音乐视频可用清晰度，像素高度",
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "publish_date": {
+                        "description": "音乐视频发行日期",
+                        "type": "string"
+                      },
+                      "lyric_match": {
+                        "description": "歌词搜索命中片段",
+                        "type": "string"
+                      },
+                      "file_size": {
+                        "description": "云盘文件字节数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "file_name": {
+                        "description": "云盘文件名",
+                        "type": "string"
+                      },
+                      "bitrate": {
+                        "description": "云盘上报的码率",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "upload_time": {
+                        "description": "上传时间，毫秒时间戳",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "match_type": {
+                        "description": "云盘匹配类型",
+                        "type": "string"
+                      },
+                      "matched_song_id": {
+                        "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      "matched_song_name": {
+                        "description": "关联曲库曲名",
+                        "type": "string"
+                      },
+                      "resource_type": {
+                        "description": "联想结果类型",
+                        "type": "string",
+                        "enum": [
+                          "track",
+                          "artist",
+                          "album",
+                          "playlist"
+                        ]
+                      },
+                      "level": {
+                        "description": "用户等级",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "listen_songs": {
+                        "description": "累计听歌数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "create_days": {
+                        "description": "注册天数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "follows": {
+                        "description": "关注人数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "followers": {
+                        "description": "粉丝人数",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "signature": {
+                        "description": "个人简介，最多一百六十字",
                         "type": "string"
                       }
                     },
@@ -5141,7 +5813,7 @@
     "service": "netease-music",
     "name": "discover_music",
     "title": "榜单、精选与曲风",
-    "description": "浏览榜单、新歌、新专辑、歌手和播客。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
+    "description": "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5368,6 +6040,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -5376,19 +6049,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -5433,7 +6416,7 @@
     "service": "netease-music",
     "name": "get_track",
     "title": "歌曲详情、歌词与百科",
-    "description": "详情与播放传歌曲编号列表，其他视图传单个编号。翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+    "description": "详情与播放传歌曲编号列表，其他视图传单个编号。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -5450,6 +6433,7 @@
             "detail",
             "lyrics",
             "wiki",
+            "relations",
             "similar",
             "covers",
             "playback_url"
@@ -5596,6 +6580,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -5604,19 +6589,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -5686,6 +6981,52 @@
                   "null"
                 ]
               },
+              "br": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "实际码率，位每秒"
+              },
+              "type": {
+                "description": "实际音频格式",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "time": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "实际音频时长，毫秒"
+              },
+              "cannot_listen_reason": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "上游试听限制原因码"
+              },
               "size_bytes": {
                 "anyOf": [
                   {
@@ -5725,6 +7066,10 @@
               "trial_start_ms",
               "trial_end_ms",
               "actual_quality",
+              "br",
+              "type",
+              "time",
+              "cannot_listen_reason",
               "size_bytes",
               "md5",
               "expires_in_sec"
@@ -5746,12 +7091,87 @@
             },
             "yrc": {
               "type": "string"
+            },
+            "nolyric": {
+              "description": "上游明确标为纯音乐",
+              "type": "boolean"
+            },
+            "uncollected": {
+              "description": "上游未收录歌词",
+              "type": "boolean"
+            },
+            "lyric_user": {
+              "description": "歌词贡献者",
+              "type": "string"
+            },
+            "trans_user": {
+              "description": "翻译贡献者",
+              "type": "string"
             }
           },
           "required": [
             "lrc"
           ],
           "additionalProperties": false
+        },
+        "original": {
+          "description": "原曲，资料缺失时仅含编号",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "artists": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "album_id": {
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "relations": {
+          "description": "百科关联艺人、相似歌曲、其他版本和歌单，各最多五项",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "artist",
+                  "similar",
+                  "version",
+                  "playlist"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
         },
         "summary": {
           "type": "string"
@@ -5827,7 +7247,7 @@
           "maximum": 30
         },
         "query": {
-          "description": "按歌名或艺人筛选",
+          "description": "按歌名、艺人或专辑筛选",
           "type": "string",
           "minLength": 1,
           "maxLength": 100
@@ -5951,6 +7371,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -5959,19 +7380,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -6014,7 +7745,7 @@
     "service": "netease-music",
     "name": "get_catalog_entity",
     "title": "歌手、专辑、播客与链接",
-    "description": "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目与音乐视频。按名称找编号用 search_music。",
+    "description": "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目、音乐视频或用户公开主页。mv_playback_url 按本人权益获取临时链接。按名称找编号用 search_music。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6036,6 +7767,8 @@
             "podcast",
             "podcast_programs",
             "podcast_episode",
+            "user",
+            "mv_playback_url",
             "mv"
           ],
           "description": "查看内容"
@@ -6169,6 +7902,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -6177,19 +7911,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -6275,6 +8319,7 @@
               ]
             },
             "play_count": {
+              "description": "资源播放次数，听歌排行中为本人播放次数",
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
@@ -6283,25 +8328,384 @@
               "type": "boolean"
             },
             "description": {
+              "description": "简介，列表最多八十字，详情最多一千字",
               "type": "string"
             },
             "track_count": {
+              "description": "歌单、专辑或艺人的曲目总数",
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
             "duration_ms": {
+              "description": "歌曲或节目时长，毫秒",
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
             "album": {
               "type": "string"
+            },
+            "album_id": {
+              "description": "所属专辑编号",
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "artist_ids": {
+              "description": "有编号的艺人，顺序与署名一致",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              }
+            },
+            "alias": {
+              "description": "别名或译名",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "cover_url": {
+              "description": "作品封面或歌手图片",
+              "type": "string"
+            },
+            "mv_id": {
+              "description": "关联音乐视频编号",
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "publish_time_ms": {
+              "description": "发行时间，毫秒时间戳",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "fee": {
+              "description": "上游收费类型，实际权益以播放结果为准",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "privileges": {
+              "type": "object",
+              "properties": {
+                "max_quality": {
+                  "description": "资源最高音质",
+                  "type": "string"
+                },
+                "play_quality": {
+                  "description": "当前通道最高播放音质",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "上游版权状态码",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "playable": {
+                  "description": "当前通道有可播码率，不代表本人完整权益",
+                  "type": "boolean"
+                },
+                "cannot_listen_reason": {
+                  "description": "上游限制原因码",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "recommend_reason": {
+              "description": "日推理由",
+              "type": "string"
+            },
+            "copywriter": {
+              "description": "歌单推荐语",
+              "type": "string"
+            },
+            "recommended": {
+              "description": "心动模式是否为新推荐",
+              "type": "boolean"
+            },
+            "score": {
+              "description": "听歌排行相对分值",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "creator_id": {
+              "description": "歌单创建者或播客主播编号",
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "creator_name": {
+              "description": "歌单创建者或播客主播昵称",
+              "type": "string"
+            },
+            "subscribed_count": {
+              "description": "收藏或订阅人数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "comment_count": {
+              "description": "评论数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "share_count": {
+              "description": "分享数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "liked_count": {
+              "description": "点赞数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "tags": {
+              "description": "歌单标签",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "privacy": {
+              "description": "歌单公开或私密",
+              "type": "string",
+              "enum": [
+                "public",
+                "private"
+              ]
+            },
+            "subscribed": {
+              "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+              "type": "boolean"
+            },
+            "special_type": {
+              "description": "歌单类型，5 为红心歌单",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "update_time": {
+              "description": "更新时间，毫秒时间戳",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "update_frequency": {
+              "description": "榜单更新频率",
+              "type": "string"
+            },
+            "preview": {
+              "description": "榜单前三首及艺人",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "company": {
+              "description": "发行公司",
+              "type": "string"
+            },
+            "album_type": {
+              "description": "专辑类型",
+              "type": "string"
+            },
+            "album_count": {
+              "description": "歌手专辑数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "mv_count": {
+              "description": "歌手音乐视频数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "category": {
+              "description": "播客分类",
+              "type": "string"
+            },
+            "program_count": {
+              "description": "节目总期数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "main_song_id": {
+              "description": "播客单集音频对应的歌曲编号",
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "serial_number": {
+              "description": "节目期号",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "created_at": {
+              "description": "创建时间，毫秒时间戳",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "resolutions": {
+              "description": "音乐视频可用清晰度，像素高度",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "publish_date": {
+              "description": "音乐视频发行日期",
+              "type": "string"
+            },
+            "lyric_match": {
+              "description": "歌词搜索命中片段",
+              "type": "string"
+            },
+            "file_size": {
+              "description": "云盘文件字节数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "file_name": {
+              "description": "云盘文件名",
+              "type": "string"
+            },
+            "bitrate": {
+              "description": "云盘上报的码率",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "upload_time": {
+              "description": "上传时间，毫秒时间戳",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "match_type": {
+              "description": "云盘匹配类型",
+              "type": "string"
+            },
+            "matched_song_id": {
+              "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "matched_song_name": {
+              "description": "关联曲库曲名",
+              "type": "string"
+            },
+            "resource_type": {
+              "description": "联想结果类型",
+              "type": "string",
+              "enum": [
+                "track",
+                "artist",
+                "album",
+                "playlist"
+              ]
+            },
+            "level": {
+              "description": "用户等级",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "listen_songs": {
+              "description": "累计听歌数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "create_days": {
+              "description": "注册天数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "follows": {
+              "description": "关注人数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "followers": {
+              "description": "粉丝人数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "signature": {
+              "description": "个人简介，最多一百六十字",
+              "type": "string"
             }
           },
           "required": [
             "id",
             "name"
+          ],
+          "additionalProperties": false
+        },
+        "playback": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "url": {
+              "description": "本人临时播放链接，不可用时为空",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resolution": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "实际清晰度，像素高度"
+            },
+            "expires_in_sec": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "有效秒数"
+            }
+          },
+          "required": [
+            "id",
+            "url",
+            "resolution",
+            "expires_in_sec"
           ],
           "additionalProperties": false
         }
@@ -6321,7 +8725,7 @@
     "service": "netease-music",
     "name": "list_comments",
     "title": "音乐评论与楼层回复",
-    "description": "按资源查最新公开评论与楼层回复，续页沿用相同资源和父评论。收到的回复用 list_messages。",
+    "description": "查公开评论或楼层回复。顶层默认最新，续页沿用资源、排序和父评论。收到的回复用 list_messages。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6355,6 +8759,15 @@
           "type": "string",
           "pattern": "^\\d{1,24}$",
           "description": "目标资源编号"
+        },
+        "sort": {
+          "description": "仅顶层，依次为推荐、热评、最新",
+          "type": "string",
+          "enum": [
+            "recommended",
+            "hot",
+            "latest"
+          ]
         },
         "parent_id": {
           "description": "查 replies 时提供所属评论编号，查顶层评论时省略",
@@ -6434,7 +8847,65 @@
                 "pattern": "^\\d{1,24}$"
               },
               "content": {
-                "type": "string"
+                "type": "string",
+                "description": "评论摘要，长文本按单页预算截短"
+              },
+              "author_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,24}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "评论作者编号"
+              },
+              "reply_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "楼层回复数"
+              },
+              "be_replied": {
+                "description": "被回复评论的摘要",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "author": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "content": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "author",
+                  "content"
+                ],
+                "additionalProperties": false
               },
               "author": {
                 "type": [
@@ -6470,12 +8941,36 @@
             "required": [
               "id",
               "content",
+              "author_id",
+              "reply_count",
               "author",
               "time_ms",
               "likes"
             ],
             "additionalProperties": false
           }
+        },
+        "actual_sort": {
+          "description": "上游实际排序，游客推荐可能返回热评",
+          "type": "string",
+          "enum": [
+            "recommended",
+            "hot",
+            "latest"
+          ]
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "当前评论区或楼层总条数"
         },
         "next_cursor": {
           "type": [
@@ -6489,6 +8984,7 @@
         "lane",
         "stale",
         "items",
+        "total_count",
         "next_cursor"
       ],
       "additionalProperties": false
@@ -6499,7 +8995,7 @@
     "service": "netease-music",
     "name": "get_account_status",
     "title": "账号状态与撤回快照",
-    "description": "查看连接状态、会员类型、收藏信息和可撤回的歌单曲目变更。未连接时返回连接页面。",
+    "description": "查看本人绑定状态、会员、歌单统计和可撤回的曲目变更。未连接时返回连接页面。查他人主页用 get_catalog_entity。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6510,6 +9006,10 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "include_profile": {
+          "description": "额外查询本人主页、等级进度、会员与收藏统计",
+          "type": "boolean"
+        },
         "verify_account": {
           "description": "是否立即验证连接",
           "type": "boolean"
@@ -6568,6 +9068,286 @@
         },
         "connect_url": {
           "type": "string"
+        },
+        "account_id": {
+          "description": "已绑定账号编号",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display_name": {
+          "description": "绑定昵称",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "auth_method": {
+          "description": "连接方式",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connected_at": {
+          "description": "连接时间，毫秒时间戳",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_verified_at": {
+          "description": "最近验证时间，毫秒时间戳",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_refreshed_at": {
+          "description": "最近续期时间，毫秒时间戳",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_error_code": {
+          "description": "最近连接错误码",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_playlist_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "自建歌单数，未取全时为空"
+        },
+        "subscribed_playlist_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "收藏歌单数，未取全时为空"
+        },
+        "level": {
+          "description": "用户等级",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "listen_songs": {
+          "description": "累计听歌数",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "create_days": {
+          "description": "注册天数",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "follows": {
+          "description": "关注人数",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "followers": {
+          "description": "粉丝人数",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "signature": {
+          "description": "个人简介，最多一百六十字",
+          "type": "string"
+        },
+        "vip_expires_at": {
+          "description": "黑胶会员到期时间，毫秒时间戳",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "red_vip_level": {
+          "description": "黑胶会员等级",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "level_progress": {
+          "description": "当前听歌数、登录天数与下一级门槛",
+          "type": "object",
+          "properties": {
+            "plays": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required_plays": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "login_days": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required_days": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "plays",
+            "required_plays",
+            "login_days",
+            "required_days"
+          ],
+          "additionalProperties": false
+        },
+        "subscriptions": {
+          "description": "收藏歌手、播客、视频及节目数",
+          "type": "object",
+          "properties": {
+            "artists": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "podcasts": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mvs": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "programs": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "artists",
+            "podcasts",
+            "mvs",
+            "programs"
+          ],
+          "additionalProperties": false
         },
         "vip_type": {
           "anyOf": [
@@ -6662,6 +9442,8 @@
         "connected",
         "session_status",
         "connect_url",
+        "created_playlist_count",
+        "subscribed_playlist_count",
         "vip_type",
         "liked_playlist_id",
         "liked_count",
@@ -6676,7 +9458,7 @@
     "service": "netease-music",
     "name": "list_library",
     "title": "个人歌单、红心、收藏与云盘",
-    "description": "查看个人歌单、红心、收藏、关注与云盘。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
+    "description": "查个人歌单、红心、收藏、关注、粉丝与云盘，指定 uid 可查公开歌单。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6697,6 +9479,7 @@
             "albums",
             "podcasts",
             "follows",
+            "followers",
             "cloud"
           ],
           "description": "查看内容"
@@ -6714,7 +9497,7 @@
           "maximum": 30
         },
         "query": {
-          "description": "按歌名或艺人筛选",
+          "description": "按歌名、艺人或专辑筛选",
           "type": "string",
           "minLength": 1,
           "maxLength": 100
@@ -6730,6 +9513,11 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
+        },
+        "uid": {
+          "description": "仅 playlists 可传，匿名查指定用户公开歌单",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
         },
         "track_ids": {
           "description": "待检查红心的歌曲编号列表",
@@ -6848,6 +9636,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -6856,19 +9645,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -6880,6 +9979,45 @@
           }
         },
         "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "used_bytes": {
+          "description": "云盘已用字节数",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_bytes": {
+          "description": "云盘容量，字节",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total_count": {
+          "description": "云盘歌曲总数",
           "anyOf": [
             {
               "type": "integer",
@@ -6907,7 +10045,7 @@
     "service": "netease-music",
     "name": "get_recommendations",
     "title": "每日推荐与私人漫游",
-    "description": "查询每日歌曲、推荐歌单，或获取一批私人漫游歌曲。漫游每次可能换批。",
+    "description": "查询本人的每日歌曲和推荐歌单，附上游提供的理由。私人漫游每次可能换批，浏览公开榜单用 discover_music。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -7043,6 +10181,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -7051,19 +10190,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -7089,7 +10538,7 @@
     "service": "netease-music",
     "name": "get_listening_history",
     "title": "听歌排行、记录与画像",
-    "description": "查询近期播放、周榜、累计排行。画像按本次取得的累计排行歌曲统计艺人出现次数，不代表完整历史。",
+    "description": "查询近期播放、周榜、累计排行。画像按累计排行样本的播放次数统计艺人，合唱各计全额，不代表完整历史。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -7231,6 +10680,7 @@
                 ]
               },
               "play_count": {
+                "description": "资源播放次数，听歌排行中为本人播放次数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -7239,19 +10689,329 @@
                 "type": "boolean"
               },
               "description": {
+                "description": "简介，列表最多八十字，详情最多一千字",
                 "type": "string"
               },
               "track_count": {
+                "description": "歌单、专辑或艺人的曲目总数",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "duration_ms": {
+                "description": "歌曲或节目时长，毫秒",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
               "album": {
+                "type": "string"
+              },
+              "album_id": {
+                "description": "所属专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "有编号的艺人，顺序与署名一致",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{1,24}$"
+                }
+              },
+              "alias": {
+                "description": "别名或译名",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cover_url": {
+                "description": "作品封面或歌手图片",
+                "type": "string"
+              },
+              "mv_id": {
+                "description": "关联音乐视频编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "publish_time_ms": {
+                "description": "发行时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fee": {
+                "description": "上游收费类型，实际权益以播放结果为准",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "privileges": {
+                "type": "object",
+                "properties": {
+                  "max_quality": {
+                    "description": "资源最高音质",
+                    "type": "string"
+                  },
+                  "play_quality": {
+                    "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "上游版权状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "playable": {
+                    "description": "当前通道有可播码率，不代表本人完整权益",
+                    "type": "boolean"
+                  },
+                  "cannot_listen_reason": {
+                    "description": "上游限制原因码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "recommend_reason": {
+                "description": "日推理由",
+                "type": "string"
+              },
+              "copywriter": {
+                "description": "歌单推荐语",
+                "type": "string"
+              },
+              "recommended": {
+                "description": "心动模式是否为新推荐",
+                "type": "boolean"
+              },
+              "score": {
+                "description": "听歌排行相对分值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creator_id": {
+                "description": "歌单创建者或播客主播编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "creator_name": {
+                "description": "歌单创建者或播客主播昵称",
+                "type": "string"
+              },
+              "subscribed_count": {
+                "description": "收藏或订阅人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_count": {
+                "description": "评论数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "share_count": {
+                "description": "分享数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "liked_count": {
+                "description": "点赞数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "description": "歌单标签",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "privacy": {
+                "description": "歌单公开或私密",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ]
+              },
+              "subscribed": {
+                "description": "本人歌单列表中区分收藏与自建，其余按上游订阅状态",
+                "type": "boolean"
+              },
+              "special_type": {
+                "description": "歌单类型，5 为红心歌单",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_time": {
+                "description": "更新时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "update_frequency": {
+                "description": "榜单更新频率",
+                "type": "string"
+              },
+              "preview": {
+                "description": "榜单前三首及艺人",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "company": {
+                "description": "发行公司",
+                "type": "string"
+              },
+              "album_type": {
+                "description": "专辑类型",
+                "type": "string"
+              },
+              "album_count": {
+                "description": "歌手专辑数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mv_count": {
+                "description": "歌手音乐视频数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "description": "播客分类",
+                "type": "string"
+              },
+              "program_count": {
+                "description": "节目总期数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "main_song_id": {
+                "description": "播客单集音频对应的歌曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "serial_number": {
+                "description": "节目期号",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "created_at": {
+                "description": "创建时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "resolutions": {
+                "description": "音乐视频可用清晰度，像素高度",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "publish_date": {
+                "description": "音乐视频发行日期",
+                "type": "string"
+              },
+              "lyric_match": {
+                "description": "歌词搜索命中片段",
+                "type": "string"
+              },
+              "file_size": {
+                "description": "云盘文件字节数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "file_name": {
+                "description": "云盘文件名",
+                "type": "string"
+              },
+              "bitrate": {
+                "description": "云盘上报的码率",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upload_time": {
+                "description": "上传时间，毫秒时间戳",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "match_type": {
+                "description": "云盘匹配类型",
+                "type": "string"
+              },
+              "matched_song_id": {
+                "description": "云盘关联曲库编号，操作云盘仍用条目 id",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "matched_song_name": {
+                "description": "关联曲库曲名",
+                "type": "string"
+              },
+              "resource_type": {
+                "description": "联想结果类型",
+                "type": "string",
+                "enum": [
+                  "track",
+                  "artist",
+                  "album",
+                  "playlist"
+                ]
+              },
+              "level": {
+                "description": "用户等级",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_songs": {
+                "description": "累计听歌数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "create_days": {
+                "description": "注册天数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "follows": {
+                "description": "关注人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "followers": {
+                "description": "粉丝人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signature": {
+                "description": "个人简介，最多一百六十字",
                 "type": "string"
               }
             },
@@ -7274,6 +11034,44 @@
             }
           ]
         },
+        "scope": {
+          "description": "累计排行样本",
+          "type": "string",
+          "const": "top_all"
+        },
+        "total_plays": {
+          "description": "样本播放总次数，合唱只计一次",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "top_tracks": {
+          "description": "样本中播放次数最高的五首",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "play_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "play_count"
+            ],
+            "additionalProperties": false
+          }
+        },
         "sample_size": {
           "description": "本次累计排行样本的曲目数。",
           "type": "integer",
@@ -7288,6 +11086,24 @@
               "name": {
                 "type": "string"
               },
+              "artist_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,24}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "艺人编号，缺失时按名称归组"
+              },
+              "plays": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "参与曲目的播放次数之和"
+              },
               "tracks": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -7297,6 +11113,8 @@
             },
             "required": [
               "name",
+              "artist_id",
+              "plays",
               "tracks"
             ],
             "additionalProperties": false
@@ -7442,6 +11260,77 @@
                 ]
               },
               "time_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "resource": {
+                "description": "关联或分享资源，仅保留编号、名称和类型或上游类型码",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              "liked_count": {
+                "description": "动态点赞数",
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "comment_count": {
+                "description": "动态评论数",
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "share_count": {
+                "description": "动态分享数",
                 "anyOf": [
                   {
                     "type": "integer",

@@ -1,3 +1,4 @@
+import { jsonBytes } from "../../../shared/search-budget";
 import { MusicError } from "../errors";
 import { z } from "zod";
 import {
@@ -9,6 +10,9 @@ import { neteasePlaybackEnabled } from "../../../shared/policy";
 import type { MusicHandlers } from "../tools";
 import {
   arr,
+  array,
+  optionalId,
+  profile,
   obj,
   rid,
   int,
@@ -22,6 +26,7 @@ import {
   page,
   str,
   thread,
+  trimSummaries,
 } from "./common";
 import { songs } from "./playlist";
 
@@ -70,6 +75,12 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
           trial_end_ms:
             int(trial.end) == null ? null : Number(trial.end) * 1000,
           actual_quality: str(x?.level) || null,
+          br: int(x?.br),
+          type: str(x?.type) || null,
+          time: int(x?.time),
+          cannot_listen_reason: int(
+            obj(x?.freeTrialPrivilege).cannotListenReason,
+          ),
           size_bytes: int(x?.size),
           md5: str(x?.md5) || null,
           expires_in_sec: int(x?.expi),
@@ -97,47 +108,94 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
       "lyrics",
       a.include_yrc ? "timed" : "plain",
     );
-    const d = entry.hit
-      ? null
-      : obj(
-          await c.anon.request(
-            "lyrics",
-            {
-              id,
-              cp: false,
-              lv: 0,
-              tv: 0,
-              rv: 0,
-              kv: 0,
-              ...(a.include_yrc ? { yv: 0, ytv: 0, yrv: 0 } : {}),
-            },
-            c.signal,
-          ),
-        );
-    function line(key: string) {
-      return str(obj(d?.[key]).lyric, 2001);
-    }
-    const full = entry.hit
-      ? entry.value
-      : {
-          lrc: line("lrc"),
-          translation: line("tlyric"),
-          romanization: line("romalrc"),
-          ...(a.include_yrc ? { yrc: line("yrc") } : {}),
-        };
-    if (!entry.hit) await entry.fill(full);
-    const truncated = Object.values(full).some((v) => v && v.length > 2000);
-    return {
-      ...meta("anon", 86400, entry.hit ? entry.fetched_at : undefined),
+    if (entry.hit)
+      return { ...meta("anon", 86400, entry.fetched_at), ...entry.value };
+    const d = obj(
+      await c.anon.request(
+        "lyrics",
+        {
+          id,
+          cp: false,
+          lv: 0,
+          tv: 0,
+          rv: 0,
+          kv: 0,
+          ...(a.include_yrc ? { yv: 0, ytv: 0, yrv: 0 } : {}),
+        },
+        c.signal,
+      ),
+    );
+
+    const lines = [
+      "lrc",
+      "tlyric",
+      "romalrc",
+      ...(a.include_yrc ? ["yrc"] : []),
+    ].map((k) => obj(d?.[k]).lyric);
+    let remaining = 15500,
+      truncated = false;
+    const output = lines.map((value, index) => {
+      if (typeof value !== "string" || !value) return "";
+      const budget = Math.floor(
+        remaining / lines.slice(index).filter(Boolean).length,
+      );
+      let line = str(value, 8000);
+      const bytes = () => jsonBytes(line);
+      while (line && bytes() > budget)
+        line = str(line, Math.floor((line.length * budget) / bytes()));
+      remaining -= bytes();
+      truncated ||= line.length < value.length;
+      return line;
+    });
+    const result = {
       lyrics: {
-        ...full,
-        lrc: full.lrc.slice(0, 2000),
-        translation: full.translation?.slice(0, 2000),
-        romanization: full.romanization?.slice(0, 2000),
-        yrc: full.yrc?.slice(0, 2000),
+        lrc: output[0] ?? "",
+        translation: output[1],
+        romanization: output[2],
+        yrc: output[3],
+        nolyric: typeof d?.pureMusic === "boolean" ? d.pureMusic : undefined,
+        uncollected:
+          typeof d?.uncollected === "boolean" ? d.uncollected : undefined,
+        lyric_user: str(obj(d?.lyricUser).nickname, 64) || undefined,
+        trans_user: str(obj(d?.transUser).nickname, 64) || undefined,
       },
       truncated,
     };
+    await entry.fill(result);
+    return { ...meta("anon", 86400), ...result };
+  }
+  if (a.view === "relations") {
+    const extJson = JSON.stringify({
+      states: { playingResource: { current: id, scene: "songWiki" } },
+    });
+    const d = obj(
+      await c.anon.request(
+        "relations",
+        { extJson, positionCode: "songWikiMainPosition" },
+        c.signal,
+      ),
+    );
+    const relations = [];
+    for (const block of arr(obj(d.data).blocks)) {
+      const data = obj(obj(block).rnData);
+      for (const [key, type] of [
+        ["artists", "artist"],
+        ["simSongs", "similar"],
+        ["moreVersionSongs", "version"],
+        ["simPlaylist", "playlist"],
+      ] as const)
+        for (const row of array(data[key]).slice(0, 5)) {
+          const x = obj(row),
+            related = optionalId(x.artistId ?? x.playlistId ?? x.id);
+          if (related)
+            relations.push({
+              type,
+              id: related,
+              name: str(x.artistName ?? x.name, 80),
+            });
+        }
+    }
+    return { ...meta("anon"), relations };
   }
   if (a.view === "covers") {
     const detail = obj(
@@ -164,7 +222,20 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
       )
       .slice(0, 20)
       .map(card);
-    return { ...meta("anon"), items };
+    const origin = obj(song.originSongSimpleData);
+    const source = card(
+      origin.songId ? { ...origin, album: origin.albumMeta } : song,
+    );
+    return {
+      ...meta("anon"),
+      items,
+      original: {
+        id: source.id,
+        name: source.name,
+        artists: source.artists,
+        album_id: source.album_id,
+      },
+    };
   }
   if (a.view === "similar") {
     const d = obj(
@@ -178,27 +249,36 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
   }
   const d = obj(await c.anon.request("wiki", { songId: id }, c.signal));
   const blocks = arr(obj(d.data).blocks);
-  const block = obj(
-    blocks.find((x) => obj(x).code === "SONG_PLAY_ABOUT_SONG_BASIC"),
-  );
+  const sections: Record<string, string> = {
+    SONG_PLAY_ABOUT_SONG_BASIC: "",
+    SONG_PLAY_ABOUT_SIMILAR_SONG: "相似歌曲",
+    SONG_PLAY_ABOUT_RELATED_PLAYLIST: "相关歌单",
+  };
   const title = (x: unknown) => str(obj(obj(obj(x).uiElement).mainTitle).title);
-  const summary = arr(block.creatives ?? [])
-    .map((x) => {
-      const ui = obj(obj(x).uiElement);
-      const values = [
-        ...arr(obj(x).resources ?? []).map(title),
-        ...arr(ui.textLinks ?? []).map((link) => str(obj(link).text)),
-      ].filter(Boolean);
-      return values.length
-        ? [title(x), values.join("、")].filter(Boolean).join("：")
-        : "";
+  const summary = blocks
+    .flatMap((v) => {
+      const block = obj(v),
+        code = str(block.code);
+      if (!Object.hasOwn(sections, code)) return [];
+      return array(block.creatives).map((x) => {
+        const ui = obj(obj(x).uiElement);
+        const values = [
+          ...arr(obj(x).resources ?? []).map(title),
+          ...arr(ui.textLinks ?? []).map((link) => str(obj(link).text)),
+        ].filter(Boolean);
+        return values.length
+          ? [title(x) || sections[code], values.slice(0, 12).join("、")]
+              .filter(Boolean)
+              .join("：")
+          : "";
+      });
     })
     .filter(Boolean)
     .join("\n");
   if (!summary) throw new MusicError("NOT_FOUND");
   return {
     ...meta("anon"),
-    summary: summary.slice(0, 4000),
+    summary: str(summary, 4000),
     truncated: summary.length > 4000,
   };
 };
@@ -256,19 +336,54 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
       items: [],
       next_offset: null,
     };
-  const id = need(a.id),
-    endpoint = (
-      {
-        artist: "artist",
-        artist_songs: "artistSongs",
-        artist_albums: "artistAlbums",
-        album: "album",
-        podcast: "podcast",
-        podcast_programs: "programs",
-        podcast_episode: "episode",
-        mv: "mv",
-      } as const
-    )[a.view];
+  const id = need(a.id);
+  if (a.view === "mv_playback_url") {
+    if (!neteasePlaybackEnabled) throw new MusicError("PLAYBACK_DISABLED");
+    const x = obj(
+      obj(await user(c).api.request("mvPlayback", { id, r: 1080 }, c.signal))
+        .data,
+    );
+    if (rid(x.id) !== id) throw new MusicError("INVALID_RESPONSE");
+    return {
+      ...meta("user"),
+      items: [],
+      next_offset: null,
+      playback: {
+        id,
+        url:
+          x.code === 200 &&
+          typeof x.url === "string" &&
+          /^https?:\/\//.test(x.url)
+            ? x.url
+            : null,
+        resolution: int(x.r),
+        expires_in_sec: int(x.expi),
+      },
+    };
+  }
+  if (a.view === "user") {
+    const d = obj(await c.anon.request("publicUser", { id }, c.signal)),
+      p = obj(d.profile);
+    if (rid(p.userId) !== id) throw new MusicError("INVALID_RESPONSE");
+    return {
+      ...meta("anon"),
+      entity: { id, name: str(p.nickname), ...profile(d) },
+      items: [],
+      next_offset: null,
+    };
+  }
+  const endpoint = (
+    {
+      artist: "artist",
+      artist_songs: "artistSongs",
+      artist_albums: "artistAlbums",
+      album: "album",
+      podcast: "podcast",
+      podcast_programs: "programs",
+      podcast_episode: "episode",
+      mv: "mv",
+    } as const
+  )[a.view];
   const d = obj(
     await c.anon.request(
       endpoint,
@@ -294,12 +409,11 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
     return { ...base, entity: artist, items: [], next_offset: null };
   }
   if (endpoint === "album") {
-    const result = slice(arr(d.songs), a);
+    const result = slice(arr(d.songs).map(card), a);
     return {
       ...base,
       entity: entity(d.album),
       ...result,
-      items: result.items.map(card),
     };
   }
   if (["artistSongs", "artistAlbums", "programs"].includes(endpoint))
@@ -316,17 +430,22 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
 };
 export const list_comments: MusicHandlers["list_comments"] = async (a, c) => {
   const threadId = thread(a.resource_type, a.id),
-    scope = [threadId, a.view, a.parent_id].join("/");
+    scope = [threadId, a.view, a.parent_id, a.sort ?? "latest"].join("/");
   const cursor = a.cursor
     ? decodeCursor(
         a.cursor,
         z.strictObject({
           scope: z.literal(scope),
+          sortType: z.int().min(1).max(3),
           value: z.string().min(1).max(128),
           page: z.int().min(1).max(100000),
         }),
       )
-    : { value: a.view === "comments" ? "0" : "-1", page: 1 };
+    : {
+        value: a.view === "comments" ? "0" : "-1",
+        page: 1,
+        sortType: { recommended: 1, hot: 2, latest: 3 }[a.sort ?? "latest"],
+      };
   const limit = a.limit ?? 20;
   const d = obj(
     await c.anon.request(
@@ -337,7 +456,7 @@ export const list_comments: MusicHandlers["list_comments"] = async (a, c) => {
             cursor: cursor.value,
             pageNo: cursor.page,
             pageSize: limit,
-            sortType: 3,
+            sortType: cursor.sortType,
             showInner: true,
           }
         : {
@@ -353,20 +472,43 @@ export const list_comments: MusicHandlers["list_comments"] = async (a, c) => {
     items = arr(data.comments)
       .slice(0, limit)
       .map((v) => {
-        const x = obj(v);
+        const x = obj(v),
+          reply = obj(array(x.beReplied)[0]);
         return {
           id: rid(x.commentId),
-          content: str(x.content, 400),
-          author: str(obj(x.user).nickname) || null,
+          content: str(x.content, 1000),
+          author: str(obj(x.user).nickname, 48) || null,
+          author_id: optionalId(obj(x.user).userId) ?? null,
+          reply_count: int(obj(x.showFloorComment).replyCount ?? x.replyCount),
+          ...(reply.beRepliedCommentId != null
+            ? {
+                be_replied: {
+                  id: optionalId(reply.beRepliedCommentId) ?? null,
+                  author: str(obj(reply.user).nickname, 32) || null,
+                  content: str(reply.content, 60),
+                },
+              }
+            : {}),
           time_ms: int(x.time),
           likes: int(x.likedCount),
         };
       });
+  // 游客请求推荐时可能收到热评游标，续页须跟随实际排序。
+  const sortType =
+    data.sortType === 1 || data.sortType === 2 || data.sortType === 3
+      ? data.sortType
+      : cursor.sortType;
+  trimSummaries(items, "content");
   const value =
     a.view === "comments" ? data.cursor : (data.time ?? items.at(-1)?.time_ms);
   return {
     ...meta("anon"),
     items,
+    total_count: int(data.totalCount),
+    actual_sort:
+      a.view === "comments"
+        ? (["recommended", "hot", "latest"] as const)[sortType - 1]
+        : undefined,
     next_cursor:
       (data.hasMore ?? data.more) &&
       items.length &&
@@ -376,6 +518,7 @@ export const list_comments: MusicHandlers["list_comments"] = async (a, c) => {
       cursor.page < 100000
         ? encodeCursor({
             scope,
+            sortType,
             value: z
               .union([z.string().min(1).max(128), z.int()])
               .transform(String)

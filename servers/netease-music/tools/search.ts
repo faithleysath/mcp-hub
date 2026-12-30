@@ -1,7 +1,20 @@
 import { MusicError } from "../errors";
 import type { MusicHandlers } from "../tools";
 import { playlistTags } from "../constants";
-import { arr, obj, bounds, card, str, meta, page, need, slice } from "./common";
+import {
+  arr,
+  obj,
+  int,
+  array,
+  bounds,
+  card,
+  str,
+  meta,
+  page,
+  compactPage,
+  need,
+  slice,
+} from "./common";
 const types = {
   tracks: [1, "songs"],
   playlists: [1000, "playlists"],
@@ -15,6 +28,34 @@ const types = {
 export const search_music: MusicHandlers["search_music"] = async (a, c) => {
   const base = { ...meta("anon"), items: [], next_offset: null };
   const mode = a.mode;
+  if (mode === "hot_detail") {
+    const d = obj(await c.anon.request("hotDetail", { id: 1 }, c.signal));
+    return {
+      ...base,
+      hot_details: arr(obj(d.data).itemList)
+        .slice(0, a.limit ?? 30)
+        .map((v) => {
+          const x = obj(v);
+          return {
+            keyword: str(x.searchWord, 64),
+            description: str(x.content, 80),
+            score: int(x.score),
+            icon_type: int(x.iconType),
+          };
+        }),
+    };
+  }
+  if (mode === "suggest_entities") {
+    const r = obj(
+      obj(await c.anon.request("suggestions", { s: need(a.query) }, c.signal))
+        .result,
+    );
+    const items = [];
+    for (const type of ["track", "artist", "album", "playlist"] as const)
+      for (const v of array(r[type === "track" ? "songs" : type + "s"]))
+        items.push({ ...card(v), resource_type: type });
+    return { ...base, items: items.slice(0, a.limit ?? 30) };
+  }
   if (mode === "hot" || mode === "suggest") {
     const data = obj(
       await c.anon.request(
@@ -125,8 +166,11 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
       if (items.length > limit || !d.more)
         return {
           ...base,
-          items: items.slice(0, limit),
-          next_offset: items.length > limit ? offset + limit : null,
+          ...compactPage(
+            items.slice(0, limit),
+            offset,
+            items.length > limit ? offset + limit : null,
+          ),
         };
       const next = Number(obj(rows.at(-1)).updateTime);
       if (!Number.isSafeInteger(next) || next <= 0 || next === lasttime)

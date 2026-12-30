@@ -190,6 +190,531 @@ function setup() {
     writes: () => request.mock.calls.filter(([k]) => k === "editTracks").length,
   };
 }
+it("keeps daily playlist cards identical on a D1 hit and ignores old entries", async () => {
+  const { ctx, db } = setup();
+  const request = vi.fn(async () => ({
+    recommend: [
+      {
+        id: 1,
+        name: "mix",
+        trackCount: 7,
+        playCount: 123,
+        creator: { userId: 2, nickname: "creator" },
+        picUrl: "https://example.org/art",
+        copywriter: "daily",
+      },
+    ],
+  }));
+  ctx.user!.api = { request };
+  const read = () =>
+    handlers.get_recommendations({ mode: "daily_playlists" }, ctx);
+  try {
+    const first = await read(),
+      second = await read();
+    expect(second.items).toEqual(first.items);
+    expect(second.freshness.cached).toBe(true);
+    expect(second.items[0]).toMatchObject({
+      track_count: 7,
+      play_count: 123,
+      creator_name: "creator",
+      copywriter: "daily",
+      cover_url: "https://example.org/art",
+    });
+    db.exec(
+      "UPDATE netease_cache SET params=substr(params,-10),value_json='[]'",
+    );
+    expect((await read()).items).toEqual(first.items);
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    db.close();
+  }
+});
+it("joins privileges by id, filters albums and retains the complete detail card", async () => {
+  const { ctx, db } = setup();
+  const track = {
+    id: 6,
+    name: "demo",
+    fee: 1,
+    ar: [{ id: 9, name: "artist" }],
+    al: { id: 2, name: "record", picUrl: "https://example.org/art" },
+    mv: 8,
+    alia: ["alias"],
+    publishTime: 100,
+  };
+  const request = vi.fn(async (key: string) =>
+    key === "tracks"
+      ? {
+          songs: [track],
+          privileges: [
+            { id: 7, pl: 100 },
+            {
+              id: 6,
+              st: -100,
+              pl: 0,
+              maxBrLevel: "hires",
+              freeTrialPrivilege: { cannotListenReason: 1 },
+            },
+          ],
+        }
+      : { playlist: { id: 1, trackIds: [{ id: 6 }], trackCount: 1 } },
+  );
+  ctx.anon = { request };
+  try {
+    db.exec(
+      "INSERT INTO netease_cache VALUES('anon',0,'6','detail','','[{\"id\":\"6\"}]','old',1,9999999999999)",
+    );
+    const args = { view: "detail", track_ids: ["6"] } as const;
+    const read = () =>
+      handlers.get_track({ ...args, track_ids: [...args.track_ids] }, ctx);
+    const first = await read();
+    expect(first.items?.[0]).toMatchObject({
+      id: "6",
+      fee: 1,
+      album_id: "2",
+      artist_ids: ["9"],
+      mv_id: "8",
+      alias: ["alias"],
+      publish_time_ms: 100,
+      privileges: {
+        playable: false,
+        max_quality: "hires",
+        cannot_listen_reason: 1,
+      },
+    });
+    expect((await read()).items).toEqual(first.items);
+    expect(
+      (
+        await handlers.get_playlist(
+          { playlist_id: "1", view: "filter_tracks", query: "RECORD" },
+          ctx,
+        )
+      ).items[0]?.id,
+    ).toBe("6");
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    db.close();
+  }
+});
+it("projects observed read shapes with scoped permissions and compact pages", async () => {
+  const { ctx, db } = setup();
+  const artist = { id: 1, name: "artist" },
+    song = { id: 2, name: "track", ar: [artist] },
+    profile = {
+      userId: 3,
+      nickname: "name",
+      followeds: 12,
+      signature: "intro",
+      avatarUrl: "private-marker",
+    };
+  const mix = {
+    id: 4,
+    name: "mix",
+    privacy: 10,
+    userId: 3,
+    trackCount: 10,
+    playCount: 4,
+    subscribedCount: 3,
+    commentCount: 2,
+    shareCount: 1,
+    creator: profile,
+    updateTime: 20,
+    tags: ["jazz"],
+    specialType: 5,
+  };
+  const data: Record<string, object> = {
+    library: { playlist: [mix, { id: 5, userId: 6 }] },
+    publicPlaylists: { playlist: [{ ...mix, privacy: 0 }] },
+    myProfile: { profile, level: 6, createDays: 500, listenSongs: 21 },
+    publicUser: { profile, level: 6 },
+    level: { data: { nowPlayCount: 20, nextPlayCount: 30 } },
+    subcount: { artistCount: 9 },
+    vip: { data: { associator: { expireTime: 123 }, redVipLevel: 2 } },
+    followers: { followeds: [profile], more: false },
+    cloud: {
+      size: 200,
+      maxSize: 500,
+      count: 1,
+      data: [
+        {
+          songId: 6,
+          songName: "cloud",
+          simpleSong: song,
+          fileName: "test.mp3",
+          fileSize: 20,
+          bitrate: 128,
+          addTime: 123,
+          matchType: "match",
+        },
+      ],
+    },
+    dailyTracks: {
+      data: {
+        dailySongs: [song],
+        recommendReasons: [{ songId: 2, reason: "demo" }],
+      },
+    },
+    history: {
+      allData: [
+        { song, playCount: 8, score: 99 },
+        {
+          song: { ...song, id: 3, ar: [{ id: 4, name: "artist" }] },
+          playCount: 2,
+        },
+      ],
+    },
+    intelligence: { data: [{ songInfo: song, recommended: false }] },
+    mv: {
+      data: { id: 8, artistName: "artist", playCount: 9, brs: [{ br: 720 }] },
+    },
+    mvPlayback: { data: { id: 8, code: 404, url: null, r: 720 } },
+    album: {
+      album: { id: 9, artist, size: 4, type: "EP", company: "test" },
+      songs: [],
+    },
+    episode: {
+      program: {
+        id: 10,
+        dj: profile,
+        mainSong: { id: 2, duration: 455 },
+        listenerCount: 9,
+      },
+    },
+    podcast: {
+      data: {
+        id: 9,
+        programCount: 4,
+        dj: profile,
+        category: "talk",
+        subCount: 6,
+      },
+    },
+    suggestions: { result: { songs: [song], artists: [artist] } },
+    hotDetail: { data: { itemList: [{ searchWord: "demo", score: 12 }] } },
+    search: { result: { songs: [{ ...song, lyrics: ["<em>demo</em>"] }] } },
+    relations: { data: { blocks: [{ rnData: { simSongs: [song] } }] } },
+    charts: {
+      list: range(30).map((id) => ({
+        ...mix,
+        id,
+        description: "曲".repeat(200),
+        tracks: [{ first: "preview", second: "artist" }],
+        updateFrequency: "daily",
+      })),
+    },
+    lyrics: {
+      lrc: { lyric: "词".repeat(7500) },
+      yrc: { lyric: "a".repeat(9000) },
+      pureMusic: false,
+      lyricUser: { nickname: "test" },
+      transUser: { nickname: "translator" },
+    },
+    playback_url: {
+      data: [
+        {
+          id: 2,
+          br: 128000,
+          time: 30000,
+          type: "mp3",
+          freeTrialPrivilege: { cannotListenReason: 1 },
+        },
+      ],
+    },
+    comments: {
+      data: {
+        comments: range(30).map((commentId) => ({
+          commentId,
+          content: "字".repeat(1000),
+          user: profile,
+          ipLocation: "private-marker",
+          showFloorComment: { replyCount: 2 },
+          beReplied: [
+            { user: profile, content: "quoted", beRepliedCommentId: 99 },
+          ],
+        })),
+        totalCount: 100,
+        hasMore: true,
+        cursor: "10",
+      },
+    },
+    events: {
+      event: [
+        {
+          id: 1,
+          json: JSON.stringify({ song }),
+          info: { likedCount: 3, commentCount: 4, shareCount: 5 },
+        },
+      ],
+    },
+    msgPrivateHistory: {
+      msgs: [
+        {
+          id: 1,
+          msg: JSON.stringify({
+            album: {
+              id: 7,
+              name: "record",
+              avatarUrl: "private-marker",
+              encryptUserId: "private-marker",
+            },
+          }),
+        },
+      ],
+    },
+  };
+  const request = vi.fn(async (k: string, _args: Input) => data[k]);
+  ctx.anon = { request };
+  ctx.user!.api = { request };
+  const run = async (name: keyof typeof handlers, args: object) => {
+    const def = tools.find((t) => t.name === name)!;
+    const value = await handlers[name](
+      def.inputSchemaObj.parse(args) as never,
+      ctx,
+    );
+    const result = def.output.parse(value);
+    const json = JSON.stringify(result);
+    expect(json).not.toContain("private-marker");
+    expect(Buffer.byteLength(json)).toBeLessThan(18000);
+    return result;
+  };
+  try {
+    const cases = [
+      [
+        "get_account_status",
+        { include_profile: true },
+        {
+          created_playlist_count: 1,
+          subscribed_playlist_count: 1,
+          level: 6,
+          vip_expires_at: 123,
+          subscriptions: { artists: 9 },
+        },
+      ],
+      [
+        "list_library",
+        { view: "cloud" },
+        {
+          used_bytes: 200,
+          max_bytes: 500,
+          total_count: 1,
+          items: [
+            { id: "6", matched_song_id: "2", file_size: 20, upload_time: 123 },
+          ],
+        },
+      ],
+      [
+        "list_library",
+        { view: "followers" },
+        { items: [{ id: "3", followers: 12 }] },
+      ],
+      [
+        "list_library",
+        { view: "playlists" },
+        {
+          items: [
+            {
+              privacy: "private",
+              subscribed: false,
+              creator_name: "name",
+              comment_count: 2,
+              tags: ["jazz"],
+            },
+            { subscribed: true },
+          ],
+        },
+      ],
+      [
+        "get_recommendations",
+        { mode: "daily_tracks" },
+        { items: [{ recommend_reason: "demo" }] },
+      ],
+      [
+        "get_listening_history",
+        { view: "profile" },
+        {
+          scope: "top_all",
+          total_plays: 10,
+          artists: [
+            { artist_id: "1", plays: 8 },
+            { artist_id: "4", plays: 2 },
+          ],
+        },
+      ],
+      [
+        "get_listening_history",
+        { view: "top_all" },
+        { items: [{ score: 99 }, { play_count: 2 }] },
+      ],
+      [
+        "get_playlist",
+        { view: "intelligence", playlist_id: "4", track_id: "2" },
+        { items: [{ recommended: false }] },
+      ],
+      [
+        "get_catalog_entity",
+        { view: "mv", id: "8" },
+        { entity: { artists: ["artist"], resolutions: [720] } },
+      ],
+      [
+        "get_catalog_entity",
+        { view: "mv_playback_url", id: "8" },
+        { playback: { url: null, resolution: 720 } },
+      ],
+      [
+        "get_catalog_entity",
+        { view: "album", id: "9" },
+        {
+          entity: {
+            artists: ["artist"],
+            track_count: 4,
+            company: "test",
+            album_type: "EP",
+          },
+        },
+      ],
+      [
+        "get_catalog_entity",
+        { view: "podcast_episode", id: "10" },
+        { entity: { main_song_id: "2", play_count: 9 } },
+      ],
+      [
+        "get_catalog_entity",
+        { view: "podcast", id: "9" },
+        {
+          entity: { program_count: 4, creator_name: "name", category: "talk" },
+        },
+      ],
+      [
+        "search_music",
+        { mode: "suggest_entities", query: "test" },
+        { items: [{ resource_type: "track" }, { resource_type: "artist" }] },
+      ],
+      [
+        "search_music",
+        { mode: "hot_detail" },
+        { hot_details: [{ keyword: "demo", score: 12 }] },
+      ],
+      [
+        "search_music",
+        { mode: "lyrics", query: "demo" },
+        { items: [{ lyric_match: "demo" }] },
+      ],
+      [
+        "get_track",
+        { view: "relations", track_id: "2" },
+        { relations: [{ id: "2", type: "similar" }] },
+      ],
+      [
+        "get_track",
+        { view: "playback_url", track_ids: ["2"] },
+        {
+          playback: [
+            { br: 128000, time: 30000, type: "mp3", cannot_listen_reason: 1 },
+          ],
+        },
+      ],
+      [
+        "list_messages",
+        { view: "events" },
+        {
+          items: [
+            {
+              resource: { type: "song", id: "2" },
+              liked_count: 3,
+              share_count: 5,
+            },
+          ],
+        },
+      ],
+      [
+        "list_messages",
+        { view: "private_history", uid: "5" },
+        { items: [{ resource: { type: "album", name: "record", id: "7" } }] },
+      ],
+    ] as const;
+    for (const [name, args, expected] of cases)
+      expect(await run(name, args)).toMatchObject(expected);
+    const lyrics = { view: "lyrics", track_id: "2", include_yrc: true };
+    const full = await run("get_track", lyrics);
+    expect(full).toMatchObject({
+      truncated: true,
+      lyrics: { lyric_user: "test", trans_user: "translator", nolyric: false },
+    });
+    if ("lyrics" in full) expect(full.lyrics?.lrc.length).toBeGreaterThan(2000);
+    expect(await run("get_track", lyrics)).toMatchObject({
+      freshness: { cached: true },
+      truncated: true,
+    });
+    const comments = {
+      view: "comments",
+      resource_type: "track",
+      id: "2",
+      limit: 30,
+      sort: "hot",
+    };
+    const page = await run("list_comments", comments);
+    expect(request.mock.calls.at(-1)?.[1].sortType).toBe(2);
+    expect(page).toMatchObject({
+      total_count: 100,
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          author_id: "3",
+          reply_count: 2,
+          be_replied: { id: "99", author: "name", content: "quoted" },
+        }),
+      ]),
+    });
+    if ("next_cursor" in page)
+      await expect(
+        run("list_comments", {
+          ...comments,
+          cursor: page.next_cursor,
+          sort: "recommended",
+        }),
+      ).rejects.toThrow();
+    const recommended = { ...comments, sort: "recommended" };
+    data.comments = {
+      data: {
+        sortType: 2,
+        comments: [{ commentId: 1 }],
+        hasMore: true,
+        cursor: "more",
+      },
+    };
+    const fallback = await run("list_comments", recommended);
+    expect(fallback).toMatchObject({ actual_sort: "hot" });
+    expect(request.mock.calls.at(-1)?.[1].sortType).toBe(1);
+    if ("next_cursor" in fallback)
+      await run("list_comments", {
+        ...recommended,
+        cursor: fallback.next_cursor,
+      });
+    expect(request.mock.calls.at(-1)?.[1].sortType).toBe(2);
+    const charts = await handlers.discover_music(
+      { mode: "charts", limit: 30 },
+      ctx,
+    );
+    expect(charts.items[0]?.preview).toEqual(["preview · artist"]);
+    expect(charts.next_offset).toBe(charts.items.length);
+    expect(Buffer.byteLength(JSON.stringify(charts))).toBeLessThan(16000);
+    expect(
+      (
+        await handlers.discover_music(
+          { mode: "charts", offset: charts.next_offset! },
+          ctx,
+        )
+      ).items[0]?.id,
+    ).toBe(String(charts.items.length + 1));
+    ctx.user = null;
+    expect(
+      await run("get_catalog_entity", { view: "user", id: "3" }),
+    ).toMatchObject({ entity: { followers: 12 } });
+    expect(
+      await run("list_library", { view: "playlists", uid: "3" }),
+    ).toMatchObject({ lane: "anon" });
+  } finally {
+    db.close();
+  }
+});
 it("filters 2000 ordered songs before paging, reuses cards and detects version changes", async () => {
   const { ctx, request, set, db } = setup();
   try {
@@ -1026,6 +1551,50 @@ async function personalFixture() {
   return { db, upstream, payload, invoke };
 }
 
+it("projects only binding metadata after verification and splits the same library read", async () => {
+  const { db, invoke } = await personalFixture();
+  const endpointsSeen: string[] = [];
+  vi.spyOn(DirectFetchTransport.prototype, "send").mockImplementation(
+    async ({ endpoint }) => {
+      endpointsSeen.push(endpoint);
+      return {
+        cookies: [],
+        data:
+          endpoint === "verify"
+            ? {
+                code: 200,
+                profile: { nickname: "test", userId: 7, vipType: 1 },
+              }
+            : {
+                code: 200,
+                playlist: [
+                  { id: 4, userId: 7 },
+                  { id: 5, userId: 3 },
+                ],
+              },
+      };
+    },
+  );
+  try {
+    const res = await invoke("get_account_status", { verify_account: true });
+    const result = JSON.parse(await res.text()).result.structuredContent;
+    expect(result).toMatchObject({
+      account_id: "7",
+      display_name: "test",
+      auth_method: "cookie",
+      connected_at: expect.any(Number),
+      last_verified_at: expect.any(Number),
+      last_refreshed_at: null,
+      last_error_code: null,
+      created_playlist_count: 1,
+      subscribed_playlist_count: 1,
+    });
+    expect(endpointsSeen).toEqual(["verify", "library"]);
+    expect(result).not.toHaveProperty("credentials_enc");
+  } finally {
+    db.close();
+  }
+});
 it("pages all private feeds with scoped cursors, projected summaries and no cache", async () => {
   const { db, upstream, payload, invoke } = await personalFixture();
   const big = "123456789012345678901234";

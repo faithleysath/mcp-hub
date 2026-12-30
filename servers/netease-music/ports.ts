@@ -16,6 +16,15 @@ export type NeteaseContext = {
   anon: MusicApi<"anon">;
   publicCache: ReturnType<typeof musicCache>;
   sessionStatus: string;
+  binding?: () => Promise<{
+    account_id: string | null;
+    display_name: string | null;
+    auth_method: string | null;
+    connected_at: number | null;
+    last_verified_at: number | null;
+    last_refreshed_at: number | null;
+    last_error_code: string | null;
+  }>;
   user: null | {
     id: string;
     checkBinding: () => Promise<void>;

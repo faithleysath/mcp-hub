@@ -1386,7 +1386,7 @@ details[open] > summary > svg:last-child {
   border-radius: 5px;
   transform: rotate(-1deg);
 }
-#manage .scan-intro svg {
+#manage .scan-intro > svg {
   display: block;
   width: 158px;
   margin: 26px auto 24px;
