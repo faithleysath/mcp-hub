@@ -82,6 +82,13 @@ export function createProtocol(transport: HttpTransport, device: Device) {
       .filter(([, v]) => v !== undefined)
       .map(([k, v]) => k + "=" + v)
       .join("; ");
+    const body: Record<string, Input[string]> = { ...args, csrf_token: csrf };
+    if (
+      endpoint === "followUser" ||
+      endpoint === "unfollowUser" ||
+      endpoint === "msgComments"
+    )
+      delete body.id;
     const payload =
       spec.channel === "eapi"
         ? eapi(path, {
@@ -89,7 +96,7 @@ export function createProtocol(transport: HttpTransport, device: Device) {
             e_r: true,
             header: JSON.stringify({ ...info, ...session, csrf_token: csrf }),
           })
-        : weapi({ ...args, csrf_token: csrf });
+        : weapi(body);
     signal.throwIfAborted();
     const reply = await transport.send(
       { endpoint, id, body: new URLSearchParams(payload).toString(), cookie },

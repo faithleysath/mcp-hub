@@ -10,7 +10,9 @@ import {
   get_recommendations,
   get_listening_history,
 } from "./personal";
+import { list_messages } from "./messages";
 import {
+  manage_cloud,
   manage_playlist,
   update_playlist_tracks,
   update_library,
@@ -27,6 +29,8 @@ export const handlers = {
   list_library,
   get_recommendations,
   get_listening_history,
+  list_messages,
+  manage_cloud,
   manage_playlist,
   update_playlist_tracks,
   update_library,

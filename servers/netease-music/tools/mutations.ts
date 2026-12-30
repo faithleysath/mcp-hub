@@ -16,6 +16,47 @@ function permutation(before: string[], after: string[]) {
   if (before.length !== after.length || after.some((id) => !set.has(id)))
     throw new MusicError("INVALID_ARGUMENTS");
 }
+export const manage_cloud: MusicHandlers["manage_cloud"] = async (a, c) => {
+  const u = user(c);
+  if (a.action === "delete") {
+    if (a.confirm_delete !== true) throw new MusicError("INVALID_ARGUMENTS");
+    const songIds = need(a.song_ids);
+    const result = obj(
+      await u.api.request("cloudDelete", { songIds }, c.signal),
+    );
+    if (result.data === false) throw new MusicError("UPSTREAM_REJECTED");
+    return {
+      ...meta("user"),
+      id: need(songIds[0]),
+      matched_song_id: null,
+      deleted_count: songIds.length,
+    };
+  }
+  const id = need(a.song_id),
+    adjustSongId = need(a.adjust_song_id);
+  const result = obj(
+    await u.api.request(
+      "cloudMatch",
+      {
+        userId: u.id,
+        songId: id,
+        adjustSongId,
+      },
+      c.signal,
+    ),
+  );
+  if (result.data === false) throw new MusicError("UPSTREAM_REJECTED");
+  const match = obj(result.matchData);
+  return {
+    ...meta("user"),
+    id,
+    deleted_count: null,
+    matched_song_id:
+      adjustSongId === "0"
+        ? rid(obj(match.simpleSong).id ?? "0")
+        : rid(match.songId ?? adjustSongId),
+  };
+};
 export const manage_playlist: MusicHandlers["manage_playlist"] = async (
   a,
   c,
@@ -62,6 +103,10 @@ export const manage_playlist: MusicHandlers["manage_playlist"] = async (
           signal,
         );
         await u.snapshots.discard(id, await checkedDeadline());
+      } else if (a.action === "make_public") {
+        if (a.confirm_public !== true)
+          throw new MusicError("INVALID_ARGUMENTS");
+        await api.request("playlistPublic", { id, privacy: 0 }, signal);
       } else if (a.action === "recover")
         await api.request("recover", { ids: JSON.stringify([id]) }, signal);
       else {
@@ -194,6 +239,8 @@ export const update_library: MusicHandlers["update_library"] = async (
   }
   const endpoint = (
     {
+      follow_user: "followUser",
+      unfollow_user: "unfollowUser",
       subscribe_artist: "subscribeArtist",
       unsubscribe_artist: "unsubscribeArtist",
       subscribe_album: "subscribeAlbum",
@@ -232,6 +279,12 @@ export const post_feedback: MusicHandlers["post_feedback"] = async (a, c) => {
     } finally {
       await u.cache.invalidate("daily_tracks");
     }
+  } else if (a.action === "like_episode" || a.action === "unlike_episode") {
+    await u.api.request(
+      a.action === "like_episode" ? "likeResource" : "unlikeResource",
+      { threadId: thread("episode", id) },
+      c.signal,
+    );
   } else
     await u.api.request(
       a.action === "like_comment" ? "likeComment" : "unlikeComment",

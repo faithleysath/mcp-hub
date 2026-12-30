@@ -7264,11 +7264,351 @@
     }
   },
   {
+    "id": "netease-music.list_messages",
+    "service": "netease-music",
+    "name": "list_messages",
+    "title": "消息中心与动态",
+    "description": "只读查看收到的评论回复、@我、通知、私信会话与历史或好友动态。摘要最多四百字，不缓存。查私信历史时用会话中的 peer_uid，翻页沿用原视图和用户。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "comments",
+            "forwards",
+            "notices",
+            "private_users",
+            "private_history",
+            "events"
+          ],
+          "description": "依次为评论回复、@我、通知、私信会话、私信历史、好友动态"
+        },
+        "uid": {
+          "description": "仅私信历史必填，对方用户编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "cursor": {
+          "description": "上一页返回的 next_cursor",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "limit": {
+          "description": "每页条数，默认二十条",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "type": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "author": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "author_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,24}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "time_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "peer_uid": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,24}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "unread": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "text",
+              "author",
+              "author_id",
+              "time_ms"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "new_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "items",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.manage_cloud",
+    "service": "netease-music",
+    "name": "manage_cloud",
+    "title": "管理云盘歌曲",
+    "description": "纠正或取消云盘歌曲匹配，或明确确认后删除至多二十首。取消匹配时 matched_song_id 返回还原的编号，未知时为零。先查个人云盘核对当前编号，结果不明时勿重复提交。",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "match",
+            "delete"
+          ],
+          "description": "纠正匹配或删除"
+        },
+        "song_id": {
+          "description": "仅匹配时必填，云盘歌曲当前编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "adjust_song_id": {
+          "description": "仅匹配时必填，目标曲库歌曲编号，传字符串 0 取消匹配",
+          "type": "string",
+          "pattern": "^(?:0|[1-9]\\d{0,23})$"
+        },
+        "song_ids": {
+          "description": "仅删除时必填，各项为云盘歌曲编号，且不得重复。",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\d{1,24}$",
+            "description": "资源编号"
+          }
+        },
+        "confirm_delete": {
+          "description": "仅删除时必填，用户明确确认删除后设为真",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fetched_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cached",
+            "age_sec",
+            "ttl_sec",
+            "fetched_at"
+          ],
+          "additionalProperties": false
+        },
+        "lane": {
+          "type": "string",
+          "enum": [
+            "anon",
+            "user",
+            "local"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "matched_song_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deleted_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "id",
+        "matched_song_id",
+        "deleted_count"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "netease-music.manage_playlist",
     "service": "netease-music",
     "name": "manage_playlist",
     "title": "管理歌单与恢复误删",
-    "description": "创建、修改资料、删除、恢复或排列歌单。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
+    "description": "创建、修改资料、删除、恢复或排列歌单。仅支持私密歌单转为公开，需明确确认且不可逆。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -7284,6 +7624,7 @@
           "enum": [
             "create",
             "update_meta",
+            "make_public",
             "delete",
             "recover",
             "reorder_playlists"
@@ -7291,7 +7632,7 @@
           "description": "歌单管理方式"
         },
         "playlist_id": {
-          "description": "修改、删除或恢复的歌单编号",
+          "description": "修改、公开、删除或恢复的歌单编号",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -7397,6 +7738,10 @@
             ],
             "description": "官方歌单标签"
           }
+        },
+        "confirm_public": {
+          "description": "仅私密歌单转为公开时必填，用户确认不可逆后设为真",
+          "type": "boolean"
         },
         "confirm_delete": {
           "description": "已确认删除整个歌单",
@@ -7596,7 +7941,7 @@
     "service": "netease-music",
     "name": "update_library",
     "title": "红心喜欢与收藏管理",
-    "description": "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。",
+    "description": "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。传用户编号可关注或取消关注该用户。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -7610,6 +7955,8 @@
         "action": {
           "type": "string",
           "enum": [
+            "follow_user",
+            "unfollow_user",
             "like_track",
             "unlike_track",
             "subscribe_playlist",
@@ -7621,7 +7968,7 @@
             "subscribe_podcast",
             "unsubscribe_podcast"
           ],
-          "description": "收藏目标状态"
+          "description": "收藏或关注目标状态"
         },
         "id": {
           "type": "string",
@@ -7697,7 +8044,7 @@
     "service": "netease-music",
     "name": "post_feedback",
     "title": "推荐负反馈与评论点赞",
-    "description": "日推或私人漫游负反馈只传操作和歌曲编号。评论点赞或取消赞需同时提供资源类型、资源编号和评论编号。请先确认，结果不明时勿重复提交。",
+    "description": "日推或私人漫游负反馈只传操作和歌曲编号。播客单集点赞或取消赞只传操作和单集编号。评论点赞或取消赞需同时提供资源类型、资源编号和评论编号。请先确认，结果不明时勿重复提交。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -7713,15 +8060,17 @@
           "enum": [
             "dislike_daily_track",
             "trash_fm_track",
+            "like_episode",
+            "unlike_episode",
             "like_comment",
             "unlike_comment"
           ],
-          "description": "推荐或评论反馈方式"
+          "description": "推荐、单集或评论反馈方式"
         },
         "id": {
           "type": "string",
           "pattern": "^\\d{1,24}$",
-          "description": "负反馈填歌曲编号，评论操作填评论所属资源的编号"
+          "description": "负反馈填歌曲编号，播客点赞或取消赞填单集编号，评论操作填评论所属资源的编号"
         },
         "resource_type": {
           "description": "仅评论点赞或取消赞时提供，指定评论所属资源类型",

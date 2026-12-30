@@ -494,11 +494,106 @@ export const tools = [
         .optional(),
     }),
   }),
+  readTool({
+    name: "list_messages",
+    title: "消息中心与动态",
+    description:
+      "只读查看收到的评论回复、@我、通知、私信会话与历史或好友动态。摘要最多四百字，不缓存。查私信历史时用会话中的 peer_uid，翻页沿用原视图和用户。",
+    openWorld: true,
+    input: z
+      .strictObject({
+        view: z
+          .enum([
+            "comments",
+            "forwards",
+            "notices",
+            "private_users",
+            "private_history",
+            "events",
+          ])
+          .describe("依次为评论回复、@我、通知、私信会话、私信历史、好友动态"),
+        uid: id.optional().describe("仅私信历史必填，对方用户编号"),
+        cursor: z
+          .string()
+          .min(1)
+          .max(1024)
+          .optional()
+          .describe("上一页返回的 next_cursor"),
+        limit: limit.describe("每页条数，默认二十条"),
+      })
+      .refine(
+        (a) =>
+          fields(a, a.view === "private_history" ? ["uid"] : [], [
+            "cursor",
+            "limit",
+          ]),
+        "仅查询私信历史时须提供对方用户编号",
+      ),
+    output: z.strictObject({
+      ...base,
+      items: z.array(
+        z.strictObject({
+          id,
+          type: z.string(),
+          text: z.string().max(400),
+          author: text,
+          author_id: id.nullable(),
+          time_ms: num,
+          peer_uid: id.nullable().optional(),
+          unread: num.optional(),
+        }),
+      ),
+      new_count: num.optional(),
+      next_cursor: text,
+    }),
+  }),
+  writeTool({
+    name: "manage_cloud",
+    title: "管理云盘歌曲",
+    description:
+      "纠正或取消云盘歌曲匹配，或明确确认后删除至多二十首。取消匹配时 matched_song_id 返回还原的编号，未知时为零。先查个人云盘核对当前编号，结果不明时勿重复提交。",
+    openWorld: true,
+    destructive: true,
+    idempotent: false,
+    confirmation: "caller_and_precondition",
+    input: z
+      .strictObject({
+        action: z.enum(["match", "delete"]).describe("纠正匹配或删除"),
+        song_id: id.optional().describe("仅匹配时必填，云盘歌曲当前编号"),
+        adjust_song_id: z
+          .string()
+          .regex(/^(?:0|[1-9]\d{0,23})$/)
+          .optional()
+          .describe("仅匹配时必填，目标曲库歌曲编号，传字符串 0 取消匹配"),
+        song_ids: ids
+          .max(20)
+          .refine(unique)
+          .optional()
+          .describe("仅删除时必填，各项为云盘歌曲编号，且不得重复。"),
+        confirm_delete: z
+          .boolean()
+          .optional()
+          .describe("仅删除时必填，用户明确确认删除后设为真"),
+      })
+      .refine(
+        (a) =>
+          a.action === "match"
+            ? fields(a, ["song_id", "adjust_song_id"])
+            : fields(a, ["song_ids", "confirm_delete"]) &&
+              a.confirm_delete === true,
+        "请核对所选分支的参数与确认条件",
+      ),
+    output: z.strictObject({
+      ...write,
+      matched_song_id: id.nullable(),
+      deleted_count: num,
+    }),
+  }),
   writeTool({
     name: "manage_playlist",
     title: "管理歌单与恢复误删",
     description:
-      "创建、修改资料、删除、恢复或排列歌单。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
+      "创建、修改资料、删除、恢复或排列歌单。仅支持私密歌单转为公开，需明确确认且不可逆。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -509,12 +604,15 @@ export const tools = [
           .enum([
             "create",
             "update_meta",
+            "make_public",
             "delete",
             "recover",
             "reorder_playlists",
           ])
           .describe("歌单管理方式"),
-        playlist_id: playlist.optional().describe("修改、删除或恢复的歌单编号"),
+        playlist_id: playlist
+          .optional()
+          .describe("修改、公开、删除或恢复的歌单编号"),
         playlist_ids: ids
           .max(2000)
           .refine(unique)
@@ -528,6 +626,10 @@ export const tools = [
           .refine(unique)
           .optional()
           .describe("新标签列表"),
+        confirm_public: z
+          .boolean()
+          .optional()
+          .describe("仅私密歌单转为公开时必填，用户确认不可逆后设为真"),
         confirm_delete: z.boolean().optional().describe("已确认删除整个歌单"),
       })
       .refine(
@@ -542,7 +644,10 @@ export const tools = [
                 : a.action === "delete"
                   ? fields(a, ["playlist_id", "confirm_delete"]) &&
                     a.confirm_delete === true
-                  : fields(a, ["playlist_id"]),
+                  : a.action === "make_public"
+                    ? fields(a, ["playlist_id", "confirm_public"]) &&
+                      a.confirm_public === true
+                    : fields(a, ["playlist_id"]),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({ ...write }),
@@ -597,7 +702,7 @@ export const tools = [
     name: "update_library",
     title: "红心喜欢与收藏管理",
     description:
-      "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。",
+      "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。传用户编号可关注或取消关注该用户。",
     openWorld: true,
     destructive: true,
     idempotent: true,
@@ -605,6 +710,8 @@ export const tools = [
     input: z.strictObject({
       action: z
         .enum([
+          "follow_user",
+          "unfollow_user",
           "like_track",
           "unlike_track",
           "subscribe_playlist",
@@ -616,7 +723,7 @@ export const tools = [
           "subscribe_podcast",
           "unsubscribe_podcast",
         ])
-        .describe("收藏目标状态"),
+        .describe("收藏或关注目标状态"),
       id: target,
     }),
     output: z.strictObject({ ...write }),
@@ -625,7 +732,7 @@ export const tools = [
     name: "post_feedback",
     title: "推荐负反馈与评论点赞",
     description:
-      "日推或私人漫游负反馈只传操作和歌曲编号。评论点赞或取消赞需同时提供资源类型、资源编号和评论编号。请先确认，结果不明时勿重复提交。",
+      "日推或私人漫游负反馈只传操作和歌曲编号。播客单集点赞或取消赞只传操作和单集编号。评论点赞或取消赞需同时提供资源类型、资源编号和评论编号。请先确认，结果不明时勿重复提交。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -636,11 +743,15 @@ export const tools = [
           .enum([
             "dislike_daily_track",
             "trash_fm_track",
+            "like_episode",
+            "unlike_episode",
             "like_comment",
             "unlike_comment",
           ])
-          .describe("推荐或评论反馈方式"),
-        id: id.describe("负反馈填歌曲编号，评论操作填评论所属资源的编号"),
+          .describe("推荐、单集或评论反馈方式"),
+        id: id.describe(
+          "负反馈填歌曲编号，播客点赞或取消赞填单集编号，评论操作填评论所属资源的编号",
+        ),
         resource_type: kind
           .optional()
           .describe("仅评论点赞或取消赞时提供，指定评论所属资源类型"),

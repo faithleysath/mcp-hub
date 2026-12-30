@@ -285,6 +285,21 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
         ],
       });
     }
+    if (path === "/weapi/msg/private/history")
+      return Response.json({
+        code: 200,
+        more: false,
+        msgs: [
+          {
+            id: 5,
+            fromUser: { userId: 6, avatarUrl: "hidden-avatar" },
+            msg: JSON.stringify({ msg: marker, ipLocation: "hidden-location" }),
+            time: 10,
+          },
+        ],
+      });
+    if (path === "/weapi/cloud/user/song/match")
+      return Response.json({ code: 400, data: false });
     if (path === "/weapi/playlist/create") {
       writes++;
       return new Response("invalid");
@@ -380,6 +395,29 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
           })
         : rpc(path, {}, name, args);
     for (const root of [false, true]) {
+      const messages = await invoke(root, "list_messages", {
+        view: "private_history",
+        uid: "6",
+      });
+      expect(messages.headers.get("X-MCP-Cache")).toBe("bypass");
+      const raw = await messages.text();
+      expect(raw).not.toMatch(/hidden-avatar|hidden-location/);
+      const page = JSON.parse(raw).result.structuredContent;
+      expect(root ? page.value : page).toMatchObject({
+        items: [{ text: marker, author_id: "6" }],
+        freshness: { ttl_sec: 0, cached: false },
+        next_cursor: null,
+      });
+      const cloud = await invoke(root, "manage_cloud", {
+        action: "match",
+        song_id: "1",
+        adjust_song_id: "2",
+      });
+      const error = JSON.parse(
+        JSON.parse(await cloud.text()).result.content[0].text,
+      );
+      expect(error.retryable).toBe(false);
+      expect(error.message).toContain('list_library(view="cloud")');
       const res = await invoke(root, "get_track", input);
       expect(res.headers.get("X-MCP-Cache")).toBe("bypass");
       const result = JSON.parse(await res.text()).result;

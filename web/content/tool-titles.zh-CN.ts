@@ -40,6 +40,8 @@ export const toolTitles: Record<string, string> = {
   "netease-music.list_library": "个人歌单、红心与收藏",
   "netease-music.get_recommendations": "每日推荐与私人漫游",
   "netease-music.get_listening_history": "听歌排行、记录与画像",
+  "netease-music.list_messages": "消息中心与动态",
+  "netease-music.manage_cloud": "管理云盘歌曲",
   "netease-music.manage_playlist": "管理歌单与恢复误删",
   "netease-music.update_playlist_tracks": "编辑歌单曲目与撤回",
   "netease-music.update_library": "红心喜欢与收藏管理",

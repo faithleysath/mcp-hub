@@ -16,15 +16,17 @@ export function accountHint(service: ServiceSlug, reason?: AccountReason) {
 }
 export function writeWarning(tool: string, confirmed = false) {
   const check =
-    tool === "netease-music.post_feedback"
-      ? "Feedback may already have taken effect."
-      : tool === "netease-music.update_playlist_tracks"
-        ? "Check get_playlist and get_account_status first."
-        : tool.endsWith(".post_community")
-          ? "Check list_community first."
-          : tool.startsWith("files.")
-            ? "Check list_files or get_file first."
-            : "Verify state with a read tool first.";
+    tool === "netease-music.manage_cloud"
+      ? 'Check list_library(view="cloud") first.'
+      : tool === "netease-music.post_feedback"
+        ? "Feedback may already have taken effect."
+        : tool === "netease-music.update_playlist_tracks"
+          ? "Check get_playlist and get_account_status first."
+          : tool.endsWith(".post_community")
+            ? "Check list_community first."
+            : tool.startsWith("files.")
+              ? "Check list_files or get_file first."
+              : "Verify state with a read tool first.";
   return (
     (confirmed ? "Write succeeded. " : "Write outcome unconfirmed. ") +
     "Do not replay automatically. " +

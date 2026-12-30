@@ -53,7 +53,7 @@
 | **聚合入口（Code Mode）** | 按需搜索并串联调用全部服务（提供 `search_tools`、`run_code`） | `https://mcp.isok.dev/mcp` | [快速接入](#快速接入) |
 | **番茄阅读** | 搜书找榜、正文阅读、书架进度同步、个人互动与本地永久书库 | `https://mcp.isok.dev/mcp/tomato-novel` | [详情文档](servers/tomato-novel/README.md) |
 | **哔哩哔哩** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | `https://mcp.isok.dev/mcp/bilibili` | [详情文档](servers/bilibili/README.md) |
-| **网易云音乐** | 搜歌、查歌词、听歌画像、管理歌单与收藏 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
+| **网易云音乐** | 搜歌、查歌词、听歌画像、查看消息与动态、管理歌单、收藏与云盘 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
 | **临时储物柜** | 抓取公开 HTTPS 文件、暂存、预览、追加文本、续期与分享 | `https://mcp.isok.dev/mcp/files` | [详情文档](servers/files/README.md) |
 | **模型与算法** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | `https://mcp.isok.dev/mcp/ai` | [详情文档](servers/ai/README.md) |
 

@@ -14,6 +14,7 @@ import { fixture } from "./db";
 import { migrations } from "../migrations";
 import { tools } from "../../servers/netease-music/tools";
 import { handlers } from "../../servers/netease-music/tools/handlers";
+import * as webProtocol from "../../servers/netease-music/protocol/crypto-weapi";
 import { decode } from "../../servers/netease-music/protocol/crypto-eapi";
 import { snapshotStore } from "../../servers/netease-music/storage/snapshots";
 import { musicCache } from "../../servers/netease-music/storage/cache";
@@ -45,6 +46,7 @@ const schema = (name: string) =>
 it("matches handler annotations, rejects branch mismatches, preserves large ids", () => {
   expect(Object.keys(handlers).sort()).toEqual(tools.map((t) => t.name).sort());
   const writes = [
+    "manage_cloud",
     "manage_playlist",
     "update_playlist_tracks",
     "update_library",
@@ -80,6 +82,24 @@ it("matches handler annotations, rejects branch mismatches, preserves large ids"
       { action: "add", playlist_id: "1", track_ids: ["1", "1"] },
     ],
     ["list_comments", { view: "replies", id: "1", resource_type: "track" }],
+    ["list_messages", { view: "private_history" }],
+    ["list_messages", { view: "private_users", uid: "1" }],
+    ["list_messages", { view: "comments", limit: 31 }],
+    ["list_messages", { view: "events", limit: 0 }],
+    ["manage_playlist", { action: "make_public", playlist_id: "1" }],
+    [
+      "manage_playlist",
+      { action: "make_public", playlist_id: "1", confirm_public: false },
+    ],
+    [
+      "manage_playlist",
+      { action: "recover", playlist_id: "1", confirm_public: true },
+    ],
+    [
+      "post_feedback",
+      { action: "like_episode", id: "1", resource_type: "episode" },
+    ],
+    ["post_feedback", { action: "unlike_episode", id: "1", comment_id: "1" }],
     ["post_feedback", { action: "like_comment", id: "1" }],
     ["update_library", { action: "like_track", id: "1", ids: ["2"] }],
   ] as const)
@@ -925,6 +945,451 @@ it("distinguishes incomplete reads, rejected guest requests and timeouts without
     db.close();
   }
 });
+async function personalFixture() {
+  const { DB, db } = fixture();
+  db.exec(migrations("NETEASE_DB").join("\n"));
+  const env = {
+    DB,
+    NETEASE_DB: DB,
+    CREDENTIAL_ENC_KEY: Buffer.alloc(32, 7).toString("base64"),
+  } as Env;
+  const upstream = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", upstream);
+  const payload = vi.spyOn(webProtocol, "weapi");
+  await account(env).port.connectCookie(async () => ({
+    account_id: "7",
+    display_name: null,
+    credentials: { MUSIC_U: "synthetic-test-session" },
+  }));
+  const invoke = (tool: string, args: object) =>
+    netease({
+      env,
+      signal: new AbortController().signal,
+      id: 1,
+      tool,
+      data: { params: { arguments: args } },
+    } as Call);
+  return { db, upstream, payload, invoke };
+}
+
+it("pages all private feeds with scoped cursors, projected summaries and no cache", async () => {
+  const { db, upstream, payload, invoke } = await personalFixture();
+  const big = "123456789012345678901234";
+  const hidden = {
+    avatarUrl: "private-marker",
+    ipLocation: "private-marker",
+    encryptUserId: "private-marker",
+  };
+  const peer = { userId: big, nickname: "peer", ...hidden },
+    me = { userId: 7 };
+  const nested = JSON.stringify({ ...hidden, msg: "summary" });
+  const quoted = {
+    user: { userId: 9, nickname: "private-marker" },
+    content: "quoted",
+    ...hidden,
+  };
+  const rows = [
+    [
+      "comments",
+      "v1/user/comments/7",
+      { uid: "7", beforeTime: "-1", limit: 20, total: "true" },
+      {
+        comments: [
+          {
+            commentId: big,
+            time: 90,
+            user: peer,
+            content: "x".repeat(500),
+            resourceJson: nested,
+          },
+          {
+            commentId: 2,
+            time: 80,
+            resourceJson: JSON.stringify({ name: "track", ...hidden }),
+          },
+        ],
+      },
+      { id: big, author_id: big, text: "x".repeat(400) },
+      { beforeTime: 80 },
+    ],
+    [
+      "forwards",
+      "forwards/get",
+      { offset: 0, limit: 20, total: "true" },
+      {
+        forwards: [
+          {
+            id: big,
+            userId: me.userId,
+            json: JSON.stringify({ user: peer, json: nested }),
+          },
+          {
+            id: 2,
+            userId: me.userId,
+            json: JSON.stringify({
+              user: peer,
+              json: JSON.stringify({ resource: quoted }),
+            }),
+          },
+          {
+            id: 3,
+            userId: me.userId,
+            json: JSON.stringify({ json: "{broken" }),
+          },
+        ],
+        newCount: 1,
+      },
+      { text: "summary", author_id: big, author: "peer" },
+      { offset: 3 },
+    ],
+    [
+      "notices",
+      "msg/notices",
+      { time: -1, limit: 20 },
+      {
+        notices: [
+          {
+            id: big,
+            userId: me.userId,
+            notice: JSON.stringify({
+              user: peer,
+              comment: { ...quoted, content: "reply" },
+            }),
+            time: 100,
+          },
+          {
+            id: 2,
+            userId: me.userId,
+            notice: JSON.stringify({
+              user: peer,
+              track: { ...quoted, json: nested },
+            }),
+          },
+          {
+            id: 3,
+            userId: me.userId,
+            notice: JSON.stringify({ track: { json: "not-json" } }),
+          },
+        ],
+        lastTime: 70,
+        lasttime: 15,
+      },
+      { text: "reply", author_id: big, author: "peer" },
+      { time: 70 },
+    ],
+    [
+      "private_users",
+      "msg/private/users",
+      { offset: 0, limit: 20, total: "true" },
+      {
+        msgs: [
+          {
+            user: { id: 42 },
+            fromUser: me,
+            toUser: peer,
+            lastMsg: nested,
+            lastMsgTime: 45,
+            newMsgCount: 2,
+          },
+          { user: { id: 43 }, fromUser: peer, toUser: me, lastMsg: "not-json" },
+        ],
+        newMsgCount: 2,
+      },
+      {
+        id: "42",
+        peer_uid: big,
+        author_id: "7",
+        text: "summary",
+        unread: 2,
+        time_ms: 45,
+      },
+      { offset: 2 },
+    ],
+    [
+      "private_history",
+      "msg/private/history",
+      { userId: big, time: 0, limit: 20, total: "true" },
+      { msgs: [{ id: big, fromUser: peer, msg: nested, time: 20 }] },
+      { id: big, text: "summary", author: "peer" },
+      { time: 20 },
+    ],
+    [
+      "events",
+      "v1/event/get",
+      { pagesize: 20, lasttime: -1 },
+      {
+        event: [{ id: big, json: nested, user: peer, showTime: 30 }],
+        lasttime: 12,
+      },
+      { id: big, text: "summary", time_ms: 30 },
+      { lasttime: 12 },
+    ],
+  ] as const;
+  try {
+    for (const [view, path, body, data, expected, next] of rows) {
+      const args = view === "private_history" ? { view, uid: big } : { view };
+      const reply = () =>
+        new Response(
+          JSON.stringify({ code: 200, more: true, ...data }).replaceAll(
+            '"' + big + '"',
+            big,
+          ),
+        );
+      upstream.mockResolvedValueOnce(reply()).mockResolvedValueOnce(reply());
+      const res = await invoke("list_messages", args);
+      expect(res.headers.get("X-MCP-Cache")).toBe("bypass");
+      const raw = await res.text();
+      expect(raw).not.toContain("private-marker");
+      const page = JSON.parse(raw).result.structuredContent;
+      expect(page).toMatchObject({
+        lane: "user",
+        stale: false,
+        freshness: { cached: false, ttl_sec: 0 },
+        next_cursor: expect.any(String),
+      });
+      expect(page.items[0]).toMatchObject(expected);
+      if (view === "forwards" || view === "notices") {
+        expect(page.items[1]).toMatchObject({
+          author_id: big,
+          author: "peer",
+          text: view === "forwards" ? "quoted" : "summary",
+        });
+        expect(page.items[2]).toMatchObject({
+          author_id: null,
+          author: null,
+          text: "",
+        });
+      }
+      if (view === "comments") expect(page.items[1].text).toBe("track");
+      if (view === "private_users")
+        expect(page.items[1]).toMatchObject({ peer_uid: big, text: "" });
+      expect(upstream.mock.calls.at(-1)?.[0]).toBe(
+        "https://music.163.com/weapi/" + path,
+      );
+      expect(payload.mock.calls.at(-1)?.[0]).toEqual({
+        ...body,
+        csrf_token: "",
+      });
+      const cursor = page.next_cursor;
+      const wrong =
+        view === "private_history"
+          ? { view, uid: "1", cursor }
+          : { view: view === "events" ? "notices" : "events", cursor };
+      expect((await invoke("list_messages", wrong)).inlineError?.code).toBe(
+        "INVALID_ARGUMENTS",
+      );
+      const second = await invoke("list_messages", { ...args, cursor });
+      expect(payload.mock.calls.at(-1)?.[0]).toEqual({
+        ...body,
+        ...next,
+        csrf_token: "",
+      });
+      if (!("offset" in next))
+        expect(
+          JSON.parse(await second.text()).result.structuredContent.next_cursor,
+        ).toBeNull();
+    }
+    upstream.mockResolvedValueOnce(
+      Response.json({
+        code: 200,
+        more: true,
+        notices: [{ id: 1, notice: "{broken" }],
+      }),
+    );
+    const empty = await invoke("list_messages", { view: "notices" });
+    expect(
+      JSON.parse(await empty.text()).result.structuredContent,
+    ).toMatchObject({ items: [{ text: "" }], next_cursor: null });
+    expect(db.prepare("SELECT * FROM netease_cache").all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+it("matches, restores and deletes cloud songs only with branch-specific inputs", async () => {
+  const { db, upstream, payload, invoke } = await personalFixture();
+  const match = { action: "match", song_id: "12", adjust_song_id: "34" };
+  const del = {
+    action: "delete",
+    song_ids: ["12", "13"],
+    confirm_delete: true,
+  };
+  try {
+    for (const args of [
+      { action: "delete", song_ids: ["1"] },
+      { ...del, confirm_delete: false },
+      { ...del, song_ids: range(21) },
+      { ...del, song_ids: ["1", "1"] },
+      { ...del, song_id: "1" },
+      { ...match, confirm_delete: false },
+      { ...match, adjust_song_id: "01" },
+    ]) {
+      expect((await invoke("manage_cloud", args)).inlineError).toMatchObject({
+        code: "INVALID_ARGUMENTS",
+        noWrite: true,
+      });
+    }
+    expect(upstream).not.toHaveBeenCalled();
+    for (const [args, path, body, matchData, result] of [
+      [
+        match,
+        "cloud/user/song/match",
+        { userId: "7", songId: "12", adjustSongId: "34" },
+        { songId: 34 },
+        { matched_song_id: "34" },
+      ],
+      [
+        { action: "match", song_id: "34", adjust_song_id: "0" },
+        "cloud/user/song/match",
+        { userId: "7", songId: "34", adjustSongId: "0" },
+        { simpleSong: { id: 12 } },
+        { matched_song_id: "12" },
+      ],
+      [
+        del,
+        "cloud/del",
+        { songIds: ["12", "13"] },
+        undefined,
+        { deleted_count: 2 },
+      ],
+    ] as const) {
+      upstream.mockResolvedValueOnce(
+        Response.json({ code: 200, data: true, matchData }),
+      );
+      const res = await invoke("manage_cloud", args);
+      expect(
+        JSON.parse(await res.text()).result.structuredContent,
+      ).toMatchObject(result);
+      expect(payload.mock.calls.at(-1)?.[0]).toEqual({
+        ...body,
+        csrf_token: "",
+      });
+      expect(upstream.mock.calls.at(-1)?.[0]).toBe(
+        "https://music.163.com/weapi/" + path,
+      );
+    }
+  } finally {
+    db.close();
+  }
+});
+
+it("does not replay rejected or timed-out cloud and social writes", async () => {
+  const { db, upstream, payload, invoke } = await personalFixture();
+  try {
+    for (const [tool, args, path, body, code] of [
+      [
+        "manage_cloud",
+        { action: "match", song_id: "1", adjust_song_id: "2" },
+        "cloud/user/song/match",
+        { songId: "1", adjustSongId: "2", userId: "7" },
+        400,
+      ],
+      [
+        "manage_cloud",
+        { action: "delete", song_ids: ["1"], confirm_delete: true },
+        "cloud/del",
+        { songIds: ["1"] },
+        null,
+      ],
+      [
+        "update_library",
+        { action: "follow_user", id: "2" },
+        "user/follow/2",
+        {},
+        250,
+      ],
+      [
+        "update_library",
+        { action: "unfollow_user", id: "2" },
+        "user/delfollow/2",
+        {},
+        250,
+      ],
+      [
+        "post_feedback",
+        { action: "like_episode", id: "3" },
+        "resource/like",
+        { threadId: "A_DJ_1_3" },
+        250,
+      ],
+      [
+        "post_feedback",
+        { action: "unlike_episode", id: "3" },
+        "resource/unlike",
+        { threadId: "A_DJ_1_3" },
+        250,
+      ],
+    ] as const) {
+      upstream.mockClear();
+      if (code)
+        upstream.mockResolvedValueOnce(Response.json({ code, data: false }));
+      else
+        upstream.mockRejectedValueOnce(
+          new DOMException("timeout", "TimeoutError"),
+        );
+      const res = await invoke(tool, args);
+      expect(upstream).toHaveBeenCalledOnce();
+      expect(upstream.mock.calls[0]?.[0]).toBe(
+        "https://music.163.com/weapi/" + path,
+      );
+      expect(payload.mock.calls.at(-1)?.[0]).toEqual({
+        ...body,
+        csrf_token: "",
+      });
+      expect(res.inlineError?.code).toBe(code ? "REQUEST_FAILED" : "TIMEOUT");
+      expect(res.inlineError).not.toHaveProperty("noWrite");
+      expect(res.headers.has("Retry-After")).toBe(false);
+      expect(
+        JSON.parse(JSON.parse(await res.text()).result.content[0].text)
+          .retryable,
+      ).toBe(false);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+it("requires explicit publication consent and ownership under lock and invalidates both playlist caches", async () => {
+  const { ctx, db, request } = setup();
+  const args = {
+    action: "make_public",
+    playlist_id: "7",
+    confirm_public: true,
+  } as const;
+  const lock = vi.spyOn(ctx.user!, "withPlaylistLock");
+  const personal = vi.spyOn(ctx.user!.cache, "invalidate"),
+    publicCache = vi.spyOn(ctx.publicCache, "invalidate");
+  try {
+    request.mockResolvedValueOnce({
+      playlist: { id: "7", userId: "9", trackCount: 0, trackIds: [] },
+    });
+    await expect(handlers.manage_playlist(args, ctx)).rejects.toMatchObject({
+      code: "NOT_OWNER",
+    });
+    expect(request).toHaveBeenCalledOnce();
+    request
+      .mockResolvedValueOnce({
+        playlist: { id: "7", userId: "3", trackCount: 0, trackIds: [] },
+      })
+      .mockResolvedValueOnce({ code: 200 });
+    await handlers.manage_playlist(args, ctx);
+    expect(lock).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenLastCalledWith(
+      "playlistPublic",
+      { id: "7", privacy: 0 },
+      expect.any(AbortSignal),
+    );
+    expect(endpoints.playlistPublic).toMatchObject({
+      channel: "eapi",
+      path: "playlist/update/privacy",
+      write: true,
+    });
+    for (const spy of [personal, publicCache])
+      expect(spy).toHaveBeenCalledWith("playlist:7");
+  } finally {
+    db.close();
+  }
+});
 it("never labels a dispatched timeout as a local rejection", async () => {
   const { DB, db } = fixture();
   db.exec(migrations("NETEASE_DB").join("\n"));
@@ -946,6 +1411,9 @@ it("never labels a dispatched timeout as a local rejection", async () => {
     .mockRejectedValue(new DOMException("timeout", "TimeoutError"));
   vi.stubGlobal("fetch", upstream);
   try {
+    expect(
+      (await invoke({ action: "make_public", playlist_id: "7" })).inlineError,
+    ).toMatchObject({ code: "INVALID_ARGUMENTS", noWrite: true });
     const create = { action: "create", name: "test" };
     expect((await invoke(create)).inlineError).toMatchObject({
       noWrite: true,

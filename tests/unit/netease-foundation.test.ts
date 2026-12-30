@@ -193,6 +193,31 @@ it("classifies intelligence errors before inspecting song data", async () => {
     api.request("intelligence", {}, new AbortController().signal),
   ).rejects.toMatchObject({ code: "RISK_REJECTED", upstreamCode: -460 });
 });
+it("runs the write guard before dispatch and classifies cloud and social refusals", async () => {
+  const device = await stateStore(music).device();
+  for (const [endpoint, code] of [
+    ["cloudMatch", 400],
+    ["followUser", 250],
+    ["unfollowUser", 250],
+    ["likeResource", 250],
+    ["unlikeResource", 250],
+  ] as const) {
+    const guard = vi.fn(async () => {});
+    const send = vi.fn(async () => ({ data: { code }, cookies: [] }));
+    const api = createProtocol({ send }, device).user(
+      identity.credentials,
+      guard,
+    );
+    await expect(
+      api.request(endpoint, { id: "2" }, new AbortController().signal),
+    ).rejects.toMatchObject({
+      code: code === 400 ? "UPSTREAM_REJECTED" : "RISK_REJECTED",
+      upstreamCode: code,
+    });
+    expect(guard).toHaveBeenCalledBefore(send);
+    expect(send).toHaveBeenCalledOnce();
+  }
+});
 it("rejects unknown tags and never retries mutations", async () => {
   expect(playlistTagSchema.safeParse("华语").success).toBe(true);
   expect(playlistTagSchema.safeParse("unknown").success).toBe(false);

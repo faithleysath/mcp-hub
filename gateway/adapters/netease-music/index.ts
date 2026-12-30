@@ -64,6 +64,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
       !def.annotations.readOnlyHint ||
       [
         "list_library",
+        "list_messages",
         "get_account_status",
         "get_listening_history",
         "get_recommendations",
@@ -162,7 +163,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
     const headers = {
       "X-MCP-Outcome": "ok",
       "X-MCP-Cache":
-        playback || !def.annotations.readOnlyHint
+        playback || tool === "list_messages" || !def.annotations.readOnlyHint
           ? "bypass"
           : structuredContent.freshness.cached
             ? "hit"
