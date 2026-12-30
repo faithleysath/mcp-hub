@@ -58,7 +58,7 @@ it("matches handler annotations, rejects branch mismatches, preserves large ids"
       readOnlyHint: !write,
       openWorldHint: true,
       destructiveHint: write,
-      idempotentHint: !write || t.name === "update_library",
+      idempotentHint: !write,
     });
   }
   expect(decode(Buffer.from('{"id":123456789012345678901234}'), false)).toEqual(
@@ -102,6 +102,20 @@ it("matches handler annotations, rejects branch mismatches, preserves large ids"
     ["post_feedback", { action: "unlike_episode", id: "1", comment_id: "1" }],
     ["post_feedback", { action: "like_comment", id: "1" }],
     ["update_library", { action: "like_track", id: "1", ids: ["2"] }],
+    ["update_library", { action: "update_avatar", file_id: "f_123456789012" }],
+    [
+      "manage_cloud",
+      { action: "upload", file_id: "f_123456789012", confirm_upload: false },
+    ],
+    [
+      "manage_playlist",
+      {
+        action: "update_cover",
+        playlist_id: "1",
+        file_id: "f_123456789012",
+        privacy: "private",
+      },
+    ],
   ] as const)
     expect(schema(tool).safeParse(args).success).toBe(false);
   expect(
@@ -146,6 +160,7 @@ function setup() {
     };
   });
   const ctx: NeteaseContext = {
+    readBytes: vi.fn(),
     sessionStatus: "active",
     now: Date.now,
     signal: new AbortController().signal,
@@ -153,6 +168,7 @@ function setup() {
     publicCache: musicCache(DB, { lane: "anon", binding_epoch: 0 }),
     user: {
       id: "3",
+      checkBinding: vi.fn(),
       api: { request },
       status: async () => ({ vip_type: null }),
       cache: musicCache(DB, { lane: "user", binding_epoch: 1 }),
@@ -566,6 +582,42 @@ it("reads mixed intelligence rows in order and rejects malformed lists", async (
     expect((await read([])).items).toEqual([]);
     await expect(read({})).rejects.toThrow();
     await expect(read([{ songInfo: { id: "bad" } }])).rejects.toThrow();
+  } finally {
+    db.close();
+  }
+});
+it("creates private playlists and invalidates only the owner's liked playlist", async () => {
+  const { ctx, db } = setup();
+  try {
+    const request = vi.fn(async (key: string) =>
+      key === "library"
+        ? {
+            playlist: [
+              { specialType: 5, userId: 8, id: 10 },
+              { specialType: 5, creator: { userId: 3 }, id: 11 },
+            ],
+          }
+        : { id: 7 },
+    );
+    ctx.user!.api = { request };
+    const invalidate = vi.spyOn(ctx.publicCache, "invalidate");
+    await handlers.update_library({ action: "like_track", id: "1" }, ctx);
+    expect(invalidate.mock.calls).toEqual([["playlist:11"]]);
+    for (const privacy of ["private", "public", undefined] as const) {
+      await handlers.manage_playlist(
+        { action: "create", name: "sample", privacy },
+        ctx,
+      );
+      expect(request).toHaveBeenLastCalledWith(
+        "create",
+        {
+          name: "sample",
+          type: "NORMAL",
+          privacy: privacy === "private" ? 10 : 0,
+        },
+        expect.any(AbortSignal),
+      );
+    }
   } finally {
     db.close();
   }
@@ -1292,17 +1344,10 @@ it("does not replay rejected or timed-out cloud and social writes", async () => 
         null,
       ],
       [
-        "update_library",
-        { action: "follow_user", id: "2" },
-        "user/follow/2",
-        {},
-        250,
-      ],
-      [
-        "update_library",
-        { action: "unfollow_user", id: "2" },
-        "user/delfollow/2",
-        {},
+        "post_feedback",
+        { action: "dislike_daily_track", id: "2" },
+        "v2/discovery/recommend/dislike",
+        { resId: "2", resType: 4, sceneType: 1 },
         250,
       ],
       [

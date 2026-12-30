@@ -83,12 +83,7 @@ export function createProtocol(transport: HttpTransport, device: Device) {
       .map(([k, v]) => k + "=" + v)
       .join("; ");
     const body: Record<string, Input[string]> = { ...args, csrf_token: csrf };
-    if (
-      endpoint === "followUser" ||
-      endpoint === "unfollowUser" ||
-      endpoint === "msgComments"
-    )
-      delete body.id;
+    if (endpoint === "msgComments") delete body.id;
     const payload =
       spec.channel === "eapi"
         ? eapi(path, {

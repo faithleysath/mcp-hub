@@ -197,8 +197,10 @@ it("runs the write guard before dispatch and classifies cloud and social refusal
   const device = await stateStore(music).device();
   for (const [endpoint, code] of [
     ["cloudMatch", 400],
-    ["followUser", 250],
-    ["unfollowUser", 250],
+    ["nosAlloc", 250],
+    ["avatar", 250],
+    ["cover", 250],
+    ["cloudPublish", 250],
     ["likeResource", 250],
     ["unlikeResource", 250],
   ] as const) {

@@ -1,3 +1,4 @@
+import { fileId } from "../../shared/files";
 import { z } from "zod";
 import { readTool, writeTool, type Handlers } from "../../shared/mcp";
 import { freshnessSchema, resourceIdPattern } from "../../shared/contracts";
@@ -50,6 +51,10 @@ const list = { ...base, items: z.array(card), next_offset: z.int().nullable() };
 const text = z.string().nullable(),
   num = z.int().nullable();
 const write = { ...base, id };
+const imageFile = fileId
+  .optional()
+  .describe("储物柜图片编号，仅支持不超过 2 MiB 的 JPEG 或 PNG");
+
 const playback = z.strictObject({
   id,
   url: text,
@@ -551,14 +556,23 @@ export const tools = [
     name: "manage_cloud",
     title: "管理云盘歌曲",
     description:
-      "纠正或取消云盘歌曲匹配，或明确确认后删除至多二十首。取消匹配时 matched_song_id 返回还原的编号，未知时为零。先查个人云盘核对当前编号，结果不明时勿重复提交。",
+      "上传本人有权使用的歌曲、纠正或取消匹配，或明确确认后删除至多二十首。取消匹配时 matched_song_id 返回还原的编号，未知时为零。先查个人云盘核对当前编号，结果不明时勿重复提交。",
     openWorld: true,
     destructive: true,
     idempotent: false,
     confirmation: "caller_and_precondition",
     input: z
       .strictObject({
-        action: z.enum(["match", "delete"]).describe("纠正匹配或删除"),
+        action: z
+          .enum(["upload", "match", "delete"])
+          .describe("上传、纠正匹配或删除"),
+        file_id: fileId
+          .optional()
+          .describe("上传时提供储物柜文件编号，仅支持不超过 8 MiB 的 MP3"),
+        confirm_upload: z
+          .boolean()
+          .optional()
+          .describe("用户明确同意将文件上传至网易云盘后设为真"),
         song_id: id.optional().describe("仅匹配时必填，云盘歌曲当前编号"),
         adjust_song_id: z
           .string()
@@ -577,10 +591,13 @@ export const tools = [
       })
       .refine(
         (a) =>
-          a.action === "match"
-            ? fields(a, ["song_id", "adjust_song_id"])
-            : fields(a, ["song_ids", "confirm_delete"]) &&
-              a.confirm_delete === true,
+          a.action === "upload"
+            ? fields(a, ["file_id", "confirm_upload"]) &&
+              a.confirm_upload === true
+            : a.action === "match"
+              ? fields(a, ["song_id", "adjust_song_id"])
+              : fields(a, ["song_ids", "confirm_delete"]) &&
+                a.confirm_delete === true,
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
@@ -593,7 +610,7 @@ export const tools = [
     name: "manage_playlist",
     title: "管理歌单与恢复误删",
     description:
-      "创建、修改资料、删除、恢复或排列歌单。仅支持私密歌单转为公开，需明确确认且不可逆。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
+      "创建、换封面、修改资料、删除、恢复或排列歌单。仅支持私密歌单转为公开，需明确确认且不可逆。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -604,6 +621,7 @@ export const tools = [
           .enum([
             "create",
             "update_meta",
+            "update_cover",
             "make_public",
             "delete",
             "recover",
@@ -619,6 +637,11 @@ export const tools = [
           .optional()
           .describe("排序后的完整歌单编号列表"),
         name: query.optional().describe("歌单名称"),
+        privacy: z
+          .enum(["public", "private"])
+          .optional()
+          .describe("仅创建时可选，默认公开，private 为私密"),
+        file_id: imageFile,
         description: z.string().max(1000).optional().describe("歌单简介"),
         tags: z
           .array(playlistTagSchema.describe("官方歌单标签"))
@@ -635,19 +658,24 @@ export const tools = [
       .refine(
         (a) =>
           a.action === "create"
-            ? fields(a, ["name"])
-            : a.action === "reorder_playlists"
-              ? fields(a, ["playlist_ids"])
-              : a.action === "update_meta"
-                ? fields(a, ["playlist_id"], ["name", "description", "tags"]) &&
-                  Object.keys(a).length > 2
-                : a.action === "delete"
-                  ? fields(a, ["playlist_id", "confirm_delete"]) &&
-                    a.confirm_delete === true
-                  : a.action === "make_public"
-                    ? fields(a, ["playlist_id", "confirm_public"]) &&
-                      a.confirm_public === true
-                    : fields(a, ["playlist_id"]),
+            ? fields(a, ["name"], ["privacy"])
+            : a.action === "update_cover"
+              ? fields(a, ["playlist_id", "file_id"])
+              : a.action === "reorder_playlists"
+                ? fields(a, ["playlist_ids"])
+                : a.action === "update_meta"
+                  ? fields(
+                      a,
+                      ["playlist_id"],
+                      ["name", "description", "tags"],
+                    ) && Object.keys(a).length > 2
+                  : a.action === "delete"
+                    ? fields(a, ["playlist_id", "confirm_delete"]) &&
+                      a.confirm_delete === true
+                    : a.action === "make_public"
+                      ? fields(a, ["playlist_id", "confirm_public"]) &&
+                        a.confirm_public === true
+                      : fields(a, ["playlist_id"]),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({ ...write }),
@@ -700,32 +728,45 @@ export const tools = [
   }),
   writeTool({
     name: "update_library",
-    title: "红心喜欢与收藏管理",
+    title: "红心、收藏与头像管理",
     description:
-      "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。传用户编号可关注或取消关注该用户。",
+      "设置歌曲红心或歌单、歌手、专辑、播客的收藏状态。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
     openWorld: true,
     destructive: true,
-    idempotent: true,
-    confirmation: "caller",
-    input: z.strictObject({
-      action: z
-        .enum([
-          "follow_user",
-          "unfollow_user",
-          "like_track",
-          "unlike_track",
-          "subscribe_playlist",
-          "unsubscribe_playlist",
-          "subscribe_artist",
-          "unsubscribe_artist",
-          "subscribe_album",
-          "unsubscribe_album",
-          "subscribe_podcast",
-          "unsubscribe_podcast",
-        ])
-        .describe("收藏或关注目标状态"),
-      id: target,
-    }),
+    idempotent: false,
+    confirmation: "caller_and_precondition",
+    input: z
+      .strictObject({
+        action: z
+          .enum([
+            "update_avatar",
+            "like_track",
+            "unlike_track",
+            "subscribe_playlist",
+            "unsubscribe_playlist",
+            "subscribe_artist",
+            "unsubscribe_artist",
+            "subscribe_album",
+            "unsubscribe_album",
+            "subscribe_podcast",
+            "unsubscribe_podcast",
+          ])
+          .describe("设置收藏状态或更换头像"),
+        id: target.optional().describe("红心或收藏操作的目标资源编号"),
+        file_id: imageFile,
+        confirm_avatar: z
+          .boolean()
+          .optional()
+          .describe("用户明确确认覆盖公开头像后设为真"),
+      })
+      .refine(
+        (a) =>
+          a.action === "update_avatar"
+            ? fields(a, ["file_id", "confirm_avatar"]) &&
+              a.confirm_avatar === true
+            : fields(a, ["id"]),
+        "请核对所选分支的参数与确认条件",
+      ),
     output: z.strictObject({ ...write }),
   }),
   writeTool({

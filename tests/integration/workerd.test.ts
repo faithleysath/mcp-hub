@@ -22,7 +22,13 @@ import { accountSchemas } from "../../servers/netease-music/account/workflow";
 const fixtureKey = Buffer.from(
   Uint8Array.from({ length: 32 }, (_, i) => (i * 3 + 11) & 255),
 ).toString("base64");
-async function fixture(music?: (r: { url: string }) => Promise<Response>) {
+async function fixture(
+  music?: (r: {
+    url: string;
+    headers: { has(name: string): boolean };
+    arrayBuffer(): Promise<ArrayBuffer>;
+  }) => Promise<Response>,
+) {
   const bundle = await build({
     entryPoints: ["gateway/worker.ts"],
     platform: "node",
@@ -62,7 +68,7 @@ async function fixture(music?: (r: { url: string }) => Promise<Response>) {
       ],
       ...compatibility,
       outboundService: async (r) => {
-        if (music && new URL(r.url).hostname.endsWith(".163.com"))
+        if (music && /\.(163\.com|127\.net)$/.test(new URL(r.url).hostname))
           return music(r);
         if (r.url === "https://source.example.com/document")
           return new Response("%PDF-fixture");
@@ -104,6 +110,9 @@ async function fixture(music?: (r: { url: string }) => Promise<Response>) {
       },
       bindings: {
         CREDENTIAL_ENC_KEY: fixtureKey,
+        R2_ACCOUNT_ID: "a".repeat(32),
+        R2_ACCESS_KEY_ID: "fixture",
+        R2_SECRET_ACCESS_KEY: "fixture",
       },
     }),
   );
@@ -261,6 +270,274 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
     );
 });
 import { catalog, meta, toolCount } from "../../catalog";
+it("workerd: netease-music companion files share storage, quota and resource boundaries", async () => {
+  const { mf, rpc, oauth, db } = await fixture();
+  const path = "/mcp/netease-music";
+  const call = async (name: string, args: object) =>
+    JSON.parse(await (await rpc(path, {}, name, args)).text()).result;
+  try {
+    for (const [to, from] of [
+      [path, "/mcp/files"],
+      ["/mcp/files", path],
+      [path, "/mcp"],
+    ] as const)
+      expect(
+        (
+          await rpc(to, oauth(from), "put_file", {
+            name: "a.txt",
+            content: "abc",
+          })
+        ).status,
+      ).toBe(401);
+    for (const [to, name] of [
+      ["/mcp/tomato-novel", "put_file"],
+      [path, "delete_files"],
+      [path, "list_files"],
+    ] as const)
+      expect(
+        JSON.parse(await (await rpc(to, {}, name)).text()).error.code,
+      ).toBe(-32602);
+    await db
+      .prepare("UPDATE oauth_grants SET scope='offline_access' WHERE id=?")
+      .bind(path)
+      .run();
+    expect(
+      (await rpc(path, {}, "put_file", { name: "a.txt", content: "abc" }))
+        .status,
+    ).toBe(401);
+    await db
+      .prepare(
+        "UPDATE oauth_grants SET scope='mcp:use offline_access' WHERE id=?",
+      )
+      .bind(path)
+      .run();
+    const saved = (await call("put_file", { name: "a.txt", content: "abc" }))
+      .structuredContent;
+    expect(saved.file.source_service).toBe("files");
+    expect(saved.link).toBeUndefined();
+    const ref = { file_id: saved.file.file_id };
+    expect(
+      (await call("get_file", ref)).structuredContent.file.size_bytes,
+    ).toBe(3);
+    expect(
+      (await call("create_link", ref)).structuredContent.link.link_id,
+    ).toBeTruthy();
+    expect(
+      (await call("fetch_file", { url: "https://source.example.com/document" }))
+        .structuredContent.file.size_bytes,
+    ).toBeGreaterThan(0);
+    expect(
+      (await call("fetch_file", { url: "http://127.0.0.1/" })).isError,
+    ).toBe(true);
+    const { file_id } = (
+      await call("create_upload", {
+        name: "b.txt",
+        mime_type: "text/plain",
+        size_bytes: 3,
+      })
+    ).structuredContent;
+    const key = await db
+      .prepare("SELECT object_key FROM files WHERE id=?")
+      .bind(file_id)
+      .first<string>("object_key");
+    const bucket = await mf.getR2Bucket("FILES");
+    await bucket.put(key!, "ab");
+    expect((await call("complete_upload", { file_id })).isError).toBe(true);
+    await bucket.put(key!, "abc");
+    expect(
+      (await call("complete_upload", { file_id })).structuredContent.file
+        .file_id,
+    ).toBe(file_id);
+    await db
+      .prepare(
+        `WITH RECURSIVE slots(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM slots WHERE n<103)
+      INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until)
+      SELECT 'reserved'||n,'pending/'||n,name,mime_type,kind,source_service,'pending',min(104857600,10737418240-(n-1)*104857600-(SELECT sum(max_bytes) FROM files)),created_at,expires_at,upload_until FROM slots,files WHERE id=?`,
+      )
+      .bind(file_id)
+      .run();
+    for (const to of [path, "/mcp/files"]) {
+      const result = JSON.parse(
+        await (
+          await rpc(to, {}, "put_file", { name: "a.txt", content: "x" })
+        ).text(),
+      ).result;
+      expect(JSON.parse(result.content[0].text).code).toBe("LIMIT_EXCEEDED");
+    }
+  } finally {
+    await mf.dispose();
+  }
+});
+
+it("workerd: netease-music binds verified media once without links or forwarded sessions", async () => {
+  const path = "/mcp/netease-music",
+    calls: string[] = [];
+  const success = btoa('{"code":200}');
+  let owner = 42,
+    reject = false,
+    short = false,
+    callbackRetMsg: string | undefined = success;
+  const { mf, rpc, db } = await fixture(async (r) => {
+    const url = new URL(r.url);
+    const route = url.pathname;
+    calls.push(route);
+    if (url.hostname.endsWith(".127.net")) {
+      if (
+        r.headers.has("cookie") ||
+        !r.headers.has("x-nos-token") ||
+        url.protocol !== "https:"
+      )
+        throw Error("bad NOS headers");
+      const size = (await r.arrayBuffer()).byteLength;
+      if (reject)
+        return new Response(null, {
+          status: 307,
+          headers: { Location: "https://source.example.com/document" },
+        });
+      const offset = short ? size - 1 : size;
+      return Response.json(
+        route.startsWith("/yyimgs/")
+          ? { offset, callbackRetMsg, context: "fixture", requestId: "fixture" }
+          : { offset },
+      );
+    }
+    if (route === "/eapi/v6/playlist/detail")
+      return Response.json({ code: 200, playlist: { id: 7, userId: owner } });
+    if (route === "/weapi/nos/token/alloc")
+      return Response.json({
+        code: 200,
+        result: {
+          objectKey: "object",
+          docId: "1234567890123456789",
+          resourceId: "9",
+          token: "synthetic",
+        },
+      });
+    if (route === "/eapi/cloud/upload/check")
+      return Response.json({ code: 200, needUpload: true, songId: 8 });
+    if (route === "/eapi/upload/cloud/info/v2")
+      return Response.json({ code: 200, songId: 11 });
+    if (
+      [
+        "/weapi/playlist/cover/update",
+        "/eapi/user/avatar/upload/v1",
+        "/eapi/cloud/pub/v2",
+      ].includes(route)
+    )
+      return Response.json({ code: 200 });
+    throw Error("unexpected upstream");
+  });
+  try {
+    await createAppAccountPort(
+      { DB: db as unknown as D1Database, CREDENTIAL_ENC_KEY: fixtureKey },
+      "netease-music",
+      accountSchemas,
+    ).connectCookie(async () => ({
+      account_id: "42",
+      display_name: null,
+      credentials: { MUSIC_U: "synthetic-only-value" },
+    }));
+    const call = async (name: string, args: object) =>
+      JSON.parse(await (await rpc(path, {}, name, args)).text()).result;
+    const put = async (name: string, mime_type: string, content: string) =>
+      (await call("put_file", { name, mime_type, content, encoding: "base64" }))
+        .structuredContent.file.file_id;
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    const file_id = await put("image.png", "image/png", png);
+    const cover = { action: "update_cover", playlist_id: "7", file_id };
+    owner = 1;
+    expect((await call("manage_playlist", cover)).isError).toBe(true);
+    expect(calls.splice(0)).toEqual(["/eapi/v6/playlist/detail"]);
+    owner = 42;
+    const avatar = { action: "update_avatar", file_id, confirm_avatar: true };
+    for (const invalid of [
+      await put("bad.jpg", "image/jpeg", png),
+      await put("bad.png", "image/png", "YWJj"),
+    ]) {
+      expect(
+        (await call("update_library", { ...avatar, file_id: invalid })).isError,
+      ).toBe(true);
+    }
+    await db
+      .prepare(
+        "UPDATE files SET size_bytes=2097153,max_bytes=2097153 WHERE id=?",
+      )
+      .bind(file_id)
+      .run();
+    const oversized = await call("update_library", avatar);
+    expect(JSON.parse(oversized.content[0].text).code).toBe("LIMIT_EXCEEDED");
+    await db
+      .prepare("UPDATE files SET size_bytes=?,max_bytes=? WHERE id=?")
+      .bind(
+        Buffer.from(png, "base64").length,
+        Buffer.from(png, "base64").length,
+        file_id,
+      )
+      .run();
+    expect(calls).toEqual([]);
+    const image = ["/weapi/nos/token/alloc", "/yyimgs/object"];
+    expect((await call("manage_playlist", cover)).structuredContent.id).toBe(
+      "7",
+    );
+    expect(calls.splice(0)).toEqual([
+      "/eapi/v6/playlist/detail",
+      ...image,
+      "/weapi/playlist/cover/update",
+    ]);
+    expect((await call("update_library", avatar)).structuredContent.id).toBe(
+      "42",
+    );
+    expect(calls.splice(0)).toEqual([...image, "/eapi/user/avatar/upload/v1"]);
+    short = true;
+    expect((await call("manage_playlist", cover)).isError).toBe(true);
+    expect(calls.splice(0)).toEqual(["/eapi/v6/playlist/detail", ...image]);
+    short = false;
+    for (const invalid of [
+      btoa('{"code":403}'),
+      undefined,
+      "!",
+      "A".repeat(4100),
+      btoa("invalid"),
+    ]) {
+      callbackRetMsg = invalid;
+      expect((await call("update_library", avatar)).isError).toBe(true);
+      expect(calls.splice(0)).toEqual(image);
+    }
+    callbackRetMsg = success;
+    reject = true;
+    expect((await call("update_library", avatar)).isError).toBe(true);
+    expect(calls.splice(0)).toEqual(image);
+    reject = false;
+    const song = await put(
+      "sample.mp3",
+      "audio/mpeg",
+      Buffer.from([255, 251, 144, 0, ...Array(413).fill(0)]).toString("base64"),
+    );
+    expect(
+      (
+        await call("manage_cloud", {
+          action: "upload",
+          file_id: song,
+          confirm_upload: true,
+        })
+      ).structuredContent.id,
+    ).toBe("11");
+    expect(calls).toEqual([
+      "/eapi/cloud/upload/check",
+      "/weapi/nos/token/alloc",
+      "/jd-musicrep-privatecloud-audio-public/object",
+      "/eapi/upload/cloud/info/v2",
+      "/eapi/cloud/pub/v2",
+    ]);
+    expect(
+      await db.prepare("SELECT count(*) n FROM file_links").first("n"),
+    ).toBe(0);
+  } finally {
+    await mf.dispose();
+  }
+});
+
 it("workerd: netease-music discovery-execution, playback privacy and uncertain writes", async () => {
   const marker = "synthetic-media-marker";
   let writes = 0,
@@ -560,7 +837,8 @@ it.each(routes)(
     const count =
       path === "/mcp"
         ? 2
-        : catalog.find((e) => e.slug === path.slice(5))!.tools.length;
+        : catalog.find((e) => e.slug === path.slice(5))!.tools.length +
+          (path === "/mcp/netease-music" ? 6 : 0);
     const { mf, oauth } = await fixture();
     const auth = oauth(path);
     try {

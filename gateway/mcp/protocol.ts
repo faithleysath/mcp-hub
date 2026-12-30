@@ -1,4 +1,4 @@
-import { meta, type Entry } from "../../catalog";
+import { catalog, meta, type Entry } from "../../catalog";
 import index from "../../catalog/tools.json";
 import { hub } from "../../shared/tools";
 import { hubTools } from "../codemode";
@@ -16,6 +16,31 @@ const legacy: [string, ...string[]] = [
 const supported = [modern, ...legacy];
 const prefix = "io.modelcontextprotocol/";
 type Endpoint = Entry | typeof hub;
+const companionNames = new Set([
+  "put_file",
+  "fetch_file",
+  "create_upload",
+  "complete_upload",
+  "get_file",
+  "create_link",
+]);
+const files = catalog.find((e) => e.slug === "files")!;
+export function directTools(e: Entry, access: Scope) {
+  const own = index
+    .filter((t) => t.service === e.slug)
+    .map((def) => ({ def, owner: e }));
+  if (e.fileIO) {
+    for (const def of index) {
+      if (
+        def.service === "files" &&
+        companionNames.has(def.name) &&
+        access.allowed.has(def.id)
+      )
+        own.push({ def, owner: files });
+    }
+  }
+  return own;
+}
 type Rpc = { method: string; params?: Record<string, unknown> };
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -181,9 +206,9 @@ export function protocol(e: Endpoint, version: string) {
         const tools =
           e.kind === "hub"
             ? hubTools(access).tools
-            : index
-                .filter((t) => t.service === e.slug)
-                .map(({ service: _, id: _id, ...tool }) => tool);
+            : directTools(e, access).map(
+                ({ def: { service: _, id: _id, ...tool } }) => tool,
+              );
         return result(
           {
             tools: structured

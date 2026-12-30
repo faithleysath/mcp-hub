@@ -28,12 +28,17 @@ export async function bearer(
   const now = Date.now();
   const row = await db
     .prepare(
-      `SELECT g.id AS grantId,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
+      `SELECT g.id AS grantId,g.scope,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
  WHERE t.hash=? AND t.kind='access' AND t.expires_at>? AND g.expires_at>? AND g.resource=?`,
     )
     .bind(await sha256Hex(raw), now, now, origin + path)
-    .first<{ last_used_at: number | null; grantId: string; label: string }>();
-  if (!row) return false;
+    .first<{
+      last_used_at: number | null;
+      scope: string;
+      grantId: string;
+      label: string;
+    }>();
+  if (!row || !normalizeScope(row.scope)) return false;
   if (!row.last_used_at || now - row.last_used_at >= 60000)
     await db
       .prepare(

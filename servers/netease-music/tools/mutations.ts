@@ -1,3 +1,4 @@
+import { uploadImage, uploadSong } from "./uploads";
 import { MusicError } from "../errors";
 import type { MusicHandlers } from "../tools";
 import type { NeteaseContext } from "../ports";
@@ -18,6 +19,11 @@ function permutation(before: string[], after: string[]) {
 }
 export const manage_cloud: MusicHandlers["manage_cloud"] = async (a, c) => {
   const u = user(c);
+  if (a.action === "upload") {
+    if (a.confirm_upload !== true) throw new MusicError("INVALID_ARGUMENTS");
+    const id = await uploadSong(c, need(a.file_id));
+    return { ...meta("user"), id, matched_song_id: null, deleted_count: null };
+  }
   if (a.action === "delete") {
     if (a.confirm_delete !== true) throw new MusicError("INVALID_ARGUMENTS");
     const songIds = need(a.song_ids);
@@ -68,7 +74,11 @@ export const manage_playlist: MusicHandlers["manage_playlist"] = async (
       const d = obj(
         await api.request(
           "create",
-          { name: need(a.name), privacy: 0, type: "NORMAL" },
+          {
+            name: need(a.name),
+            privacy: a.privacy === "private" ? 10 : 0,
+            type: "NORMAL",
+          },
           signal,
         ),
       );
@@ -103,6 +113,9 @@ export const manage_playlist: MusicHandlers["manage_playlist"] = async (
           signal,
         );
         await u.snapshots.discard(id, await checkedDeadline());
+      } else if (a.action === "update_cover") {
+        const coverImgId = await uploadImage(c, need(a.file_id), signal);
+        await api.request("cover", { id, coverImgId }, signal);
       } else if (a.action === "make_public") {
         if (a.confirm_public !== true)
           throw new MusicError("INVALID_ARGUMENTS");
@@ -203,11 +216,16 @@ export const update_playlist_tracks: MusicHandlers["update_playlist_tracks"] =
       }
     });
   };
-export const update_library: MusicHandlers["update_library"] = async (
-  { action, id },
-  c,
-) => {
+export const update_library: MusicHandlers["update_library"] = async (a, c) => {
   const u = user(c);
+  const { action } = a;
+  if (action === "update_avatar") {
+    if (a.confirm_avatar !== true) throw new MusicError("INVALID_ARGUMENTS");
+    const imgid = await uploadImage(c, need(a.file_id), c.signal);
+    await u.api.request("avatar", { imgid }, c.signal);
+    return { ...meta("user"), id: u.id };
+  }
+  const id = need(a.id);
   if (action === "like_track" || action === "unlike_track") {
     return u.withPlaylistLock(async (signal) => {
       const data = obj(
@@ -219,7 +237,11 @@ export const update_library: MusicHandlers["update_library"] = async (
       );
       const liked = arr(data.playlist)
         .map(obj)
-        .find((x) => x.specialType === 5);
+        .find(
+          (x) =>
+            x.specialType === 5 &&
+            String(x.userId ?? obj(x.creator).userId) === u.id,
+        );
       try {
         await u.api.request(
           "like",
@@ -239,8 +261,6 @@ export const update_library: MusicHandlers["update_library"] = async (
   }
   const endpoint = (
     {
-      follow_user: "followUser",
-      unfollow_user: "unfollowUser",
       subscribe_artist: "subscribeArtist",
       unsubscribe_artist: "unsubscribeArtist",
       subscribe_album: "subscribeAlbum",
@@ -273,7 +293,9 @@ export const post_feedback: MusicHandlers["post_feedback"] = async (a, c) => {
     try {
       await u.api.request(
         a.action === "dislike_daily_track" ? "dislike" : "trash",
-        { songId: id },
+        a.action === "dislike_daily_track"
+          ? { resId: id, resType: 4, sceneType: 1 }
+          : { songId: id },
         c.signal,
       );
     } finally {

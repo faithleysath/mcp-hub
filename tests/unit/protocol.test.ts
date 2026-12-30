@@ -11,6 +11,12 @@ import {
 import { readFileSync } from "node:fs";
 import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
+it("omits companion files when storage service is disabled", () => {
+  const entry = catalog.find((e) => e.slug === "netease-music")!;
+  const access = scope({ files: { enabled: false } });
+  const result = protocol(entry, "2025-11-25").control("tools/list", access);
+  expect(result).toMatchObject({ tools: entry.tools });
+});
 const versions = [
   "2024-10-07",
   "2024-11-05",
@@ -81,6 +87,16 @@ it.each(versions)(
       const list: any = wire.control("tools/list", access);
       expect(list.tools.map((t: any) => t.name)).toEqual([
         ...e.tools.map((t) => t.name),
+        ...(e.slug === "netease-music"
+          ? [
+              "fetch_file",
+              "put_file",
+              "create_upload",
+              "complete_upload",
+              "get_file",
+              "create_link",
+            ]
+          : []),
       ]);
       for (const t of list.tools) {
         expect(!!t.annotations).toBe(version >= "2025-03-26");

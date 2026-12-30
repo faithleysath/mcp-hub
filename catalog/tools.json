@@ -7471,7 +7471,7 @@
     "service": "netease-music",
     "name": "manage_cloud",
     "title": "管理云盘歌曲",
-    "description": "纠正或取消云盘歌曲匹配，或明确确认后删除至多二十首。取消匹配时 matched_song_id 返回还原的编号，未知时为零。先查个人云盘核对当前编号，结果不明时勿重复提交。",
+    "description": "上传本人有权使用的歌曲、纠正或取消匹配，或明确确认后删除至多二十首。取消匹配时 matched_song_id 返回还原的编号，未知时为零。先查个人云盘核对当前编号，结果不明时勿重复提交。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -7485,10 +7485,20 @@
         "action": {
           "type": "string",
           "enum": [
+            "upload",
             "match",
             "delete"
           ],
-          "description": "纠正匹配或删除"
+          "description": "上传、纠正匹配或删除"
+        },
+        "file_id": {
+          "description": "上传时提供储物柜文件编号，仅支持不超过 8 MiB 的 MP3",
+          "type": "string",
+          "pattern": "^f_[0-9a-z]{12}$"
+        },
+        "confirm_upload": {
+          "description": "用户明确同意将文件上传至网易云盘后设为真",
+          "type": "boolean"
         },
         "song_id": {
           "description": "仅匹配时必填，云盘歌曲当前编号",
@@ -7608,7 +7618,7 @@
     "service": "netease-music",
     "name": "manage_playlist",
     "title": "管理歌单与恢复误删",
-    "description": "创建、修改资料、删除、恢复或排列歌单。仅支持私密歌单转为公开，需明确确认且不可逆。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
+    "description": "创建、换封面、修改资料、删除、恢复或排列歌单。仅支持私密歌单转为公开，需明确确认且不可逆。删除需明确确认，排序传全部歌单编号。修改资料可传名称、简介或官方歌单标签白名单中的标签。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -7624,6 +7634,7 @@
           "enum": [
             "create",
             "update_meta",
+            "update_cover",
             "make_public",
             "delete",
             "recover",
@@ -7652,6 +7663,19 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        },
+        "privacy": {
+          "description": "仅创建时可选，默认公开，private 为私密",
+          "type": "string",
+          "enum": [
+            "public",
+            "private"
+          ]
+        },
+        "file_id": {
+          "description": "储物柜图片编号，仅支持不超过 2 MiB 的 JPEG 或 PNG",
+          "type": "string",
+          "pattern": "^f_[0-9a-z]{12}$"
         },
         "description": {
           "description": "歌单简介",
@@ -7940,12 +7964,12 @@
     "id": "netease-music.update_library",
     "service": "netease-music",
     "name": "update_library",
-    "title": "红心喜欢与收藏管理",
-    "description": "设置一首歌的红心状态，或设置一个歌单、歌手、专辑或播客的收藏状态。传用户编号可关注或取消关注该用户。",
+    "title": "红心、收藏与头像管理",
+    "description": "设置歌曲红心或歌单、歌手、专辑、播客的收藏状态。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": true
     },
     "inputSchema": {
@@ -7955,8 +7979,7 @@
         "action": {
           "type": "string",
           "enum": [
-            "follow_user",
-            "unfollow_user",
+            "update_avatar",
             "like_track",
             "unlike_track",
             "subscribe_playlist",
@@ -7968,17 +7991,25 @@
             "subscribe_podcast",
             "unsubscribe_podcast"
           ],
-          "description": "收藏或关注目标状态"
+          "description": "设置收藏状态或更换头像"
         },
         "id": {
+          "description": "红心或收藏操作的目标资源编号",
           "type": "string",
-          "pattern": "^\\d{1,24}$",
-          "description": "目标资源编号"
+          "pattern": "^\\d{1,24}$"
+        },
+        "file_id": {
+          "description": "储物柜图片编号，仅支持不超过 2 MiB 的 JPEG 或 PNG",
+          "type": "string",
+          "pattern": "^f_[0-9a-z]{12}$"
+        },
+        "confirm_avatar": {
+          "description": "用户明确确认覆盖公开头像后设为真",
+          "type": "boolean"
         }
       },
       "required": [
-        "action",
-        "id"
+        "action"
       ],
       "additionalProperties": false
     },

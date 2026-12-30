@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { createFilesPort } from "../../policy/files";
+import { Fault } from "../../policy/dependencies";
 import { MusicError } from "../../../servers/netease-music/errors";
 import type { Call } from "../index";
 import type { ToolResponse } from "../../codemode/images";
@@ -26,6 +28,10 @@ export const maintenance = {
   refresh: (env: Env) => account(env).current(AbortSignal.timeout(30000)),
 };
 const hints = new Map([
+  [
+    "INVALID_MEDIA",
+    "请核对文件类型、内容和大小，图片仅支持 JPEG 或 PNG，音频仅支持 MP3。",
+  ],
   ["INVALID_ARGUMENTS", "请核对操作、目标编号、确认条件和分支参数。"],
   ["CONFIRM_BULK", "请明确确认本次批量移除歌曲。"],
   ["NOT_OWNER", "只能修改本人创建的歌单。"],
@@ -88,6 +94,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
     }
     const ctx: NeteaseContext = {
       now: Date.now,
+      readBytes: createFilesPort(env, "netease-music", [], signal).readBytes,
       signal,
       anon: protocol.anon,
       publicCache: musicCache(db, { lane: "anon", binding_epoch: 0 }),
@@ -99,6 +106,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
       user: live
         ? {
             id: live.account.account_id!,
+            checkBinding: check,
             api: protocol.user(live.credentials, async (linked) => {
               await check();
               linked.throwIfAborted();
@@ -186,7 +194,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
     );
   } catch (error) {
     const name =
-      error instanceof MusicError
+      error instanceof MusicError || error instanceof Fault
         ? error.code
         : error instanceof z.ZodError
           ? "INVALID_RESPONSE"

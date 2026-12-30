@@ -44,7 +44,7 @@ export const toolTitles: Record<string, string> = {
   "netease-music.manage_cloud": "管理云盘歌曲",
   "netease-music.manage_playlist": "管理歌单与恢复误删",
   "netease-music.update_playlist_tracks": "编辑歌单曲目与撤回",
-  "netease-music.update_library": "红心喜欢与收藏管理",
+  "netease-music.update_library": "红心、收藏与头像管理",
   "netease-music.post_feedback": "推荐负反馈与评论点赞",
   "ai.echo": "测试连通性",
 };

@@ -1,5 +1,6 @@
 type Registration = {
   slug: string;
+  fileIO?: true;
   account?: { appName: string };
   icon: string;
   name: string;
@@ -30,10 +31,12 @@ export const services = [
   },
   {
     slug: "netease-music",
+    fileIO: true,
     icon: "🎵",
     name: "网易云音乐",
     account: { appName: "网易云音乐" },
-    summary: "搜歌查歌词，发现新音乐，管理歌单和红心收藏。",
+    summary:
+      "搜歌查歌词，管理歌单和收藏，单挂附带文件工具，可换封面、头像和上传云盘。",
     tags: ["音乐", "歌单", "听歌记录"],
     kind: "inline",
   },

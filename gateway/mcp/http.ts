@@ -4,7 +4,7 @@ import { recorder } from "../logs";
 import { type Entry } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 
-import { modern, negotiate, protocol } from "./protocol";
+import { directTools, modern, negotiate, protocol } from "./protocol";
 import { runArgs } from "../../shared/tools";
 import { MetaError } from "../codemode/errors";
 import { hub, run, search, success } from "../codemode";
@@ -124,8 +124,15 @@ export async function rpc(
       data.jsonrpc !== "2.0"
     )
       return finish(error(400, "Single JSON-RPC request required", id));
-    const method = data.method,
-      tool = e.tools.find((t) => t.name === data.params?.name)?.name ?? "other";
+    const method = data.method;
+    const target =
+      e.kind === "hub"
+        ? undefined
+        : directTools(e, access).find((t) => t.def.name === data.params?.name);
+    const tool =
+      (e.kind === "hub"
+        ? e.tools.find((t) => t.name === data.params?.name)?.name
+        : target?.def.name) ?? "other";
     const version = negotiate(r.headers, data, id);
     if (version instanceof Response) return finish(version);
     const wire = protocol(e, version);
@@ -156,7 +163,7 @@ export async function rpc(
     };
     bytes = body.byteLength;
     root = log.begin(
-      e.kind === "hub" ? "hub" : e.slug,
+      target?.owner.slug ?? e.slug,
       tool,
       data.params?.arguments,
       auth,
@@ -273,7 +280,9 @@ export async function rpc(
         ),
       );
     }
-    write = writeTool(e, tool);
+    if (!target)
+      return finish(error(200, "Unknown tool", id, undefined, -32602));
+    write = writeTool(target.owner, tool);
     return await finish(
       await invoke(
         {
@@ -281,7 +290,7 @@ export async function rpc(
           env: { ...env, trace: root },
           direct: wire.call,
         },
-        { e, tool, args: data.params?.arguments },
+        { e: target.owner, tool, args: data.params?.arguments },
       ),
     );
   } catch (err) {

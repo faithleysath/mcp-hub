@@ -8,7 +8,9 @@ export type MusicApi<L extends "anon" | "user"> = {
     signal: AbortSignal,
   ): Promise<unknown>;
 };
+import type { FilesPort } from "../../shared/files-port";
 export type NeteaseContext = {
+  readBytes: FilesPort["readBytes"];
   signal: AbortSignal;
   now: () => number;
   anon: MusicApi<"anon">;
@@ -16,6 +18,7 @@ export type NeteaseContext = {
   sessionStatus: string;
   user: null | {
     id: string;
+    checkBinding: () => Promise<void>;
     status: (verify: boolean) => Promise<{ vip_type: number | null }>;
     api: MusicApi<"user">;
     cache: ReturnType<typeof musicCache>;
