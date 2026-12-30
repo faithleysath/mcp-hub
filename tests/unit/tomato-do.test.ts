@@ -1,3 +1,8 @@
+import { fixture } from "./db";
+import {
+  tomatoAccounts,
+  userSessionPorts,
+} from "../../gateway/adapters/tomato-account";
 import { migrations } from "../migrations";
 import { limitedDb as withBindLimit } from "./limited-db";
 import { it, expect, vi, beforeEach } from "vitest";
@@ -5,9 +10,7 @@ import { handleGetProgress } from "../../servers/tomato-novel/tools/user/progres
 import { handleListShelf } from "../../servers/tomato-novel/tools/user/shelf";
 import { handleListMarks } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { readWithSnapshot } from "../../servers/tomato-novel/freshness/coordinator";
-import {
-  handleGetBook,
-} from "../../servers/tomato-novel/tools/public/book-chapter";
+import { handleGetBook } from "../../servers/tomato-novel/tools/public/book-chapter";
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv } from "node:crypto";
 
@@ -145,22 +148,13 @@ const KEY_B64 = (() => {
   ]).toString("base64");
 })();
 
-const SECRET_COOKIE = "supersecretcookievalue123456789";
-const QR_TOKEN = "qr-secret-token-XYZ987";
 const CHAPTER_MARK = "秘密章节暗号句落霞与孤鹜齐飞秋水共长天一色神秘标记";
 
-function buildFakeTransport(state: {
-  qrMode: string;
-  logoutCalls: number;
-  pollCalls: number;
-  deadSessions: Set<string>;
-}): HttpTransport {
+function buildFakeTransport(): HttpTransport {
   return {
     async send(req: TransportRequest): Promise<TransportResponse> {
       const u = new URL(req.url);
       const p = u.pathname;
-      const cookie = req.headers["Cookie"] ?? req.headers["cookie"] ?? "";
-      const sid = /sessionid=([^;]+)/.exec(cookie)?.[1] ?? "";
 
       if (p.includes("device_register")) {
         return trRes(
@@ -180,79 +174,6 @@ function buildFakeTransport(state: {
           JSON.stringify({ code: 0, data: { key: KEY_B64, keyver: 1 } }),
         );
 
-      if (p.includes("get_qrcode")) {
-        return trRes(
-          200,
-          JSON.stringify({
-            message: "success",
-            data: {
-              token: QR_TOKEN,
-              qrcode: "data:image/png;base64," + "A".repeat(600),
-              qrcode_index_url: `https://reading.snssdk.com/ucenter_web/app/sdk-next?token=${QR_TOKEN}&src=fq`,
-              expire_time: Math.floor(Date.now() / 1000) + 50,
-              captcha: "",
-              error_code: 0,
-            },
-          }),
-        );
-      }
-      if (p.includes("check_qrconnect")) {
-        state.pollCalls++;
-        if (state.qrMode === "scanned")
-          return trRes(
-            200,
-            JSON.stringify({ code: 0, data: { status: "scanned" } }),
-          );
-        if (state.qrMode === "success")
-          return trRes(
-            200,
-            JSON.stringify({
-              code: 0,
-              data: {
-                status: "success",
-                redirect_url: "https://fanqienovel.com/passport/qr-done",
-                user_data: {},
-              },
-            }),
-          );
-        return trRes(200, JSON.stringify({ code: 0, data: { status: "new" } }));
-      }
-      if (p.includes("qr-done")) {
-        const h = new Headers({ Location: "https://fanqienovel.com/" });
-        h.append("Set-Cookie", `sessionid=${SECRET_COOKIE}; Path=/`);
-        h.append(
-          "Set-Cookie",
-          "passport_csrf_token=qr-csrf-secret-777; Path=/",
-        );
-        return {
-          status: 302,
-          headers: h,
-          setCookies: h.getSetCookie(),
-          body: new Uint8Array(0),
-          json() {
-            return null;
-          },
-          text() {
-            return "";
-          },
-        };
-      }
-      if (p.includes("passport/web/logout")) {
-        state.logoutCalls++;
-        if (sid) state.deadSessions.add(sid);
-        return trRes(302, "", { Location: "https://fanqienovel.com/" });
-      }
-      if (p.includes("/api/user/info/v2")) {
-        if (!sid || sid.startsWith("bad-") || state.deadSessions.has(sid))
-          return trRes(200, '{"code":-1}');
-        return trRes(
-          200,
-          JSON.stringify({
-            code: 0,
-            data: { id: 900123456, name: "书友阿青" },
-          }),
-        );
-      }
       if (p.endsWith("/reader/content/v1")) {
         const html = `<p idx="0">${CHAPTER_MARK}，这是第一段足够长度的正文内容，确保通过正文解密长度门槛与校验。</p><p idx="2">第二段平静的日常描写。</p>`;
         return trRes(200, JSON.stringify({ code: 0, data: { content: html } }));
@@ -280,6 +201,7 @@ function makeHarness() {
       },
     },
   };
+  const { db, DB } = fixture();
   const env = {
     CREDENTIAL_ENC_KEY: Buffer.from(
       "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
@@ -287,25 +209,20 @@ function makeHarness() {
     ).toString("base64"),
     TOMATO_DB: d1FromSqlite(libDb),
     LIBRARY: {} as R2Bucket,
-    DB: d1FromSqlite(new DatabaseSync(":memory:")),
+    DB,
   };
-  const state = {
-    qrMode: "new",
-    logoutCalls: 0,
-    pollCalls: 0,
-    deadSessions: new Set<string>(),
-  };
-  const fakeT = buildFakeTransport(state);
+  const accounts = tomatoAccounts(env as any);
+  const fakeT = buildFakeTransport();
   const runtime = new TomatoRuntimeDO(
     ctx as unknown as DurableObjectState,
-    env as any,
+    { TOMATO_DB: env.TOMATO_DB, LIBRARY: env.LIBRARY } as any,
   );
   (runtime as any).transport = fakeT;
   const getAlarm = () => alarm;
   const setAlarm = (v: number | null) => {
     alarm = v;
   };
-  return { runtime, env, doDb, libDb, state, getAlarm, setAlarm };
+  return { runtime, env, doDb, libDb, accounts, db, ctx, getAlarm, setAlarm };
 }
 
 function scanDoTables(doDb: DatabaseSync): string {
@@ -319,66 +236,8 @@ function scanDoTables(doDb: DatabaseSync): string {
     .join("\n");
 }
 
-it("keeps encrypted credentials, device keys, QR attempts and chapter text out of DO SQLite plaintext", async () => {
+it("keeps device keys and chapter text out of DO SQLite", async () => {
   const h = makeHarness();
-  const qr = await h.runtime.startQrLogin("owner-hash-A");
-  expect(qr.ok).toBe(true);
-  const qrVal = (qr as any).value;
-  expect(qrVal.matrix.length).toBe(qrVal.size);
-  expect(JSON.stringify(qrVal)).not.toContain(QR_TOKEN);
-
-  // Cross-owner isolation and 1.5s upstream poll throttle.
-  const denied = await h.runtime.pollQrLogin("owner-hash-B", qrVal.attempt_id);
-  expect(denied).toMatchObject({ ok: false, status: 404 });
-  const p1 = await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
-  expect((p1 as any).value.status).toBe("new");
-  const pollsAfterFirst = h.state.pollCalls;
-  await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
-  expect(h.state.pollCalls).toBe(pollsAfterFirst);
-
-  h.state.qrMode = "scanned";
-  h.doDb.prepare("UPDATE login_attempts SET last_poll_at = 0").run();
-  const p2 = await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
-  expect((p2 as any).value.status).toBe("scanned");
-
-  h.state.qrMode = "success";
-  h.doDb.prepare("UPDATE login_attempts SET last_poll_at = 0").run();
-  const p3 = await h.runtime.pollQrLogin("owner-hash-A", qrVal.attempt_id);
-  expect(p3.ok).toBe(true);
-  expect((p3 as any).value.status).toBe("confirmed");
-  expect((p3 as any).value.account.connected).toBe(true);
-  expect(JSON.stringify(p3)).not.toContain(SECRET_COOKIE);
-
-  const rowAfterQr = h.doDb
-    .prepare(
-      "SELECT status, state_cipher FROM login_attempts WHERE attempt_id = ?",
-    )
-    .get(qrVal.attempt_id) as any;
-  expect(rowAfterQr.status).toBe("confirmed");
-  expect(rowAfterQr.state_cipher).toBe("");
-
-  // Cookie connect bad does not overwrite good; good cookie replaces encrypted jar.
-  const goodManual = await h.runtime.connectCookie(
-    `sessionid=manual-cookie-secret-abcdef; passport_csrf_token=manualcsrf`,
-  );
-  expect(goodManual.ok).toBe(true);
-  const beforeBadCipher = (
-    h.doDb.prepare("SELECT jar_cipher FROM credential WHERE id=1").get() as any
-  ).jar_cipher;
-  const bad = await h.runtime.connectCookie(
-    "sessionid=bad-cookie-abcdef0123456789",
-  );
-  expect(bad).toMatchObject({
-    ok: false,
-    status: 422,
-    code: "CREDENTIAL_INVALID",
-  });
-  const afterBadCipher = (
-    h.doDb.prepare("SELECT jar_cipher FROM credential WHERE id=1").get() as any
-  ).jar_cipher;
-  expect(afterBadCipher).toBe(beforeBadCipher);
-  expect(String(afterBadCipher)).toMatch(/^v1\./);
-
   // Read chapter body via protocol RPC: decrypted body returned, never stored in DO SQLite.
   const chRes = await h.runtime.invokeMethod({
     target: "pub",
@@ -388,7 +247,6 @@ it("keeps encrypted credentials, device keys, QR attempts and chapter text out o
   expect(chRes.ok).toBe(true);
   expect(JSON.stringify((chRes as any).value)).toContain(CHAPTER_MARK);
 
-  // Trigger device pool init explicitly and check encrypted device payload + key cipher.
   const dev = await (h.runtime as any).getDevice(
     "j3",
     AbortSignal.timeout(30000),
@@ -397,11 +255,6 @@ it("keeps encrypted credentials, device keys, QR attempts and chapter text out o
 
   const dump = scanDoTables(h.doDb);
   for (const needle of [
-    SECRET_COOKIE,
-    "manual-cookie-secret-abcdef",
-    "manualcsrf",
-    "qr-csrf-secret-777",
-    QR_TOKEN,
     CHAPTER_MARK,
     "秘密章节",
     dev.device_id,
@@ -410,23 +263,7 @@ it("keeps encrypted credentials, device keys, QR attempts and chapter text out o
     Buffer.from(dev.keyBytes).toString("hex"),
   ])
     expect(dump).not.toContain(needle);
-
-  // Disconnect default must NOT call API-148.
-  const disc = await h.runtime.disconnectSession(false);
-  expect(disc).toMatchObject({
-    ok: true,
-    value: { upstream_logout: "not_requested" },
-  });
-  expect(h.state.logoutCalls).toBe(0);
-
-  await h.runtime.connectCookie(`sessionid=another-cookie-value-999888777`);
-  const discRemote = await h.runtime.disconnectSession(true);
-  expect(discRemote).toMatchObject({
-    ok: true,
-    value: { upstream_logout: "confirmed" },
-  });
-  expect(h.state.logoutCalls).toBe(1);
-}, 30_000);
+}, 30000);
 
 it.each([
   ["public", 3, 350],
@@ -500,31 +337,65 @@ it("keeps an exclusive write between earlier and later reads", async () => {
   ]);
 });
 
-it("rejects stale credential writes and invalidates the expired epoch", async () => {
-  const { runtime, doDb } = makeHarness();
-  doDb.exec(
-    "UPDATE credential SET credential_epoch=3, session_status='active', jar_cipher='sentinel' WHERE id=1",
-  );
-  await (runtime as any).saveUserJarInternal({}, 2);
-  await (runtime as any).markUserExpiredInternal(2);
-  const state = () =>
-    doDb
-      .prepare(
-        "SELECT credential_epoch,session_status,jar_cipher FROM credential WHERE id=1",
-      )
-      .get();
-  expect(state()).toMatchObject({
-    credential_epoch: 3,
-    session_status: "active",
-    jar_cipher: "sentinel",
+it("rejects stale reads, expiry and cookie writes after a rebind or disconnect", async () => {
+  const h = makeHarness();
+  await seedUserJar(h, { sessionid: "first" });
+  const old = userSessionPorts(h.accounts, 1);
+  await seedUserJar(h, { sessionid: "second" });
+  await old.markUserExpired(1);
+  await old.applyUserSetCookies(["stale=1"], 1);
+  expect((await old.getUserSession()).status).toBe("unbound");
+  expect((await h.accounts.current())?.credentials).toEqual({
+    sessionid: "second",
   });
-  await (runtime as any).markUserExpiredInternal(3);
-  expect(state()).toMatchObject({
-    credential_epoch: 4,
-    session_status: "expired",
-  });
+  const current = userSessionPorts(h.accounts, 2);
+  await h.accounts.disconnect();
+  await current.applyUserSetCookies(["stale=1"], 2);
+  expect(await h.accounts.current()).toBeNull();
+  expect((await current.getUserSession()).jar).toEqual({});
 });
 
+it("drops legacy vault tables and retains cooldowns across cold starts with one registration", async () => {
+  const h = makeHarness();
+  h.doDb.exec(
+    "CREATE TABLE credential(jar_cipher TEXT);INSERT INTO credential VALUES('legacy');CREATE TABLE login_attempts(state_cipher TEXT); ALTER TABLE devices ADD COLUMN payload_cipher TEXT NOT NULL DEFAULT 'legacy';",
+  );
+  await seedDeviceSlot(h, "maicy", 0, {
+    status: "cooldown",
+    cooldownUntil: Date.now() + 60000,
+  });
+  const rt = new TomatoRuntimeDO(
+    h.ctx as any,
+    { TOMATO_DB: h.env.TOMATO_DB, LIBRARY: h.env.LIBRARY } as any,
+  ) as any;
+  const transport = buildFakeTransport();
+  rt.transport = transport;
+  const send = vi.spyOn(transport, "send");
+  const devices = await Promise.all(
+    Array.from({ length: 8 }, () =>
+      rt.getDevice("maicy", AbortSignal.timeout(6000)),
+    ),
+  );
+  expect(devices.every((d) => d === devices[0] && d.slot === 1)).toBe(true);
+  expect(
+    send.mock.calls.filter(([req]) => req.url.includes("device_register")),
+  ).toHaveLength(1);
+  expect(send).toHaveBeenCalledTimes(4);
+  expect(
+    h.doDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE name IN ('credential','login_attempts')",
+      )
+      .all(),
+  ).toEqual([]);
+  expect(
+    h.doDb
+      .prepare("PRAGMA table_info(devices)")
+      .all()
+      .map((row) => row.name),
+  ).not.toContain("payload_cipher");
+  expect(scanDoTables(h.doDb)).not.toContain("legacy");
+});
 it("follows history offsets and excludes deleted and non-book entries", async () => {
   const { env } = makeHarness();
   const shelfList = vi.fn(
@@ -687,7 +558,7 @@ it("reconcileFromCron re-arms lost alarms for active jobs", async () => {
   expect((await h.runtime.getRuntimeSummary()).next_alarm_at).not.toBeNull();
 });
 
-it("keeps DO SQLite strictly runtime-only (4 tables) and chains Alarm slices", async () => {
+it("keeps DO SQLite strictly runtime-only and chains Alarm slices", async () => {
   const h = makeHarness();
   const now = Date.now();
   const bookId = "7422707296066608888";
@@ -744,12 +615,7 @@ it("keeps DO SQLite strictly runtime-only (4 tables) and chains Alarm slices", a
     )
     .all()
     .map((r: any) => r.name);
-  expect(tables).toEqual([
-    "credential",
-    "devices",
-    "login_attempts",
-    "runtime_state",
-  ]);
+  expect(tables).toEqual(["devices", "runtime_state"]);
 
   await h.runtime.alarm();
   const j1 = await h.env.TOMATO_DB.prepare(
@@ -850,32 +716,25 @@ async function seedDeviceSlot(
     keyver: opts.keyver ?? 1,
   };
   const rt = h.runtime as any;
-  const cipher = await rt
-    .getVault()
-    .encryptJson(
-      rt.devicePayloadOf(dev),
-      `tomato:v1:device-key:${kind}:${slot}`,
-    );
+  if (opts.status !== "cooldown")
+    rt.deviceMem.set(`${kind}:${slot}`, rt.attachDeviceSlot(kind, slot, dev));
   h.doDb
     .prepare(
-      `INSERT INTO devices (profile_kind, slot, payload_cipher, status, cooldown_until, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?)`,
+      "INSERT INTO devices(profile_kind,slot,status,cooldown_until,created_at,updated_at) VALUES(?,?,?,?,?,?)",
     )
     .run(
       kind,
       slot,
-      cipher,
       opts.status ?? "active",
       opts.cooldownUntil ?? 0,
       now,
       now,
     );
-  return { dev, cipher };
 }
 
 it("cools only slot 0 for 5min and lazily registers slot 1 without overwriting slot 0", async () => {
   const h = makeHarness();
-  const seeded = await seedDeviceSlot(h, "maicy", 0);
+  await seedDeviceSlot(h, "maicy", 0);
   const rt = h.runtime as any;
   const baseT = rt.transport as HttpTransport;
   let regCalls = 0;
@@ -897,10 +756,6 @@ it("cools only slot 0 for 5min and lazily registers slot 1 without overwriting s
 
   const first = await rt.getDevice("maicy", AbortSignal.timeout(5000));
   expect(first.slot).toBe(0);
-  const plain = await rt
-    .getVault()
-    .decryptJson(seeded.cipher, "tomato:v1:device-key:maicy:0");
-  expect("slot" in plain).toBe(false);
 
   const beforeRotate = Date.now();
   await rt.rotateDevice("maicy", 0);
@@ -910,7 +765,7 @@ it("cools only slot 0 for 5min and lazily registers slot 1 without overwriting s
   expect(row0.status).toBe("cooldown");
   expect(row0.cooldown_until).toBeGreaterThanOrEqual(beforeRotate + 300_000);
   expect(row0.cooldown_until).toBeLessThan(Date.now() + 301_000);
-  expect(row0.payload_cipher).toBe(seeded.cipher);
+  expect(row0).not.toHaveProperty("payload_cipher");
 
   const second = await rt.getDevice("maicy", AbortSignal.timeout(10000));
   expect(second.slot).toBe(1);
@@ -921,7 +776,7 @@ it("cools only slot 0 for 5min and lazily registers slot 1 without overwriting s
     .get() as any;
   expect(row0After.status).toBe("cooldown");
   expect(row0After.cooldown_until).toBe(row0.cooldown_until);
-  expect(row0After.payload_cipher).toBe(seeded.cipher);
+  expect(row0After).not.toHaveProperty("payload_cipher");
 }, 15_000);
 
 it("switches to an already active slot 1 with zero device_register calls", async () => {
@@ -1035,17 +890,14 @@ it("marks a failed open slot cooldown for 10min and stops when all slots cool", 
 async function seedUserJar(
   h: ReturnType<typeof makeHarness>,
   jar: Record<string, string>,
-  epoch: number,
-  status = "active",
 ) {
-  const cipher = await (h.runtime as any)
-    .getVault()
-    .encryptJson(jar, "tomato:v1:user-jar");
-  h.doDb
-    .prepare(
-      "UPDATE credential SET jar_cipher = ?, credential_epoch = ?, session_status = ?, updated_at = ? WHERE id = 1",
-    )
-    .run(cipher, epoch, status, Date.now());
+  expect(
+    await h.accounts.connectCookie(async () => ({
+      account_id: "42",
+      display_name: null,
+      credentials: jar,
+    })),
+  ).toBe(true);
 }
 
 function laneTestPorts(
@@ -1055,6 +907,7 @@ function laneTestPorts(
   const base = (h.runtime as any).lanePorts as LaneRuntimePorts;
   return {
     ...base,
+    ...userSessionPorts(h.accounts, 1),
     transport,
     getDevice: async () =>
       ({
@@ -1079,7 +932,7 @@ it("P1-1: marks 401/103006 expired inside the lane before a queued exclusive POS
     { status: 200, body: '{"code":103006}' },
   ]) {
     const h = makeHarness();
-    await seedUserJar(h, { sessionid: "initial-session-token-123456" }, 5);
+    await seedUserJar(h, { sessionid: "initial-session-token-123456" });
     const methods: string[] = [];
     let releaseGet!: () => void;
     const getGate = new Promise<void>((r) => {
@@ -1132,23 +985,17 @@ it("P1-1: marks 401/103006 expired inside the lane before a queued exclusive POS
     expect(w.status).toBe("rejected");
     expect((w as PromiseRejectedResult).reason.code).toBe("TOOL_NOT_ALLOWED");
     expect(methods).toEqual(["GET"]);
-    const row = h.doDb
-      .prepare(
-        "SELECT session_status, credential_epoch FROM credential WHERE id = 1",
-      )
-      .get() as any;
-    expect(row.session_status).toBe("expired");
-    expect(row.credential_epoch).toBe(6);
+    expect((await h.accounts.status()).session_status).toBe("expired");
+    expect(await h.accounts.current()).toBeNull();
   }
 });
 
-it("P1-2: merges concurrent Set-Cookie deltas in the DO and drops stale epoch cookies", async () => {
+it("P1-2: merges concurrent Set-Cookie deltas in main D1 and drops stale epoch cookies", async () => {
   const h = makeHarness();
-  await seedUserJar(
-    h,
-    { sessionid: "initial-session-token-123456", target: "to-delete" },
-    12,
-  );
+  await seedUserJar(h, {
+    sessionid: "initial-session-token-123456",
+    target: "to-delete",
+  });
   const pending = new Map<string, (r: TransportResponse) => void>();
   const cookieRes = (lines: string[]) => {
     const headers = new Headers();
@@ -1196,7 +1043,7 @@ it("P1-2: merges concurrent Set-Cookie deltas in the DO and drops stale epoch co
   pending.get("1")!(cookieRes(["a=1"]));
   await r1;
 
-  const merged = await (h.runtime as any).getUserSessionInternal();
+  const merged = (await ports.getUserSession!())!;
   expect(merged.jar.a).toBe("1");
   expect(merged.jar.b).toBe("2");
   expect("target" in merged.jar).toBe(false);
@@ -1204,14 +1051,14 @@ it("P1-2: merges concurrent Set-Cookie deltas in the DO and drops stale epoch co
 
   const stale = callGet("3");
   await waitFor(() => pending.has("3"));
-  await seedUserJar(h, { sessionid: "new-epoch-session-token-789" }, 13);
+  await seedUserJar(h, { sessionid: "new-epoch-session-token-789" });
   pending.get("3")!(
     cookieRes(["stale=1", "sessionid=old-session", "fresh=corrupt"]),
   );
   await stale;
 
-  const afterSwitch = await (h.runtime as any).getUserSessionInternal();
-  expect(afterSwitch.epoch).toBe(13);
+  const afterSwitch = await userSessionPorts(h.accounts, 2).getUserSession();
+  expect(afterSwitch.epoch).toBe(2);
   expect(afterSwitch.jar.sessionid).toBe("new-epoch-session-token-789");
   expect("stale" in afterSwitch.jar).toBe(false);
   expect("fresh" in afterSwitch.jar).toBe(false);

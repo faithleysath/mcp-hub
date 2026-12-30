@@ -4,10 +4,16 @@ import { readWithSnapshot } from "../../freshness/coordinator";
 import { upsertBooks, type BookCardRow } from "../../storage/library-store";
 import type { TomatoToolContext } from "../../ports";
 import { cleanText, toInt } from "../parsers";
-import { accountScope, getChapterRow, localMeta, pickBase } from "../shared";
+import {
+  bindingStart,
+  accountScope,
+  getChapterRow,
+  localMeta,
+  pickBase,
+} from "../shared";
 import type { ToolInput } from "../../tools";
 import { asArray, asRecord, dig, type JsonRecord } from "../../protocol/json";
-import { writeMeta } from "./shared";
+import { withActiveBinding, writeMeta } from "./shared";
 
 type ProgressRow = {
   book_id: string;
@@ -27,18 +33,19 @@ async function readLocalProgress(
   offset: number,
   limit: number,
 ) {
-  const where = bookId ? "WHERE p.book_id = ?" : "";
-  const binds = bookId ? [bookId, limit, offset] : [limit, offset];
+  const since = bindingStart(ctx);
+  const where = "WHERE p.synced_at >= ?" + (bookId ? " AND p.book_id = ?" : "");
+  const binds = bookId ? [since, bookId] : [since];
   const rows = await ctx.db
     .prepare(
       `SELECT p.*, COALESCE(b.title,'') AS btitle FROM tomato_progress p LEFT JOIN tomato_books b ON b.book_id = p.book_id
        ${where} ORDER BY p.read_timestamp_ms DESC LIMIT ? OFFSET ?`,
     )
-    .bind(...binds)
+    .bind(...binds, limit, offset)
     .all<ProgressRow>();
   const count = await ctx.db
     .prepare(`SELECT COUNT(*) AS n FROM tomato_progress p ${where}`)
-    .bind(...(bookId ? [bookId] : []))
+    .bind(...binds)
     .first<{ n: number }>();
   return { items: rows.results.map(mapProgressRow), total: count?.n ?? 0 };
 }
@@ -57,19 +64,20 @@ function progressTsMs(x: JsonRecord): number {
   return sec > 0 ? sec * 1000 : 0;
 }
 
+// ?10 is the binding start. Only rows from this binding participate in precision merging.
 const PROGRESS_UPSERT_SQL = `INSERT INTO tomato_progress (book_id, item_id, chapter_order, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
 VALUES (?,?,?,?,?,?,?,?, 'upstream', ?)
 ON CONFLICT(book_id) DO UPDATE SET
   item_id=excluded.item_id,
   chapter_order=excluded.chapter_order,
   chapter_title=excluded.chapter_title,
-  paragraph_id=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_id WHEN excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_id ELSE '' END,
-  paragraph_offset=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_offset WHEN excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_offset ELSE 0 END,
+  paragraph_id=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_id WHEN tomato_progress.synced_at >= ?10 AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_id ELSE '' END,
+  paragraph_offset=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_offset WHEN tomato_progress.synced_at >= ?10 AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_offset ELSE 0 END,
   progress_rate=excluded.progress_rate,
   read_timestamp_ms=excluded.read_timestamp_ms,
-  source=CASE WHEN excluded.paragraph_id != '' OR excluded.item_id != tomato_progress.item_id OR tomato_progress.read_timestamp_ms < excluded.read_timestamp_ms THEN 'upstream' ELSE tomato_progress.source END,
+  source=CASE WHEN tomato_progress.synced_at < ?10 OR excluded.paragraph_id != '' OR excluded.item_id != tomato_progress.item_id OR tomato_progress.read_timestamp_ms < excluded.read_timestamp_ms THEN 'upstream' ELSE tomato_progress.source END,
   synced_at=excluded.synced_at
-WHERE excluded.read_timestamp_ms > tomato_progress.read_timestamp_ms OR (excluded.read_timestamp_ms = tomato_progress.read_timestamp_ms AND (NULLIF(excluded.paragraph_id, '') IS NOT NULL OR NULLIF(tomato_progress.paragraph_id, '') IS NULL))`;
+WHERE tomato_progress.synced_at < ?10 OR excluded.read_timestamp_ms > tomato_progress.read_timestamp_ms OR (excluded.read_timestamp_ms = tomato_progress.read_timestamp_ms AND (NULLIF(excluded.paragraph_id, '') IS NOT NULL OR NULLIF(tomato_progress.paragraph_id, '') IS NULL))`;
 
 function mapProgressRow(r: ProgressRow) {
   const paragraphId = parseParagraphId(r.paragraph_id);
@@ -99,7 +107,9 @@ async function backfillSingleBookProgress(
   const r = await ctx.api.usr.progressList("books", {
     book_ids: [bookId],
   });
-  const rec = asArray(r.list).map(asRecord).find((x) => String(x.book_id ?? "") === bookId);
+  const rec = asArray(r.list)
+    .map(asRecord)
+    .find((x) => String(x.book_id ?? "") === bookId);
   if (!rec) return r.trace;
   const itemId = String(rec.item_id ?? rec.group_id ?? "");
   if (!/^\d{1,24}$/.test(itemId)) return r.trace;
@@ -124,26 +134,29 @@ async function backfillSingleBookProgress(
   const rawRate = Number(rec.progress_rate);
   const rate = Number.isFinite(rawRate) ? Math.min(1, Math.max(0, rawRate)) : 0;
   const tsMs = progressTsMs(rec);
-  await ctx.db.batch([
-    ctx.db
-      .prepare(
-        "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-      )
-      .bind(bookId, btitle, now, now),
-    ctx.db
-      .prepare(PROGRESS_UPSERT_SQL)
-      .bind(
-        bookId,
-        itemId,
-        order,
-        title,
-        paraId !== null ? String(paraId) : "",
-        paraId !== null ? toInt(rec.paragraph_offset, 0) : 0,
-        rate,
-        tsMs,
-        now,
-      ),
-  ]);
+  await withActiveBinding(ctx, async () => {
+    await ctx.db.batch([
+      ctx.db
+        .prepare(
+          "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(bookId, btitle, now, now),
+      ctx.db
+        .prepare(PROGRESS_UPSERT_SQL)
+        .bind(
+          bookId,
+          itemId,
+          order,
+          title,
+          paraId !== null ? String(paraId) : "",
+          paraId !== null ? toInt(rec.paragraph_offset, 0) : 0,
+          rate,
+          tsMs,
+          now,
+          bindingStart(ctx),
+        ),
+    ]);
+  });
   return r.trace;
 }
 
@@ -176,28 +189,32 @@ export async function handleGetProgress(
           offset: 0,
           limit: 500,
         });
-        const ids = asArray(r.list).map(String).filter((x) => /^\d+$/.test(x));
+        const ids = asArray(r.list)
+          .map(String)
+          .filter((x) => /^\d+$/.test(x));
         if (ids.length > 0) {
           if (signal.aborted)
             throw new TomatoError("INTERRUPTED", "Request cancelled");
           const now = ctx.now();
-          await ctx.db.batch([
-            ctx.db
-              .prepare(
-                "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
-              )
-              .bind(bookId, now, now),
-            ctx.db
-              .prepare("DELETE FROM tomato_read_chapters WHERE book_id = ?")
-              .bind(bookId),
-            ...ids.map((iid) =>
+          await withActiveBinding(ctx, async () => {
+            await ctx.db.batch([
               ctx.db
                 .prepare(
-                  "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
+                  "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
                 )
-                .bind(bookId, iid, now),
-            ),
-          ]);
+                .bind(bookId, now, now),
+              ctx.db
+                .prepare("DELETE FROM tomato_read_chapters WHERE book_id = ?")
+                .bind(bookId),
+              ...ids.map((iid) =>
+                ctx.db
+                  .prepare(
+                    "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
+                  )
+                  .bind(bookId, iid, now),
+              ),
+            ]);
+          });
         }
         return {
           value: { ids },
@@ -233,6 +250,7 @@ export async function handleGetProgress(
     .first<{ progress_fetched_at: number | null }>();
   const fetchedAt = state?.progress_fetched_at ?? 0;
   if (
+    fetchedAt >= bindingStart(ctx) &&
     fetchedAt > 0 &&
     !args.force_refresh &&
     ctx.now() - fetchedAt <= FRESHNESS_SECONDS.twoMin * 1000
@@ -301,25 +319,31 @@ export async function handleGetProgress(
             paraId !== null ? String(paraId) : "",
             paraId !== null
               ? toInt(x?.paragraph_offset, 0) ||
-                  toInt(dig(x, "progress_pos_info_v2", "start_element_offset"), 0)
+                  toInt(
+                    dig(x, "progress_pos_info_v2", "start_element_offset"),
+                    0,
+                  )
               : 0,
             Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
             progressTsMs(x),
             now,
+            bindingStart(ctx),
           ),
       );
     }
-    if (cards.length)
-      await upsertBooks(ctx.db, cards, now, { preserveExistingTitle: true });
-    stmts.push(
-      ctx.db
-        .prepare(
-          "UPDATE tomato_app_state SET progress_fetched_at = ?, updated_at = ? WHERE id = 1",
-        )
-        .bind(now, now),
-    );
-    for (let i = 0; i < stmts.length; i += 40)
-      await ctx.db.batch(stmts.slice(i, i + 40));
+    await withActiveBinding(ctx, async () => {
+      if (cards.length)
+        await upsertBooks(ctx.db, cards, now, { preserveExistingTitle: true });
+      stmts.push(
+        ctx.db
+          .prepare(
+            "UPDATE tomato_app_state SET progress_fetched_at = ?, updated_at = ? WHERE id = 1",
+          )
+          .bind(now, now),
+      );
+      for (let i = 0; i < stmts.length; i += 40)
+        await ctx.db.batch(stmts.slice(i, i + 40));
+    });
     let local = await readLocalProgress(ctx, filterBook, offset, limit);
     const allTrace = [...r.trace];
     if (
@@ -370,7 +394,7 @@ export async function handleGetProgress(
           fetchedAtMs: fetchedAt || ctx.now(),
           message: "阅读进度刷新失败，已返回本地副本。",
         }),
-        _trace: e instanceof TomatoError ? e.opts.trace ?? [] : [],
+        _trace: e instanceof TomatoError ? (e.opts.trace ?? []) : [],
       };
     }
     throw e;
@@ -399,39 +423,42 @@ export async function handlePutProgress(
     read_timestamp_ms: ts,
   });
   const now = ctx.now();
-  await ctx.db.batch([
-    ctx.db
-      .prepare(
-        "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
-      )
-      .bind(args.book_id, now, now),
-    ctx.db
-      .prepare(
-        `INSERT INTO tomato_progress (book_id, item_id, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
+  await withActiveBinding(ctx, async () => {
+    await ctx.db.batch([
+      ctx.db
+        .prepare(
+          "INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (?, '', ?, ?)",
+        )
+        .bind(args.book_id, now, now),
+      ctx.db
+        .prepare(
+          `INSERT INTO tomato_progress (book_id, item_id, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
          VALUES (?,?,?,?,?,?,?, 'local_write', ?)
-         ON CONFLICT(book_id) DO UPDATE SET item_id=excluded.item_id, paragraph_id=excluded.paragraph_id, paragraph_offset=excluded.paragraph_offset, progress_rate=excluded.progress_rate, read_timestamp_ms=excluded.read_timestamp_ms, source='local_write', synced_at=excluded.synced_at WHERE tomato_progress.read_timestamp_ms <= excluded.read_timestamp_ms`,
-      )
-      .bind(
-        args.book_id,
-        args.item_id,
-        "",
-        String(args.paragraph_id),
-        args.paragraph_offset ?? 0,
-        rate,
-        ts,
-        now,
-      ),
-    ctx.db
-      .prepare(
-        "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
-      )
-      .bind(args.book_id, args.item_id, now),
-    ctx.db
-      .prepare(
-        "UPDATE tomato_app_state SET progress_fetched_at = ?, updated_at = ? WHERE id = 1",
-      )
-      .bind(now, now),
-  ]);
+         ON CONFLICT(book_id) DO UPDATE SET chapter_order=CASE WHEN tomato_progress.synced_at >= ?9 THEN tomato_progress.chapter_order ELSE excluded.chapter_order END,chapter_title=CASE WHEN tomato_progress.synced_at >= ?9 THEN tomato_progress.chapter_title ELSE excluded.chapter_title END,item_id=excluded.item_id, paragraph_id=excluded.paragraph_id, paragraph_offset=excluded.paragraph_offset, progress_rate=excluded.progress_rate, read_timestamp_ms=excluded.read_timestamp_ms, source='local_write', synced_at=excluded.synced_at WHERE tomato_progress.synced_at < ?9 OR tomato_progress.read_timestamp_ms <= excluded.read_timestamp_ms`,
+        )
+        .bind(
+          args.book_id,
+          args.item_id,
+          "",
+          String(args.paragraph_id),
+          args.paragraph_offset ?? 0,
+          rate,
+          ts,
+          now,
+          bindingStart(ctx),
+        ),
+      ctx.db
+        .prepare(
+          "INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (?,?,?)",
+        )
+        .bind(args.book_id, args.item_id, now),
+      ctx.db
+        .prepare(
+          "UPDATE tomato_app_state SET progress_fetched_at = ?, updated_at = ? WHERE id = 1",
+        )
+        .bind(now, now),
+    ]);
+  });
   return {
     book_id: args.book_id,
     item_id: args.item_id,

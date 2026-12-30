@@ -44,6 +44,7 @@ const state = {
 };
 
 let mf: Miniflare;
+let mainDb: D1Database;
 let tdb: D1Database;
 let oauthHeader: Record<string, string>;
 let tomatoOAuth: Record<string, string>;
@@ -253,6 +254,7 @@ export default {
 
   const db = (await mf.getD1Database("DB")) as unknown as D1Database;
   await migrate(db, "DB");
+  mainDb = db;
   tdb = (await mf.getD1Database("TOMATO_DB")) as unknown as D1Database;
   await migrate(tdb, "TOMATO_DB");
 
@@ -457,7 +459,24 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   expect(qr.matrix[0].every((x: boolean) => x === false)).toBe(true);
   expect(JSON.stringify(qr)).not.toContain(QR_TOKEN);
 
-  // Cross-session poll 404 and 1.5s upstream throttle.
+  const attempt = () =>
+    mainDb
+      .prepare(
+        "SELECT status,secret_enc FROM app_auth_sessions WHERE slug='tomato-novel' AND attempt_id=?",
+      )
+      .bind(qr.attempt_id)
+      .first<{ status: string; secret_enc: string | null }>();
+  const secret = (await attempt())?.secret_enc;
+  expect(secret?.startsWith("1.")).toBe(true);
+  expect(secret?.includes(QR_TOKEN)).toBe(false);
+  const pollDue = () =>
+    mainDb
+      .prepare(
+        "UPDATE app_auth_sessions SET next_poll_at=0 WHERE slug='tomato-novel' AND attempt_id=?",
+      )
+      .bind(qr.attempt_id)
+      .run();
+  // Cross-session poll 404 and upstream throttle.
   expect(
     (
       await authPost(
@@ -479,9 +498,9 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   });
   expect(state.poll147Calls).toBe(afterFirst);
 
-  // Scanned -> confirmed via 1.55s pacing windows.
+  // Scanned -> confirmed once the next poll is due.
   state.qrStatus = "scanned";
-  await new Promise((r) => setTimeout(r, 1550));
+  await pollDue();
   const pScan = (await (
     await authPost("/api/me/apps/tomato-novel/poll", {
       attempt_id: qr.attempt_id,
@@ -490,7 +509,7 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   expect(pScan.status).toBe("scanned");
 
   state.qrStatus = "success";
-  await new Promise((r) => setTimeout(r, 1550));
+  await pollDue();
   const pOk = (await (
     await authPost("/api/me/apps/tomato-novel/poll", {
       attempt_id: qr.attempt_id,
@@ -504,7 +523,31 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   );
   expect(state.redirectHits).toBeGreaterThanOrEqual(1);
 
-  // UserLane list_shelf sends the DO-held session cookie and persists local mirror.
+  expect(await attempt()).toMatchObject({
+    status: "confirmed",
+    secret_enc: null,
+  });
+  const binding = () =>
+    mainDb
+      .prepare(
+        "SELECT binding_epoch,session_status,credentials_enc FROM app_accounts WHERE slug='tomato-novel'",
+      )
+      .first<{
+        binding_epoch: number;
+        session_status: string;
+        credentials_enc: string | null;
+      }>();
+  const active = await binding();
+  expect(active?.credentials_enc?.startsWith("1.")).toBe(true);
+  expect(active?.credentials_enc?.includes("qr-upstream-session-secret")).toBe(
+    false,
+  );
+  expect(
+    await tdb
+      .prepare("SELECT account_id FROM tomato_app_state WHERE id=1")
+      .first("account_id"),
+  ).toBeNull();
+  // UserLane obtains the current session from the gateway.
   const shelf = await mcpCall("list_shelf", {
     view: "shelf",
     offset: 0,
@@ -518,13 +561,40 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   );
 
   // Default disconnect never calls API-148; explicit logout calls 148 and confirms.
+  await tdb
+    .prepare(
+      "UPDATE tomato_app_state SET connected=1,session_status='active',account_id='legacy' WHERE id=1",
+    )
+    .run();
   const del1 = await apiReq("/api/me/apps/tomato-novel", {
     method: "DELETE",
     headers: { Origin: origin, "X-CSRF-Token": csrfA },
   });
   expect(((await del1.json()) as any).upstream_logout).toBe("not_requested");
   expect(state.logoutCalls).toBe(0);
+  expect(await binding()).toMatchObject({
+    binding_epoch: active!.binding_epoch + 1,
+    session_status: "unbound",
+    credentials_enc: null,
+  });
 
+  expect(
+    await tdb
+      .prepare(
+        "SELECT connected,session_status,account_id,shelf_fetched_at FROM tomato_app_state WHERE id=1",
+      )
+      .first(),
+  ).toEqual({
+    connected: 0,
+    session_status: "unbound",
+    account_id: null,
+    shelf_fetched_at: null,
+  });
+  expect((await mcpCall("list_shelf", {})).json.result.isError).toBe(true);
+  expect(
+    (await mcpCall("get_library_status", {})).json.result.structuredContent
+      .account.connected,
+  ).toBe(false);
   // Cookie fallback: bad cookie 422 preserves, good cookie connects and invalidates pending QR.
   const qr2 = (await (
     await authPost("/api/me/apps/tomato-novel/start", { method: "qr" })
@@ -549,6 +619,16 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   ).json()) as any;
   expect(qr2Poll.status).toBe("expired");
 
+  const beforeRejected = (await binding())?.credentials_enc;
+  expect(
+    (
+      await authPost("/api/me/apps/tomato-novel/submit", {
+        method: "cookie",
+        cookie: "sessionid=bad-cookie-value-abcdef012345",
+      })
+    ).status,
+  ).toBe(422);
+  expect((await binding())?.credentials_enc === beforeRejected).toBe(true);
   const del2 = await apiReq("/api/me/apps/tomato-novel?upstream_logout=true", {
     method: "DELETE",
     headers: { Origin: origin, "X-CSRF-Token": csrfA },

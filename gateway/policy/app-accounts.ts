@@ -7,7 +7,8 @@ import {
 } from "node:crypto";
 import type { SafeAccountDto, QrPollDto } from "../../shared/app-account-types";
 import type { Env } from "../env";
-import { createLeasePort, dbNow, type Lease, type ManagedSlug } from "./leases";
+import { createLeasePort, dbNow, type Lease } from "./leases";
+import type { AccountSlug } from "../../shared/services";
 
 type Identity<C> = {
   account_id: string;
@@ -28,8 +29,8 @@ type Attempt = {
   base_binding_epoch: number;
   result_json: string | null;
 };
-type Poll<C> =
-  | { status: "new" | "scanned" | "expired" | "failed" }
+type Poll<C, Q> =
+  | { status: "new" | "scanned" | "expired" | "failed"; secret?: Q }
   | { status: "confirmed"; identity: Identity<C> };
 type Schema<T> = { parse(value: unknown): T };
 const superseded = "SUPERSEDED_BY_NEWER_LOGIN";
@@ -47,7 +48,7 @@ const safe = (a: Account): SafeAccountDto => ({
 });
 function vault<T>(
   master: Buffer,
-  slug: ManagedSlug,
+  slug: AccountSlug,
   purpose: "credentials" | "qr",
   schema: Schema<T>,
 ) {
@@ -105,19 +106,18 @@ function vault<T>(
 }
 export const cleanExpiredAuthSessions = (db: D1Database) =>
   db.prepare(`DELETE FROM app_auth_sessions WHERE expires_at<=${dbNow}`).run();
+export function vaultConfigured(env: Env) {
+  return !!env.CREDENTIAL_ENC_KEY;
+}
 export function createAppAccountPort<C, Q>(
   env: Pick<Env, "DB" | "CREDENTIAL_ENC_KEY">,
-  slug: ManagedSlug,
+  slug: AccountSlug,
   schemas: { credentials: Schema<C>; qr: Schema<Q> },
 ) {
   const db = env.DB,
     raw = env.CREDENTIAL_ENC_KEY ?? "",
     master = Buffer.from(raw, "base64");
-  if (
-    master.length !== 32 ||
-    master.toString("base64") !== raw ||
-    String(slug) === "tomato-novel"
-  )
+  if (master.length !== 32 || master.toString("base64") !== raw)
     throw Error("VAULT_UNAVAILABLE");
   const permanent = vault(master, slug, "credentials", schemas.credentials),
     temporary = vault(master, slug, "qr", schemas.qr);
@@ -186,7 +186,7 @@ export function createAppAccountPort<C, Q>(
   }
   async function startQr(
     owner: string,
-    start: () => Promise<{ secret: Q; url: string }>,
+    start: () => Promise<{ secret: Q; url: string; expiresAt?: number }>,
     ttl = 180000,
   ) {
     const id = crypto.randomUUID();
@@ -201,10 +201,11 @@ export function createAppAccountPort<C, Q>(
         slug,
       ),
     ]);
-    const { secret, url } = await start();
+    const { secret, url, expiresAt } = await start();
     const expires_at = await sql(
-      `UPDATE app_auth_sessions SET secret_enc=?,status='new',updated_at=${dbNow} WHERE slug=? AND owner_hash=? AND attempt_id=? AND status='starting' AND expires_at>${dbNow} AND ${alive} RETURNING expires_at`,
+      `UPDATE app_auth_sessions SET secret_enc=?,expires_at=min(expires_at,?),status='new',updated_at=${dbNow} WHERE slug=? AND owner_hash=? AND attempt_id=? AND status='starting' AND expires_at>${dbNow} AND ${alive} RETURNING expires_at`,
       temporary.seal(secret, id, owner),
+      expiresAt ?? Number.MAX_SAFE_INTEGER,
       slug,
       owner,
       id,
@@ -215,7 +216,7 @@ export function createAppAccountPort<C, Q>(
   async function pollQr(
     owner: string,
     id: string,
-    poll: (secret: Q) => Promise<Poll<C>>,
+    poll: (secret: Q) => Promise<Poll<C, Q>>,
   ): Promise<QrPollDto> {
     const params = [slug, owner, id];
     const where = `slug=? AND owner_hash=? AND attempt_id=? AND ${alive}`;
@@ -232,7 +233,7 @@ export function createAppAccountPort<C, Q>(
           ...params,
           claim,
         ).run();
-      let result: Poll<C>;
+      let result: Poll<C, Q>;
       try {
         result = await poll(temporary.open(claimed.secret_enc, id, owner));
       } catch (error) {
@@ -249,8 +250,11 @@ export function createAppAccountPort<C, Q>(
         await release("status=?,secret_enc=NULL", result.status);
       else
         await release(
-          "status=CASE WHEN status='scanned' THEN status ELSE ? END",
+          "status=CASE WHEN status='scanned' THEN status ELSE ? END,secret_enc=coalesce(?,secret_enc)",
           result.status,
+          result.secret === undefined
+            ? null
+            : temporary.seal(result.secret, id, owner),
         );
     }
     const attempt = await sql(
@@ -314,9 +318,14 @@ export function createAppAccountPort<C, Q>(
     ).run();
     return result.meta.changes === 1;
   }
-  async function current() {
+  async function current(expectedEpoch?: number) {
     const row = await read();
-    if (row.session_status !== "active" || !row.credentials_enc) return null;
+    if (
+      (expectedEpoch !== undefined && row.binding_epoch !== expectedEpoch) ||
+      row.session_status !== "active" ||
+      !row.credentials_enc
+    )
+      return null;
     return {
       binding_epoch: row.binding_epoch,
       row_version: row.row_version,
@@ -371,6 +380,32 @@ export function createAppAccountPort<C, Q>(
     cancelQr: (owner: string, id: string) =>
       retire("owner_hash=? AND attempt_id=?", owner, id).run(),
     status: async () => safe(await read()),
+    async binding() {
+      const row = await read();
+      return { epoch: row.binding_epoch, account: safe(row) };
+    },
+    async updateCredentials(
+      rev: Revision,
+      user: Identity<C>,
+      verified = false,
+    ) {
+      if (slug !== "tomato-novel") throw Error("INVALID_LEASE");
+      const enc = permanent.seal(
+        user.credentials,
+        rev.binding_epoch,
+        user.account_id,
+      );
+      const result = await sql(
+        `UPDATE app_accounts SET credentials_enc=?,row_version=row_version+1,last_refreshed_at=${dbNow},updated_at=${dbNow}${verified ? ",display_name=?,last_verified_at=" + dbNow : ""} WHERE slug=? AND binding_epoch=? AND row_version=? AND account_id=? AND session_status='active'`,
+        enc,
+        ...(verified ? [user.display_name] : []),
+        slug,
+        rev.binding_epoch,
+        rev.row_version,
+        user.account_id,
+      ).run();
+      return result.meta.changes === 1;
+    },
     current,
     refreshIfDue,
     async connectCookie(verify: () => Promise<Identity<C>>) {

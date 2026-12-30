@@ -1,3 +1,5 @@
+import { fixture } from "./db";
+import { tomatoAccounts } from "../../gateway/adapters/tomato-account";
 import { remoteMarkLocalId } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { migrations } from "../migrations";
 import { it, expect, vi } from "vitest";
@@ -100,9 +102,10 @@ function makeAdapterEnv() {
   raw.exec(migrations("TOMATO_DB").join("\n"));
   const tdb = sqliteD1(raw);
   const now = Date.now();
-  raw
-    .prepare("UPDATE tomato_app_state SET last_verified_at = ? WHERE id = 1")
-    .run(now - 5000);
+  const { db, DB } = fixture();
+  db.prepare(
+    "INSERT INTO app_accounts(slug,last_verified_at,updated_at) VALUES('tomato-novel',?,0)",
+  ).run(now - 5000);
   const invokeMethod = vi.fn(async () => ({
     ok: false,
     code: "TOOL_NOT_ALLOWED",
@@ -112,9 +115,14 @@ function makeAdapterEnv() {
   }));
   const env = {
     TOMATO_DB: tdb,
+    DB,
+    CREDENTIAL_ENC_KEY: Buffer.alloc(32, 1).toString("base64"),
     TOMATO_RUNTIME: {
       idFromName: () => "id",
-      get: () => ({ invokeMethod }),
+      get: () => ({
+        invokeMethod,
+        runAccount: async (task: () => Promise<void>) => task(),
+      }),
     },
   } as unknown as Env;
   return {
@@ -144,6 +152,155 @@ async function callAdapter(
   } as any);
   return res;
 }
+
+async function boundAdapter() {
+  const h = makeAdapterEnv();
+  const accounts = tomatoAccounts(h.env);
+  const bind = () =>
+    accounts.connectCookie(async () => ({
+      account_id: "42",
+      display_name: null,
+      credentials: {},
+    }));
+  await bind();
+  h.raw.exec(
+    "INSERT INTO tomato_books(book_id,title,created_at,updated_at) VALUES('123','book',1,1)",
+  );
+  return { ...h, bind };
+}
+it.each([99, 100, 101])(
+  "binding isolation replaces old paragraph progress with chapter summary at %i",
+  async (ts) => {
+    const { raw, env, invokeMethod } = await boundAdapter();
+    raw.exec(
+      "INSERT INTO tomato_progress(book_id,item_id,paragraph_id,paragraph_offset,read_timestamp_ms,source,synced_at) VALUES('123','456','7',8,100,'local_write',1)",
+    );
+    invokeMethod.mockResolvedValue({
+      ok: true,
+      value: {
+        list: [{ book_id: "123", item_id: "456", read_timestamp_ms: ts }],
+        trace: [],
+      },
+    } as any);
+    for (const force_refresh of [true, true, false]) {
+      const { result } = (await (
+        await callAdapter(env, "get_progress", { force_refresh })
+      ).json()) as any;
+      expect(result.structuredContent.items).toMatchObject([
+        {
+          book_id: "123",
+          precision: "chapter",
+          paragraph_id: null,
+          paragraph_offset: 0,
+          read_timestamp_ms: ts,
+        },
+      ]);
+    }
+    expect(
+      raw.prepare("SELECT source FROM tomato_progress").get()?.source,
+    ).toBe("upstream");
+  },
+);
+it("binding isolation replaces older-generation progress on upload but retains same-generation precision", async () => {
+  const { raw, env, invokeMethod } = await boundAdapter();
+  raw.exec(
+    "INSERT INTO tomato_progress(book_id,item_id,chapter_title,chapter_order,read_timestamp_ms,source,synced_at) VALUES('123','456','old',7,1800000000000,'upstream',1)",
+  );
+  const args = {
+    book_id: "123",
+    item_id: "456",
+    paragraph_id: 3,
+    paragraph_offset: 2,
+    read_timestamp_ms: 1700000000000,
+  };
+  invokeMethod.mockResolvedValueOnce({ ok: true, value: { trace: [] } } as any);
+  const { result } = (await (
+    await callAdapter(env, "put_progress", args)
+  ).json()) as any;
+  expect(result.isError).not.toBe(true);
+  expect(raw.prepare("SELECT * FROM tomato_progress").get()).toMatchObject({
+    chapter_order: null,
+    chapter_title: "",
+    paragraph_id: "3",
+    paragraph_offset: 2,
+    read_timestamp_ms: args.read_timestamp_ms,
+  });
+  invokeMethod.mockResolvedValueOnce({
+    ok: true,
+    value: {
+      list: [
+        {
+          book_id: "123",
+          item_id: "456",
+          read_timestamp_ms: args.read_timestamp_ms,
+        },
+      ],
+      trace: [],
+    },
+  } as any);
+  const refreshed = (await (
+    await callAdapter(env, "get_progress", { force_refresh: true })
+  ).json()) as any;
+  expect(refreshed.result.structuredContent.items[0]).toMatchObject({
+    precision: "paragraph",
+    paragraph_id: 3,
+    paragraph_offset: 2,
+  });
+});
+it("binding isolation clears group and shelf times on re-add", async () => {
+  const { raw, env, invokeMethod } = await boundAdapter();
+  raw.exec(
+    "INSERT INTO tomato_shelf(book_id,group_id,group_name,add_shelf_time,last_operate_time,synced_at) VALUES('123','7','old',4,5,1)",
+  );
+  invokeMethod.mockResolvedValue({ ok: true, value: { trace: [] } } as any);
+  const { result } = (await (
+    await callAdapter(env, "update_shelf", { action: "add", book_ids: ["123"] })
+  ).json()) as any;
+  expect(result.isError).not.toBe(true);
+  expect(raw.prepare("SELECT * FROM tomato_shelf").get()).toMatchObject({
+    group_id: "",
+    group_name: "",
+    add_shelf_time: 0,
+    last_operate_time: 0,
+    in_shelf: 1,
+  });
+});
+it.each(["get_progress", "list_shelf"])(
+  "binding isolation discards late %s after same-account rebind",
+  async (tool) => {
+    const { raw, env, invokeMethod, bind } = await boundAdapter();
+    invokeMethod.mockImplementationOnce(async () => {
+      // Rebind after dispatch, before the previous request hands its result to storage.
+      await bind();
+      const row = { book_id: "999", item_id: "456", read_timestamp_ms: 101 };
+      return {
+        ok: true,
+        value: {
+          trace: [],
+          list: [row],
+          json: { code: 0, data: { book_shelf_info_all: [row] } },
+        },
+      } as any;
+    });
+    const pending = callAdapter(env, tool, {
+      force_refresh: true,
+      ...(tool === "list_shelf" ? { enrich: false } : {}),
+    });
+    const { result } = (await (await pending).json()) as any;
+    expect((await tomatoAccounts(env).binding()).epoch).toBe(2);
+    expect(
+      raw
+        .prepare(
+          "SELECT shelf_fetched_at,progress_fetched_at FROM tomato_app_state",
+        )
+        .get(),
+    ).toEqual({ shelf_fetched_at: null, progress_fetched_at: null });
+    expect(
+      raw.prepare("SELECT book_id FROM tomato_books WHERE book_id='999'").get(),
+    ).toBeUndefined();
+    expect(result.isError).toBe(true);
+  },
+);
 
 it("rejects an unconfirmed purge before any library operation", async () => {
   const { env, invokeMethod } = makeAdapterEnv();

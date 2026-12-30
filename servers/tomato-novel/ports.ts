@@ -27,6 +27,7 @@ export interface TomatoApi {
 
 export type AccountMirror = {
   connected: boolean;
+  connected_at?: number | null;
   session_status: "unbound" | "active" | "expired" | "unknown";
   account_id: string | null;
   display_name: string | null;
@@ -42,6 +43,9 @@ export interface TomatoToolContext {
   now: () => number;
   wakeArchive: () => Promise<void>;
   runArchiveSliceNow?: (bookId: string) => Promise<unknown>;
+  account?: AccountMirror;
+  accountScope?: string;
+  withActiveBinding?: (write: () => Promise<void>) => Promise<void>;
   verifyAccount?: () => Promise<AccountMirror>;
 }
 

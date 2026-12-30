@@ -24,7 +24,7 @@ export const rules: Record<string, string> = {
   files: "通过 gateway/policy/files.ts 访问 FILES。",
   library: "通过 gateway/policy/library.ts 访问 LIBRARY。",
   "credential-vault":
-    "应用通过 gateway/policy/app-accounts.ts 管理凭证，番茄使用原保管模块。",
+    "仅 gateway/policy/app-accounts.ts 可读取 CREDENTIAL_ENC_KEY，请改用 createAppAccountPort 管理凭证或 vaultConfigured 检查配置。",
   import: "检查分层依赖，移除越界导入。",
   signal: "向 fetch 传递 signal。",
   redirect: "使用手动重定向。",

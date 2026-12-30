@@ -1,24 +1,15 @@
 import type { FailureCode } from "../../../shared/failure";
-import type {
-  SafeAccountDto,
-  ProviderStatus,
-  QrStartDto,
-  QrPollDto,
-  DisconnectDto,
-} from "../../../shared/app-account-types";
+import type { LaneRuntimePorts } from "../../../servers/tomato-novel/protocol/lanes";
 import type { PublicRecipes } from "../../../servers/tomato-novel/protocol/engine-public";
 import type { UserRecipes } from "../../../servers/tomato-novel/protocol/engine-user";
 import type { TomatoProtocolEngine } from "../../../servers/tomato-novel/protocol/engine";
 
-export type RpcErr = {
-  ok: false;
-  status: number;
-  code: string;
-  message: string;
-  retryable?: boolean;
-  retryAfterSec?: number | undefined;
-};
-export type RpcResult<T> = { ok: true; value: T } | RpcErr;
+export type UserSessionPorts = Required<
+  Pick<
+    LaneRuntimePorts,
+    "getUserSession" | "applyUserSetCookies" | "markUserExpired"
+  >
+>;
 export type MethodRpcResult =
   | { ok: true; value: unknown }
   | {
@@ -81,24 +72,15 @@ type Calls<T extends object> = {
 export type TypedRpcRequest = Calls<PublicRpcMethods> | Calls<UserRpcMethods>;
 
 export type TomatoRuntimeRpc = {
-  invokeMethod(req: {
-    target: "pub" | "usr";
-    method: string;
-    args: unknown[];
-  }): Promise<MethodRpcResult>;
-  getAccountStatus(): Promise<RpcResult<ProviderStatus>>;
-  startQrLogin(ownerHash: string): Promise<RpcResult<QrStartDto>>;
-  pollQrLogin(
-    ownerHash: string,
-    attemptId: string,
-  ): Promise<RpcResult<QrPollDto>>;
-  cancelQrLogin(
-    ownerHash: string,
-    attemptId: string,
-  ): Promise<RpcResult<{ cancelled: true }>>;
-  connectCookie(cookieHeader: string): Promise<RpcResult<SafeAccountDto>>;
-  verifySession(): Promise<RpcResult<SafeAccountDto>>;
-  disconnectSession(upstreamLogout: boolean): Promise<RpcResult<DisconnectDto>>;
+  invokeMethod(
+    req: {
+      target: "pub" | "usr";
+      method: string;
+      args: unknown[];
+    },
+    session?: UserSessionPorts,
+  ): Promise<MethodRpcResult>;
+  runAccount(task: () => Promise<void>): Promise<void>;
   wakeArchive(): Promise<{ ok: true }>;
   runArchiveSlice(bookId?: string): Promise<unknown>;
   reconcileFromCron(): Promise<{

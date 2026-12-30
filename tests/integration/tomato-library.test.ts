@@ -458,11 +458,7 @@ it30(
     ).toBe(true);
 
     // Personalized mall (API-082) snapshots forced lane='user' and account-scoped.
-    await tdb
-      .prepare(
-        "UPDATE tomato_app_state SET account_id = 'user-one' WHERE id = 1",
-      )
-      .run();
+
     const mallMock: any = vi.fn(async () => ({
       json: {
         code: 0,
@@ -477,6 +473,7 @@ it30(
     }));
     const mallCtx: TomatoToolContext = {
       ...ctx,
+      accountScope: "epoch:1",
       api: { pub: { discover: mallMock } as any, usr: {} as any },
     };
     // Force bookCards non-empty by returning card-like node so meaningful passes.
@@ -513,11 +510,7 @@ it30(
       },
       mallCtx,
     );
-    await tdb
-      .prepare(
-        "UPDATE tomato_app_state SET account_id = 'user-two' WHERE id = 1",
-      )
-      .run();
+    mallCtx.accountScope = "epoch:2";
     await handleDiscoverCatalog(
       {
         mode: "mall",

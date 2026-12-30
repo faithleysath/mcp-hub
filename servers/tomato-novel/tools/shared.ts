@@ -1,3 +1,4 @@
+import { TomatoError } from "../errors";
 import { makeFreshness } from "../../../shared/contracts";
 import type { BaseMeta } from "../freshness/matrix";
 import {
@@ -62,11 +63,16 @@ export function localMeta<S extends BaseMeta["source"] = "local_d1">(
   };
 }
 
+export function bindingStart(ctx: TomatoToolContext) {
+  if (ctx.account && !ctx.account.connected)
+    throw new TomatoError("TOOL_NOT_ALLOWED", "Account unavailable", {
+      reason: ctx.account.session_status === "expired" ? "expired" : "connect",
+    });
+  return ctx.account?.connected_at ?? 0;
+}
 export async function accountScope(ctx: TomatoToolContext): Promise<string> {
-  const row = await ctx.db
-    .prepare("SELECT account_id FROM tomato_app_state WHERE id = 1")
-    .first<{ account_id: string | null }>();
-  return row?.account_id || "bound";
+  bindingStart(ctx);
+  return ctx.accountScope ?? "bound";
 }
 
 export function bookRowToCard(r: Record<string, unknown> | null) {

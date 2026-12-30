@@ -162,14 +162,7 @@ export async function handleGetLibraryStatus(
 ) {
   const trace: string[] = [];
   const verifiedLive = Boolean(args.verify_account && ctx.verifyAccount);
-  if (verifiedLive) {
-    await ctx.verifyAccount!();
-  }
-  const state = await ctx.db
-    .prepare(
-      "SELECT connected, session_status, account_id, display_name, last_verified_at FROM tomato_app_state WHERE id = 1",
-    )
-    .first<Record<string, unknown>>();
+  const state = verifiedLive ? await ctx.verifyAccount!() : ctx.account;
   const one = async (sql: string) =>
     (await ctx.db.prepare(sql).first<{ n: number }>())?.n ?? 0;
   const library = {

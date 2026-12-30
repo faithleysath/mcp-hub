@@ -1,7 +1,7 @@
 import type { AccountSlug } from "../../shared/services";
-export type ManagedSlug = Exclude<AccountSlug, "tomato-novel">;
+
 export const dbNow = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
-export function createLeasePort(db: D1Database, slug: ManagedSlug) {
+export function createLeasePort(db: D1Database, slug: AccountSlug) {
   return async (resource: "refresh" | "playlists", ttlMs: number) => {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0)
       throw Error("INVALID_LEASE");

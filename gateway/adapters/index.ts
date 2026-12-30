@@ -1,4 +1,4 @@
-import { vaultConfigured } from "./tomato/vault-crypto";
+import { vaultConfigured } from "../policy/app-accounts";
 import { hasLibrary } from "../policy/library";
 import { hasBucket } from "../policy/files";
 import { policy } from "../../shared/policy";

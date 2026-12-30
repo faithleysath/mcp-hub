@@ -178,13 +178,29 @@ export function lint(
     vars,
     errors.add,
   );
+  const raw = (n: Node) => n.getText(file);
   if (path.startsWith("tests/")) {
-    function scan(n: Node) {
+    function scan(n: Node, assignment = false) {
       if (ast.isVariableDeclaration(n) && n.initializer)
         vars.set(n.name.getText(file), n.initializer);
       offset = n.getStart(file);
       inspect(n);
-      n.forEachChild(scan);
+      // A fixture may inject a synthetic binding. Reads still go through the policy.
+      if (
+        readsKey(n) &&
+        !(
+          !assignment &&
+          ast.isPropertyAssignment(n) &&
+          ast.isIdentifier(n.name)
+        )
+      )
+        errors.add("credential-vault");
+      n.forEachChild((child) =>
+        scan(
+          child,
+          assignment || (ast.isBinaryExpression(n) && child === n.left),
+        ),
+      );
     }
     scan(file);
     return [...ids];
@@ -199,11 +215,7 @@ export function lint(
     /\{[^{}]*\bLIBRARY\b[^{}]*\}\s*=/.test(src)
   )
     errors.add("library");
-  const vault = [
-    "gateway/adapters/tomato/runtime-do.ts",
-    "gateway/adapters/tomato/vault-crypto.ts",
-    "gateway/policy/app-accounts.ts",
-  ].includes(path);
+  const vault = path === "gateway/policy/app-accounts.ts";
   function readsKey(n: Node) {
     let key: Node | undefined = ast.isBindingElement(n)
       ? (n.propertyName ?? n.name)
@@ -307,7 +319,6 @@ export function lint(
     )
       errors.add("import");
   }
-  const raw = (n: Node) => n.getText(file);
   const prop = (n: Node) =>
     raw(n)
       .replace(/\[["'](\w+)["']\]/g, ".$1")
@@ -612,12 +623,15 @@ if (import.meta.main) {
       "shared",
       "catalog",
       "tests",
+      "scripts",
     ])
       for (const file of readdirSync(dir, {
         recursive: true,
         encoding: "utf8",
       })) {
         if (
+          (dir === "scripts" &&
+            (file === "catalog.ts" || file === "build.ts")) ||
           !/\.tsx?$/.test(file) ||
           file.includes("node_modules/") ||
           file.includes(".wrangler/")
@@ -628,10 +642,16 @@ if (import.meta.main) {
         if (
           dir !== "servers" &&
           dir !== "tests" &&
+          dir !== "scripts" &&
           !(await formatted(src, { filepath: p }))
         )
           report(diagnostic("prettier", p));
-        lint(api, p, src, graph, report);
+        // Other CLI scripts are outside the application import graph.
+        if (dir === "scripts") {
+          lint(api, p, src, undefined, (issue) => {
+            if (issue.rule === "credential-vault") report(issue);
+          });
+        } else lint(api, p, src, graph, report);
         if (p === "shared/security.ts") check(p, artifact(p, src));
       }
   } finally {

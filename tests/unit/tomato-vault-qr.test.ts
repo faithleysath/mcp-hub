@@ -1,9 +1,5 @@
 import { it, expect } from "vitest";
-import { createHash, randomBytes } from "node:crypto";
-import {
-  CredentialVault,
-  fromB64u,
-} from "../../gateway/adapters/tomato/vault-crypto";
+import { createHash } from "node:crypto";
 import { encodeQrMatrix } from "../../gateway/apps/qr-matrix";
 import {
   assertLibraryKey,
@@ -11,43 +7,6 @@ import {
   libraryStore,
 } from "../../gateway/policy/library";
 import type { Env } from "../../gateway/env";
-
-it("encrypts credentials with HKDF + AES-256-GCM, random IVs and strict AAD", async () => {
-  const secret = randomBytes(32).toString("base64");
-  const v1 = new CredentialVault(secret);
-  const v2 = new CredentialVault(secret);
-  const secretJar = {
-    sessionid: "super-secret-session-value-999",
-    passport_csrf_token: "csrf-xyz",
-  };
-  const aad = "tomato:v1:user-jar";
-  const c1 = await v1.encryptJson(secretJar, aad);
-  const c2 = await v1.encryptJson(secretJar, aad);
-  expect(c1).not.toBe(c2);
-  expect(c1).toMatch(/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
-  expect(c1).not.toContain("super-secret");
-  expect(c1).not.toContain("csrf-xyz");
-
-  expect(await v2.decryptJson(c1, aad)).toEqual(secretJar);
-  await expect(v1.decryptJson(c1, "tomato:v1:other")).rejects.toMatchObject({
-    code: "MAINTENANCE",
-  });
-
-  const [tag, iv, body] = c1.split(".");
-  if (!body) throw Error("Missing ciphertext");
-  const tampered = `${tag}.${iv}.${body.slice(0, -2)}AA`;
-  await expect(v1.decryptJson(tampered, aad)).rejects.toMatchObject({
-    code: "MAINTENANCE",
-  });
-
-  const wrongKey = new CredentialVault(randomBytes(32).toString("base64"));
-  await expect(wrongKey.decryptJson(c1, aad)).rejects.toMatchObject({
-    code: "MAINTENANCE",
-  });
-  expect(() => new CredentialVault(undefined)).toThrow();
-  expect(() => new CredentialVault("aGVsbG8=")).toThrow();
-  expect(fromB64u("AQID")).toEqual(new Uint8Array([1, 2, 3]));
-});
 
 it("encodes boolean QR matrices matching the cross-checked golden hash", () => {
   const fixed = encodeQrMatrix(

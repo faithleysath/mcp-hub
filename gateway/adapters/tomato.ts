@@ -1,3 +1,8 @@
+import {
+  tomatoAccounts,
+  userSessionPorts,
+  verifyTomato,
+} from "./tomato-account";
 import { accountHint } from "./failures";
 import { toolPolicy } from "../../shared/mcp";
 import { z } from "zod";
@@ -33,7 +38,10 @@ type AdapterCall = {
   body: Uint8Array;
 };
 
-function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
+function remoteApi(
+  stub: TomatoRuntimeRpc,
+  session: ReturnType<typeof userSessionPorts>,
+): TomatoApi {
   const makeProxy = (target: "pub" | "usr") =>
     new Proxy(
       {},
@@ -41,11 +49,19 @@ function remoteApi(stub: TomatoRuntimeRpc): TomatoApi {
         get(_t, prop) {
           if (typeof prop !== "string") return undefined;
           return async (...args: unknown[]) => {
-            const res = await stub.invokeMethod({
-              target,
-              method: prop,
-              args,
-            });
+            const res = await stub.invokeMethod(
+              {
+                target,
+                method: prop,
+                args,
+              },
+              target === "usr" ||
+                (prop === "discover" &&
+                  args[0] === "mall" &&
+                  (args[1] as { personalized?: boolean })?.personalized)
+                ? session
+                : undefined,
+            );
             if (res.ok) return res.value;
             throw new TomatoError(res.code, res.safeMessage, {
               reason: res.reason,
@@ -142,12 +158,32 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
     );
 
   try {
+    const accounts = tomatoAccounts(env);
+    const binding = await accounts.binding();
     const images: StagedImage[] = [];
     const ctx: Parameters<typeof executeTomatoTool>[2] = {
       db: env.TOMATO_DB,
       library: libraryStore(env),
       files: createFilesPort(env, "tomato-novel", images, c.signal),
-      api: remoteApi(stub),
+      api: remoteApi(stub, userSessionPorts(accounts, binding.epoch)),
+      account: binding.account,
+      async withActiveBinding(write) {
+        // Hold the same exclusive lane as login and disconnect until the last D1 write.
+        let changed = false;
+        await stub.runAccount(async () => {
+          const live = await accounts.binding();
+          if (!live.account.connected || live.epoch !== binding.epoch) {
+            changed = true;
+            return;
+          }
+          await write();
+        });
+        if (changed)
+          throw new TomatoError("TOOL_NOT_ALLOWED", "Account session changed", {
+            reason: "connect",
+          });
+      },
+      accountScope: `epoch:${binding.epoch}`,
       signal: AbortSignal.any([c.signal, AbortSignal.timeout(120_000)]),
       now: Date.now,
       wakeArchive: async () => {
@@ -155,21 +191,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       },
       runArchiveSliceNow: async (bookId: string) =>
         stub.runArchiveSlice(bookId),
-      verifyAccount: async () => {
-        const r = await stub.verifySession();
-        if (!r.ok)
-          throw new TomatoError("REQUEST_FAILED", r.message, {
-            retryable: r.retryable ?? true,
-            retryAfterSec: r.retryAfterSec,
-          });
-        return {
-          connected: r.value.connected,
-          session_status: r.value.session_status,
-          account_id: r.value.account_id,
-          display_name: r.value.display_name,
-          last_verified_at: r.value.last_verified_at,
-        };
-      },
+      verifyAccount: () => verifyTomato(env),
     };
     const { data, trace, refreshErrorCode } = await executeTomatoTool(
       def.name,
@@ -177,14 +199,15 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       ctx,
     );
     const structuredContent = def.output.parse(data);
-    let lastVerifiedAt: string | null = null;
-    try {
-      const st = await env.TOMATO_DB.prepare(
-        "SELECT last_verified_at FROM tomato_app_state WHERE id = 1",
-      ).first<{ last_verified_at: number | null }>();
-      if (st?.last_verified_at)
-        lastVerifiedAt = new Date(Number(st.last_verified_at)).toISOString();
-    } catch {}
+    const verifiedAt =
+      "account" in structuredContent
+        ? structuredContent.account?.verified_at
+        : undefined;
+    const lastVerifiedAt =
+      verifiedAt ??
+      (binding.account.last_verified_at
+        ? new Date(binding.account.last_verified_at).toISOString()
+        : null);
     const meta = metaBase(structuredContent, lastVerifiedAt, refreshErrorCode);
     meta["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
     const headers = {

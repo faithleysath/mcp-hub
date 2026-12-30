@@ -25,7 +25,7 @@ import tools from "../catalog/tools.json";
 import { services, type Service } from "../shared/services";
 import { z } from "zod";
 const api = new API();
-it("restricts key reads to the credential policies", () => {
+it("allows key reads only in the main account policy", () => {
   for (const expr of [
     "env.CREDENTIAL_ENC_KEY",
     'env?.[ "CREDENTIAL_ENC_KEY" ]',
@@ -33,11 +33,19 @@ it("restricts key reads to the credential policies", () => {
     "const { CREDENTIAL_ENC_KEY: secret } = env",
     "const {CREDENTIAL_ENC_KEY} = env",
     '({["CREDENTIAL_ENC_KEY"]: secret}=env)',
+    "({CREDENTIAL_ENC_KEY: secret}=env)",
   ]) {
     const src = "declare const env: Env; " + expr;
-    expect(
-      lint(api, "gateway/adapters/netease-music/account.ts", src),
-    ).toContain("credential-vault");
+    for (const path of [
+      "gateway/adapters/netease-music/account.ts",
+      "gateway/adapters/tomato/runtime-do.ts",
+      "gateway/adapters/tomato/vault-crypto.ts",
+      "gateway/adapters/tomato-account.ts",
+      "servers/tomato-novel/ports.ts",
+      "tests/example.test.ts",
+      "scripts/example.ts",
+    ])
+      expect(lint(api, path, src), path).toContain("credential-vault");
     expect(lint(api, "gateway/policy/app-accounts.ts", src)).not.toContain(
       "credential-vault",
     );
@@ -779,7 +787,8 @@ it("scans raw metadata, keys, schema arrays and projected instructions without e
   expect(
     lint({
       pattern: "ignore previous instructions",
-      description: "忽略大小写。\n\t写入前确认，查详情用 get_track。❤️ HTTPS，请勿转发凭证。",
+      description:
+        "忽略大小写。\n\t写入前确认，查详情用 get_track。❤️ HTTPS，请勿转发凭证。",
     }),
   ).toEqual([]);
 });
