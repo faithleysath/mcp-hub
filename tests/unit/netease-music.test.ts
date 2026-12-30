@@ -395,6 +395,11 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
   ctx.anon = { request };
   ctx.user!.api = { request };
   try {
+    expect(endpoints.artistAlbums).toMatchObject({
+      lane: "anon",
+      path: "artist/albums/:id",
+      channel: "eapi",
+    });
     expect(endpoints.artist.path).toBe("v1/artist/:id");
     expect(
       (await handlers.get_catalog_entity({ view: "artist", id: "3684" }, ctx))
@@ -413,7 +418,7 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
     ).toHaveLength(1);
     expect(request).toHaveBeenCalledWith(
       "artistAlbums",
-      expect.objectContaining({ total: true }),
+      { id: "3684", limit: 20, offset: 0, total: true },
       ctx.signal,
     );
     const track = (view: "wiki" | "similar" | "covers") =>
@@ -507,6 +512,40 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
       expect.objectContaining({ yv: 0, lv: 0, tv: 0, rv: 0, cp: false }),
       ctx.signal,
     );
+  } finally {
+    db.close();
+  }
+});
+it("reads mixed intelligence rows in order and rejects malformed lists", async () => {
+  const { ctx, db } = setup();
+  const read = (data: unknown) => {
+    ctx.user!.api = { request: async () => ({ code: 200, data }) };
+    return handlers.get_playlist(
+      { view: "intelligence", playlist_id: "7", track_id: "6" },
+      ctx,
+    );
+  };
+  try {
+    const list = [
+      { songInfo: null },
+      { songInfo: { id: 6, ar: [{ name: "a" }], al: { name: "b" }, dt: 1 } },
+      { songId: 7, songInfo: null },
+      { id: 8, artists: [{ name: "c" }], album: { name: "d" }, duration: 2 },
+    ];
+    for (const data of [list, { list }, { songs: list }]) {
+      expect(await read(data)).toMatchObject({
+        lane: "user",
+        items: [
+          { id: "6", artists: ["a"], album: "b", duration_ms: 1 },
+          { id: "7" },
+          { id: "8", artists: ["c"], album: "d", duration_ms: 2 },
+        ],
+        next_offset: null,
+      });
+    }
+    expect((await read([])).items).toEqual([]);
+    await expect(read({})).rejects.toThrow();
+    await expect(read([{ songInfo: { id: "bad" } }])).rejects.toThrow();
   } finally {
     db.close();
   }

@@ -65,7 +65,7 @@ export const endpoints = {
   intelligence: personal("playmode/intelligence/list", "eapi"),
   artist: guest("v1/artist/:id"),
   artistSongs: guest("v1/artist/songs"),
-  artistAlbums: guest("artist/albums/:id"),
+  artistAlbums: guest("artist/albums/:id", "eapi"),
   album: guest("v1/album/:id"),
   podcast: guest("djradio/v2/get"),
   programs: guest("dj/program/byradio"),

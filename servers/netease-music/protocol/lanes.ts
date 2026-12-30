@@ -45,6 +45,16 @@ const response = z.looseObject({
   code: z.number(),
   reason: z.union([z.string(), z.number()]).nullish(),
 });
+const intelligenceResponse = response.extend({
+  code: z.union([
+    z.number(),
+    z
+      .string()
+      .regex(/^-?\d+$/)
+      .transform(Number),
+  ]),
+  reason: response.shape.reason.catch(undefined),
+});
 // Tool calls create separate protocol instances. Only anonymous registration is shared.
 let guest:
   { deviceId: string; until: number; session: Promise<Visitor> } | undefined;
@@ -85,7 +95,9 @@ export function createProtocol(transport: HttpTransport, device: Device) {
       { endpoint, id, body: new URLSearchParams(payload).toString(), cookie },
       signal,
     );
-    const parsed = response.safeParse(reply.data);
+    const parsed = (
+      endpoint === "intelligence" ? intelligenceResponse : response
+    ).safeParse(reply.data);
     if (!parsed.success) throw new MusicError("INVALID_RESPONSE");
     const data = parsed.data;
     if (endpoint !== "qrPoll" || ![800, 801, 802, 803].includes(data.code)) {

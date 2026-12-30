@@ -172,6 +172,7 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
       next_offset: null,
     };
   if (a.view === "intelligence") {
+    const { limit } = bounds(a);
     const data = obj(
       await user(c).api.request(
         "intelligence",
@@ -180,16 +181,28 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
           playlistId: a.playlist_id,
           songId: need(a.track_id),
           startMusicId: need(a.track_id),
-          count: bounds(a).limit,
+          count: limit,
         },
         c.signal,
       ),
     );
+    const payload = obj(data.data);
+    const rows = arr(
+      Array.isArray(data.data) ? data.data : (payload.list ?? payload.songs),
+    );
+    const items = [];
+    for (const row of rows) {
+      const entry = obj(row);
+      const song = obj(entry.songInfo ?? entry);
+      const id = song.id ?? song.songId ?? entry.songId ?? entry.id;
+      if (id == null && (row == null || entry.songInfo === null)) continue;
+      if (id == null) throw new MusicError("INVALID_RESPONSE");
+      items.push(card({ ...song, id }));
+      if (items.length === limit) break;
+    }
     return {
       ...meta("user"),
-      items: arr(data.data)
-        .slice(0, bounds(a).limit)
-        .map((x) => card(obj(x).songInfo)),
+      items,
       next_offset: null,
     };
   }

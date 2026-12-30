@@ -180,6 +180,19 @@ it("cancels only the first waiter while shared guest registration continues", as
     "search",
   ]);
 });
+it("classifies intelligence errors before inspecting song data", async () => {
+  const send = async () => ({
+    data: { code: "-460", reason: {} },
+    cookies: [],
+  });
+  const api = createProtocol({ send }, await stateStore(music).device()).user(
+    identity.credentials,
+    async () => {},
+  );
+  await expect(
+    api.request("intelligence", {}, new AbortController().signal),
+  ).rejects.toMatchObject({ code: "RISK_REJECTED", upstreamCode: -460 });
+});
 it("rejects unknown tags and never retries mutations", async () => {
   expect(playlistTagSchema.safeParse("华语").success).toBe(true);
   expect(playlistTagSchema.safeParse("unknown").success).toBe(false);
