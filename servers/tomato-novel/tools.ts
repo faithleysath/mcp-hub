@@ -12,6 +12,12 @@ const forceInput = z
   .default(false)
   .describe("是否跳过缓存重新查询。");
 
+const ms = z.int();
+const latestChapter = {
+  latest_chapter_id: z.string().optional(),
+  latest_chapter_title: z.string().optional(),
+  latest_chapter_at: ms.optional(),
+};
 const bookCard = z.strictObject({
   book_id: z.string().describe("书号可能超出安全整数精度，保留数字字符串。"),
   title: z.string(),
@@ -23,6 +29,8 @@ const bookCard = z.strictObject({
   score: z.number().optional(),
   word_count: z.int().optional(),
   chapter_count: z.int().optional(),
+  tags: z.array(z.string()).optional(),
+  ...latestChapter,
   creation_status: z.string().optional(),
 });
 
@@ -44,6 +52,25 @@ const commentItem = z.strictObject({
   author_user_id: z.string().optional(),
   service_id: z.int().optional(),
   can_user_del: z.boolean().optional(),
+  create_timestamp: z.int().optional(),
+  score: z.number().optional(),
+  score_suffix_text: z.string().optional(),
+  read_duration: z.int().optional(),
+  listen_duration: z.int().optional(),
+  show_pv: z.int().optional(),
+  forwarded_count: z.int().optional(),
+  read_item_count: z.int().optional(),
+  addition_comment: z.string().optional(),
+  is_author: z.boolean().optional(),
+  is_author_stick: z.boolean().optional(),
+  is_vip: z.boolean().optional(),
+  is_official_cert: z.boolean().optional(),
+  read_book_count: z.int().optional(),
+  image_count: z.int().optional(),
+  reply_to_comment_id: z.string().optional(),
+  reply_to_reply_id: z.string().optional(),
+  reply_to_user: z.string().optional(),
+  sub_reply: z.array(z.string()).optional(),
 });
 
 const shelfItem = z.strictObject({
@@ -51,6 +78,20 @@ const shelfItem = z.strictObject({
   title: z.string(),
   author: z.string(),
   group_name: z.string().optional(),
+  group_id: z.string().optional(),
+  add_shelf_time: ms.optional(),
+  last_operate_time: ms.optional(),
+  modify_time: ms.optional(),
+  synced_at: ms.optional(),
+  progress_rate: z.number().optional(),
+  chapter_order: z.int().optional(),
+  cover_url: z.string().optional(),
+  score: z.number().optional(),
+  word_count: z.int().optional(),
+  category: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  ...latestChapter,
+  has_unread_update: z.boolean().optional(),
   serial_count: z.int().optional(),
   creation_status: z.string().optional(),
   current_item_id: z.string().optional(),
@@ -73,6 +114,11 @@ const progressItem = z.strictObject({
   paragraph_offset: z.int(),
   progress_rate: z.number(),
   read_timestamp_ms: z.int(),
+  source: z.enum(["upstream", "local_write"]).optional(),
+  synced_at: ms.optional(),
+  chapter_count: z.int().optional(),
+  creation_status: z.string().optional(),
+  latest_chapter_id: z.string().optional(),
 });
 
 const messageItem = z.strictObject({
@@ -81,6 +127,10 @@ const messageItem = z.strictObject({
   title: z.string(),
   text: z.string(),
   sender_name: z.string().optional(),
+  sender_user_id: z.string().optional(),
+  item_id: z.string().optional(),
+  reply_id: z.string().optional(),
+  origin_content: z.string().optional(),
   time: z.string(),
   unread: z.boolean(),
   comment_id: z.string().optional(),
@@ -97,6 +147,7 @@ const markItem = z.strictObject({
   quote_text: z.string(),
   note_text: z.string(),
   tags: z.array(z.string()),
+  created_at: z.string(),
   updated_at: z.string(),
 });
 
@@ -155,6 +206,9 @@ export const tools = [
           z.strictObject({
             title: z.string(),
             heat: z.number(),
+            recommend_info: z.string().optional(),
+            display_tags: z.array(z.string()).optional(),
+            is_hot: z.boolean().optional(),
             rank: z.int(),
           }),
         )
@@ -309,7 +363,25 @@ export const tools = [
     output: z.strictObject({
       view: z.string(),
       book: bookCard
-        .extend({ author_id: z.string(), tags: z.array(z.string()) })
+        .extend({
+          author_id: z.string(),
+          tags: z.array(z.string()),
+          read_count: z.int().optional(),
+          read_count_text: z.string().optional(),
+          listen_count: z.int().optional(),
+          all_bookshelf_count: z.int().optional(),
+          sub_abstract: z.string().optional(),
+          role: z.string().optional(),
+          exclusive: z.boolean().optional(),
+          is_ebook: z.boolean().optional(),
+          original_book_name: z.string().optional(),
+          tts_status: z.string().optional(),
+          gender: z.string().optional(),
+          total_price: z.string().optional(),
+          show_vip_tag: z.boolean().optional(),
+          in_bookshelf: z.boolean().optional(),
+          chase_book_state: z.string().optional(),
+        })
         .optional(),
       related_books: z.array(bookCard).optional(),
       author: z
@@ -333,7 +405,13 @@ export const tools = [
         .strictObject({ total_count: z.int(), item_id: z.string() })
         .optional(),
       short_story: z
-        .strictObject({ post_id: z.string(), text: z.string() })
+        .strictObject({
+          post_id: z.string(),
+          title: z.string().optional(),
+          relate_book_id: z.string().optional(),
+          relate_item_id: z.string().optional(),
+          text: z.string(),
+        })
         .optional(),
       resolved: z
         .strictObject({
@@ -382,11 +460,19 @@ export const tools = [
       book_id: z.string().optional(),
       total_chapters: z.int().optional(),
       archived_chapters: z.int().optional(),
+      toc_md5: z.string().optional(),
       chapters: z
         .array(
           z.strictObject({
-            item_id: z.string().describe("章节编号，区别于目录序号。"),
-            order: z.int(),
+            item_id: z.string(),
+            order: z.int().optional(),
+            book_id: z.string().optional(),
+            content_md5: z.string().optional(),
+            summary_text: z.string().optional(),
+            active_char_count: z.int().optional(),
+            active_para_count: z.int().optional(),
+            has_version_update: z.boolean().optional(),
+            body_fetched_at: ms.optional(),
             title: z.string(),
             volume_name: z.string(),
             version: z.string(),
@@ -470,7 +556,12 @@ export const tools = [
         .max(10000)
         .default(0)
         .describe("跳过的命中章节数。"),
-      limit: z.int().min(1).max(30).default(10).describe("每页按章合并后的命中项数。"),
+      limit: z
+        .int()
+        .min(1)
+        .max(30)
+        .default(10)
+        .describe("每页按章合并后的命中项数。"),
       force_refresh: forceInput,
     }),
     output: z.strictObject({
@@ -587,7 +678,14 @@ export const tools = [
       comments: z.array(commentItem).optional(),
       highlights: z
         .array(
-          z.strictObject({ text: z.string(), para_index: z.int().optional() }),
+          z.strictObject({
+            text: z.string(),
+            para_index: z.int().optional(),
+            item_id: z.string().optional(),
+            comment_count: z.int().optional(),
+            tag: z.string().optional(),
+            tags: z.array(z.string()).optional(),
+          }),
         )
         .optional(),
       topics: z
@@ -640,6 +738,8 @@ export const tools = [
           likes: z.int(),
           topics: z.int(),
           notifications: z.int(),
+          fans: z.int().optional(),
+          im: z.int().optional(),
         })
         .optional(),
       items: z.array(messageItem).optional(),
@@ -737,7 +837,8 @@ export const tools = [
   readTool({
     name: "list_shelf",
     title: "书架与阅读历史",
-    description: "查看个人书架分组、追更列表或阅读历史，了解作品归档情况。",
+    description:
+      "查看个人书架分组、追更列表或阅读历史，对照最新章节与当前阅读位置。精确段落用 get_progress。",
     openWorld: true,
     input: z.strictObject({
       view: z
@@ -822,6 +923,8 @@ export const tools = [
     output: z.strictObject({
       view: z.string(),
       items: z.array(progressItem).optional(),
+      total_chapters: z.int().optional(),
+      read_count: z.int().optional().describe("本次上游快照去重后的已读章数。"),
       read_item_ids: z
         .array(z.string())
         .optional()
@@ -889,7 +992,8 @@ export const tools = [
   readTool({
     name: "list_marks",
     title: "划线书签与笔记",
-    description: "合并查看线上划线、书签和本地笔记，可按书统计。",
+    description:
+      "合并查看个人云端标注和本地笔记，可按书统计。社区热门划线用 list_community。",
     openWorld: true,
     input: z.strictObject({
       view: z
@@ -920,6 +1024,12 @@ export const tools = [
           z.strictObject({
             book_id: z.string(),
             title: z.string(),
+            author: z.string().optional(),
+            cover_url: z.string().optional(),
+            last_mark_at: z
+              .string()
+              .optional()
+              .describe("镜像内最近标注时间，ISO 格式。"),
             remote_highlights: z.int(),
             remote_bookmarks: z.int(),
             local_notes: z.int(),
@@ -1044,7 +1154,7 @@ export const tools = [
     name: "get_library_status",
     title: "账号与书库状态",
     description:
-      "查看账号是否已连接，了解书库规模、索引覆盖情况和归档进度。若账号需要重新连接，请将 account.connect_url 发给用户。",
+      "查看账号连接、同步和备份时间、索引占用与归档进度。若账号需要重新连接，请将 account.connect_url 发给用户。",
     openWorld: false,
     input: z.strictObject({
       book_id: idStr.optional().describe("指定书号可查看该书详情。"),
@@ -1060,6 +1170,9 @@ export const tools = [
         display_name: z.string().optional(),
         account_id: z.string().optional(),
         verified_at: z.string().optional(),
+        connected_at: ms.optional(),
+        auth_method: z.enum(["qr", "cookie"]).optional(),
+        last_error_code: z.string().optional(),
         connect_url: z.string(),
       }),
       library: z.strictObject({
@@ -1068,6 +1181,14 @@ export const tools = [
         archived_chapters: z.int(),
         fulltext_indexed_books: z.int(),
         local_marks: z.int(),
+        shelf_fetched_at: ms.optional(),
+        progress_fetched_at: ms.optional(),
+        history_fetched_at: ms.optional(),
+        marks_fetched_at: ms.optional(),
+        chapter_body_fts_bytes: z.int(),
+        batch_backoff_until: ms.optional(),
+        snapshot_week: z.string().optional(),
+        snapshot_at: ms.optional(),
       }),
       jobs: z
         .array(jobSummary)
@@ -1075,6 +1196,12 @@ export const tools = [
       book_status: z
         .strictObject({
           book_id: z.string(),
+          title: z.string().optional(),
+          creation_status: z.string().optional(),
+          latest_chapter_title: z.string().optional(),
+          latest_chapter_at: ms.optional(),
+          detail_fetched_at: ms.optional(),
+          toc_fetched_at: ms.optional(),
           total_chapters: z.int(),
           archived_chapters: z.int(),
           fulltext_indexed: z

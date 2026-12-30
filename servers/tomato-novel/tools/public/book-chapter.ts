@@ -1,13 +1,54 @@
 import { selectByIds } from "../../../../shared/d1";
+import { jsonBytes } from "../../../../shared/search-budget";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { bookWindowSec, FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot } from "../../freshness/coordinator";
 import { parseChapterHtml } from "../../protocol/device";
-import { asArray, asRecord, bool, dig, num, optNum, optStr, str } from "../../protocol/json";
-import { readStoredChapter, saveChapterBody, syncDirectoryRows, upsertBooks } from "../../storage/library-store";
+import {
+  asArray,
+  asRecord,
+  bool,
+  dig,
+  num,
+  optNum,
+  optStr,
+  str,
+} from "../../protocol/json";
+import {
+  readStoredChapter,
+  saveChapterBody,
+  syncDirectoryRows,
+  upsertBooks,
+} from "../../storage/library-store";
 import type { TomatoToolContext } from "../../ports";
-import { bookCards, detailBook, parseAuthorData, parseCategories, parseComments, parseHighlights, parseHotTerms, parseParaCounts, parseSearchBooks, parseSuggestions, parseTopics, parseMallChannels, parseTags, rawCommunityListLength, toInt, cleanText } from "../parsers";
-import { accountScope, bookRowToCard, getChapterRow, loadChapterFromR2, localMeta, pickBase, sliceParagraphs } from "../shared";
+import {
+  bookCards,
+  detailBook,
+  detailFields,
+  parseAuthorData,
+  parseCategories,
+  parseComments,
+  parseHighlights,
+  parseHotTerms,
+  parseParaCounts,
+  parseSearchBooks,
+  parseSuggestions,
+  parseTopics,
+  parseMallChannels,
+  parseTags,
+  rawCommunityListLength,
+  toInt,
+  cleanText,
+} from "../parsers";
+import {
+  accountScope,
+  bookRowToCard,
+  getChapterRow,
+  loadChapterFromR2,
+  localMeta,
+  pickBase,
+  sliceParagraphs,
+} from "../shared";
 import type { ToolInput } from "../../tools";
 
 type BookRow = {
@@ -52,10 +93,27 @@ export async function handleGetBook(
   }
   if (view === "detail") {
     const bookId = requireId(args.book_id, "book_id");
-    const local = await ctx.db
-      .prepare("SELECT * FROM tomato_books WHERE book_id = ?")
-      .bind(bookId)
-      .first<BookRow>();
+    const load = () =>
+      ctx.db
+        .prepare(
+          `SELECT b.*,s.payload_json,h.in_shelf FROM tomato_books b
+      LEFT JOIN tomato_snapshots s ON s.cache_key='detail:'||b.book_id AND s.fetched_at=b.detail_fetched_at
+      LEFT JOIN tomato_shelf h ON h.book_id=b.book_id AND h.synced_at>=?
+      WHERE b.book_id=?`,
+        )
+        .bind(
+          ctx.account && !ctx.account.connected
+            ? Number.MAX_SAFE_INTEGER
+            : (ctx.account?.connected_at ?? 0),
+          bookId,
+        )
+        .first<BookRow>();
+    const local = await load();
+    const card = (row: BookRow) => ({
+      ...bookRowToCard(row),
+      ...JSON.parse(String(row.payload_json ?? "{}")),
+      ...(row.in_shelf != null ? { in_bookshelf: row.in_shelf === 1 } : {}),
+    });
     const windowSec = bookWindowSec(local?.creation_status ?? undefined);
     if (
       local &&
@@ -64,19 +122,9 @@ export async function handleGetBook(
       Number(local.detail_fetched_at) > 0 &&
       ctx.now() - Number(local.detail_fetched_at) <= windowSec * 1000
     ) {
-      let tags: string[] = [];
-      try {
-        tags = JSON.parse(local.tags_json || "[]");
-      } catch {
-        tags = [];
-      }
       return {
         view,
-        book: {
-          ...bookRowToCard(local),
-          author_id: String(local.author_id ?? ""),
-          tags,
-        },
+        book: card(local),
         ...localMeta(ctx, {
           windowSec,
           fetchedAtMs: Number(local.detail_fetched_at),
@@ -87,21 +135,26 @@ export async function handleGetBook(
     try {
       const r = await ctx.api.pub.bookDetail(bookId);
       const data = asRecord(r.data);
-      await upsertBooks(ctx.db, [detailBook(bookId, data)], ctx.now(), {
+      const now = ctx.now();
+      await upsertBooks(ctx.db, [detailBook(bookId, data, now)], now, {
         fullDetail: true,
       });
-      const row = await ctx.db
-        .prepare("SELECT * FROM tomato_books WHERE book_id = ?")
-        .bind(bookId)
-        .first<BookRow>();
-      const tags = parseTags(data.tags ?? row?.tags_json ?? undefined);
+      await ctx.db
+        .prepare(
+          `INSERT INTO tomato_snapshots(cache_key,lane,api_id,tier,entity_id,payload_json,fetched_at) VALUES(?,'public','API-088','F2',?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`,
+        )
+        .bind(
+          "detail:" + bookId,
+          bookId,
+          JSON.stringify(detailFields(data)),
+          now,
+        )
+        .run();
+      const row = await load();
+      if (!row) throw new TomatoError("REQUEST_FAILED", "Book unavailable");
       return {
         view,
-        book: {
-          ...bookRowToCard(row),
-          author_id: String(row?.author_id ?? data.author_id ?? ""),
-          tags,
-        },
+        book: card(row),
         ...localMeta(ctx, {
           windowSec: bookWindowSec(row?.creation_status ?? undefined),
           source: "upstream",
@@ -114,11 +167,7 @@ export async function handleGetBook(
       if (local?.title) {
         return {
           view,
-          book: {
-            ...bookRowToCard(local),
-            author_id: String(local.author_id ?? ""),
-            tags: parseTagsFromJson(local.tags_json),
-          },
+          book: card(local),
           ...localMeta(ctx, {
             windowSec,
             stale: true,
@@ -156,9 +205,7 @@ export async function handleGetBook(
   if (["related", "share", "urge"].includes(view))
     requireId(args.book_id, "book_id");
   if (view === "author" && !args.author_id && !args.book_id)
-    throw new TomatoInputError(
-      "作者视图需提供 author_id 或 book_id",
-    );
+    throw new TomatoInputError("作者视图需提供 author_id 或 book_id");
   if (view === "short_story") requireId(args.post_id, "post_id");
   let shortUrlTarget: string | undefined;
   if (view === "short_url") {
@@ -197,9 +244,7 @@ export async function handleGetBook(
       .first<{ item_id: string }>();
     itemId = last?.item_id;
     if (!itemId)
-      throw new TomatoInputError(
-        "本地无章节时，催更视图需提供 item_id",
-      );
+      throw new TomatoInputError("本地无章节时，催更视图需提供 item_id");
   }
 
   const snap = await readWithSnapshot({
@@ -218,7 +263,7 @@ export async function handleGetBook(
         : {}),
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 2,
+      pv: 3,
     },
     tier: view === "urge" ? "F2" : view === "short_story" ? "F3" : "F1",
     windowSec: windowMap[view]!,
@@ -227,15 +272,18 @@ export async function handleGetBook(
     nowFn: ctx.now,
     signal: ctx.signal,
     fetcher: async () => {
-      const r = await ctx.api.pub.bookView(view as Parameters<TomatoToolContext["api"]["pub"]["bookView"]>[0], {
-        ...(args.book_id ? { book_id: args.book_id } : {}),
-        ...(itemId ? { item_id: itemId } : {}),
-        ...(authorId ? { author_id: authorId } : {}),
-        ...(args.post_id ? { post_id: args.post_id } : {}),
-        ...(args.url ? { url: args.url } : {}),
-        limit: args.limit ?? 15,
-        offset: args.offset ?? 0,
-      });
+      const r = await ctx.api.pub.bookView(
+        view as Parameters<TomatoToolContext["api"]["pub"]["bookView"]>[0],
+        {
+          ...(args.book_id ? { book_id: args.book_id } : {}),
+          ...(itemId ? { item_id: itemId } : {}),
+          ...(authorId ? { author_id: authorId } : {}),
+          ...(args.post_id ? { post_id: args.post_id } : {}),
+          ...(args.url ? { url: args.url } : {}),
+          limit: args.limit ?? 15,
+          offset: args.offset ?? 0,
+        },
+      );
       const data = asRecord(r.data);
       const value: Record<string, unknown> = {};
       let meaningful = false;
@@ -277,6 +325,9 @@ export async function handleGetBook(
           : "";
         value.short_story = {
           post_id: String(args.post_id ?? ""),
+          title: cleanText(data.title, 200) || undefined,
+          relate_book_id: cleanText(data.relate_book_id, 24) || undefined,
+          relate_item_id: cleanText(data.relate_item_id, 24) || undefined,
           text,
         };
         meaningful = Boolean(parsed?.valid && text.trim());
@@ -308,12 +359,25 @@ function assertWapShareUrl(raw: string): string {
   );
 }
 
-function parseTagsFromJson(s: unknown): string[] {
-  try {
-    return JSON.parse(String(s || "[]"));
-  } catch {
-    return [];
-  }
+function directoryEntry(r: Record<string, unknown>) {
+  return {
+    item_id: String(r.item_id),
+    book_id: String(r.book_id),
+    order: Number(r.chapter_order),
+    title: String(r.title ?? ""),
+    volume_name: String(r.volume_name ?? ""),
+    version: String(r.upstream_version ?? ""),
+    archived: Boolean(r.active_r2_key),
+    word_count: r.word_count != null ? Number(r.word_count) : undefined,
+    content_md5: r.content_md5 || undefined,
+    active_char_count: r.active_char_count ?? undefined,
+    active_para_count: r.active_para_count ?? undefined,
+    body_fetched_at: r.body_fetched_at || undefined,
+    has_version_update:
+      r.active_r2_key && r.upstream_version && r.body_source_version
+        ? r.upstream_version !== r.body_source_version
+        : undefined,
+  };
 }
 
 export async function handleGetDirectory(
@@ -323,12 +387,17 @@ export async function handleGetDirectory(
   const mode = args.mode ?? "toc";
   if (mode === "toc") {
     const bookId = requireId(args.book_id, "book_id");
-    let book = await ctx.db
+    const book = await ctx.db
       .prepare(
-        "SELECT creation_status, toc_fetched_at FROM tomato_books WHERE book_id = ?",
+        "SELECT creation_status,toc_md5, toc_fetched_at FROM tomato_books WHERE book_id = ?",
       )
       .bind(bookId)
-      .first<{ creation_status: string; toc_fetched_at: number }>();
+      .first<{
+        creation_status: string;
+        toc_fetched_at: number;
+        toc_md5: string;
+      }>();
+    let tocMd5 = book?.toc_md5;
     const windowSec = bookWindowSec(book?.creation_status);
     const localCount = await ctx.db
       .prepare("SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ?")
@@ -348,6 +417,7 @@ export async function handleGetDirectory(
       try {
         const r = await ctx.api.pub.directory(bookId);
         await syncDirectoryRows(ctx.db, bookId, r.items, r.tocMd5, ctx.now());
+        tocMd5 = r.tocMd5 || tocMd5;
         trace = r.trace;
         refreshMeta = localMeta(ctx, {
           windowSec,
@@ -380,26 +450,21 @@ export async function handleGetDirectory(
       .first<{ n: number }>();
     const rows = await ctx.db
       .prepare(
-        "SELECT item_id, chapter_order, title, volume_name, upstream_version, word_count, active_r2_key FROM tomato_chapters WHERE book_id = ? ORDER BY chapter_order ASC LIMIT ? OFFSET ?",
+        "SELECT * FROM tomato_chapters WHERE book_id = ? ORDER BY chapter_order ASC LIMIT ? OFFSET ?",
       )
       .bind(bookId, args.limit ?? 50, args.offset ?? 0)
       .all<Record<string, unknown>>();
-    const chapters = rows.results.map((r) => ({
-      item_id: String(r.item_id),
-      order: Number(r.chapter_order),
-      title: String(r.title ?? ""),
-      volume_name: String(r.volume_name ?? ""),
-      version: String(r.upstream_version ?? ""),
-      ...(r.word_count !== null && r.word_count !== undefined
-        ? { word_count: Number(r.word_count) }
-        : {}),
-      archived: Boolean(r.active_r2_key),
+    let chapters = rows.results.map((r) => ({
+      ...directoryEntry(r),
+      summary_text: r.summary_text || undefined,
     }));
+    while (chapters.length > 1 && jsonBytes(chapters) > 18000) chapters.pop();
     const totalN = total?.n ?? 0;
     const hasMore = (args.offset ?? 0) + chapters.length < totalN;
     return {
       mode,
       book_id: bookId,
+      toc_md5: tocMd5 || undefined,
       total_chapters: totalN,
       archived_chapters: arch?.n ?? 0,
       chapters,
@@ -418,7 +483,7 @@ export async function handleGetDirectory(
     const data = asArray(r.data);
     const localRes = await selectByIds<Record<string, unknown>>(ctx.db, ids, {
       before:
-        "SELECT item_id, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id",
+        "SELECT item_id,book_id,content_md5, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id",
     });
     const localMap = new Map(localRes.map((row) => [String(row.item_id), row]));
     const items = data.map((it: unknown, i: number) => {
@@ -427,6 +492,11 @@ export async function handleGetDirectory(
       const local = localMap.get(itemId);
       return {
         item_id: itemId,
+        book_id:
+          cleanText(item.book_id ?? local?.book_id ?? args.book_id, 24) ||
+          undefined,
+        content_md5:
+          cleanText(item.content_md5 ?? local?.content_md5, 80) || undefined,
         order: local
           ? Number(local.chapter_order)
           : Math.max(
@@ -446,7 +516,9 @@ export async function handleGetDirectory(
       mode,
       book_id:
         args.book_id ??
-        (asRecord(data[0]).book_id ? String(asRecord(data[0]).book_id) : undefined),
+        (asRecord(data[0]).book_id
+          ? String(asRecord(data[0]).book_id)
+          : undefined),
       chapters: items,
       returned: items.length,
       has_more: false,
@@ -458,12 +530,24 @@ export async function handleGetDirectory(
   const bookId = requireId(args.book_id, "book_id");
   const r = await ctx.api.pub.summaries(bookId, ids);
   const rawData = r.data;
-  const sdata = Array.isArray(rawData) ? rawData : rawData.summary_item_data ?? rawData;
-  const hasItemIds = Array.isArray(sdata) && sdata.some((x: unknown) => {
-    const value = asRecord(x).item_id;
-    return value !== undefined && value !== null && String(value) !== "";
-  });
+  const sdata = Array.isArray(rawData)
+    ? rawData
+    : (rawData.summary_item_data ?? rawData);
+  const hasItemIds =
+    Array.isArray(sdata) &&
+    sdata.some((x: unknown) => {
+      const value = asRecord(x).item_id;
+      return value !== undefined && value !== null && String(value) !== "";
+    });
   const stmts: D1PreparedStatement[] = [];
+  const localRows = await selectByIds<Record<string, unknown>>(ctx.db, ids, {
+    before: "SELECT * FROM tomato_chapters WHERE item_id",
+  });
+  const localMap = new Map(
+    localRows
+      .filter((r) => r.book_id === bookId)
+      .map((r) => [String(r.item_id), r]),
+  );
   const chapters = ids.map((id, idx) => {
     const raw = Array.isArray(sdata)
       ? hasItemIds
@@ -482,18 +566,23 @@ export async function handleGetDirectory(
       stmts.push(
         ctx.db
           .prepare(
-            "UPDATE tomato_chapters SET summary_text = ?, summary_fetched_at = ?, updated_at = ? WHERE item_id = ?",
+            "UPDATE tomato_chapters SET summary_text = ?, summary_fetched_at = ?, updated_at = ? WHERE item_id = ? AND book_id=?",
           )
-          .bind(summary, ctx.now(), ctx.now(), id),
+          .bind(summary, ctx.now(), ctx.now(), id, bookId),
       );
     }
+    const local = localMap.get(id);
     return {
-      item_id: id,
-      order: idx,
-      title: cleanText(raw?.title, 200),
-      volume_name: "",
-      version: "",
-      archived: false,
+      ...(local
+        ? directoryEntry(local)
+        : {
+            item_id: id,
+            book_id: bookId,
+            title: cleanText(raw?.title, 200),
+            volume_name: cleanText(raw?.volume_name, 80),
+            version: cleanText(raw?.version, 80),
+            archived: false,
+          }),
       ...(summary ? { summary } : {}),
     };
   });
@@ -631,8 +720,7 @@ export async function handleGetChapter(
             stale: true,
             degraded: true,
             refreshErrorCode: "REQUEST_FAILED",
-            message:
-              "刷新失败，已返回归档章节。",
+            message: "刷新失败，已返回归档章节。",
           }),
           _trace: trace,
         };

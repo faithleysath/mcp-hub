@@ -80,6 +80,17 @@ export function bookRowToCard(r: Record<string, unknown> | null) {
   return {
     book_id: String(row.book_id),
     title: String(row.title ?? ""),
+    author_id: String(row.author_id ?? ""),
+    tags: JSON.parse(String(row.tags_json ?? "[]")),
+    ...(row.latest_chapter_id
+      ? { latest_chapter_id: String(row.latest_chapter_id) }
+      : {}),
+    ...(row.latest_chapter_title
+      ? { latest_chapter_title: String(row.latest_chapter_title) }
+      : {}),
+    ...(row.latest_chapter_at
+      ? { latest_chapter_at: Number(row.latest_chapter_at) }
+      : {}),
     author: String(row.author ?? ""),
     cover_url: String(row.cover_url ?? ""),
     abstract: String(row.abstract ?? ""),

@@ -27,6 +27,9 @@ export type BookCardRow = {
   chapter_count?: number;
   creation_status?: string;
   tags?: string[];
+  latest_chapter_id?: string;
+  latest_chapter_title?: string;
+  latest_chapter_at?: number;
 };
 
 function cleanStr(v: unknown, max = 2000): string {
@@ -39,7 +42,8 @@ export function mapStatus(v: unknown): string | undefined {
   if (typeof v === "number" && STATUS_MAP[v]) return STATUS_MAP[v];
   if (typeof v === "string") {
     const value = v.trim();
-    if (Object.values(STATUS_MAP).includes(value)) return value;
+    if (value === "updated_today" || Object.values(STATUS_MAP).includes(value))
+      return value;
     if (/^\d+$/.test(value)) return STATUS_MAP[Number(value)];
   }
   return undefined;
@@ -70,37 +74,95 @@ function parseTags(v: unknown): string[] {
   return [];
 }
 
-export function normalizeBookCard(raw: unknown): BookCardRow | null {
-  const record = raw && typeof raw === "object" && !Array.isArray(raw)
-    ? raw as Record<string, unknown>
-    : null;
+export function timestampMs(raw: unknown) {
+  const n = Number(raw);
+  const ms = n < 1e12 ? n * 1000 : n;
+  return Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000
+    ? ms
+    : undefined;
+}
+
+export function latestChapter(record: Record<string, unknown>) {
+  const id = cleanStr(record.last_chapter_item_id, 24);
+  const title = cleanStr(record.last_chapter_title, 200);
+  const at =
+    timestampMs(record.last_chapter_update_time) ??
+    timestampMs(record.last_publish_time);
+  return {
+    ...(/^[1-9]\d*$/.test(id) ? { latest_chapter_id: id } : {}),
+    ...(title ? { latest_chapter_title: title } : {}),
+    ...(at ? { latest_chapter_at: at } : {}),
+  };
+}
+
+export function bookStatus(record: Record<string, unknown>, now: number) {
+  const status = mapStatus(record.creation_status);
+  if (status !== "ongoing") return status;
+  const at = latestChapter(record).latest_chapter_at;
+  const day = (time: number) => Math.floor((time + 28800000) / 86400000);
+  if (
+    at
+      ? day(at) === day(now)
+      : Number(record.update_status) === 1 &&
+        Number(record.keep_publish_days) > 0
+  )
+    return "updated_today";
+  return status;
+}
+export function normalizeBookCard(
+  raw: unknown,
+  now = Date.now(),
+): BookCardRow | null {
+  const record =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null;
   if (!record) return null;
   const bid = cleanStr(record.book_id ?? record.bookId ?? record.group_id, 24);
   if (!/^\d{1,24}$/.test(bid) || bid === "0") return null;
   const title = cleanStr(
-    record.book_name ?? record.bookName ?? record.title ?? record.original_book_name,
+    record.book_name ??
+      record.bookName ??
+      record.title ??
+      record.original_book_name,
     200,
   );
   if (!title) return null;
   const scoreRaw = Number(record.score ?? record.book_score ?? 0);
   const wc = Number(record.word_number ?? record.word_count);
-  const cc = Number(record.serial_count ?? record.chapter_count ?? record.chapter_num);
-  const status = mapStatus(record.creation_status);
+  const cc = Number(
+    record.serial_count ?? record.chapter_count ?? record.chapter_num,
+  );
+  const status = bookStatus(record, now);
   return {
     book_id: bid,
     title,
-    author: cleanStr(record.author ?? record.author_name ?? record.user_name, 100),
+    author: cleanStr(
+      record.author ?? record.author_name ?? record.user_name,
+      100,
+    ),
     author_id: cleanStr(record.author_id, 64),
+    tags: parseTags(record.tags),
+    ...latestChapter(record),
     cover_url: cleanStr(
-      record.thumb_url ?? record.cover_url ?? record.book_cover ?? record.image_url,
+      record.thumb_url ??
+        record.cover_url ??
+        record.book_cover ??
+        record.image_url,
       1000,
     ),
     abstract: cleanStr(
-      record.abstract ?? record.book_abstract ?? record.description ?? record.desc,
+      record.abstract ??
+        record.book_abstract ??
+        record.description ??
+        record.desc,
       2000,
     ),
     category: cleanStr(
-      record.category ?? record.category_name ?? record.genre_type_text ?? record.genre,
+      record.category ??
+        record.category_name ??
+        record.genre_type_text ??
+        record.genre,
       80,
     ),
     ...(scoreRaw > 0 && scoreRaw <= 10 ? { score: scoreRaw } : {}),
@@ -121,11 +183,18 @@ export function collectBookCards(json: unknown, max = 100): BookCardRow[] {
     }
     const card = normalizeBookCard(node);
     if (card && !out.has(card.book_id)) out.set(card.book_id, card);
-    for (const v of Object.values(node as Record<string, unknown>)) visit(v, depth + 1);
+    for (const v of Object.values(node as Record<string, unknown>))
+      visit(v, depth + 1);
   };
   visit(json, 0);
   return [...out.values()].slice(0, max);
 }
+
+// Decide once per UPSERT against the current row, including earlier cards in this batch.
+const replaceChapter = `CASE
+ WHEN excluded.latest_chapter_id IS NOT NULL THEN excluded.latest_chapter_id IS NOT tomato_books.latest_chapter_id
+ WHEN excluded.latest_chapter_title IS NOT NULL THEN excluded.latest_chapter_title IS NOT tomato_books.latest_chapter_title
+ ELSE excluded.latest_chapter_at > tomato_books.latest_chapter_at END`;
 
 async function runBatches(
   db: D1Database,
@@ -163,8 +232,8 @@ export async function upsertBooks(
     bookStmts.push(
       db
         .prepare(
-          `INSERT INTO tomato_books (book_id, title, author, author_id, cover_url, abstract, category, tags_json, score, word_count, chapter_count, creation_status, detail_fetched_at, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          `INSERT INTO tomato_books (book_id, title, author, author_id, cover_url, abstract, category, tags_json, score, word_count, chapter_count, creation_status, latest_chapter_id,latest_chapter_title,latest_chapter_at,detail_fetched_at, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(book_id) DO UPDATE SET
              title=CASE WHEN ? = 1 AND tomato_books.title != '' THEN tomato_books.title WHEN excluded.title != '' THEN excluded.title ELSE tomato_books.title END,
              author=CASE WHEN excluded.author != '' THEN excluded.author ELSE tomato_books.author END,
@@ -177,6 +246,9 @@ export async function upsertBooks(
              word_count=COALESCE(excluded.word_count, tomato_books.word_count),
              chapter_count=COALESCE(excluded.chapter_count, tomato_books.chapter_count),
              creation_status=CASE WHEN excluded.creation_status != 'unknown' THEN excluded.creation_status ELSE tomato_books.creation_status END,
+             latest_chapter_id=CASE WHEN ${replaceChapter} THEN excluded.latest_chapter_id ELSE COALESCE(excluded.latest_chapter_id,tomato_books.latest_chapter_id) END,
+             latest_chapter_title=CASE WHEN ${replaceChapter} THEN excluded.latest_chapter_title ELSE COALESCE(excluded.latest_chapter_title,tomato_books.latest_chapter_title) END,
+             latest_chapter_at=CASE WHEN ${replaceChapter} THEN excluded.latest_chapter_at ELSE COALESCE(excluded.latest_chapter_at,tomato_books.latest_chapter_at) END,
              detail_fetched_at=CASE WHEN ? = 1 THEN excluded.detail_fetched_at ELSE tomato_books.detail_fetched_at END,
              updated_at=excluded.updated_at`,
         )
@@ -193,6 +265,9 @@ export async function upsertBooks(
           c.word_count ?? null,
           c.chapter_count ?? null,
           c.creation_status ?? "unknown",
+          c.latest_chapter_id ?? null,
+          c.latest_chapter_title ?? null,
+          c.latest_chapter_at ?? null,
           opts.fullDetail ? now : 0,
           now,
           now,

@@ -1,27 +1,33 @@
+import { executeTomatoTool } from "../../servers/tomato-novel/tools/handlers";
+import { readFileSync, writeFileSync } from "node:fs";
 import { migrate } from "../migrations";
-import {
-  it,
-  expect,
-  vi,
-  beforeAll,
-  afterAll,
-  beforeEach,
-} from "vitest";
+import { it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { compatibility } from "./harness";
 import { parseChapterHtml } from "../../servers/tomato-novel/protocol/device";
-import { saveChapterBody } from "../../servers/tomato-novel/storage/library-store";
-import { handleGetProgress } from "../../servers/tomato-novel/tools/user/progress";
-import { handleListMarks, remoteMarkLocalId } from "../../servers/tomato-novel/tools/user/marks-messages";
-import { handleListShelf, handleUpdateShelf } from "../../servers/tomato-novel/tools/user/shelf";
-import { handlePostCommunity } from "../../servers/tomato-novel/tools/user/community-write";
 import {
-  handleListCommunity,
-} from "../../servers/tomato-novel/tools/public/community-read";
+  saveChapterBody,
+  upsertBooks,
+} from "../../servers/tomato-novel/storage/library-store";
+import { handleGetProgress } from "../../servers/tomato-novel/tools/user/progress";
+import { handleGetBook } from "../../servers/tomato-novel/tools/public/book-chapter";
+import {
+  handleListMarks,
+  remoteMarkLocalId,
+} from "../../servers/tomato-novel/tools/user/marks-messages";
+import {
+  handleListShelf,
+  handleUpdateShelf,
+} from "../../servers/tomato-novel/tools/user/shelf";
+import { handlePostCommunity } from "../../servers/tomato-novel/tools/user/community-write";
+import { handleListCommunity } from "../../servers/tomato-novel/tools/public/community-read";
 import { handlePutMark } from "../../servers/tomato-novel/tools/local-handlers";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import type { ToolInput } from "../../servers/tomato-novel/tools";
-import { TomatoError, TomatoInputError } from "../../servers/tomato-novel/errors";
+import {
+  TomatoError,
+  TomatoInputError,
+} from "../../servers/tomato-novel/errors";
 import type {
   LibraryBlobStore,
   TomatoToolContext,
@@ -287,6 +293,7 @@ it("list_marks parses remote notes and reconciles ghosts on complete lists (incl
   let remoteRows: any[] = [
     {
       bookmark_id: bmNote,
+      modify_time: 1798171210000,
       book_id: bookId,
       item_id: "9001",
       bookmark_form_type: 3,
@@ -308,7 +315,11 @@ it("list_marks parses remote notes and reconciles ghosts on complete lists (incl
       marksRemote: async () => ({
         json: {
           code: 0,
-          data: { bookmark_data: remoteRows, has_more: false, next_offset: remoteRows.length },
+          data: {
+            bookmark_data: remoteRows,
+            has_more: false,
+            next_offset: remoteRows.length,
+          },
         },
         trace: ["API-145:0"],
       }),
@@ -322,6 +333,8 @@ it("list_marks parses remote notes and reconciles ghosts on complete lists (incl
   await checkOutput("list_marks", r1);
   const noteItem = r1.items.find((x: any) => x.id === noteId);
   expect(noteItem).toMatchObject({
+    updated_at: new Date(1798171210000).toISOString(),
+    created_at: new Date(1798171210000).toISOString(),
     origin: "remote",
     kind: "note",
     note_text: "云端想法正文",
@@ -340,11 +353,13 @@ it("list_marks parses remote notes and reconciles ghosts on complete lists (incl
 
   // Ghost removed upstream -> reconcile soft-deletes mirror row and cleans FTS.
   remoteRows = [remoteRows[0]];
+  delete remoteRows[0].modify_time;
   const r2: any = await handleListMarks(
     { view: "items", origin: "remote", book_id: bookId, force_refresh: true },
     ctx,
   );
   expect(r2.items.map((x: any) => x.id)).toEqual([noteId]);
+  expect(r2.items[0].updated_at).toBe(noteItem.updated_at);
   const ghostDb = await tdb
     .prepare("SELECT seq, deleted_at FROM tomato_marks WHERE id = ?")
     .bind(ghostId)
@@ -377,7 +392,14 @@ it("list_marks never reconciles on incomplete pagination or upstream error", asy
     json: {
       code: 0,
       data: {
-        bookmark_data: [{ bookmark_id: bmId, book_id: bookId, item_id: "1", para_content: "原文" }],
+        bookmark_data: [
+          {
+            bookmark_id: bmId,
+            book_id: bookId,
+            item_id: "1",
+            para_content: "原文",
+          },
+        ],
         has_more: false,
         next_offset: 1,
       },
@@ -394,7 +416,14 @@ it("list_marks never reconciles on incomplete pagination or upstream error", asy
     json: {
       code: 0,
       data: {
-        bookmark_data: [{ bookmark_id: bmId, book_id: bookId, item_id: "1", para_content: "原文" }],
+        bookmark_data: [
+          {
+            bookmark_id: bmId,
+            book_id: bookId,
+            item_id: "1",
+            para_content: "原文",
+          },
+        ],
         has_more: true,
         next_offset: opts.offset + 1,
       },
@@ -456,7 +485,10 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
       cloud.set(bid, row);
       return row;
     });
-    return { json: { code: 0, data: { bookmark_data: outRows } }, trace: ["API-168:0"] };
+    return {
+      json: { code: 0, data: { bookmark_data: outRows } },
+      trace: ["API-168:0"],
+    };
   });
   const listSpy = vi.fn(async (_opts: any = {}) => ({
     json: {
@@ -515,9 +547,7 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
   expect(sentEntry.notes).toBeUndefined();
   expect(h.mark?.origin).toBe("remote");
   expect(h.mark_id).toBe(h.mark?.id);
-  expect(h.mark?.id).toBe(
-    remoteMarkLocalId(bookId, [...cloud.keys()][0]!),
-  );
+  expect(h.mark?.id).toBe(remoteMarkLocalId(bookId, [...cloud.keys()][0]!));
 
   // 2. Pure bookmark on another paragraph derives anchor para_content from paragraph.
   const b: any = await handlePutMark(
@@ -549,7 +579,9 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
     },
     ctx,
   );
-  expect((addSpy.mock.calls[2]![0] as any).entries[0].notes).toBe("想法批注内容");
+  expect((addSpy.mock.calls[2]![0] as any).entries[0].notes).toBe(
+    "想法批注内容",
+  );
   expect(n.mark?.kind).toBe("note");
   expect(n.mark?.note_text).toBe("想法批注内容");
 
@@ -564,14 +596,58 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
 
   // Guardrails reject before calling upstream.
   const guardCases: ToolInput<"put_mark">[] = [
-    { scope: "remote", action: "upsert", kind: "note", book_id: bookId, item_id: itemId, para_index: 6, note_text: "x", tags: ["t"] },
-    { scope: "remote", action: "upsert", kind: "note", mark_id: n.mark_id, book_id: bookId, item_id: itemId, para_index: 6, note_text: "x" },
-    { scope: "remote", action: "upsert", kind: "note", book_id: bookId, item_id: itemId, para_index: 6, note_text: "字".repeat(501) },
-    { scope: "remote", action: "upsert", kind: "highlight", book_id: bookId, item_id: itemId, para_index: 6, note_text: "混入批注" },
-    { scope: "remote", action: "upsert", kind: "highlight", book_id: bookId, item_id: itemId, para_index: 999, quote_text: "不存在" },
+    {
+      scope: "remote",
+      action: "upsert",
+      kind: "note",
+      book_id: bookId,
+      item_id: itemId,
+      para_index: 6,
+      note_text: "x",
+      tags: ["t"],
+    },
+    {
+      scope: "remote",
+      action: "upsert",
+      kind: "note",
+      mark_id: n.mark_id,
+      book_id: bookId,
+      item_id: itemId,
+      para_index: 6,
+      note_text: "x",
+    },
+    {
+      scope: "remote",
+      action: "upsert",
+      kind: "note",
+      book_id: bookId,
+      item_id: itemId,
+      para_index: 6,
+      note_text: "字".repeat(501),
+    },
+    {
+      scope: "remote",
+      action: "upsert",
+      kind: "highlight",
+      book_id: bookId,
+      item_id: itemId,
+      para_index: 6,
+      note_text: "混入批注",
+    },
+    {
+      scope: "remote",
+      action: "upsert",
+      kind: "highlight",
+      book_id: bookId,
+      item_id: itemId,
+      para_index: 999,
+      quote_text: "不存在",
+    },
   ];
   for (const gc of guardCases) {
-    await expect(handlePutMark(gc, ctx)).rejects.toBeInstanceOf(TomatoInputError);
+    await expect(handlePutMark(gc, ctx)).rejects.toBeInstanceOf(
+      TomatoInputError,
+    );
   }
   expect(addSpy).toHaveBeenCalledTimes(3);
 
@@ -583,7 +659,9 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
   await checkOutput("put_mark", hDel);
   expect(hDel.deleted).toBe(true);
   expect(delSpy).toHaveBeenCalledTimes(1);
-  expect(Object.keys(delSpy.mock.calls[0]![0] as object)).toEqual(["bookmark_ids"]);
+  expect(Object.keys(delSpy.mock.calls[0]![0] as object)).toEqual([
+    "bookmark_ids",
+  ]);
   const sentDelIds = (delSpy.mock.calls[0]![0] as any).bookmark_ids;
   expect(sentDelIds).toHaveLength(1);
   expect(cloud.has(String(sentDelIds[0]))).toBe(false);
@@ -603,12 +681,684 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
   // Local scope put_mark never calls remote marksRemote.
   marksRemote.mockClear();
   const localMark: any = await handlePutMark(
-    { action: "upsert", kind: "note", book_id: bookId, item_id: itemId, note_text: "纯本地笔记" },
+    {
+      action: "upsert",
+      kind: "note",
+      book_id: bookId,
+      item_id: itemId,
+      note_text: "纯本地笔记",
+    },
     ctx,
   );
   await checkOutput("put_mark", localMark);
   expect(marksRemote).not.toHaveBeenCalled();
   expect(localMark.mark?.origin).toBe("local");
+
+  // A new binding writes after its isolation gate, then a first list must retain it.
+  cloud.clear();
+  ctx.account = {
+    connected: true,
+    session_status: "active",
+    auth_method: "qr",
+    connected_at: now(),
+    last_verified_at: now(),
+    display_name: null,
+    account_id: null,
+    last_error_code: null,
+  };
+  ctx.accountScope = "epoch:B";
+  ctx.withActiveBinding = async (write) => write();
+  const fresh: any = await handlePutMark(
+    {
+      scope: "remote",
+      action: "upsert",
+      kind: "highlight",
+      book_id: bookId,
+      item_id: itemId,
+      para_index: 5,
+      quote_text: "星辰大海",
+    },
+    ctx,
+  );
+  const freshId = fresh.mark_id;
+  expect(
+    await tdb
+      .prepare("SELECT id FROM tomato_marks WHERE id IN (?,?)")
+      .bind(b.mark_id, n.mark_id)
+      .first(),
+  ).toBeNull();
+  marksRemote.mockClear();
+  const afterFirstList: any = await handleListMarks(
+    { view: "items", origin: "remote" },
+    ctx,
+  );
+  expect(marksRemote).not.toHaveBeenCalled();
+  expect(afterFirstList.items.map((x: any) => x.id)).toEqual([freshId]);
+  expect(afterFirstList.items[0].quote_text).toBe("星辰大海");
+  const fts = await tdb
+    .prepare(
+      "SELECT COUNT(*) AS n FROM tomato_mark_fts WHERE rowid = (SELECT seq FROM tomato_marks WHERE id = ?)",
+    )
+    .bind(freshId)
+    .first<{ n: number }>();
+  expect(Number(fts?.n)).toBe(1);
+  let active = true;
+  ctx.withActiveBinding = async (write) => {
+    if (!active) throw new Error("binding changed");
+    await write();
+  };
+  marksRemote
+    .mockImplementationOnce(async () => listSpy())
+    .mockImplementationOnce(async (opts) => {
+      active = false;
+      return { json: { code: 0, data: { del_count: 1 } }, trace: [] };
+    });
+  await expect(
+    handlePutMark({ scope: "remote", action: "delete", mark_id: freshId }, ctx),
+  ).rejects.toThrow("binding changed");
+  expect(
+    await tdb
+      .prepare("SELECT deleted_at FROM tomato_marks WHERE id=?")
+      .bind(freshId)
+      .first(),
+  ).toEqual({ deleted_at: null });
+  active = true;
+  marksRemote.mockImplementationOnce(async (_kind, opts) => {
+    active = false;
+    return addSpy(opts);
+  });
+  await expect(
+    handlePutMark(
+      {
+        scope: "remote",
+        action: "upsert",
+        kind: "highlight",
+        book_id: bookId,
+        item_id: itemId,
+        para_index: 5,
+        quote_text: "星辰大海",
+      },
+      ctx,
+    ),
+  ).rejects.toThrow("binding changed");
+  expect(
+    await tdb
+      .prepare(
+        "SELECT COUNT(*) AS n FROM tomato_marks WHERE origin='remote' AND book_id=?",
+      )
+      .bind(bookId)
+      .first(),
+  ).toEqual({ n: 1 });
+});
+
+it("projects book and account fields, joins the current binding and measures structured pages", async () => {
+  const book_id = nextBookId(),
+    item_id = nextItemId(),
+    latest = nextItemId(),
+    ms = now();
+  const fixture = (name: string) =>
+    JSON.parse(readFileSync("tests/fixtures/tomato/" + name + ".json", "utf8"));
+  const ctx = makeCtx({
+    pub: {
+      bookDetail: async () => ({
+        data: {
+          book_name: "测试",
+          author: "作者",
+          author_id: "2_90",
+          thumb_url: "cover",
+          score: "9.1",
+          tags: "科幻,都市",
+          category: "科幻",
+          word_number: "12000",
+          creation_status: "1",
+          serial_count: "99",
+          last_chapter_item_id: latest,
+          last_chapter_title: "旧章",
+          last_chapter_update_time: ms / 1000,
+          read_count: "20",
+          sub_info: "20人在读",
+          listen_count: "9",
+          all_bookshelf_count: "8",
+          sub_abstract: "短简介",
+          role: "主角",
+          chase_book_state: "1",
+        },
+        trace: [],
+      }),
+      summaries: async () => ({
+        data: [{ item_id, summary: "章节摘要" }],
+        trace: [],
+      }),
+      itemInfo: async () => ({ data: [{ item_id, title: "章节" }], trace: [] }),
+      bookView: async () => ({ data: fixture("short_story_102"), trace: [] }),
+      communityRead: async () => ({
+        json: fixture("book_reviews_105"),
+        trace: [],
+      }),
+      search: async () => ({ json: fixture("search_072_hot"), trace: [] }),
+    },
+    usr: {
+      progressList: async () => ({ list: [item_id, item_id], trace: [] }),
+      shelfList: async () => ({
+        json: {
+          code: 0,
+          data: {
+            data_list: [
+              {
+                book_id,
+                book_name: "测试",
+                last_chapter_title: "新章",
+                last_chapter_update_time: (ms + 1000) / 1000,
+              },
+            ],
+          },
+        },
+        trace: [],
+      }),
+      messages: async () => ({
+        json: { data: { fans_count: 1, im_msg_count: 2 } },
+        trace: [],
+      }),
+    },
+  });
+  ctx.account = {
+    connected: true,
+    session_status: "active",
+    auth_method: "qr",
+    connected_at: ms - 100,
+    last_verified_at: ms,
+    display_name: null,
+    account_id: null,
+    last_error_code: null,
+  };
+  ctx.withActiveBinding = async (write) => write();
+  const sizes: Record<string, number> = {};
+  async function call(
+    name: Parameters<typeof executeTomatoTool>[0],
+    args: Record<string, unknown>,
+  ) {
+    const def = tomatoTools.find((t) => t.name === name)!;
+    const out = await executeTomatoTool(
+      name,
+      def.inputSchemaObj.parse(args),
+      ctx,
+    );
+    const parsed = def.output.parse(out.data);
+    const bytes = Buffer.byteLength(JSON.stringify(parsed));
+    expect(bytes).toBeLessThan(24576);
+    const key = name + "." + (args.view ?? args.mode ?? args.kind ?? "default");
+    sizes[key] = Math.max(sizes[key] ?? 0, bytes);
+    return parsed as any;
+  }
+  const first = await call("get_book", { book_id, force_refresh: true });
+  expect(first.book).toMatchObject({
+    author_id: "2_90",
+    tags: ["科幻", "都市"],
+    latest_chapter_id: latest,
+    latest_chapter_at: ms,
+    read_count: 20,
+    listen_count: 9,
+    all_bookshelf_count: 8,
+    read_count_text: "20人在读",
+    sub_abstract: "短简介",
+    role: "主角",
+    chase_book_state: "1",
+    creation_status: "updated_today",
+  });
+  expect((await call("get_book", { book_id })).book).toEqual(first.book);
+  const story = fixture("short_story_102");
+  expect(
+    (await call("get_book", { view: "short_story", post_id: "123" }))
+      .short_story,
+  ).toMatchObject({
+    title: story.title,
+    relate_book_id: String(story.relate_book_id),
+    relate_item_id: String(story.relate_item_id),
+  });
+  await tdb.batch([
+    tdb
+      .prepare(
+        "UPDATE tomato_books SET toc_md5='toc',toc_fetched_at=? WHERE book_id=?",
+      )
+      .bind(ms, book_id),
+    tdb
+      .prepare(
+        "INSERT INTO tomato_chapters(book_id,item_id,chapter_order,title,volume_name,upstream_version,body_source_version,content_md5,active_r2_key,active_char_count,active_para_count,body_fetched_at,updated_at) VALUES(?,?,7,'章节','卷二','2','1','hash','key',82,3,?,?)",
+      )
+      .bind(book_id, item_id, ms, ms),
+    tdb
+      .prepare(
+        "INSERT INTO tomato_progress(book_id,item_id,chapter_order,chapter_title,read_timestamp_ms,progress_rate,source,synced_at) VALUES(?,?,7,'读到',?,0.25,'upstream',?)",
+      )
+      .bind(book_id, item_id, ms - 10, ms),
+    tdb
+      .prepare(
+        "INSERT INTO tomato_shelf(book_id,group_id,group_name,in_shelf,add_shelf_time,last_operate_time,modify_time,synced_at) VALUES(?,'12','分组',1,?,?,?,?)",
+      )
+      .bind(book_id, ms, ms, ms, ms),
+    tdb
+      .prepare(
+        "UPDATE tomato_app_state SET shelf_fetched_at=?,progress_fetched_at=?,snapshot_week='2027-W01',snapshot_at=? WHERE id=1",
+      )
+      .bind(ms, ms, ms),
+  ]);
+  const ids = { book_id, item_ids: [item_id] };
+  const summary = await call("get_directory", { mode: "summaries", ...ids });
+  expect(summary.chapters[0]).toMatchObject({
+    order: 7,
+    volume_name: "卷二",
+    version: "2",
+    archived: true,
+    summary: "章节摘要",
+  });
+  const toc = await call("get_directory", { mode: "toc", book_id });
+  expect(toc.toc_md5).toBe("toc");
+  expect(toc.chapters[0]).toMatchObject({
+    summary_text: "章节摘要",
+    active_char_count: 82,
+    active_para_count: 3,
+    has_version_update: true,
+    content_md5: "hash",
+    body_fetched_at: ms,
+  });
+  expect(
+    (await call("get_directory", { mode: "item_info", ...ids })).chapters[0],
+  ).toMatchObject({ book_id, content_md5: "hash" });
+  expect((await call("get_book", { book_id })).book.in_bookshelf).toBe(true);
+  const shelf = await call("list_shelf", { view: "shelf", group_name: "分组" });
+  expect(shelf.items[0]).toMatchObject({
+    group_id: "12",
+    add_shelf_time: ms,
+    modify_time: ms,
+    last_operate_time: ms,
+    synced_at: ms,
+    score: 9.1,
+    word_count: 12000,
+    category: "科幻",
+    chapter_order: 7,
+    has_unread_update: true,
+  });
+  for (const view of ["chase", "history"]) {
+    const page = await call("list_shelf", { view, force_refresh: true });
+    expect(page.items[0]).toMatchObject({
+      latest_chapter_title: "新章",
+      current_chapter_title: "读到",
+      has_unread_update: true,
+      progress_rate: 0.25,
+      cover_url: "cover",
+      serial_count: 99,
+    });
+  }
+  expect(
+    (await call("get_progress", { view: "book", book_id })).items[0],
+  ).toMatchObject({
+    source: "upstream",
+    synced_at: ms,
+    chapter_count: 99,
+  });
+  expect(
+    await call("get_progress", { view: "read_chapters", book_id }),
+  ).toMatchObject({ total_chapters: 99, read_count: 1 });
+  expect(await call("get_library_status", { book_id })).toMatchObject({
+    account: { auth_method: "qr", connected_at: ms - 100 },
+    library: {
+      progress_fetched_at: ms,
+      shelf_fetched_at: ms,
+      history_fetched_at: ms,
+      snapshot_at: ms,
+    },
+    book_status: {
+      title: "测试",
+      latest_chapter_title: "新章",
+      detail_fetched_at: ms,
+      toc_fetched_at: ms,
+    },
+  });
+  await call("list_community", { kind: "book_reviews", book_id });
+  await call("search_books", { mode: "hot" });
+  await call("list_messages", { view: "summary" });
+  await tdb
+    .prepare(
+      "INSERT INTO tomato_marks(id,origin,kind,book_id,item_id,quote_text,note_text,tags_json,created_at,updated_at) VALUES(?,'local','note',?,?,'','笔记','[]',?,?)",
+    )
+    .bind("l:" + book_id, book_id, item_id, ms, ms)
+    .run();
+  const books = await call("list_marks", { view: "books", origin: "local" });
+  expect(
+    books.books.find((b: { book_id: string }) => b.book_id === book_id),
+  ).toMatchObject({
+    author: "作者",
+    cover_url: "cover",
+    last_mark_at: new Date(ms).toISOString(),
+  });
+  expect(
+    (await call("list_marks", { view: "items", origin: "local", book_id }))
+      .items[0].created_at,
+  ).toBe(new Date(ms).toISOString());
+  const extra = Array.from({ length: 12 }, () => nextItemId());
+  await tdb.batch(
+    extra.map((id, i) =>
+      tdb
+        .prepare(
+          "INSERT INTO tomato_chapters(book_id,item_id,chapter_order,title,summary_text,updated_at) VALUES(?,?,?,'续章',?,?)",
+        )
+        .bind(book_id, id, 8 + i, "摘".repeat(900), ms),
+    ),
+  );
+  const seen: string[] = [];
+  let offset: number | null = 0;
+  do {
+    const page = await call("get_directory", {
+      book_id,
+      mode: "toc",
+      limit: 200,
+      offset,
+    });
+    seen.push(...page.chapters.map((c: { item_id: string }) => c.item_id));
+    expect(seen.length).toBeLessThanOrEqual(13);
+    offset = page.next_offset;
+  } while (offset !== null);
+  expect(seen).toEqual([item_id, ...extra]);
+  ctx.account.connected_at = ms + 1;
+  expect(
+    (await call("list_shelf", { view: "chase", force_refresh: true })).items[0],
+  ).not.toHaveProperty("current_chapter_title");
+  expect(
+    (await call("get_book", { book_id })).book.in_bookshelf,
+  ).toBeUndefined();
+  if (process.env.TOMATO_PAGE_CAPTURE)
+    writeFileSync(process.env.TOMATO_PAGE_CAPTURE, JSON.stringify(sizes));
+});
+it("isolates remote marks by binding generation while preserving local marks", async () => {
+  const bookId = nextBookId();
+  const itemId = nextItemId();
+  const ctx = makeCtx({
+    usr: {
+      marksRemote: async (view: string) =>
+        view === "books"
+          ? {
+              json: {
+                code: 0,
+                data: {
+                  personal_bookmark_data: [],
+                  has_more: false,
+                },
+              },
+              trace: [],
+            }
+          : {
+              json: {
+                code: 0,
+                data: { bookmark_data: [], has_more: false },
+              },
+              trace: [],
+            },
+    },
+  });
+  ctx.account = {
+    connected: true,
+    session_status: "active",
+    auth_method: "qr",
+    connected_at: now(),
+    last_verified_at: now(),
+    display_name: null,
+    account_id: null,
+    last_error_code: null,
+  };
+  ctx.accountScope = "p1-isolation-A";
+  ctx.withActiveBinding = async (write) => write();
+
+  await handleListMarks(
+    { view: "items", origin: "remote", book_id: bookId, force_refresh: true },
+    ctx,
+  );
+  await ctx.db
+    .prepare(
+      "INSERT INTO tomato_marks(id,origin,kind,book_id,item_id,quote_text,note_text,tags_json,created_at,updated_at) VALUES(?,'remote','highlight',?,?,?,'','[]',?,?)",
+    )
+    .bind("a-mark", bookId, itemId, "历史划线", now() - 100000, now() - 100000)
+    .run();
+  await ctx.db
+    .prepare(
+      "INSERT INTO tomato_marks(id,origin,kind,book_id,item_id,quote_text,note_text,tags_json,created_at,updated_at) VALUES(?,'local','note',?,?,?,'私有笔记','[]',?,?)",
+    )
+    .bind("local-mark", bookId, itemId, "", now() - 50000, now() - 50000)
+    .run();
+
+  const sameGeneration: any = await handleListMarks(
+    { view: "items", origin: "remote", book_id: bookId },
+    ctx,
+  );
+  expect(sameGeneration.items.map((x: any) => x.id)).toEqual(["a-mark"]);
+  expect(sameGeneration.items[0]?.updated_at).toBe(
+    new Date(now() - 100000).toISOString(),
+  );
+  ctx.api.usr.marksRemote = async () => {
+    throw new Error("offline");
+  };
+  const sameGenerationBooks: any = await handleListMarks(
+    { view: "books", origin: "remote", force_refresh: true },
+    ctx,
+  );
+  expect(sameGenerationBooks.degraded).toBe(true);
+  expect(sameGenerationBooks.books).toContainEqual(
+    expect.objectContaining({
+      book_id: bookId,
+      remote_highlights: 1,
+      last_mark_at: new Date(now() - 100000).toISOString(),
+    }),
+  );
+
+  ctx.account.connected = false;
+  const offline: any = await handleListMarks({ view: "books" }, ctx);
+  expect(offline.books).toContainEqual(
+    expect.objectContaining({
+      book_id: bookId,
+      remote_highlights: 0,
+      last_mark_at: new Date(now() - 50000).toISOString(),
+    }),
+  );
+  ctx.account.connected = true;
+  ctx.accountScope = "p1-isolation-B";
+  const switchedBooks: any = await handleListMarks(
+    { view: "books", origin: "all", force_refresh: true },
+    ctx,
+  );
+  expect(switchedBooks.books).toContainEqual(
+    expect.objectContaining({
+      book_id: bookId,
+      remote_highlights: 0,
+      last_mark_at: new Date(now() - 50000).toISOString(),
+    }),
+  );
+  const switchedItems: any = await handleListMarks(
+    { view: "items", origin: "remote" },
+    ctx,
+  );
+  expect(switchedItems.items).toEqual([]);
+
+  ctx.account = { ...ctx.account, connected: false, session_status: "unbound" };
+  const disconnected: any = await handleListMarks(
+    { view: "books", origin: "all" },
+    ctx,
+  );
+  expect(disconnected.books).toContainEqual(
+    expect.objectContaining({
+      book_id: bookId,
+      remote_highlights: 0,
+      last_mark_at: new Date(now() - 50000).toISOString(),
+    }),
+  );
+  const local: any = await handleListMarks(
+    { view: "items", origin: "local", book_id: bookId },
+    ctx,
+  );
+  expect(local.items.map((x: any) => x.id)).toEqual(["local-mark"]);
+});
+
+it("merges latest chapter triples atomically for same title, new ID and missing fields", async () => {
+  const book_id = nextBookId();
+  const card = {
+    book_id,
+    title: "书",
+    author: "",
+    cover_url: "",
+    category: "",
+    abstract: "",
+  };
+  const load = () =>
+    tdb
+      .prepare(
+        "SELECT latest_chapter_id,latest_chapter_title,latest_chapter_at FROM tomato_books WHERE book_id=?",
+      )
+      .bind(book_id)
+      .first();
+  await upsertBooks(
+    tdb,
+    [
+      {
+        ...card,
+        latest_chapter_id: "101",
+        latest_chapter_title: "第98章",
+        latest_chapter_at: 100,
+      },
+      { ...card, latest_chapter_title: "第98章", latest_chapter_at: 200 },
+      card,
+    ],
+    now(),
+  );
+  expect(await load()).toEqual({
+    latest_chapter_id: "101",
+    latest_chapter_title: "第98章",
+    latest_chapter_at: 200,
+  });
+  await upsertBooks(tdb, [{ ...card, latest_chapter_id: "102" }], now());
+  expect(await load()).toEqual({
+    latest_chapter_id: "102",
+    latest_chapter_title: null,
+    latest_chapter_at: null,
+  });
+  await upsertBooks(
+    tdb,
+    [
+      {
+        ...card,
+        latest_chapter_id: "102",
+        latest_chapter_title: "第99章",
+        latest_chapter_at: 300,
+      },
+      { ...card, latest_chapter_at: 400 },
+    ],
+    now(),
+  );
+  expect(await load()).toEqual({
+    latest_chapter_id: null,
+    latest_chapter_title: null,
+    latest_chapter_at: 400,
+  });
+});
+it("clears a stale latest chapter id when chase supplies only a newer title", async () => {
+  const bookId = nextBookId();
+  const oldId = nextItemId();
+  let oldSnapshot = true;
+  const ctx = makeCtx({
+    pub: {
+      bookDetail: async () => ({
+        data: {
+          book_name: "跨接口书",
+          author: "作者",
+          creation_status: "1",
+          serial_count: "20",
+          last_chapter_item_id: oldId,
+          last_chapter_title: "第98章",
+          last_chapter_update_time: now() / 1000,
+        },
+        trace: [],
+      }),
+    },
+    usr: {
+      shelfList: async () => ({
+        json: {
+          code: 0,
+          data: {
+            data_list: [
+              {
+                book_id: bookId,
+                book_name: "跨接口书",
+                ...(oldSnapshot
+                  ? {
+                      last_chapter_item_id: oldId,
+                      last_chapter_title: "第98章",
+                      last_chapter_update_time: now() / 1000,
+                    }
+                  : {
+                      last_chapter_title: "第99章",
+                      last_chapter_update_time: (now() + 1000) / 1000,
+                    }),
+              },
+            ],
+          },
+        },
+        trace: [],
+      }),
+    },
+  });
+  ctx.account = {
+    connected: true,
+    session_status: "active",
+    auth_method: "qr",
+    connected_at: now() - 100,
+    last_verified_at: now(),
+    display_name: null,
+    account_id: null,
+    last_error_code: null,
+  };
+  ctx.withActiveBinding = async (write) => write();
+  await handleGetBook({ book_id: bookId, force_refresh: true }, ctx);
+  await ctx.db
+    .prepare(
+      "INSERT INTO tomato_progress(book_id,item_id,chapter_title,read_timestamp_ms,progress_rate,source,synced_at) VALUES(?,?,?, ?,0.2,'upstream',?)",
+    )
+    .bind(bookId, oldId, "第98章", now(), now())
+    .run();
+  const cached = await handleListShelf(
+    { view: "history", force_refresh: true },
+    ctx,
+  );
+  expect(cached.items[0]?.latest_chapter_id).toBe(oldId);
+  oldSnapshot = false;
+  await handleListShelf({ view: "chase", force_refresh: true }, ctx);
+  const history = await handleListShelf({ view: "history" }, ctx);
+  expect(history.freshness.cached).toBe(true);
+  expect(history.items[0]).not.toHaveProperty("latest_chapter_id");
+  expect(history.items[0]).toMatchObject({
+    latest_chapter_title: "第99章",
+    has_unread_update: true,
+  });
+  const row = await ctx.db
+    .prepare(
+      "SELECT latest_chapter_id,latest_chapter_title,latest_chapter_at FROM tomato_books WHERE book_id=?",
+    )
+    .bind(bookId)
+    .first<Record<string, unknown>>();
+  expect(row).toMatchObject({
+    latest_chapter_id: null,
+    latest_chapter_title: "第99章",
+  });
+  const shelf: any = await handleListShelf({ view: "chase" }, ctx);
+  expect(shelf.items[0]).toMatchObject({
+    latest_chapter_title: "第99章",
+    has_unread_update: true,
+  });
+  expect(shelf.items[0]).not.toHaveProperty("latest_chapter_id");
+  const book: any = await handleGetBook({ book_id: bookId }, ctx);
+  expect(book.book).not.toHaveProperty("latest_chapter_id");
+  expect(book.book.latest_chapter_title).toBe("第99章");
+  const progress: any = await handleGetProgress(
+    { view: "book", book_id: bookId },
+    ctx,
+  );
+  expect(progress.items[0]).not.toHaveProperty("latest_chapter_id");
 });
 
 it("list_shelf chase view maps fields without polluting shelf and reflects empty chase list", async () => {
@@ -649,13 +1399,17 @@ it("list_shelf chase view maps fields without polluting shelf and reflects empty
     book_id: bookId,
     title: "追更书名",
     author: "作者名",
-    current_chapter_title: "第99章 最新更新",
+    latest_chapter_title: "第99章 最新更新",
+    latest_chapter_at: 1798171210000,
     archived_chapters: 0,
   });
 
+  expect(r1.items[0]).not.toHaveProperty("current_chapter_title");
   // Chasing does not add book to regular shelf mirror.
   const shelfRow = await tdb
-    .prepare("SELECT COUNT(*) AS n FROM tomato_shelf WHERE book_id = ? AND in_shelf = 1")
+    .prepare(
+      "SELECT COUNT(*) AS n FROM tomato_shelf WHERE book_id = ? AND in_shelf = 1",
+    )
     .bind(bookId)
     .first<{ n: number }>();
   expect(Number(shelfRow?.n)).toBe(0);
@@ -678,15 +1432,22 @@ it("update_shelf chase actions never write tomato_shelf and bound batch size", a
   const ctx = makeCtx({ usr: { shelfWrite } });
 
   for (const action of ["add_chase", "remove_chase"] as const) {
-    const out: any = await handleUpdateShelf(
-      { action, book_ids: bids },
-      ctx,
-    );
+    const out: any = await handleUpdateShelf({ action, book_ids: bids }, ctx);
     await checkOutput("update_shelf", out);
     expect(out.updated_count).toBe(2);
   }
-  expect(shelfWrite).toHaveBeenNthCalledWith(1, "add_chase", bids, expect.objectContaining({ now: expect.any(Number) }));
-  expect(shelfWrite).toHaveBeenNthCalledWith(2, "remove_chase", bids, expect.objectContaining({ now: expect.any(Number) }));
+  expect(shelfWrite).toHaveBeenNthCalledWith(
+    1,
+    "add_chase",
+    bids,
+    expect.objectContaining({ now: expect.any(Number) }),
+  );
+  expect(shelfWrite).toHaveBeenNthCalledWith(
+    2,
+    "remove_chase",
+    bids,
+    expect.objectContaining({ now: expect.any(Number) }),
+  );
 
   const n = await tdb
     .prepare("SELECT COUNT(*) AS n FROM tomato_shelf WHERE book_id IN (?, ?)")
@@ -696,7 +1457,10 @@ it("update_shelf chase actions never write tomato_shelf and bound batch size", a
 
   await expect(
     handleUpdateShelf(
-      { action: "add_chase", book_ids: Array.from({ length: 6 }, (_, i) => String(100 + i)) },
+      {
+        action: "add_chase",
+        book_ids: Array.from({ length: 6 }, (_, i) => String(100 + i)),
+      },
       ctx,
     ),
   ).rejects.toBeInstanceOf(TomatoInputError);
@@ -726,7 +1490,12 @@ it("list_community comment_detail and post_community delete actions validate inp
   }));
   const ctx = makeCtx({ pub: { communityRead: pubRead } });
   const detail: any = await handleListCommunity(
-    { kind: "comment_detail", book_id: bookId, comment_id: cid, force_refresh: true },
+    {
+      kind: "comment_detail",
+      book_id: bookId,
+      comment_id: cid,
+      force_refresh: true,
+    },
     ctx,
   );
   await checkOutput("list_community", detail);
@@ -739,7 +1508,7 @@ it("list_community comment_detail and post_community delete actions validate inp
   expect(detail.has_more).toBe(false);
   expect(detail.next_offset).toBeNull();
   expect(detail.next_cursor).toBeNull();
-  expect((pubRead.mock.calls[0]![0] as string)).toBe("comment_detail");
+  expect(pubRead.mock.calls[0]![0] as string).toBe("comment_detail");
   expect((pubRead.mock.calls[0]![1] as any).service_id).toBeUndefined();
 
   await expect(
@@ -782,7 +1551,12 @@ it("list_community comment_detail and post_community delete actions validate inp
   expect(delC).toMatchObject({ ok: true, comment_id: cid });
 
   const delR: any = await handlePostCommunity(
-    { action: "delete_reply", book_id: bookId, parent_comment_id: cid, reply_id: "7724706075073020697" },
+    {
+      action: "delete_reply",
+      book_id: bookId,
+      parent_comment_id: cid,
+      reply_id: "7724706075073020697",
+    },
     wctx,
   );
   await checkOutput("post_community", delR);
@@ -909,7 +1683,9 @@ it("P1-1b: same-timestamp lower precision or invalid 137 paragraph_id never clob
     }),
   );
   const row = await tdb
-    .prepare("SELECT paragraph_id, paragraph_offset FROM tomato_progress WHERE book_id = ?")
+    .prepare(
+      "SELECT paragraph_id, paragraph_offset FROM tomato_progress WHERE book_id = ?",
+    )
     .bind(bookId)
     .first<{ paragraph_id: string; paragraph_offset: number }>();
   expect(row?.paragraph_id).toBe("99");
@@ -966,7 +1742,9 @@ it("P1-1c: missing read time normalizes to 0 (not now) and never overwrites a ne
 it("P1-2: remote mark add rejects bookmark_id=0 echo without writing mirror", async () => {
   const bookId = nextBookId();
   const itemId = nextItemId();
-  const parsed = parseChapterHtml("<p idx=\"0\">足够长的测试原文段落内容供校验占位编号时使用。</p>");
+  const parsed = parseChapterHtml(
+    '<p idx="0">足够长的测试原文段落内容供校验占位编号时使用。</p>',
+  );
   const readChapter = vi.fn(async () => ({
     title: "测试",
     upstreamVersion: "v1",
@@ -979,7 +1757,13 @@ it("P1-2: remote mark add rejects bookmark_id=0 echo without writing mirror", as
       code: 0,
       data: {
         bookmark_data: [
-          { bookmark_id: 0, book_id: bookId, item_id: itemId, para_content: "测试", bookmark_form_type: 2 },
+          {
+            bookmark_id: 0,
+            book_id: bookId,
+            item_id: itemId,
+            para_content: "测试",
+            bookmark_form_type: 2,
+          },
         ],
       },
     },
@@ -992,12 +1776,21 @@ it("P1-2: remote mark add rejects bookmark_id=0 echo without writing mirror", as
   const ctx = makeCtx({ pub: { readChapter, itemInfo }, usr: { marksRemote } });
   await expect(
     handlePutMark(
-      { scope: "remote", action: "upsert", kind: "highlight", book_id: bookId, item_id: itemId, para_index: 0 },
+      {
+        scope: "remote",
+        action: "upsert",
+        kind: "highlight",
+        book_id: bookId,
+        item_id: itemId,
+        para_index: 0,
+      },
       ctx,
     ),
   ).rejects.toMatchObject({ code: "REQUEST_FAILED", retryable: false });
   const rows = await tdb
-    .prepare("SELECT COUNT(*) AS n FROM tomato_marks WHERE book_id = ? AND origin = 'remote'")
+    .prepare(
+      "SELECT COUNT(*) AS n FROM tomato_marks WHERE book_id = ? AND origin = 'remote'",
+    )
     .bind(bookId)
     .first<{ n: number }>();
   expect(Number(rows?.n)).toBe(0);
@@ -1018,7 +1811,14 @@ it("P1-3a: hash match with conflicting item_id or book_id sends zero delete and 
 
   const cases = [
     // Same bookmark_id hash, wrong item_id on cloud row.
-    [{ bookmark_id: bmId, book_id: bookId, item_id: nextItemId(), para_content: "原句" }],
+    [
+      {
+        bookmark_id: bmId,
+        book_id: bookId,
+        item_id: nextItemId(),
+        para_content: "原句",
+      },
+    ],
     // Same bookmark_id hash, missing item_id on cloud row.
     [{ bookmark_id: bmId, book_id: bookId, item_id: "", para_content: "原句" }],
   ];
@@ -1027,7 +1827,14 @@ it("P1-3a: hash match with conflicting item_id or book_id sends zero delete and 
     const marksRemote = vi.fn(async (kind: string) => {
       if (kind === "delete") return delSpy();
       return {
-        json: { code: 0, data: { bookmark_data: cloudRows, has_more: false, next_offset: cloudRows.length } },
+        json: {
+          code: 0,
+          data: {
+            bookmark_data: cloudRows,
+            has_more: false,
+            next_offset: cloudRows.length,
+          },
+        },
         trace: [],
       };
     });
@@ -1063,7 +1870,9 @@ it("P1-3b: del_count=0 (or missing) after delete leaves D1 mirror and FTS untouc
     .bind(markId)
     .first<{ seq: number }>();
   await tdb
-    .prepare("INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?, 'yu ju', '', '')")
+    .prepare(
+      "INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?, 'yu ju', '', '')",
+    )
     .bind(seqRow!.seq)
     .run();
 
@@ -1074,7 +1883,14 @@ it("P1-3b: del_count=0 (or missing) after delete leaves D1 mirror and FTS untouc
           json: {
             code: 0,
             data: {
-              bookmark_data: [{ bookmark_id: bmId, book_id: bookId, item_id: itemId, para_content: "原句内容" }],
+              bookmark_data: [
+                {
+                  bookmark_id: bmId,
+                  book_id: bookId,
+                  item_id: itemId,
+                  para_content: "原句内容",
+                },
+              ],
               has_more: false,
               next_offset: 1,
             },
@@ -1110,7 +1926,14 @@ it("P1-4: missing has_more empty page or bad-row page never clears remote mirror
     json: {
       code: 0,
       data: {
-        bookmark_data: [{ bookmark_id: bmId, book_id: bookId, item_id: "77", para_content: "有效划线原文" }],
+        bookmark_data: [
+          {
+            bookmark_id: bmId,
+            book_id: bookId,
+            item_id: "77",
+            para_content: "有效划线原文",
+          },
+        ],
         has_more: false,
         next_offset: 1,
       },
@@ -1129,8 +1952,16 @@ it("P1-4: missing has_more empty page or bad-row page never clears remote mirror
   const badPages = [
     { bookmark_data: [] }, // Missing has_more - unknown terminal state.
     { bookmark_data: [{}], has_more: false }, // Bad row missing bookmark_id/item_id.
-    { bookmark_data: [{ bookmark_id: 0, book_id: bookId, item_id: "77" }], has_more: false }, // Zero id bad row.
-    { bookmark_data: [{ bookmark_id: bmId, book_id: nextBookId(), item_id: "77" }], has_more: false }, // Wrong book ownership.
+    {
+      bookmark_data: [{ bookmark_id: 0, book_id: bookId, item_id: "77" }],
+      has_more: false,
+    }, // Zero id bad row.
+    {
+      bookmark_data: [
+        { bookmark_id: bmId, book_id: nextBookId(), item_id: "77" },
+      ],
+      has_more: false,
+    }, // Wrong book ownership.
   ];
   for (const badData of badPages) {
     const marksRemote = vi.fn(async () => ({
@@ -1159,7 +1990,9 @@ it("P1-5a: mismatched book_id for known chapter or itemInfo mismatch rejects wit
   const realBook = nextBookId();
   const wrongBook = nextBookId();
   const itemId = nextItemId();
-  const parsed = parseChapterHtml("<p idx=\"0\">真实章节正文内容足够长用于校验归属隔离。</p>");
+  const parsed = parseChapterHtml(
+    '<p idx="0">真实章节正文内容足够长用于校验归属隔离。</p>',
+  );
   await saveChapterBody(tdb, store, {
     bookId: realBook,
     itemId,
@@ -1180,7 +2013,15 @@ it("P1-5a: mismatched book_id for known chapter or itemInfo mismatch rejects wit
 
   await expect(
     handlePutMark(
-      { scope: "remote", action: "upsert", kind: "highlight", book_id: wrongBook, item_id: itemId, para_index: 0, quote_text: "真实章节" },
+      {
+        scope: "remote",
+        action: "upsert",
+        kind: "highlight",
+        book_id: wrongBook,
+        item_id: itemId,
+        para_index: 0,
+        quote_text: "真实章节",
+      },
       ctx,
     ),
   ).rejects.toBeInstanceOf(TomatoInputError);
@@ -1196,7 +2037,14 @@ it("P1-5a: mismatched book_id for known chapter or itemInfo mismatch rejects wit
   });
   await expect(
     handlePutMark(
-      { scope: "remote", action: "upsert", kind: "highlight", book_id: realBook, item_id: unseenItem, para_index: 0 },
+      {
+        scope: "remote",
+        action: "upsert",
+        kind: "highlight",
+        book_id: realBook,
+        item_id: unseenItem,
+        para_index: 0,
+      },
       ctx,
     ),
   ).rejects.toBeInstanceOf(TomatoInputError);
@@ -1217,7 +2065,9 @@ it("P1-5a: mismatched book_id for known chapter or itemInfo mismatch rejects wit
 it("P1-5b: body_source_version lagging upstream_version refetches body before locating and sets matching item_version", async () => {
   const bookId = nextBookId();
   const itemId = nextItemId();
-  const v1Parsed = parseChapterHtml("<p idx=\"3\">旧版内容句子甲在这里供定位使用。</p>");
+  const v1Parsed = parseChapterHtml(
+    '<p idx="3">旧版内容句子甲在这里供定位使用。</p>',
+  );
   await saveChapterBody(tdb, store, {
     bookId,
     itemId,
@@ -1229,11 +2079,15 @@ it("P1-5b: body_source_version lagging upstream_version refetches body before lo
   });
   // Directory advanced to v2 while archived body still v1.
   await tdb
-    .prepare("UPDATE tomato_chapters SET upstream_version = 'v2', body_source_version = 'v1' WHERE item_id = ?")
+    .prepare(
+      "UPDATE tomato_chapters SET upstream_version = 'v2', body_source_version = 'v1' WHERE item_id = ?",
+    )
     .bind(itemId)
     .run();
 
-  const v2Parsed = parseChapterHtml("<p idx=\"3\">新版内容句子乙已经替换原文。</p>");
+  const v2Parsed = parseChapterHtml(
+    '<p idx="3">新版内容句子乙已经替换原文。</p>',
+  );
   const readChapter = vi.fn(async () => ({
     title: "版本测试章",
     upstreamVersion: "v2",
@@ -1244,11 +2098,17 @@ it("P1-5b: body_source_version lagging upstream_version refetches body before lo
   const cloudEntry: any[] = [];
   const marksRemote = vi.fn(async (kind: string, opts: any) => {
     if (kind === "add") {
-      const rows = opts.entries.map((e: any) => ({ ...e, bookmark_id: "1885925000000001" }));
+      const rows = opts.entries.map((e: any) => ({
+        ...e,
+        bookmark_id: "1885925000000001",
+      }));
       cloudEntry.push(...rows);
       return { json: { code: 0, data: { bookmark_data: rows } }, trace: [] };
     }
-    return { json: { code: 0, data: { bookmark_data: [], has_more: false } }, trace: [] };
+    return {
+      json: { code: 0, data: { bookmark_data: [], has_more: false } },
+      trace: [],
+    };
   });
   const ctx = makeCtx({ pub: { readChapter }, usr: { marksRemote } });
 
@@ -1270,7 +2130,9 @@ it("P1-5b: body_source_version lagging upstream_version refetches body before lo
   expect(out.mark).toBeTruthy();
 
   const chRow = await tdb
-    .prepare("SELECT body_source_version FROM tomato_chapters WHERE item_id = ?")
+    .prepare(
+      "SELECT body_source_version FROM tomato_chapters WHERE item_id = ?",
+    )
     .bind(itemId)
     .first<{ body_source_version: string }>();
   expect(chRow?.body_source_version).toBe("v2");

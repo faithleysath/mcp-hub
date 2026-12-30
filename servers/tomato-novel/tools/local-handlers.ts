@@ -165,11 +165,37 @@ export async function handleGetLibraryStatus(
   const state = verifiedLive ? await ctx.verifyAccount!() : ctx.account;
   const one = async (sql: string) =>
     (await ctx.db.prepare(sql).first<{ n: number }>())?.n ?? 0;
+  const app = await ctx.db
+    .prepare(
+      "SELECT shelf_fetched_at,progress_fetched_at,history_fetched_at,marks_fetched_at,chapter_body_fts_bytes,batch_backoff_until,snapshot_week,snapshot_at FROM tomato_app_state WHERE id=1",
+    )
+    .first<Record<string, number | string | null>>();
+  const since = state?.connected_at ?? 0;
+  const synced = (v: unknown) =>
+    state?.connected !== false && Number(v) > 0 && Number(v) >= since
+      ? Number(v)
+      : undefined;
   const library = {
+    shelf_fetched_at: synced(app?.shelf_fetched_at),
+    progress_fetched_at: synced(app?.progress_fetched_at),
+    history_fetched_at: synced(app?.history_fetched_at),
+    marks_fetched_at: synced(app?.marks_fetched_at),
+    chapter_body_fts_bytes: Number(app?.chapter_body_fts_bytes) || 0,
+    batch_backoff_until: Number(app?.batch_backoff_until) || undefined,
+    snapshot_week: app?.snapshot_week || undefined,
+    snapshot_at: app?.snapshot_at || undefined,
     total_books: await one("SELECT COUNT(*) AS n FROM tomato_books"),
-    shelf_books: await one(
-      "SELECT COUNT(*) AS n FROM tomato_shelf WHERE in_shelf = 1",
-    ),
+    shelf_books:
+      state?.connected === false
+        ? 0
+        : ((
+            await ctx.db
+              .prepare(
+                "SELECT COUNT(*) AS n FROM tomato_shelf WHERE in_shelf=1 AND synced_at>=?",
+              )
+              .bind(since)
+              .first<{ n: number }>()
+          )?.n ?? 0),
     archived_chapters: await one(
       "SELECT COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL",
     ),
@@ -192,9 +218,11 @@ export async function handleGetLibraryStatus(
   let bookStatus;
   if (args.book_id) {
     const b = await ctx.db
-      .prepare("SELECT fulltext_indexed FROM tomato_books WHERE book_id = ?")
+      .prepare(
+        "SELECT fulltext_indexed,title,creation_status,latest_chapter_title,latest_chapter_at,detail_fetched_at,toc_fetched_at FROM tomato_books WHERE book_id = ?",
+      )
       .bind(args.book_id)
-      .first<{ fulltext_indexed: number }>();
+      .first<Record<string, number | string | null>>();
     const totalRow = await ctx.db
       .prepare("SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ?")
       .bind(args.book_id)
@@ -209,6 +237,12 @@ export async function handleGetLibraryStatus(
     const j = await getJob(ctx.db, args.book_id);
     bookStatus = {
       book_id: args.book_id,
+      title: b?.title || undefined,
+      creation_status: b?.creation_status || undefined,
+      latest_chapter_title: b?.latest_chapter_title || undefined,
+      latest_chapter_at: b?.latest_chapter_at || undefined,
+      detail_fetched_at: b?.detail_fetched_at || undefined,
+      toc_fetched_at: b?.toc_fetched_at || undefined,
       total_chapters: b ? total : 0,
       archived_chapters: arch?.n ?? 0,
       fulltext_indexed: b?.fulltext_indexed === 1,
@@ -219,6 +253,9 @@ export async function handleGetLibraryStatus(
   return {
     account: {
       connected: Number(state?.connected) === 1,
+      auth_method: state?.auth_method ?? undefined,
+      connected_at: state?.connected_at ?? undefined,
+      last_error_code: state?.last_error_code ?? undefined,
       status: String(state?.session_status ?? "unbound"),
       ...(state?.display_name
         ? { display_name: String(state.display_name) }

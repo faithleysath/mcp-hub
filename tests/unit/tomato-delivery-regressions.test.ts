@@ -369,13 +369,30 @@ it("Code Mode run_code surfaces safe tomato account connection guidance without 
 });
 
 it("reports remote mark deletion as nonlocal after successful verification", async () => {
-  const { raw, invokeMethod, env } = makeAdapterEnv();
+  const { invokeMethod, env } = await boundAdapter();
   const mark_id = remoteMarkLocalId("12", "34");
-  raw
-    .prepare(
-      "INSERT INTO tomato_marks(id,origin,kind,book_id,item_id,created_at,updated_at) VALUES(?,'remote','bookmark','12','56',1,1)",
-    )
-    .run(mark_id);
+  invokeMethod.mockResolvedValueOnce({
+    ok: true,
+    value: {
+      json: {
+        code: 0,
+        data: {
+          bookmark_data: [{ book_id: "12", bookmark_id: "34", item_id: "56" }],
+          has_more: false,
+        },
+      },
+      trace: [],
+    },
+  } as any);
+  const synced = await callAdapter(env, "list_marks", {
+    view: "items",
+    origin: "remote",
+    book_id: "12",
+    force_refresh: true,
+  });
+  expect(
+    ((await synced.json()) as any).result.structuredContent.items[0].id,
+  ).toBe(mark_id);
   for (const data of [
     {
       bookmark_data: [{ book_id: "12", bookmark_id: "34", item_id: "56" }],

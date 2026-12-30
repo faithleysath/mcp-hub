@@ -6,6 +6,9 @@ import {
 } from "../../servers/tomato-novel/protocol/device";
 import {
   parseComments,
+  parseMessageItems,
+  parseUnreadSummary,
+  detailFields,
   parseHighlights,
   parseHotTerms,
   parseMallChannels,
@@ -15,7 +18,10 @@ import {
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { chapterKeyParts } from "../../servers/tomato-novel/ports";
 import { assertLibraryKey } from "../../gateway/policy/library";
-import { mapStatus } from "../../servers/tomato-novel/storage/library-store";
+import {
+  mapStatus,
+  bookStatus,
+} from "../../servers/tomato-novel/storage/library-store";
 
 function fixture(name: string): any {
   return JSON.parse(readFileSync(`tests/fixtures/tomato/${name}.json`, "utf8"));
@@ -28,6 +34,106 @@ function toolByName(name: string) {
 }
 
 describe("tomato golden fixtures from live upstream shapes", () => {
+  it("projects compact review context, badges, reply targets and hot labels", () => {
+    const review = parseComments(fixture("book_reviews_105")).comments[0]!;
+    expect(review).toMatchObject({
+      create_timestamp: 1786769548,
+      score: 10,
+      score_suffix_text: "阅读63小时后点评",
+      read_duration: 227026,
+      listen_duration: 7077,
+      show_pv: 42043,
+      forwarded_count: 2,
+      read_item_count: 1276,
+      addition_comment: expect.any(String),
+      is_author: false,
+      is_author_stick: false,
+    });
+    expect(JSON.stringify(review)).not.toMatch(
+      /book_info|encode_user_id|log_extra|recommend_info|user_sticker/,
+    );
+    expect(
+      parseComments(fixture("chapter_comments_109")).comments[0],
+    ).toMatchObject({
+      is_vip: expect.any(Boolean),
+      is_official_cert: expect.any(Boolean),
+      read_book_count: expect.any(Number),
+      create_timestamp: expect.any(Number),
+    });
+    expect(
+      parseComments(fixture("para_comments_111")).comments[0]?.image_count,
+    ).toBeGreaterThan(0);
+    expect(parseComments(fixture("replies_113")).comments[0]).toMatchObject({
+      reply_to_comment_id: expect.any(String),
+      sub_reply: expect.any(Array),
+      create_timestamp: expect.any(Number),
+    });
+    expect(parseHighlights(fixture("highlights_114"), false)[0]).toMatchObject({
+      item_id: "6570539844882137603",
+      comment_count: 10447,
+      tag: "名场面",
+      tags: ["1万条评论"],
+    });
+    expect(parseHotTerms(fixture("search_072_hot"))[0]).toMatchObject({
+      recommend_info: "持续高热",
+      display_tags: ["霸榜"],
+      is_hot: false,
+    });
+  });
+  it("keeps original and reply texts separate and does not double-count unread alternatives", () => {
+    expect(
+      parseUnreadSummary({
+        data: {
+          fans_count: 2,
+          interactivation_count: 3,
+          im_conversation_msg_count: 4,
+          im_msg_count: 5,
+        },
+      }),
+    ).toMatchObject({ fans: 2, im: 4, total: 6 });
+    const parsed = parseMessageItems("comments", {
+      data: {
+        messages: [
+          {
+            msg_id: "9",
+            msg_sender: { base_info: { user_id: "88" } },
+            extra: { item_id: "77", reply_id: "66" },
+            ugc_msg_content: {
+              content: { body: "回复" },
+              origin_content: { body: "原评" },
+            },
+          },
+        ],
+      },
+    });
+    expect(parsed.items[0]).toMatchObject({
+      text: "回复",
+      origin_content: "原评",
+      sender_user_id: "88",
+      item_id: "77",
+      reply_id: "66",
+    });
+  });
+  it("keeps the daily update signal distinct from a publishing streak", () => {
+    const ongoing = { creation_status: "1", keep_publish_days: "12" };
+    expect(bookStatus(ongoing, Date.now())).toBe("ongoing");
+    expect(bookStatus({ ...ongoing, update_status: "1" }, Date.now())).toBe(
+      "updated_today",
+    );
+    expect(
+      detailFields({
+        read_count: "0",
+        sub_info: "在读",
+        is_ebook: "0",
+        exclusive: "1",
+      }),
+    ).toMatchObject({
+      read_count: 0,
+      read_count_text: "在读",
+      is_ebook: false,
+      exclusive: true,
+    });
+  });
   it.each([
     [0, "completed"],
     ["0", "completed"],

@@ -18,6 +18,11 @@ import { withActiveBinding, writeMeta } from "./shared";
 type ProgressRow = {
   book_id: string;
   btitle: string;
+  source: "local_write" | "upstream";
+  synced_at: number;
+  chapter_count: number | null;
+  creation_status: string | null;
+  latest_chapter_id: string | null;
   item_id: string;
   chapter_order: number | null;
   chapter_title: string;
@@ -38,7 +43,7 @@ async function readLocalProgress(
   const binds = bookId ? [since, bookId] : [since];
   const rows = await ctx.db
     .prepare(
-      `SELECT p.*, COALESCE(b.title,'') AS btitle FROM tomato_progress p LEFT JOIN tomato_books b ON b.book_id = p.book_id
+      `SELECT p.*,b.chapter_count,b.creation_status,b.latest_chapter_id, COALESCE(b.title,'') AS btitle FROM tomato_progress p LEFT JOIN tomato_books b ON b.book_id = p.book_id
        ${where} ORDER BY p.read_timestamp_ms DESC LIMIT ? OFFSET ?`,
     )
     .bind(...binds, limit, offset)
@@ -83,6 +88,17 @@ function mapProgressRow(r: ProgressRow) {
   const paragraphId = parseParagraphId(r.paragraph_id);
   return {
     book_id: String(r.book_id),
+    source: r.source,
+    synced_at: r.synced_at,
+    ...(r.chapter_count != null
+      ? { chapter_count: Number(r.chapter_count) }
+      : {}),
+    ...(r.creation_status
+      ? { creation_status: String(r.creation_status) }
+      : {}),
+    ...(r.latest_chapter_id
+      ? { latest_chapter_id: String(r.latest_chapter_id) }
+      : {}),
     ...(r.btitle || r.chapter_title
       ? { title: String(r.btitle || r.chapter_title) }
       : {}),
@@ -224,12 +240,18 @@ export async function handleGetProgress(
         };
       },
     });
-    const ids: string[] = snap.value.ids ?? [];
+    const ids = [...new Set(snap.value.ids)];
+    const book = await ctx.db
+      .prepare("SELECT chapter_count FROM tomato_books WHERE book_id=?")
+      .bind(bookId)
+      .first<{ chapter_count: number | null }>();
     const page = ids.slice(offset, offset + limit);
     const hasMore = offset + page.length < ids.length;
     return {
       view,
       read_item_ids: page,
+      total_chapters: book?.chapter_count ?? undefined,
+      read_count: ids.length,
       returned: page.length,
       has_more: hasMore,
       next_offset: hasMore ? offset + page.length : null,

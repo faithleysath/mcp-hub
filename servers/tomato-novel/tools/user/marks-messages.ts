@@ -1,15 +1,34 @@
+import { selectByIds } from "../../../../shared/d1";
 import { createHash } from "node:crypto";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot } from "../../freshness/coordinator";
-import { saveChapterBody } from "../../storage/library-store";
+import { saveChapterBody, timestampMs } from "../../storage/library-store";
 import { tokenizeForIndex } from "../../search/bigram";
 import type { TomatoToolContext } from "../../ports";
-import { cleanText, mapMarkRow, parseMessageItems, parseUnreadSummary, toInt } from "../parsers";
-import { accountScope, getChapterRow, loadChapterFromR2, localMeta, pickBase } from "../shared";
+import {
+  cleanText,
+  mapMarkRow,
+  parseMessageItems,
+  parseUnreadSummary,
+  toInt,
+} from "../parsers";
+import {
+  accountScope,
+  getChapterRow,
+  loadChapterFromR2,
+  localMeta,
+  pickBase,
+} from "../shared";
 import type { ToolInput } from "../../tools";
-import { asArray, asRecord, dig, optRecord, type JsonRecord } from "../../protocol/json";
-import { writeMeta } from "./shared";
+import {
+  asArray,
+  asRecord,
+  dig,
+  optRecord,
+  type JsonRecord,
+} from "../../protocol/json";
+import { writeMeta, withActiveBinding } from "./shared";
 
 type MarkRow = {
   seq: number;
@@ -28,6 +47,9 @@ type MarkRow = {
 type MarkedBookRow = {
   book_id: string;
   title: string;
+  last_mark_at?: number | undefined;
+  author?: string | undefined;
+  cover_url?: string | undefined;
   rh: number;
   rb: number;
   ln: number;
@@ -132,6 +154,7 @@ export async function handleListMarks(
   let message: string | null = null;
 
   if (origin !== "local") {
+    if (ctx.account?.connected) await isolateRemoteMarksBinding(ctx);
     try {
       if (view === "books") {
         const snap = await readWithSnapshot({
@@ -191,7 +214,7 @@ export async function handleListMarks(
           tier: "F5",
           windowSec: FRESHNESS_SECONDS.tenMin,
           forceRefresh: args.force_refresh ?? false,
-          params: { view: "items", book_id: bookId },
+          params: { view: "items", book_id: bookId, pv: 2 },
           now: ctx.now(),
           nowFn: ctx.now,
           signal: ctx.signal,
@@ -201,9 +224,17 @@ export async function handleListMarks(
             if (signal.aborted)
               throw new TomatoError("INTERRUPTED", "Request cancelled");
             const now = ctx.now();
-            if (list.length)
-              await upsertRemoteMarks(ctx.db, bookId, list, now);
-            await reconcileRemoteMarks(ctx.db, bookId, list, now);
+            await withActiveBinding(ctx, async () => {
+              if (list.length)
+                await upsertRemoteMarks(ctx.db, bookId, list, now);
+              await reconcileRemoteMarks(ctx.db, bookId, list, now);
+              await ctx.db
+                .prepare(
+                  "UPDATE tomato_app_state SET marks_fetched_at=? WHERE id=1",
+                )
+                .bind(now)
+                .run();
+            });
             return {
               value: { count: list.length },
               meaningful: true,
@@ -235,7 +266,7 @@ export async function handleListMarks(
         degraded = true;
         message = "云端标注刷新失败，已合并展示本地数据。";
       }
-      syncTrace = e instanceof TomatoError ? e.opts.trace ?? [] : [];
+      syncTrace = e instanceof TomatoError ? (e.opts.trace ?? []) : [];
     }
   }
 
@@ -272,7 +303,14 @@ export async function handleListMarks(
     extraWhere = " AND book_id = ?";
     binds.push(args.book_id);
   }
-  const whereClause = `${originSql} AND ${kindSql} AND deleted_at IS NULL${extraWhere}`;
+  const remoteVisibility = !ctx.account || ctx.account.connected ? "1" : "0";
+  const visibleOriginSql =
+    origin === "local"
+      ? "origin = 'local'"
+      : origin === "remote"
+        ? `origin = 'remote' AND ${remoteVisibility} = 1`
+        : `(origin = 'local' OR (origin = 'remote' AND ${remoteVisibility} = 1))`;
+  const whereClause = `${visibleOriginSql} AND ${kindSql} AND deleted_at IS NULL${extraWhere}`;
   const countRow = await ctx.db
     .prepare(`SELECT COUNT(*) AS n FROM tomato_marks WHERE ${whereClause}`)
     .bind(...binds)
@@ -303,6 +341,30 @@ export async function handleListMarks(
   };
 }
 
+async function isolateRemoteMarksBinding(ctx: TomatoToolContext) {
+  const scope = await accountScope(ctx);
+  const marker = `marks-binding:${scope}`;
+  await withActiveBinding(ctx, async () => {
+    const existing = await ctx.db
+      .prepare("SELECT 1 AS present FROM tomato_snapshots WHERE cache_key = ?")
+      .bind(marker)
+      .first<{ present: number }>();
+    if (existing) return;
+
+    await ctx.db.batch([
+      ctx.db.prepare(
+        "DELETE FROM tomato_mark_fts WHERE rowid IN (SELECT seq FROM tomato_marks WHERE origin = 'remote')",
+      ),
+      ctx.db.prepare("DELETE FROM tomato_marks WHERE origin = 'remote'"),
+      ctx.db
+        .prepare(
+          "INSERT INTO tomato_snapshots (cache_key,lane,account_scope,api_id,tier,entity_id,payload_json,fetched_at) VALUES (?, 'user', ?, 'MARKS-BINDING', 'F5', '', '{}', ?)",
+        )
+        .bind(marker, scope, ctx.now()),
+    ]);
+  });
+}
+
 async function mergeMarkedBooks(
   ctx: TomatoToolContext,
   remoteBooks: RemoteBook[],
@@ -310,17 +372,33 @@ async function mergeMarkedBooks(
 ) {
   const rows = await ctx.db
     .prepare(
-      `SELECT m.book_id, COALESCE(MAX(b.title), '') AS title,
+      `SELECT m.book_id, COALESCE(MAX(b.title), '') AS title,MAX(b.author) AS author,MAX(b.cover_url) AS cover_url,MAX(CASE WHEN ?='all' OR m.origin=? THEN m.updated_at END) AS last_mark_at,
          SUM(CASE WHEN m.origin='remote' AND m.kind='highlight' THEN 1 ELSE 0 END) AS rh,
          SUM(CASE WHEN m.origin='remote' AND m.kind='bookmark' THEN 1 ELSE 0 END) AS rb,
          SUM(CASE WHEN m.origin='local' AND m.kind='note' THEN 1 ELSE 0 END) AS ln,
          SUM(CASE WHEN m.origin='local' AND m.kind='bookmark' THEN 1 ELSE 0 END) AS lb
        FROM tomato_marks m LEFT JOIN tomato_books b ON b.book_id = m.book_id
-       WHERE m.deleted_at IS NULL GROUP BY m.book_id`,
+       WHERE m.deleted_at IS NULL
+         AND (m.origin = 'local' OR (? = 1 AND m.origin = 'remote'))
+       GROUP BY m.book_id`,
     )
+    .bind(origin, origin, !ctx.account || ctx.account.connected ? 1 : 0)
     .all<MarkedBookRow>();
   const map = new Map<string, MarkedBookRow>();
   for (const r of rows.results) map.set(String(r.book_id), r);
+  const missing = remoteBooks
+    .map((b) => b.book_id)
+    .filter((id) => !map.has(id));
+  if (missing.length) {
+    const books = await selectByIds<
+      Pick<MarkedBookRow, "book_id" | "title" | "author" | "cover_url">
+    >(ctx.db, missing, {
+      before:
+        "SELECT book_id,title,author,cover_url FROM tomato_books WHERE book_id",
+    });
+    for (const b of books)
+      map.set(b.book_id, { ...b, rh: 0, rb: 0, ln: 0, lb: 0 });
+  }
   const remoteIds = new Set<string>();
   for (const b of remoteBooks) {
     remoteIds.add(String(b.book_id));
@@ -328,6 +406,9 @@ async function mergeMarkedBooks(
     map.set(String(b.book_id), {
       book_id: String(b.book_id),
       title: b.title || String(prev?.title ?? ""),
+      author: prev?.author,
+      cover_url: prev?.cover_url,
+      last_mark_at: prev?.last_mark_at,
       rh: Math.max(Number(b.remote_highlights) || 0, Number(prev?.rh) || 0),
       rb: Math.max(Number(b.remote_bookmarks) || 0, Number(prev?.rb) || 0),
       ln: Number(prev?.ln) || 0,
@@ -348,6 +429,11 @@ async function mergeMarkedBooks(
     .map((b) => ({
       book_id: String(b.book_id),
       title: String(b.title ?? ""),
+      author: b.author || undefined,
+      cover_url: b.cover_url || undefined,
+      last_mark_at: b.last_mark_at
+        ? new Date(b.last_mark_at).toISOString()
+        : undefined,
       remote_highlights: Number(b.rh) || 0,
       remote_bookmarks: Number(b.rb) || 0,
       local_notes: Number(b.ln) || 0,
@@ -376,9 +462,11 @@ async function upsertRemoteMarks(
       x?.notes ?? x?.note ?? x?.note_text ?? x?.comment,
       500,
     );
+    const modified = timestampMs(x.modify_time);
     const id = remoteMarkLocalId(bookId, String(x.bookmark_id));
     const kind =
-      Number(x?.bookmark_form_type) === 3 || note
+      Number(x?.bookmark_form_type) === 3 ||
+      (note && Number(x.bookmark_form_type) !== 2)
         ? "note"
         : Number(x?.bookmark_form_type) === 1
           ? "bookmark"
@@ -395,7 +483,7 @@ async function upsertRemoteMarks(
         .prepare(
           `INSERT INTO tomato_marks (id, origin, kind, book_id, item_id, para_index, quote_text, note_text, tags_json, created_at, updated_at, deleted_at)
            VALUES (?, 'remote', ?, ?, ?, ?, ?, ?, '[]', ?, ?, NULL)
-           ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, item_id=excluded.item_id, quote_text=excluded.quote_text, note_text=excluded.note_text, para_index=excluded.para_index, updated_at=excluded.updated_at, deleted_at=NULL`,
+           ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, item_id=excluded.item_id, quote_text=excluded.quote_text, note_text=excluded.note_text, para_index=excluded.para_index, created_at=MIN(tomato_marks.created_at,excluded.created_at), updated_at=COALESCE(?,CASE WHEN tomato_marks.note_text!=excluded.note_text OR tomato_marks.quote_text!=excluded.quote_text OR tomato_marks.kind!=excluded.kind OR tomato_marks.item_id!=excluded.item_id OR tomato_marks.para_index IS NOT excluded.para_index OR tomato_marks.deleted_at IS NOT NULL THEN excluded.updated_at ELSE tomato_marks.updated_at END), deleted_at=NULL RETURNING seq,quote_text,note_text`,
         )
         .bind(
           id,
@@ -405,36 +493,34 @@ async function upsertRemoteMarks(
           paraIdx,
           quote,
           note,
-          now,
-          now,
+          modified ?? now,
+          modified ?? now,
+          modified ?? null,
         ),
     );
   }
-  for (let i = 0; i < stmts.length; i += 40)
-    await db.batch(stmts.slice(i, i + 40));
-  const ids = stmts.length
-    ? await db
-        .prepare(
-          `SELECT seq, quote_text, note_text FROM tomato_marks WHERE origin = 'remote' AND book_id = ? AND updated_at = ?`,
-        )
-        .bind(bookId, now)
-        .all<{ seq: number; quote_text: string; note_text: string }>()
-    : { results: [] };
   const fts: D1PreparedStatement[] = [];
-  for (const r of ids.results) {
-    fts.push(
-      db.prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?").bind(r.seq),
-      db
-        .prepare(
-          "INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?,?,?,?)",
-        )
-        .bind(
-          r.seq,
-          tokenizeForIndex(r.quote_text),
-          tokenizeForIndex(r.note_text),
-          "",
-        ),
-    );
+  for (let i = 0; i < stmts.length; i += 40) {
+    const batches = await db.batch<{
+      seq: number;
+      quote_text: string;
+      note_text: string;
+    }>(stmts.slice(i, i + 40));
+    for (const r of batches.flatMap((b) => b.results)) {
+      fts.push(
+        db.prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?").bind(r.seq),
+        db
+          .prepare(
+            "INSERT INTO tomato_mark_fts (rowid, quote_bi, note_bi, tags_bi) VALUES (?,?,?,?)",
+          )
+          .bind(
+            r.seq,
+            tokenizeForIndex(r.quote_text),
+            tokenizeForIndex(r.note_text),
+            "",
+          ),
+      );
+    }
   }
   for (let i = 0; i < fts.length; i += 40) await db.batch(fts.slice(i, i + 40));
 }
@@ -557,6 +643,7 @@ export async function handleRemotePutMark(
   ctx: TomatoToolContext,
 ) {
   const action = args.action;
+  if (ctx.account) await isolateRemoteMarksBinding(ctx);
   if (action === "delete") {
     if (!args.mark_id) throw new TomatoInputError("删除远端标注需填写 mark_id");
     const local = await ctx.db
@@ -602,16 +689,18 @@ export async function handleRemotePutMark(
         "Remote mark delete count unconfirmed; local mirror kept",
         { retryable: false, trace },
       );
-    await ctx.db.batch([
-      ctx.db
-        .prepare(
-          "UPDATE tomato_marks SET deleted_at = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(now, now, String(args.mark_id)),
-      ctx.db
-        .prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?")
-        .bind(Number(local.seq)),
-    ]);
+    await withActiveBinding(ctx, async () => {
+      await ctx.db.batch([
+        ctx.db
+          .prepare(
+            "UPDATE tomato_marks SET deleted_at = ?, updated_at = ? WHERE id = ?",
+          )
+          .bind(now, now, String(args.mark_id)),
+        ctx.db
+          .prepare("DELETE FROM tomato_mark_fts WHERE rowid = ?")
+          .bind(Number(local.seq)),
+      ]);
+    });
     return {
       action,
       mark_id: String(args.mark_id),
@@ -758,7 +847,9 @@ export async function handleRemotePutMark(
     );
 
   const now = ctx.now();
-  await upsertRemoteMarks(ctx.db, bookId, [echo], now);
+  await withActiveBinding(ctx, async () => {
+    await upsertRemoteMarks(ctx.db, bookId, [echo], now);
+  });
   const markId = remoteMarkLocalId(bookId, bookmarkId);
   const full = await ctx.db
     .prepare("SELECT * FROM tomato_marks WHERE id = ?")

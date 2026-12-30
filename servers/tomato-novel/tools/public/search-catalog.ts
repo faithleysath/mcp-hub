@@ -3,11 +3,50 @@ import { TomatoError, TomatoInputError } from "../../errors";
 import { bookWindowSec, FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot } from "../../freshness/coordinator";
 import { parseChapterHtml } from "../../protocol/device";
-import { asArray, asRecord, bool, dig, num, optNum, optStr, str } from "../../protocol/json";
-import { readStoredChapter, saveChapterBody, syncDirectoryRows, upsertBooks } from "../../storage/library-store";
+import {
+  asArray,
+  asRecord,
+  bool,
+  dig,
+  num,
+  optNum,
+  optStr,
+  str,
+} from "../../protocol/json";
+import {
+  readStoredChapter,
+  saveChapterBody,
+  syncDirectoryRows,
+  upsertBooks,
+} from "../../storage/library-store";
 import type { TomatoToolContext } from "../../ports";
-import { bookCards, detailBook, parseAuthorData, parseCategories, parseComments, parseHighlights, parseHotTerms, parseParaCounts, parseSearchBooks, parseSuggestions, parseTopics, parseMallChannels, parseTags, rawCommunityListLength, toInt, cleanText } from "../parsers";
-import { accountScope, bookRowToCard, getChapterRow, loadChapterFromR2, localMeta, pickBase, sliceParagraphs } from "../shared";
+import {
+  bookCards,
+  detailBook,
+  parseAuthorData,
+  parseCategories,
+  parseComments,
+  parseHighlights,
+  parseHotTerms,
+  parseParaCounts,
+  parseSearchBooks,
+  parseSuggestions,
+  parseTopics,
+  parseMallChannels,
+  parseTags,
+  rawCommunityListLength,
+  toInt,
+  cleanText,
+} from "../parsers";
+import {
+  accountScope,
+  bookRowToCard,
+  getChapterRow,
+  loadChapterFromR2,
+  localMeta,
+  pickBase,
+  sliceParagraphs,
+} from "../shared";
 import type { ToolInput } from "../../tools";
 
 function requireId(v: string | undefined, label: string): string {
@@ -47,7 +86,7 @@ export async function handleSearchBooks(
       tab: args.tab ?? "book",
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 2,
+      pv: 3,
     },
     tier: "F4",
     windowSec,
@@ -86,7 +125,9 @@ export async function handleSearchBooks(
         const cueData = asRecord(j.data);
         const firstCue = asRecord(asArray(cueData.data_v1)[0]);
         const text = cleanText(cueData.text ?? firstCue.text ?? "", 200);
-        const bid = asRecord(j.data).book_id ? String(asRecord(j.data).book_id) : undefined;
+        const bid = asRecord(j.data).book_id
+          ? String(asRecord(j.data).book_id)
+          : undefined;
         if (text) payload.cue = { text, ...(bid ? { book_id: bid } : {}) };
         count = text ? 1 : 0;
       } else {
@@ -157,7 +198,7 @@ export async function handleDiscoverCatalog(
       cell_id: args.cell_id ?? "",
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 2,
+      pv: 3,
     },
     tier: isCat ? "F1" : "F4",
     windowSec,
@@ -203,17 +244,22 @@ export async function handleDiscoverCatalog(
           payload.rank_cards = rank_cards;
         }
       } else {
-        const raw = asRecord(dig(j, "data", "cell_view")).cell_data ?? j.data ?? [];
+        const raw =
+          asRecord(dig(j, "data", "cell_view")).cell_data ?? j.data ?? [];
         const list = Array.isArray(raw) ? raw : [];
         payload.short_stories = list
           .map((x: unknown) => {
             const record = asRecord(x);
             return {
               post_id: String(
-                record.post_id ?? asRecord(dig(record, "mixed_data", "post_data")).post_id ?? "",
+                record.post_id ??
+                  asRecord(dig(record, "mixed_data", "post_data")).post_id ??
+                  "",
               ),
               title: cleanText(
-                record.title ?? asRecord(dig(record, "mixed_data", "post_data")).title ?? record.abstract,
+                record.title ??
+                  asRecord(dig(record, "mixed_data", "post_data")).title ??
+                  record.abstract,
                 120,
               ),
             };

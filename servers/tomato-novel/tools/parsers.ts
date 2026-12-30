@@ -53,9 +53,30 @@ export function bookCards(json: unknown) {
   return collectBookCards(json, 50);
 }
 
-export function detailBook(bookId: string, raw: unknown) {
+export function detailFields(d: Record<string, unknown>) {
+  return {
+    read_count: optionalInt(
+      d.read_count ?? asRecord(d.reader_schema).read_count,
+    ),
+    listen_count: optionalInt(d.listen_count),
+    all_bookshelf_count: optionalInt(d.all_bookshelf_count),
+    read_count_text:
+      cleanText(d.read_count_text || d.sub_info, 80) || undefined,
+    sub_abstract: cleanText(d.sub_abstract, 200) || undefined,
+    role: cleanText(d.role, 120) || undefined,
+    exclusive: optionalFlag(d.exclusive),
+    is_ebook: optionalFlag(d.is_ebook),
+    show_vip_tag: optionalFlag(d.show_vip_tag),
+    tts_status: cleanText(d.tts_status, 16) || undefined,
+    gender: cleanText(d.gender, 16) || undefined,
+    total_price: cleanText(d.total_price, 32) || undefined,
+    original_book_name: cleanText(d.original_book_name, 200) || undefined,
+    chase_book_state: cleanText(d.chase_book_state, 16) || undefined,
+  };
+}
+export function detailBook(bookId: string, raw: unknown, now = Date.now()) {
   const d = asRecord(raw);
-  const base = normalizeBookCard({ ...d, book_id: bookId }) ?? {
+  const base = normalizeBookCard({ ...d, book_id: bookId }, now) ?? {
     book_id: bookId,
     title: cleanText(d?.book_name, 200),
     author: cleanText(d?.author, 100),
@@ -142,7 +163,9 @@ export function parseCategories(json: unknown) {
   if (Array.isArray(tabData)) visitNode(tabData, 0);
   else if (tabData && typeof tabData === "object")
     visitNode(Object.values(tabData), 0);
-  for (const t of asArray(asRecord(d.category_tab_config).tab_list).map(asRecord)) {
+  for (const t of asArray(asRecord(d.category_tab_config).tab_list).map(
+    asRecord,
+  )) {
     if (t?.name || t?.title)
       add(
         t.category_id ?? t.id ?? t.tab_type ?? t.name,
@@ -194,15 +217,22 @@ export function parseMallChannels(json: unknown) {
   return { channels, rank_cards };
 }
 
+function displayTags(raw: unknown) {
+  return asArray(raw)
+    .map((x) => cleanText(asRecord(x).text, 40))
+    .filter(Boolean)
+    .slice(0, 5);
+}
 export function parseHotTerms(json: unknown) {
   const root = asRecord(json);
   const raw = Array.isArray(root.data) ? root.data : [];
   const list = raw.some((x) => Array.isArray(asRecord(x).search_tag_data))
     ? raw.flatMap((x) => {
         const record = asRecord(x);
-        return Array.isArray(record.search_tag_data) ? record.search_tag_data : [];
-      },
-      )
+        return Array.isArray(record.search_tag_data)
+          ? record.search_tag_data
+          : [];
+      })
     : raw;
   return list
     .map((x, i: number) => {
@@ -214,8 +244,20 @@ export function parseHotTerms(json: unknown) {
         ? toInt(m[1], 0)
         : toInt(record.hot_value ?? record.heat ?? record.tag_attached, 0);
       return {
-        title: cleanText(record.tag_title ?? record.tag_title_text ?? record.title, 80),
+        title: cleanText(
+          record.tag_title ?? record.tag_title_text ?? record.title,
+          80,
+        ),
         heat,
+        ...(typeof record.is_hot === "boolean"
+          ? { is_hot: record.is_hot }
+          : {}),
+        ...(record.recommend_info
+          ? { recommend_info: cleanText(record.recommend_info, 60) }
+          : {}),
+        ...(record.display_tag
+          ? { display_tags: displayTags(record.display_tag) }
+          : {}),
         rank: toInt(record.rank, i + 1),
       };
     })
@@ -230,7 +272,12 @@ export function parseSuggestions(json: unknown) {
   return arr
     .map((x) =>
       cleanText(
-        typeof x === "string" ? x : (() => { const r = asRecord(x); return r.query ?? r.word ?? r.text; })(),
+        typeof x === "string"
+          ? x
+          : (() => {
+              const r = asRecord(x);
+              return r.query ?? r.word ?? r.text;
+            })(),
         60,
       ),
     )
@@ -242,9 +289,9 @@ export function parseSearchBooks(json: unknown, tabType?: number) {
   const root = asRecord(json);
   if (Array.isArray(root.search_tabs)) {
     if (tabType !== undefined) {
-      const wanted = asArray(root.search_tabs).map(asRecord).find(
-        (t) => Number(t.tab_type) === tabType,
-      );
+      const wanted = asArray(root.search_tabs)
+        .map(asRecord)
+        .find((t) => Number(t.tab_type) === tabType);
       if (wanted && Array.isArray(wanted.data))
         return collectBookCards(wanted.data, 50);
       if (wanted && wanted.data === null) return [];
@@ -273,6 +320,21 @@ export function rawCommunityListLength(json: unknown, kind?: string): number {
   return 0;
 }
 
+function optionalInt(value: unknown) {
+  if (value == null || value === "") return undefined;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+function optionalFlag(value: unknown) {
+  return value == null ? undefined : toFlag(value);
+}
+function replyText(raw: unknown) {
+  const r = asRecord(raw);
+  return cleanText(
+    asRecord(asRecord(r.common ?? r.Common).content).text ?? r.text,
+    240,
+  );
+}
 export function parseComments(
   json: unknown,
   opts: { lane?: "public" | "user" } = {},
@@ -288,7 +350,9 @@ export function parseComments(
   const items = raw
     .map((w) => {
       const wr = asRecord(w);
-      const c = asRecord(wr.comment && typeof wr.comment === "object" ? wr.comment : w);
+      const c = asRecord(
+        wr.comment && typeof wr.comment === "object" ? wr.comment : w,
+      );
       if (!c || typeof c !== "object") return null;
       const common = asRecord(c.common);
       const commonUpper = asRecord(c.Common);
@@ -308,19 +372,24 @@ export function parseComments(
           c.para_content,
         2000,
       );
-      if (!text || !cid) return null;
-      const cUser = asRecord(common.user_info ?? commonUpper.user_info ?? c.user_info);
+      const images = asArray(
+        asRecord(asRecord(common.content).image_data_list).image_data,
+      );
+      if ((!text && !images.length) || !cid) return null;
+      const cUser = asRecord(
+        common.user_info ?? commonUpper.user_info ?? c.user_info,
+      );
       const piRaw =
         c.para_index ??
         asRecord(expand.comment_pos).start_para_index ??
         commentPos.start_para_index ??
         position.start_container_index;
       const pi = Number(piRaw);
-      const rawUid = cUser.user_id ?? asRecord(cUser.base_info).user_id ?? c.user_id;
+      const rawUid =
+        cUser.user_id ?? asRecord(cUser.base_info).user_id ?? c.user_id;
       const uid =
         rawUid !== undefined && rawUid !== null ? String(rawUid).trim() : "";
-      const sidRaw =
-        c.service_id ?? common.service_id ?? wr.service_id;
+      const sidRaw = c.service_id ?? common.service_id ?? wr.service_id;
       const sid = Number(sidRaw);
       const delFlag =
         c.can_user_del ?? userAction.can_user_del ?? wr.can_user_del;
@@ -334,6 +403,45 @@ export function parseComments(
               : undefined;
       return {
         comment_id: cid,
+        create_timestamp: optionalInt(
+          common.create_timestamp ??
+            commonUpper.create_timestamp ??
+            c.create_timestamp,
+        ),
+        score: optionalInt(expand.score),
+        score_suffix_text: cleanText(expand.score_suffix_text, 80) || undefined,
+        read_duration: optionalInt(stat.read_duration ?? c.read_duration),
+        listen_duration: optionalInt(stat.listen_duration ?? c.listen_duration),
+        forwarded_count: optionalInt(stat.forwarded_count ?? c.forwarded_count),
+        show_pv: optionalInt(stat.show_pv ?? c.show_pv),
+        read_item_count: optionalInt(
+          asRecord(expand.extra).novelapp_read_item_cnt,
+        ),
+        addition_comment: replyText(c.addition_comment) || undefined,
+        is_author: optionalFlag(
+          cUser.is_author ?? userAction.author ?? c.author,
+        ),
+        is_author_stick: optionalFlag(userAction.is_author_stick),
+        is_vip: optionalFlag(cUser.is_vip),
+        is_official_cert: optionalFlag(cUser.is_official_cert),
+        read_book_count: optionalInt(cUser.ugc_read_book_count),
+        image_count: images.length || undefined,
+        reply_to_comment_id: idText(c.reply_to_comment_id),
+        reply_to_reply_id: idText(c.reply_to_reply_id),
+        reply_to_user:
+          cleanText(
+            asRecord(asRecord(c.reply_to_user_info).base_info).user_name ??
+              asRecord(c.reply_to_user_info).user_name,
+            80,
+          ) || undefined,
+        ...(asArray(c.sub_reply).length
+          ? {
+              sub_reply: asArray(c.sub_reply)
+                .slice(0, 2)
+                .map(replyText)
+                .filter(Boolean),
+            }
+          : {}),
         text,
         author_name: cleanText(
           asRecord(cUser.base_info).user_name ??
@@ -348,10 +456,7 @@ export function parseComments(
           stat.digg_count ?? c.digg_count ?? c.digg_cnt ?? c.like_count,
           0,
         ),
-        reply_count: toInt(
-          stat.reply_count ?? c.reply_count ?? c.reply_num,
-          0,
-        ),
+        reply_count: toInt(stat.reply_count ?? c.reply_count ?? c.reply_num, 0),
         ...(/^\d{1,32}$/.test(uid) ? { author_user_id: uid } : {}),
         ...(piRaw !== undefined && piRaw !== null && Number.isFinite(pi)
           ? { para_index: pi }
@@ -383,14 +488,8 @@ export function parseComments(
   const scoreCnt = scoreExtra.score_cnt ?? d.score_cnt;
   const scoreText = scoreExtra.score_text ?? d.score_text;
   const rawCursor =
-    commonList.cursor ??
-    commentList.cursor ??
-    d?.cursor ??
-    d?.next_cursor;
-  const rawHasMore =
-    commonList.has_more ??
-    commentList.has_more ??
-    d?.has_more;
+    commonList.cursor ?? commentList.cursor ?? d?.cursor ?? d?.next_cursor;
+  const rawHasMore = commonList.has_more ?? commentList.has_more ?? d?.has_more;
   return {
     comments: items,
     total:
@@ -440,13 +539,16 @@ export function parseParaCounts(json: unknown) {
 export function parseHighlights(json: unknown, excerptMode: boolean) {
   const rawData = asRecord(json).data;
   const d = Array.isArray(rawData) ? {} : asRecord(rawData);
-  const out: { text: string; para_index?: number }[] = [];
-  const excerptArr =
-    d?.excerpt_data || d?.list || asArray(rawData);
-  if (
-    excerptMode &&
-    !(Array.isArray(excerptArr) && excerptArr.length === 0)
-  ) {
+  const out: {
+    text: string;
+    para_index?: number;
+    item_id?: string | undefined;
+    comment_count?: number | undefined;
+    tag?: string | undefined;
+    tags?: string[] | undefined;
+  }[] = [];
+  const excerptArr = d?.excerpt_data || d?.list || asArray(rawData);
+  if (excerptMode && !(Array.isArray(excerptArr) && excerptArr.length === 0)) {
     const arr = Array.isArray(excerptArr) ? excerptArr : [];
     for (const x of Array.isArray(arr) ? arr : []) {
       const t = cleanText(
@@ -492,6 +594,12 @@ export function parseHighlights(json: unknown, excerptMode: boolean) {
           );
           out.push({
             text: t,
+            item_id: idText(it.item_id),
+            comment_count: optionalInt(
+              p.comment_cnt ?? it.highlight_comment_num,
+            ),
+            tag: cleanText(p.tag?.text, 40) || undefined,
+            tags: displayTags(it.style?.tags),
             ...(Number.isFinite(pi) ? { para_index: pi } : {}),
           });
         }
@@ -554,11 +662,15 @@ export function parseUnreadSummary(json: unknown) {
     d.notification_count ?? d.system_notification_count,
     0,
   );
+  const fans = optionalInt(d.fans_count ?? d.interactivation_count);
+  const im = optionalInt(d.im_conversation_msg_count ?? d.im_msg_count);
   return {
+    ...(fans !== undefined ? { fans } : {}),
+    ...(im !== undefined ? { im } : {}),
     total:
       d.total !== undefined && d.total !== null
         ? toInt(d.total, 0)
-        : comments + likes + topics + notifications,
+        : comments + likes + topics + notifications + (fans ?? 0) + (im ?? 0),
     comments,
     likes,
     topics,
@@ -595,6 +707,10 @@ export function parseMessageItems(
     title: string;
     text: string;
     sender_name?: string;
+    sender_user_id?: string | undefined;
+    item_id?: string | undefined;
+    reply_id?: string | undefined;
+    origin_content?: string | undefined;
     time: string;
     unread: boolean;
     comment_id?: string;
@@ -670,27 +786,39 @@ export function parseMessageItems(
     }
     const senderName = cleanText(sender, 80);
     const extra = asRecord(m.extra);
+    const senderInfo = asRecord(m.msg_sender ?? m.user_info);
     const commentId = idText(extra.comment_id);
     const bookId = idText(extra.book_id);
     items.push({
       id,
       kind: itemKind,
+      sender_user_id: idText(
+        m.sender_user_id ??
+          asRecord(senderInfo.base_info).user_id ??
+          senderInfo.user_id,
+      ),
+      item_id: idText(extra.item_id),
+      reply_id: idText(extra.reply_id),
+      origin_content:
+        view === "notifications"
+          ? undefined
+          : cleanText(
+              asRecord(asRecord(m.ugc_msg_content).origin_content).body,
+              500,
+            ) || undefined,
       title,
       text,
       ...(senderName ? { sender_name: senderName } : {}),
-      time: isoTime(
-        m.create_time ?? m.CreateTime ?? m.timestamp,
-      ),
-      unread: toFlag(
-        m.is_unread_message ?? m.IsNew ?? m.is_new ?? m.unread,
-      ),
+      time: isoTime(m.create_time ?? m.CreateTime ?? m.timestamp),
+      unread: toFlag(m.is_unread_message ?? m.IsNew ?? m.is_new ?? m.unread),
       ...(commentId ? { comment_id: commentId } : {}),
       ...(bookId ? { book_id: bookId } : {}),
     });
   }
-  const nextRaw = view === "notifications"
-    ? ""
-    : String(d?.next_cursor ?? d?.next_max_msg_id ?? "");
+  const nextRaw =
+    view === "notifications"
+      ? ""
+      : String(d?.next_cursor ?? d?.next_max_msg_id ?? "");
   const cleanNext = nextRaw && nextRaw !== "0" ? nextRaw : "";
   return {
     items,
@@ -703,7 +831,9 @@ export function mapMarkRow(r: Record<string, unknown>) {
   let tags: string[] = [];
   try {
     const parsed = JSON.parse(String(r.tags_json || "[]"));
-    tags = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+    tags = Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === "string")
+      : [];
   } catch {
     tags = [];
   }
@@ -719,6 +849,7 @@ export function mapMarkRow(r: Record<string, unknown>) {
     quote_text: String(r.quote_text ?? ""),
     note_text: String(r.note_text ?? ""),
     tags,
+    created_at: new Date(Number(r.created_at)).toISOString(),
     updated_at: new Date(Number(r.updated_at)).toISOString(),
   };
 }

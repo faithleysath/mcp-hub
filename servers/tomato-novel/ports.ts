@@ -28,6 +28,8 @@ export interface TomatoApi {
 export type AccountMirror = {
   connected: boolean;
   connected_at?: number | null;
+  auth_method?: import("../../shared/app-account-types").AppLoginMethod | null;
+  last_error_code?: string | null;
   session_status: "unbound" | "active" | "expired" | "unknown";
   account_id: string | null;
   display_name: string | null;

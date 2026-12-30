@@ -112,6 +112,23 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "latest_chapter_id": {
+                "type": "string"
+              },
+              "latest_chapter_title": {
+                "type": "string"
+              },
+              "latest_chapter_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "creation_status": {
                 "type": "string"
               }
@@ -143,6 +160,18 @@
               },
               "heat": {
                 "type": "number"
+              },
+              "recommend_info": {
+                "type": "string"
+              },
+              "display_tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "is_hot": {
+                "type": "boolean"
               },
               "rank": {
                 "type": "integer",
@@ -209,6 +238,23 @@
                 "maximum": 9007199254740991
               },
               "chapter_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "latest_chapter_id": {
+                "type": "string"
+              },
+              "latest_chapter_title": {
+                "type": "string"
+              },
+              "latest_chapter_at": {
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -527,6 +573,23 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "latest_chapter_id": {
+                "type": "string"
+              },
+              "latest_chapter_title": {
+                "type": "string"
+              },
+              "latest_chapter_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "creation_status": {
                 "type": "string"
               }
@@ -820,14 +883,76 @@
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
-            "creation_status": {
-              "type": "string"
-            },
             "tags": {
               "type": "array",
               "items": {
                 "type": "string"
               }
+            },
+            "latest_chapter_id": {
+              "type": "string"
+            },
+            "latest_chapter_title": {
+              "type": "string"
+            },
+            "latest_chapter_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "creation_status": {
+              "type": "string"
+            },
+            "read_count": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "read_count_text": {
+              "type": "string"
+            },
+            "listen_count": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "all_bookshelf_count": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "sub_abstract": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "exclusive": {
+              "type": "boolean"
+            },
+            "is_ebook": {
+              "type": "boolean"
+            },
+            "original_book_name": {
+              "type": "string"
+            },
+            "tts_status": {
+              "type": "string"
+            },
+            "gender": {
+              "type": "string"
+            },
+            "total_price": {
+              "type": "string"
+            },
+            "show_vip_tag": {
+              "type": "boolean"
+            },
+            "in_bookshelf": {
+              "type": "boolean"
+            },
+            "chase_book_state": {
+              "type": "string"
             }
           },
           "required": [
@@ -878,6 +1003,23 @@
                 "maximum": 9007199254740991
               },
               "chapter_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "latest_chapter_id": {
+                "type": "string"
+              },
+              "latest_chapter_title": {
+                "type": "string"
+              },
+              "latest_chapter_at": {
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -954,6 +1096,23 @@
                     "minimum": -9007199254740991,
                     "maximum": 9007199254740991
                   },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "latest_chapter_id": {
+                    "type": "string"
+                  },
+                  "latest_chapter_title": {
+                    "type": "string"
+                  },
+                  "latest_chapter_at": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "creation_status": {
                     "type": "string"
                   }
@@ -1024,6 +1183,15 @@
           "type": "object",
           "properties": {
             "post_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "relate_book_id": {
+              "type": "string"
+            },
+            "relate_item_id": {
               "type": "string"
             },
             "text": {
@@ -1229,16 +1397,45 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
+        "toc_md5": {
+          "type": "string"
+        },
         "chapters": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "item_id": {
-                "type": "string",
-                "description": "章节编号，区别于目录序号。"
+                "type": "string"
               },
               "order": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "book_id": {
+                "type": "string"
+              },
+              "content_md5": {
+                "type": "string"
+              },
+              "summary_text": {
+                "type": "string"
+              },
+              "active_char_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "active_para_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "has_version_update": {
+                "type": "boolean"
+              },
+              "body_fetched_at": {
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -1266,7 +1463,6 @@
             },
             "required": [
               "item_id",
-              "order",
               "title",
               "volume_name",
               "version",
@@ -2007,6 +2203,82 @@
               },
               "can_user_del": {
                 "type": "boolean"
+              },
+              "create_timestamp": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "score": {
+                "type": "number"
+              },
+              "score_suffix_text": {
+                "type": "string"
+              },
+              "read_duration": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "listen_duration": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "show_pv": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "forwarded_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "read_item_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "addition_comment": {
+                "type": "string"
+              },
+              "is_author": {
+                "type": "boolean"
+              },
+              "is_author_stick": {
+                "type": "boolean"
+              },
+              "is_vip": {
+                "type": "boolean"
+              },
+              "is_official_cert": {
+                "type": "boolean"
+              },
+              "read_book_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "image_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "reply_to_comment_id": {
+                "type": "string"
+              },
+              "reply_to_reply_id": {
+                "type": "string"
+              },
+              "reply_to_user": {
+                "type": "string"
+              },
+              "sub_reply": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -2031,6 +2303,23 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "comment_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tag": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -2242,6 +2531,16 @@
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
+            },
+            "fans": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "im": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -2277,6 +2576,18 @@
                 "type": "string"
               },
               "sender_name": {
+                "type": "string"
+              },
+              "sender_user_id": {
+                "type": "string"
+              },
+              "item_id": {
+                "type": "string"
+              },
+              "reply_id": {
+                "type": "string"
+              },
+              "origin_content": {
                 "type": "string"
               },
               "time": {
@@ -2606,7 +2917,7 @@
     "service": "tomato-novel",
     "name": "list_shelf",
     "title": "书架与阅读历史",
-    "description": "查看个人书架分组、追更列表或阅读历史，了解作品归档情况。",
+    "description": "查看个人书架分组、追更列表或阅读历史，对照最新章节与当前阅读位置。精确段落用 get_progress。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2693,6 +3004,71 @@
               },
               "group_name": {
                 "type": "string"
+              },
+              "group_id": {
+                "type": "string"
+              },
+              "add_shelf_time": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "last_operate_time": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "modify_time": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "synced_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "progress_rate": {
+                "type": "number"
+              },
+              "chapter_order": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "cover_url": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "word_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "category": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "latest_chapter_id": {
+                "type": "string"
+              },
+              "latest_chapter_title": {
+                "type": "string"
+              },
+              "latest_chapter_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "has_unread_update": {
+                "type": "boolean"
               },
               "serial_count": {
                 "type": "integer",
@@ -3085,6 +3461,29 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "upstream",
+                  "local_write"
+                ]
+              },
+              "synced_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "chapter_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "creation_status": {
+                "type": "string"
+              },
+              "latest_chapter_id": {
+                "type": "string"
               }
             },
             "required": [
@@ -3097,6 +3496,17 @@
             ],
             "additionalProperties": false
           }
+        },
+        "total_chapters": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "read_count": {
+          "description": "本次上游快照去重后的已读章数。",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
         },
         "read_item_ids": {
           "description": "已读章节编号，缺项不证明未读。",
@@ -3380,7 +3790,7 @@
     "service": "tomato-novel",
     "name": "list_marks",
     "title": "划线书签与笔记",
-    "description": "合并查看线上划线、书签和本地笔记，可按书统计。",
+    "description": "合并查看个人云端标注和本地笔记，可按书统计。社区热门划线用 list_community。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -3466,6 +3876,16 @@
               "title": {
                 "type": "string"
               },
+              "author": {
+                "type": "string"
+              },
+              "cover_url": {
+                "type": "string"
+              },
+              "last_mark_at": {
+                "description": "镜像内最近标注时间，ISO 格式。",
+                "type": "string"
+              },
               "remote_highlights": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -3545,6 +3965,9 @@
                   "type": "string"
                 }
               },
+              "created_at": {
+                "type": "string"
+              },
               "updated_at": {
                 "type": "string"
               }
@@ -3558,6 +3981,7 @@
               "quote_text",
               "note_text",
               "tags",
+              "created_at",
               "updated_at"
             ],
             "additionalProperties": false
@@ -3806,6 +4230,9 @@
                 "type": "string"
               }
             },
+            "created_at": {
+              "type": "string"
+            },
             "updated_at": {
               "type": "string"
             }
@@ -3819,6 +4246,7 @@
             "quote_text",
             "note_text",
             "tags",
+            "created_at",
             "updated_at"
           ],
           "additionalProperties": false
@@ -4119,7 +4547,7 @@
     "service": "tomato-novel",
     "name": "get_library_status",
     "title": "账号与书库状态",
-    "description": "查看账号是否已连接，了解书库规模、索引覆盖情况和归档进度。若账号需要重新连接，请将 account.connect_url 发给用户。",
+    "description": "查看账号连接、同步和备份时间、索引占用与归档进度。若账号需要重新连接，请将 account.connect_url 发给用户。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4165,6 +4593,21 @@
             "verified_at": {
               "type": "string"
             },
+            "connected_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "auth_method": {
+              "type": "string",
+              "enum": [
+                "qr",
+                "cookie"
+              ]
+            },
+            "last_error_code": {
+              "type": "string"
+            },
             "connect_url": {
               "type": "string"
             }
@@ -4203,6 +4646,44 @@
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
+            },
+            "shelf_fetched_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "progress_fetched_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "history_fetched_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "marks_fetched_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "chapter_body_fts_bytes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "batch_backoff_until": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "snapshot_week": {
+              "type": "string"
+            },
+            "snapshot_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -4210,7 +4691,8 @@
             "shelf_books",
             "archived_chapters",
             "fulltext_indexed_books",
-            "local_marks"
+            "local_marks",
+            "chapter_body_fts_bytes"
           ],
           "additionalProperties": false
         },
@@ -4303,6 +4785,30 @@
           "properties": {
             "book_id": {
               "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "creation_status": {
+              "type": "string"
+            },
+            "latest_chapter_title": {
+              "type": "string"
+            },
+            "latest_chapter_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "detail_fetched_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "toc_fetched_at": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             },
             "total_chapters": {
               "type": "integer",

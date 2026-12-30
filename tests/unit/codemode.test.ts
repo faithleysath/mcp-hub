@@ -319,7 +319,7 @@ it("expands each page's live, consecutive shared types to the full tool fields",
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
   const tomato = search({ service: "tomato-novel", limit: 50 });
   const files = search({ service: "files", limit: 50 });
-  expect(measureSearchPage(tomato).pageBytes).toBeLessThanOrEqual(12600);
+  expect(measureSearchPage(tomato).pageBytes).toBeLessThan(24576);
   expect(measureSearchPage(files).pageBytes).toBeLessThanOrEqual(4979);
   expect(tomato.returned).toBe(
     catalog.find((e) => e.slug === "tomato-novel")?.tools.length,

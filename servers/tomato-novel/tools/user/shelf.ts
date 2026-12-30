@@ -1,9 +1,10 @@
-import { selectByIds } from "../../../../shared/d1";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot, runSingleflight } from "../../freshness/coordinator";
 import {
-  mapStatus,
+  bookStatus,
+  latestChapter,
+  normalizeBookCard,
   upsertBooks,
   type BookCardRow,
 } from "../../storage/library-store";
@@ -16,16 +17,106 @@ import { withActiveBinding, writeMeta } from "./shared";
 
 type ShelfRow = {
   book_id: string;
-  group_name: string;
-  book_title: string;
-  author_name: string;
+  title: string;
+  author: string;
+  group_id?: string;
+  group_name?: string;
+  add_shelf_time?: number;
+  last_operate_time?: number;
+  modify_time?: number;
+  synced_at?: number;
   creation_status: string;
   serial_count: number | null;
+  cover_url: string;
+  category: string;
+  score: number | null;
+  word_count: number | null;
+  tags_json: string;
+  latest_chapter_id: string | null;
+  latest_chapter_title: string | null;
+  latest_chapter_at: number | null;
   current_item_id: string | null;
   current_chapter_title: string | null;
   last_read_ms: number | null;
+  chapter_order: number | null;
+  progress_rate: number | null;
   archived_chapters: number;
 };
+const shelfColumns = `b.title,b.author,b.creation_status,b.chapter_count AS serial_count,b.cover_url,b.category,b.score,b.word_count,b.tags_json,b.latest_chapter_id,b.latest_chapter_title,b.latest_chapter_at,
+p.item_id AS current_item_id,p.chapter_title AS current_chapter_title,p.read_timestamp_ms AS last_read_ms,p.chapter_order,p.progress_rate,
+(SELECT COUNT(*) FROM tomato_chapters c WHERE c.book_id=b.book_id AND c.active_r2_key IS NOT NULL) AS archived_chapters`;
+type RemoteRow = {
+  book_id: string;
+  title: string;
+  author: string;
+  current_item_id?: string | undefined;
+  current_chapter_title?: string | undefined;
+  last_read_at?: string | undefined;
+  latest_chapter_title?: string;
+  latest_chapter_id?: string;
+  latest_chapter_at?: number;
+};
+function shelfItem(r: ShelfRow, x?: RemoteRow) {
+  const historyTime = x?.last_read_at ? Date.parse(x.last_read_at) : 0;
+  const useHistory =
+    !!x?.current_item_id &&
+    (!r.current_item_id || historyTime > Number(r.last_read_ms));
+  const current = useHistory ? x.current_item_id : r.current_item_id;
+  const last = useHistory ? historyTime : r.last_read_ms;
+  const chapterTitle = useHistory
+    ? x.current_chapter_title
+    : r.current_chapter_title;
+  const readAt = last ? new Date(last).toISOString() : x?.last_read_at;
+  const latest = r.latest_chapter_id || undefined;
+  const latestTitle = r.latest_chapter_title || undefined;
+  const at = r.latest_chapter_at || undefined;
+  return {
+    book_id: r.book_id,
+    title: r.title || x?.title || "",
+    author: r.author || x?.author || "",
+    group_name: r.group_name,
+    group_id: r.group_id,
+    add_shelf_time: r.add_shelf_time || undefined,
+    last_operate_time: r.last_operate_time || undefined,
+    modify_time: r.modify_time || undefined,
+    synced_at: r.synced_at,
+    serial_count: r.serial_count ?? undefined,
+    creation_status: r.creation_status || undefined,
+    cover_url: r.cover_url || undefined,
+    score: r.score ?? undefined,
+    category: r.category || undefined,
+    word_count: r.word_count ?? undefined,
+    tags:
+      r.tags_json && r.tags_json !== "[]" ? JSON.parse(r.tags_json) : undefined,
+    ...(current ? { current_item_id: current } : {}),
+    ...(chapterTitle ? { current_chapter_title: chapterTitle } : {}),
+    ...(readAt ? { last_read_at: readAt } : {}),
+    progress_rate: useHistory ? undefined : (r.progress_rate ?? undefined),
+    chapter_order: useHistory ? undefined : (r.chapter_order ?? undefined),
+    ...(latestTitle ? { latest_chapter_title: latestTitle } : {}),
+    ...(latest ? { latest_chapter_id: latest } : {}),
+    ...(at ? { latest_chapter_at: at } : {}),
+    has_unread_update:
+      latest && current && latest === current
+        ? false
+        : last && at && at > last
+          ? true
+          : latest && chapterTitle && latest !== current
+            ? true
+            : undefined,
+    archived_chapters: Number(r.archived_chapters) || 0,
+  };
+}
+async function remoteShelf(ctx: TomatoToolContext, page: RemoteRow[]) {
+  if (!page.length) return [];
+  const rows = await ctx.db
+    .prepare(
+      `SELECT j.value AS book_id,${shelfColumns} FROM json_each(?) j LEFT JOIN tomato_books b ON b.book_id=j.value LEFT JOIN tomato_progress p ON p.book_id=j.value AND p.synced_at>=? ORDER BY j.key`,
+    )
+    .bind(JSON.stringify(page.map((x) => x.book_id)), bindingStart(ctx))
+    .all<ShelfRow>();
+  return rows.results.map((r, i) => shelfItem(r, page[i]));
+}
 
 async function readLocalShelf(
   ctx: TomatoToolContext,
@@ -40,13 +131,7 @@ async function readLocalShelf(
   const binds = groupName ? [since, groupName] : [since];
   const rows = await ctx.db
     .prepare(
-      `SELECT s.*, COALESCE(b.title,'') AS book_title, COALESCE(b.author,'') AS author_name,
-              COALESCE(b.creation_status,'') AS creation_status,
-              b.chapter_count AS serial_count,
-              p.item_id AS current_item_id,
-              p.chapter_title AS current_chapter_title,
-              p.read_timestamp_ms AS last_read_ms,
-              (SELECT COUNT(*) FROM tomato_chapters c WHERE c.book_id = s.book_id AND c.active_r2_key IS NOT NULL) AS archived_chapters
+      `SELECT s.*, ${shelfColumns}
        FROM tomato_shelf s
        LEFT JOIN tomato_books b ON b.book_id = s.book_id
        LEFT JOIN tomato_progress p ON p.book_id = s.book_id AND p.synced_at >= ?
@@ -64,26 +149,7 @@ async function readLocalShelf(
     )
     .bind(since)
     .all<{ group_name: string }>();
-  const items = rows.results.map((r) => ({
-    book_id: String(r.book_id),
-    title: String(r.book_title ?? ""),
-    author: String(r.author_name ?? ""),
-    group_name: String(r.group_name || ""),
-    ...(r.serial_count ? { serial_count: Number(r.serial_count) } : {}),
-    ...(r.creation_status
-      ? { creation_status: String(r.creation_status) }
-      : {}),
-    ...(r.current_item_id
-      ? { current_item_id: String(r.current_item_id) }
-      : {}),
-    ...(r.current_chapter_title
-      ? { current_chapter_title: String(r.current_chapter_title) }
-      : {}),
-    ...(Number(r.last_read_ms) > 0
-      ? { last_read_at: new Date(Number(r.last_read_ms)).toISOString() }
-      : {}),
-    archived_chapters: Number(r.archived_chapters) || 0,
-  }));
+  const items = rows.results.map((r) => shelfItem(r));
   return {
     items,
     total: countRow?.n ?? items.length,
@@ -106,7 +172,7 @@ export async function handleListShelf(
       apiId: "API-170",
       tier: "F5",
       windowSec: FRESHNESS_SECONDS.twoMin,
-      params: { view: "chase" },
+      params: { view: "chase", pv: 2 },
       forceRefresh: args.force_refresh ?? false,
       now: ctx.now(),
       nowFn: ctx.now,
@@ -123,24 +189,13 @@ export async function handleListShelf(
           .map((x) => {
             const bid = String(x.book_id);
             const title = cleanText(x?.book_name ?? x?.title, 200);
-            if (title)
-              cards.push({
-                book_id: bid,
-                title,
-                author: cleanText(x?.author, 100),
-                cover_url: "",
-                abstract: "",
-                category: "",
-              });
+            const card = normalizeBookCard(x, ctx.now());
+            if (card) cards.push(card);
             return {
               book_id: bid,
               title,
-              author: cleanText(x?.author, 100),
-              ...(cleanText(x?.last_chapter_title, 200)
-                ? {
-                    current_chapter_title: cleanText(x.last_chapter_title, 200),
-                  }
-                : {}),
+              author: cleanText(x.author, 100),
+              ...latestChapter(x),
             };
           });
         if (cards.length)
@@ -159,28 +214,11 @@ export async function handleListShelf(
     });
     const all = snap.value.rows ?? [];
     const page = all.slice(offset, offset + limit);
-    const ids = page.map((x) => String(x.book_id));
-    const archMap = new Map<string, number>();
-    if (ids.length) {
-      const counts = await selectByIds<{ book_id: string; n: number }>(
-        ctx.db,
-        ids,
-        {
-          before:
-            "SELECT book_id, COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL AND book_id",
-          after: " GROUP BY book_id",
-        },
-      );
-      for (const c of counts) archMap.set(String(c.book_id), Number(c.n));
-    }
     const hasMore = offset + page.length < all.length;
     return {
       view,
       total: all.length,
-      items: page.map((x) => ({
-        ...x,
-        archived_chapters: archMap.get(String(x.book_id)) ?? 0,
-      })),
+      items: await remoteShelf(ctx, page),
       returned: page.length,
       has_more: hasMore,
       next_offset: hasMore ? offset + page.length : null,
@@ -197,7 +235,7 @@ export async function handleListShelf(
       apiId: "API-133",
       tier: "F5",
       windowSec: FRESHNESS_SECONDS.twoMin,
-      params: { view: "history" },
+      params: { view: "history", pv: 2 },
       forceRefresh: args.force_refresh ?? false,
       now: ctx.now(),
       nowFn: ctx.now,
@@ -244,6 +282,7 @@ export async function handleListShelf(
                 cover_url: "",
                 abstract: "",
                 category: "",
+                ...normalizeBookCard({ ...x, book_id: bid }, ctx.now()),
               });
             const ts = toInt(
               x?.read_timestamp_ms ?? x?.read_timestamp ?? x?.last_read_time,
@@ -262,7 +301,7 @@ export async function handleListShelf(
                 cleanText(x?.item_show_title ?? x?.chapter_title, 200) ||
                 undefined,
               ...(isoTs ? { last_read_at: isoTs } : {}),
-              archived_chapters: 0,
+              ...latestChapter(x),
             };
           });
         if (cards.some((c) => c.title)) {
@@ -275,6 +314,14 @@ export async function handleListShelf(
           });
         }
         const valid = rows.filter((x) => /^\d+$/.test(x.book_id));
+        await withActiveBinding(ctx, async () => {
+          await ctx.db
+            .prepare(
+              "UPDATE tomato_app_state SET history_fetched_at=? WHERE id=1",
+            )
+            .bind(ctx.now())
+            .run();
+        });
         return {
           value: { rows: valid },
           meaningful: valid.length > 0,
@@ -285,47 +332,11 @@ export async function handleListShelf(
     });
     const all = snap.value.rows ?? [];
     const page = all.slice(offset, offset + limit);
-    const localTitles = new Map<string, string>();
-    if (page.length) {
-      const ids = page
-        .map((x) => String(x.book_id))
-        .filter((x) => /^\d+$/.test(x));
-      if (ids.length) {
-        const titleRows = await selectByIds<{ book_id: string; title: string }>(
-          ctx.db,
-          ids,
-          { before: "SELECT book_id, title FROM tomato_books WHERE book_id" },
-        );
-        for (const row of titleRows)
-          if (row.title?.trim())
-            localTitles.set(String(row.book_id), row.title);
-      }
-    }
     const hasMore = offset + page.length < all.length;
-    const archMap = new Map<string, number>();
-    if (page.length) {
-      const ids = page.map((x) => String(x.book_id));
-      const counts = await selectByIds<{ book_id: string; n: number }>(
-        ctx.db,
-        ids,
-        {
-          before:
-            "SELECT book_id, COUNT(*) AS n FROM tomato_chapters WHERE active_r2_key IS NOT NULL AND book_id",
-          after: " GROUP BY book_id",
-        },
-      );
-      for (const c of counts) archMap.set(String(c.book_id), Number(c.n));
-    }
     return {
       view,
       total: all.length,
-      items: page.map((x) => ({
-        ...x,
-        ...(localTitles.get(String(x.book_id))
-          ? { title: localTitles.get(String(x.book_id)) }
-          : {}),
-        archived_chapters: archMap.get(String(x.book_id)) ?? 0,
-      })),
+      items: await remoteShelf(ctx, page),
       returned: page.length,
       has_more: hasMore,
       next_offset: hasMore ? offset + page.length : null,
@@ -419,7 +430,7 @@ export async function handleListShelf(
           const sc = Number(x?.serial_count);
           const chapterCount =
             Number.isFinite(sc) && sc > 0 ? Math.floor(sc) : null;
-          const creationStatus = mapStatus(x?.creation_status) ?? "unknown";
+          const creationStatus = bookStatus(x, now) ?? "unknown";
           stmts.push(
             ctx.db
               .prepare(
@@ -510,12 +521,13 @@ export async function handleListShelf(
                       ? Number(d.serial_count)
                       : NaN;
                   return {
+                    ...normalizeBookCard(d, now),
                     book_id: String(d?.book_id ?? ""),
                     title: cleanText(d?.book_name, 200),
                     author: cleanText(d?.author_name ?? d?.author, 100),
                     cover_url: cleanText(d?.thumb_url, 800),
                     abstract: cleanText(d?.abstract, 1500),
-                    category: "",
+                    category: cleanText(d.category, 80),
                     ...(Number.isSafeInteger(enrSc) && enrSc > 0
                       ? { chapter_count: enrSc }
                       : {}),

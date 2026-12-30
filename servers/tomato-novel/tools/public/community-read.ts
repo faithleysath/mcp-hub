@@ -3,11 +3,50 @@ import { TomatoError, TomatoInputError } from "../../errors";
 import { bookWindowSec, FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot } from "../../freshness/coordinator";
 import { parseChapterHtml } from "../../protocol/device";
-import { asArray, asRecord, bool, dig, num, optNum, optStr, str } from "../../protocol/json";
-import { readStoredChapter, saveChapterBody, syncDirectoryRows, upsertBooks } from "../../storage/library-store";
+import {
+  asArray,
+  asRecord,
+  bool,
+  dig,
+  num,
+  optNum,
+  optStr,
+  str,
+} from "../../protocol/json";
+import {
+  readStoredChapter,
+  saveChapterBody,
+  syncDirectoryRows,
+  upsertBooks,
+} from "../../storage/library-store";
 import type { TomatoToolContext } from "../../ports";
-import { bookCards, detailBook, parseAuthorData, parseCategories, parseComments, parseHighlights, parseHotTerms, parseParaCounts, parseSearchBooks, parseSuggestions, parseTopics, parseMallChannels, parseTags, rawCommunityListLength, toInt, cleanText } from "../parsers";
-import { accountScope, bookRowToCard, getChapterRow, loadChapterFromR2, localMeta, pickBase, sliceParagraphs } from "../shared";
+import {
+  bookCards,
+  detailBook,
+  parseAuthorData,
+  parseCategories,
+  parseComments,
+  parseHighlights,
+  parseHotTerms,
+  parseParaCounts,
+  parseSearchBooks,
+  parseSuggestions,
+  parseTopics,
+  parseMallChannels,
+  parseTags,
+  rawCommunityListLength,
+  toInt,
+  cleanText,
+} from "../parsers";
+import {
+  accountScope,
+  bookRowToCard,
+  getChapterRow,
+  loadChapterFromR2,
+  localMeta,
+  pickBase,
+  sliceParagraphs,
+} from "../shared";
 import type { ToolInput } from "../../tools";
 
 function requireId(v: string | undefined, label: string): string {
@@ -137,7 +176,7 @@ export async function handleListCommunity(
       offset: effectiveOffset,
       limit,
       item_version: itemVersion,
-      pv: kind === "excerpts" ? 4 : 3,
+      pv: 5,
     },
     tier: "F3",
     windowSec: windowClean,
@@ -190,9 +229,7 @@ export async function handleListCommunity(
         meaningful =
           j?.code === 0 &&
           !(rawCommunityListLength(j, kind) > 0 && count === 0);
-        const useUserTopics = Boolean(
-          asArray(metadata.user_topic).length > 0,
-        );
+        const useUserTopics = Boolean(asArray(metadata.user_topic).length > 0);
         more = useUserTopics && metadata.has_more === true;
       } else if (kind === "circle_forum") {
         const fid = findForumId(j);
@@ -237,7 +274,10 @@ export async function handleListCommunity(
       return { value, meaningful, trace: r.trace };
     },
   });
-  const { next_raw_cursor, ...cleanValue } = snap.value as Record<string, unknown>;
+  const { next_raw_cursor, ...cleanValue } = snap.value as Record<
+    string,
+    unknown
+  >;
   const nextCursor =
     cleanValue.has_more && next_raw_cursor
       ? btoa(

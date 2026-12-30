@@ -170,6 +170,59 @@ async function fixture(
     throw err;
   }
 }
+it("workerd: tomato-novel discovery detail pages stay within the structured budget", async () => {
+  const { mf, rpc } = await fixture();
+  try {
+    const service = "tomato-novel";
+    const expected = catalog
+      .find((e) => e.slug === service)!
+      .tools.map((t) => service + "." + t.name);
+    async function readPage(args: object) {
+      const wire = await (
+        await rpc("/mcp", {}, "search_tools", { service, ...args })
+      ).arrayBuffer();
+      const page = JSON.parse(new TextDecoder().decode(wire)).result
+        .structuredContent;
+      const measurement = measureSearchPage(page, wire);
+      expect(measurement.pageBytes).toBeLessThan(24576);
+      return {
+        ids: page.items.map((i: { id: string }) => i.id) as string[],
+        next: page.next_cursor as string | null,
+        ...measurement,
+      };
+    }
+    const compact = await readPage({});
+    expect(compact.ids.toSorted()).toEqual(expected.toSorted());
+    const details = [];
+    for (const id of expected) {
+      const result = await readPage({ detail: true, tool: id });
+      expect(result.ids).toEqual([id]);
+      details.push(result);
+    }
+    const pages = [],
+      seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await readPage({
+        detail: true,
+        ...(cursor ? { cursor } : {}),
+      });
+      expect(page.ids.length).toBeGreaterThan(0);
+      seen.push(...page.ids);
+      pages.push(page);
+      cursor = page.next;
+      expect(seen.length).toBeLessThanOrEqual(expected.length);
+    } while (cursor);
+    expect(seen.toSorted()).toEqual(expected.toSorted());
+    if (process.env.TOMATO_DISCOVERY_CAPTURE)
+      writeFileSync(
+        process.env.TOMATO_DISCOVERY_CAPTURE,
+        JSON.stringify({ compact, details, pages }),
+      );
+  } finally {
+    await mf.dispose();
+  }
+});
 it("workerd: discovery-execution via 2025-11-25", async () => {
   const { mf, rpc, oauth, db } = await fixture();
   const pages = [];
