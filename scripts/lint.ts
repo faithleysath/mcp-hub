@@ -531,7 +531,12 @@ export function configErrors(w: {
     w.route !== undefined ||
     w.routes !== undefined ||
     w.services !== undefined ||
-    w.ai !== undefined ||
+    (w.ai !== undefined &&
+      (w.ai === null ||
+        typeof w.ai !== "object" ||
+        Object.getPrototypeOf(w.ai) !== Object.prototype ||
+        Reflect.ownKeys(w.ai).length !== 1 ||
+        Object.getOwnPropertyDescriptor(w.ai, "binding")?.value !== "AI")) ||
     w.assets?.binding !== "ASSETS" ||
     w.assets?.run_worker_first !== true ||
     r2.length !== 2 ||
@@ -676,12 +681,37 @@ export function lint(
       key = key.expression;
     return (ast.isStringLiteralLikeNode(key) ? key.text : raw(key)) === target;
   }
+  const reviewer = path === join("gateway", "upstreams", "review.ts");
+  function checkAi(n: Node) {
+    if (
+      reviewer ||
+      !(
+        ast.isPropertyAccessExpression(n) || ast.isElementAccessExpression(n)
+      ) ||
+      !readsKey(n, "run")
+    )
+      return;
+    let receiver = n.expression;
+    while (
+      ast.isParenthesizedExpression(receiver) ||
+      ast.isNonNullExpression(receiver) ||
+      ast.isAsExpression(receiver)
+    )
+      receiver = receiver.expression;
+    if (
+      ast.isIdentifier(receiver)
+        ? receiver.text === "AI"
+        : readsKey(receiver, "AI")
+    )
+      errors.add("ai");
+  }
   if (path.startsWith("tests/")) {
     function scan(n: Node, assignment = false) {
       if (ast.isVariableDeclaration(n) && n.initializer)
         vars.set(n.name.getText(file), n.initializer);
       offset = n.getStart(file);
       inspect(n);
+      checkAi(n);
       // A fixture may inject a synthetic binding. Reads still go through the policy.
       if (
         readsKey(n, "CREDENTIAL_ENC_KEY") &&
@@ -949,7 +979,7 @@ export function lint(
         /\.(innerHTML|outerHTML|cssText|style|insertAdjacentHTML)$/.test(access)
       )
         errors.add("dom");
-      if (/(^|\.)AI\.run$/.test(access)) errors.add("ai");
+      checkAi(n);
       if (
         /(^|\.)caches\.default$/.test(access) &&
         !path.startsWith(policyOwners.cachePrefix)
@@ -1141,7 +1171,8 @@ if (import.meta.main) {
             src,
             undefined,
             (issue) => {
-              if (issue.rule === "credential-vault") report(issue);
+              if (issue.rule === "credential-vault" || issue.rule === "ai")
+                report(issue);
             },
             markExemption,
           );

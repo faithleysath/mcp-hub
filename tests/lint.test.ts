@@ -341,6 +341,57 @@ it.each([
   expect(configErrors(w)).toEqual([]);
   expect(configErrors({ ...w, [k]: undefined })).not.toEqual([]);
 });
+it("allows only the optional exact Workers AI binding", () => {
+  expect(configErrors(w)).toEqual([]);
+  const configured = { ...w, ai: { binding: "AI" } };
+  expect(configErrors(configured)).toEqual([]);
+  expect(configErrors({ ...configured, preview_urls: true })).toContain(
+    "wrangler",
+  );
+  for (const ai of [
+    null,
+    false,
+    0,
+    "AI",
+    [],
+    [{ binding: "AI" }],
+    {},
+    { binding: "ai" },
+    { binding: "AI", remote: true },
+    Object.assign(new Date(), { binding: "AI" }),
+    Object.create({ binding: "AI" }),
+  ])
+    expect(configErrors({ ...w, ai })).toContain("wrangler");
+});
+it.each([
+  "AI.run()",
+  "env.AI.run()",
+  "env.AI?.run()",
+  'env.AI["run"]()',
+  'env.AI?.["run"]()',
+  'env?.[ "AI" ]?.[ "run" ]()',
+  "(env.AI!).run()",
+  "env.AI[`run`]()",
+])("limits Workers AI access to the reviewer: %s", (src) => {
+  expect(lint(api, "gateway/upstreams/review.ts", src)).toEqual([]);
+  for (const path of [
+    "gateway/upstreams/client.ts",
+    "gateway/upstreams/review.tsx",
+    "gateway/upstreams/sub/review.ts",
+    "other/gateway/upstreams/review.ts",
+    "tests/review.test.ts",
+    "scripts/review.ts",
+  ])
+    expect(lint(api, path, src), path).toContain("ai");
+});
+it("keeps unrelated run methods and other reviewer restrictions intact", () => {
+  expect(lint(api, "gateway/router.ts", "db.run(); clientAI.run()")).toEqual(
+    [],
+  );
+  expect(lint(api, "gateway/upstreams/review.ts", "fetch(url)")).toContain(
+    "signal",
+  );
+});
 it("rejects forbidden services binding in gateway config", () => {
   expect(
     configErrors({ ...w, services: [{ binding: "X", service: "x" }] }),

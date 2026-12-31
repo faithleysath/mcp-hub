@@ -118,7 +118,7 @@ export const rules = {
   },
   ai: {
     kind: "invariant",
-    fix: "移除 AI 绑定调用。",
+    fix: "仅 gateway/upstreams/review.ts 可调用 Workers AI 的 AI.run。",
   },
   dom: {
     kind: "invariant",
@@ -178,7 +178,7 @@ export const rules = {
   },
   wrangler: {
     kind: "invariant",
-    fix: "核对网关资源、定时任务与禁用预览配置。",
+    fix: '核对网关资源、定时任务与禁用预览配置。可省略 ai，配置时仅允许 ai 为 { "binding": "AI" }。',
   },
   cycles: {
     kind: "guardrail",
