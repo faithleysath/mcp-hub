@@ -271,7 +271,11 @@ export function unusedRuleErrors(
         if (n.initializer && ast.isObjectLiteralExpression(n.initializer)) {
           for (const prop of n.initializer.properties) {
             if (ast.isMethodDeclaration(prop))
-              recordCallable(`${name}.${raw(prop.name)}`, prop.parameters, scope);
+              recordCallable(
+                `${name}.${raw(prop.name)}`,
+                prop.parameters,
+                scope,
+              );
             else if (
               ast.isPropertyAssignment(prop) &&
               (ast.isArrowFunction(prop.initializer) ||
@@ -670,9 +674,7 @@ export function lint(
     if (!key) return false;
     while (ast.isParenthesizedExpression(key) || ast.isAsExpression(key))
       key = key.expression;
-    return (
-      (ast.isStringLiteralLikeNode(key) ? key.text : raw(key)) === target
-    );
+    return (ast.isStringLiteralLikeNode(key) ? key.text : raw(key)) === target;
   }
   if (path.startsWith("tests/")) {
     function scan(n: Node, assignment = false) {
@@ -1033,7 +1035,23 @@ export function styleLint(path: string, src: string) {
   return [...errors];
 }
 
+import { execFileSync, spawnSync } from "node:child_process";
 if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const gate = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-",
+      ...(args.length ? args : ["--mode", "staged"]),
+      ...(process.env.GITHUB_ACTIONS === "true" ? [] : ["--local"]),
+    ],
+    {
+      input: execFileSync("git", ["show", "HEAD:scripts/gate-policy.mjs"]),
+      stdio: ["pipe", "inherit", "inherit"],
+    },
+  );
+  if (gate.status !== 0) process.exit(1);
   const api = new API();
   const graph = new Map<string, string[]>();
   const failures = new Map<string, Diagnostic>();

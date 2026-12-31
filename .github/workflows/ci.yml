@@ -8,7 +8,46 @@ permissions:
 env:
   MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 jobs:
+  gate-integrity:
+    permissions: { contents: read }
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Check each commit with baseline policy
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+        run: |
+          set -euo pipefail
+          trap 'echo gate/base-untrusted >&2' ERR
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo gate/base-untrusted; exit 1; }
+          git cat-file -e "$BASE^{commit}"
+          git cat-file -e "$HEAD^{commit}"
+          policy="$RUNNER_TEMP/gate-policy.mjs"
+          if git cat-file -e "$BASE:scripts/gate-policy.mjs" 2>/dev/null; then
+            git show "$BASE:scripts/gate-policy.mjs" > "$policy"
+          elif [[ "$BASE" == be9cef5c673abfbc22b153c65ebdcbee86f5f023 ]]; then
+            echo "首次自举，使用经独审的 HEAD 策略"
+            git show "$HEAD:scripts/gate-policy.mjs" > "$policy"
+          else
+            echo gate/base-untrusted >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BASE=$(git merge-base "$BASE" "$HEAD")
+          fi
+          test -s "$policy"
+          trap - ERR
+          node "$policy" --mode range --base "$BASE" --head "$HEAD"
   verify:
+    needs: [gate-integrity]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -42,8 +81,8 @@ jobs:
             ${{ runner.temp }}/mcp-verify/report.md
           if-no-files-found: error
   release:
-    needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [gate-integrity, verify]
+    if: needs.gate-integrity.result == 'success' && needs.verify.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     concurrency: production
     runs-on: ubuntu-latest
     timeout-minutes: 12

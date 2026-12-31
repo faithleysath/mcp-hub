@@ -63,7 +63,7 @@ export const suites = {
   ],
 };
 export const toolingPattern =
-  /^(scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:verify|lint|agents|guardrails|prompt-review))/;
+  /^(scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:gates\/|verify|lint|agents|guardrails|prompt-review))/;
 export const features = map.map((f) => {
   if (
     !/^[a-z]+(?:-[a-z]+)+$/.test(f.id) ||
