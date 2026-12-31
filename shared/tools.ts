@@ -83,7 +83,7 @@ export const tools = [
             properties: {
               call: { description: "详情中的沙箱调用路径", type: "string" },
               signature: {
-                description: "简略模式的沙箱调用路径、参数和返回类型",
+                description: "简略模式的沙箱调用路径和参数",
                 type: "string",
               },
               title: { description: "面向用户的工具短名", type: "string" },
@@ -208,7 +208,8 @@ export const tools = [
           },
         },
         failed_calls: {
-          description: "包括被代码捕获的子调用失败",
+          description:
+            "仅计子调用执行失败，含已捕获的错误。交付异常见回执中的子调用分类与转存编号",
           type: "array",
           minItems: 1,
           maxItems: codeMode.calls,

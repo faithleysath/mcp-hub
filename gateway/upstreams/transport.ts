@@ -285,7 +285,7 @@ export async function call(
   return z
     .object({
       content: z.array(z.record(z.string(), z.unknown())),
-      structuredContent: z.record(z.string(), z.unknown()).optional(),
+      structuredContent: z.unknown().optional(),
       isError: z.boolean().optional(),
     })
     .parse(data);

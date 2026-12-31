@@ -45,7 +45,7 @@ import {
 import {
   accountScope,
   bookRowToCard,
-  getChapterRow,
+  resolveChapter,
   loadChapterFromR2,
   localMeta,
   pickBase,
@@ -611,8 +611,7 @@ export async function handleGetChapter(
   ctx: TomatoToolContext,
 ) {
   const itemId = String(args.item_id);
-  let ch = await getChapterRow(ctx.db, itemId);
-  let bookId = args.book_id ?? (ch?.book_id ? String(ch.book_id) : undefined);
+  let { ch, bookId } = await resolveChapter(ctx.db, itemId, args.book_id);
   const trace: string[] = [];
   if (!bookId) {
     const info = await ctx.api.pub.itemInfo([itemId]);

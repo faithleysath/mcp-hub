@@ -716,6 +716,27 @@ it("serves MCP tools with versioned _meta, immutable R2 caching, FTS search and 
   expect(g1.json.result.structuredContent.freshness.ttl_sec).toBeGreaterThan(0);
 
   const callsAfterFirst = state.chapter104Calls;
+  const wrong = { book_id: "222", item_id: itemId };
+  for (const [tool, args] of [
+    ["get_chapter", wrong],
+    ["get_chapter", { ...wrong, force_refresh: true }],
+    ["put_mark", { ...wrong, action: "upsert", note_text: "wrong" }],
+  ] as const) {
+    const rejected = await mcpCall(tool, args);
+    expect(rejected.json.result.isError).toBe(true);
+    expect(rejected.json.result.content[0].text).toMatch(
+      /INVALID_ARGUMENTS.*get_directory/,
+    );
+  }
+  expect(
+    await tdb
+      .prepare("SELECT id FROM tomato_marks WHERE book_id='222'")
+      .first(),
+  ).toBeNull();
+  expect(
+    (await mcpCall("get_chapter", { item_id: itemId })).json.result
+      .structuredContent.book_id,
+  ).toBe(abid);
   const g2 = await mcpCall(
     "get_chapter",
     {
@@ -756,7 +777,6 @@ it("serves MCP tools with versioned _meta, immutable R2 caching, FTS search and 
   const putM = await mcpCall("put_mark", {
     action: "upsert",
     kind: "note",
-    book_id: abid,
     item_id: itemId,
     para_index: 4,
     note_text: "个人伏笔笔记",

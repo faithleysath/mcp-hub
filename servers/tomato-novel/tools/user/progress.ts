@@ -8,7 +8,7 @@ import { cleanText, toInt, optionalInt } from "../parsers";
 import {
   bindingStart,
   accountScope,
-  getChapterRow,
+  resolveChapter,
   localMeta,
   pickBase,
 } from "../shared";
@@ -509,9 +509,10 @@ export async function handlePutProgress(
   args: ToolInput<"put_progress">,
   ctx: TomatoToolContext,
 ) {
+  const { ch, bookId } = await resolveChapter(ctx.db, args.item_id, args.book_id);
+  if (!bookId) throw new TomatoInputError("请提供 book_id");
   let total = args.total_paragraphs;
   if (!total) {
-    const ch = await getChapterRow(ctx.db, args.item_id);
     total = ch?.active_para_count
       ? Number(ch.active_para_count)
       : args.paragraph_id + 1;
@@ -519,7 +520,7 @@ export async function handlePutProgress(
   const ts = args.read_timestamp_ms ?? ctx.now();
   const rate = Math.min(1, Math.max(0, args.paragraph_id / Math.max(1, total)));
   const r = await ctx.api.usr.progressUpload({
-    book_id: args.book_id,
+    book_id: bookId,
     item_id: args.item_id,
     paragraph_id: args.paragraph_id,
     progress_rate: rate,
@@ -530,15 +531,15 @@ export async function handlePutProgress(
   await withActiveBinding(ctx, async () => {
     const since = bindingStart(ctx);
     await ctx.db.batch([
-      sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${args.book_id}, '', ${now}, ${now})`.prepare(
+      sql`INSERT OR IGNORE INTO tomato_books (book_id, title, created_at, updated_at) VALUES (${bookId}, '', ${now}, ${now})`.prepare(
         ctx.db,
       ),
       sql`INSERT INTO tomato_progress (book_id, item_id, chapter_title, paragraph_id, paragraph_offset, progress_rate, read_timestamp_ms, source, synced_at)
-         VALUES (${args.book_id},${args.item_id},${""},${String(args.paragraph_id)},${args.paragraph_offset ?? 0},${rate},${ts}, 'local_write', ${now})
+         VALUES (${bookId},${args.item_id},${""},${String(args.paragraph_id)},${args.paragraph_offset ?? 0},${rate},${ts}, 'local_write', ${now})
          ON CONFLICT(book_id) DO UPDATE SET chapter_order=CASE WHEN tomato_progress.synced_at >= ${since} THEN tomato_progress.chapter_order ELSE excluded.chapter_order END,chapter_title=CASE WHEN tomato_progress.synced_at >= ${since} THEN tomato_progress.chapter_title ELSE excluded.chapter_title END,item_id=excluded.item_id, paragraph_id=excluded.paragraph_id, paragraph_offset=excluded.paragraph_offset, progress_rate=excluded.progress_rate, read_timestamp_ms=excluded.read_timestamp_ms, source='local_write', synced_at=excluded.synced_at WHERE tomato_progress.synced_at < ${since} OR tomato_progress.read_timestamp_ms <= excluded.read_timestamp_ms`.prepare(
         ctx.db,
       ),
-      sql`INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (${args.book_id},${args.item_id},${now})`.prepare(
+      sql`INSERT OR IGNORE INTO tomato_read_chapters (book_id, item_id, first_seen_at) VALUES (${bookId},${args.item_id},${now})`.prepare(
         ctx.db,
       ),
       sql`UPDATE tomato_app_state SET progress_fetched_at = ${now}, updated_at = ${now} WHERE id = 1`.prepare(
@@ -547,7 +548,7 @@ export async function handlePutProgress(
     ]);
   });
   return {
-    book_id: args.book_id,
+    book_id: bookId,
     item_id: args.item_id,
     paragraph_id: args.paragraph_id,
     paragraph_offset: args.paragraph_offset ?? 0,

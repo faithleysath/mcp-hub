@@ -225,7 +225,11 @@ export function search(
     ),
   ],
   telemetry?: Telemetry,
+  receipt?: { call_id: string; trace_id: string; duration_ms: number },
 ) {
+  // A nonempty page adds one comma in place of the wrapper's two braces.
+  const reserved = receipt ? jsonBytes({ call_meta: receipt }) - 1 : 0;
+  const fits = (page: object) => jsonBytes(page) + reserved <= budget;
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
     throw new MetaError(
@@ -243,8 +247,22 @@ export function search(
       : term;
   const terms = fold(a.query ?? "")
     .split(/\s+/)
-    .filter(Boolean)
-    .map(stem);
+    .filter(Boolean);
+  const exact = terms.length === 1 ? terms[0] : undefined;
+  const platform = platformTools.find((t) =>
+    [t.name, "hub." + t.name].includes(fold(a.tool ?? exact ?? "")),
+  );
+  const matches = (source: string, term: string) =>
+    /^[a-z0-9_]+$/.test(term)
+      ? source
+          .split(/[^a-z0-9_]+/)
+          .some(
+            (word) =>
+              word === term ||
+              (!term.includes("_") &&
+                word.split("_").some((part) => stem(part) === stem(term))),
+          )
+      : source.includes(term);
   // A redundant service prefix may accompany a tool query, but cannot match a whole service.
   if (a.service && terms.length > 1 && terms[0] === fold(a.service))
     terms.shift();
@@ -264,6 +282,9 @@ export function search(
       names: entry?.name ?? "",
       metadata: entry?.summary.toLowerCase() ?? "",
     };
+    const name = fold(t.name),
+      slug = fold(t.service);
+    const primary = fold([t.name, t.title, keywords[t.id]].join(" "));
     const haystack = fold(
       [
         ...(a.service ? [] : [t.service, t.id, service.names]),
@@ -273,29 +294,37 @@ export function search(
         keywords[t.id],
       ].join(" "),
     );
-    const extra = terms.filter((term) => !haystack.includes(term));
+    const extra = terms.filter(
+      (term) => !matches(haystack, term) && term !== fold(t.id),
+    );
     if (
       extra.length &&
-      (a.service || !extra.every((term) => service.metadata.includes(term)))
+      (a.service ||
+        !extra.every((term) => matches(fold(service.metadata), term)))
     )
       continue;
-    const name = fold(t.name),
-      slug = fold(t.service),
-      title = fold(t.title);
     const rank =
-      terms.includes(name) ||
-      name.split("_").every((part) => terms.includes(stem(part)))
-        ? 3
-        : terms.includes(slug)
-          ? 2
-          : terms.some((term) => name.includes(term) || title.includes(term))
-            ? 1
-            : 0;
+      exact === fold(t.id) || exact === name
+        ? 5
+        : exact === slug
+          ? 4
+          : name
+                .split("_")
+                .every((part) =>
+                  terms.some((term) => stem(term) === stem(part)),
+                )
+            ? 3
+            : terms.length && terms.every((term) => matches(primary, term))
+              ? 2
+              : terms.some((term) => matches(primary, term))
+                ? 1
+                : 0;
     (extra.length ? related : direct).push({ t, rank });
   }
-  const found = (direct.length ? direct : related).sort(
-    (a, b) => b.rank - a.rank,
-  );
+  const precise = direct.filter((m) => m.rank >= 4);
+  const found = (
+    platform ? [] : precise.length ? precise : direct.length ? direct : related
+  ).sort((a, b) => b.rank - a.rank);
   const total = found.length,
     offset = Number(a.cursor ?? 0);
   if (offset > total || (total > 0 && offset === total))
@@ -304,8 +333,9 @@ export function search(
       undefined,
       "INVALID_ARGUMENTS",
     );
-  const notice =
-    !found.length && access.allowed.size
+  const notice = platform
+    ? platform.name + " 已是顶层工具，可直接调用。"
+    : !found.length && access.allowed.size
       ? `未找到工具，请选择 service 枚举中的服务并省略 query 浏览。 当前可用服务：${serviceList(access)}。`
       : !access.allowed.size && (a.query || a.tool || a.service)
         ? "未找到工具，请核对入口授权。 当前可用服务：无。"
@@ -350,7 +380,7 @@ export function search(
   }
   function recorded(page: ReturnType<typeof renderPage>, stage: string) {
     if (telemetry) {
-      const size = jsonBytes(page);
+      const size = jsonBytes(page) + reserved;
       telemetry.discovery = {
         candidates: found.map(({ t, rank }) => ({ id: t.id, rank })),
         offset,
@@ -368,16 +398,19 @@ export function search(
     return page;
   }
   let page = renderPage(candidates.length);
-  if (jsonBytes(page) <= budget) return recorded(page, "full");
+  if (fits(page)) return recorded(page, "full");
   let low = 2,
     high = candidates.length - 1;
   if (candidates.length > 1) page = renderPage(1);
-  if (jsonBytes(page) > budget) {
-    if (candidates[0] && external.has(candidates[0].service))
-      return recorded(
-        fitExternal(!!a.detail, (stage, width) => renderPage(1, stage, width)),
-        "external",
+  if (!fits(page)) {
+    if (candidates[0] && external.has(candidates[0].service)) {
+      const reduced = fitExternal(
+        !!a.detail,
+        (stage, width) => renderPage(1, stage, width),
+        fits,
       );
+      if (reduced) return recorded(reduced, "external");
+    }
     throw new MetaError(
       "发现页超过 24 KiB，请精简工具定义或用 detail=false 浏览。",
       undefined,
@@ -387,7 +420,7 @@ export function search(
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
     const trial = renderPage(mid);
-    if (jsonBytes(trial) <= budget) {
+    if (fits(trial)) {
       page = trial;
       low = mid + 1;
     } else high = mid - 1;
@@ -398,8 +431,10 @@ function discover(input: unknown, access: Scope, telemetry?: Telemetry) {
   if (input === undefined) return overview(access);
   if (typeof input !== "string")
     return search(input, access, undefined, telemetry);
-  const [service, tool, ...rest] = input.split(".");
-  if (!service || tool === "" || rest.length)
+  const dot = input.indexOf(".");
+  const service = dot < 0 ? input : input.slice(0, dot);
+  const tool = dot < 0 ? undefined : input.slice(dot + 1);
+  if (!service || tool === "")
     throw new MetaError(
       "请使用 service 或 service.tool",
       undefined,
@@ -456,7 +491,7 @@ function oversizedTool(overflow?: OverflowInfo) {
     "RESULT_TOO_LARGE: 响应超过 128 KiB，" +
       (overflow
         ? `原文已存入 ${overflow.file_id}，请用 files.get_file 分段读取。`
-        : "请缩小查询范围或分页。"),
+        : "超过可转存上限或不可转存，请缩小查询范围或分页。"),
     "RESULT_TOO_LARGE",
     undefined,
     overflow,
@@ -647,10 +682,8 @@ export async function run(
             telemetry.deliveryFailed = true;
             telemetry.executed = true;
           }
-          const writing = writes.has(call);
-          if (!writing) call.code = "RESULT_TOO_LARGE";
+          call.code = "RESULT_TOO_LARGE";
           if (!spill || e.slug === "files") throw oversizedTool();
-          if (writing) call.status = "unconfirmed";
           const overflow =
             text === undefined
               ? await spill(bytes, "application/json", call.tool)
@@ -658,10 +691,6 @@ export async function run(
           if (overflow) {
             call.overflow_file_id = overflow.file_id;
             telemetry?.overflow.push(overflow.file_id);
-            if (writing) {
-              call.code = "RESULT_TOO_LARGE";
-              call.status = "succeeded";
-            }
           }
           throw oversizedTool(overflow);
         }
@@ -678,6 +707,10 @@ export async function run(
             e.kind === "hub"
               ? await context!.platform(target.name, args, id)
               : await invoke(e, target.name, args, signal, raw, id);
+          if (response.inlineError?.executed) {
+            call.status = "succeeded";
+            call.code = response.inlineError.code;
+          }
           if (response.inlineError?.noWrite) writes.delete(call);
           if (
             response.inlineError?.reason ||
@@ -745,6 +778,11 @@ export async function run(
               );
             });
           if (msg.result?.isError || msg.error) {
+            if (e.kind === "upstream")
+              throw new ToolError(
+                "REQUEST_FAILED: 上游报告失败，请用 inspect_calls 核对 " + id,
+                "REQUEST_FAILED",
+              );
             const blocks = msg.result?.content;
             const text = Array.isArray(blocks)
               ? blocks
@@ -765,8 +803,46 @@ export async function run(
               "INVALID_RESPONSE",
             );
           call.status = "succeeded";
+          if (e.kind === "upstream") {
+            const content = msg.result.content.filter(
+              (b) => b.type !== "image",
+            );
+            const omitted_images = msg.result.content.length - content.length;
+            if (omitted_images) {
+              const notice = {
+                omitted_images,
+                notice:
+                  "已省略 " +
+                  omitted_images +
+                  " 张图片，查看图片请用单挂 /mcp/" +
+                  e.slug,
+              };
+              const result = { ...msg.result, content, ...notice };
+              return await deliver(
+                raw
+                  ? result
+                  : {
+                      ...result,
+                      structuredContent: {
+                        ...notice,
+                        ...(msg.result.structuredContent
+                          ? { structuredContent: msg.result.structuredContent }
+                          : { content }),
+                      },
+                    },
+              );
+            }
+          }
           return await deliver(msg.result);
         } catch (err) {
+          if (
+            e.kind === "hub" &&
+            err instanceof MetaError &&
+            ["INVALID_ARGUMENTS", "NOT_FOUND"].includes(err.code)
+          ) {
+            writes.delete(call);
+            err = new ToolError(err.message, err.code);
+          }
           const known =
             err instanceof MetaError || err instanceof ToolError
               ? err
@@ -788,7 +864,6 @@ export async function run(
                 false,
                 err.overflow,
               );
-            call.status = "unconfirmed";
             throw new MetaError(
               known?.message ?? "写入响应异常",
               undefined,
@@ -847,8 +922,8 @@ export async function run(
     if (!overflow)
       throw new MetaError(
         filesOnly && spill
-          ? "输出超过 32 KiB，请缩小 max_chars 或在脚本内筛选后返回"
-          : "输出超过 32 KiB，请减少返回字段或日志",
+          ? "输出超过 32 KiB，超过可转存上限或不可转存，请缩小 max_chars 或在脚本内筛选后返回"
+          : "输出超过 32 KiB，超过可转存上限或不可转存，请减少返回字段或日志",
         undefined,
         "RESULT_TOO_LARGE",
       );
@@ -893,7 +968,9 @@ export async function run(
     }
     const replaySafe = readOnly;
     const checks = new Set(
-      Array.from(writes, (c) => writeWarning(c.tool, c.status === "succeeded")),
+      Array.from(writes, (c) =>
+        writeWarning(c.tool, c.status === "succeeded", access.allowed),
+      ),
     );
     throw new MetaError(
       [error, ...checks].join(" "),

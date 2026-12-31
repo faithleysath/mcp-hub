@@ -33,17 +33,26 @@ const checks: Record<string, string> = {
   "netease-music.post_feedback": "请在本人应用中核实反馈。",
   "files.fetch_file": file,
   "files.put_file": file + "完整短链不可重读。",
-  "files.create_upload": "用 list_files 的 pending 状态核对预留编号和期限。",
   "files.complete_upload": link,
   "files.update_file": "按原 file_id 用 get_file 核对文件内容与属性。",
   "files.delete_files": "用 get_file 逐项核对原文件编号。",
   "files.create_link": link,
-  "files.revoke_link": link,
+  "files.revoke_link": "仅有 link_id 用 list_links 核对，" + link,
 };
-export function writeWarning(tool: string, confirmed = false) {
+export function writeWarning(
+  tool: string,
+  confirmed = false,
+  mounted?: ReadonlySet<string>,
+) {
+  const hint =
+    tool === "files.create_upload"
+      ? "先查本入口 inspect_calls，缺文件号时" +
+        (mounted?.has("files.list_files") ? "" : "到 /mcp/files ") +
+        '用 list_files(state="pending") 核对预留编号和期限。'
+      : checks[tool];
   return (
     (confirmed ? "写入已成功，后续处理失败。" : "写入结果未确认。") +
     "不自动重发。" +
-    (checks[tool] ?? "请先核对目标状态。")
+    (hint ?? "请先核对目标状态。")
   );
 }

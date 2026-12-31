@@ -3297,7 +3297,7 @@
           "description": "发布段评或书评、回复与赞踩外，也可删除本人评论或本人回复。"
         },
         "book_id": {
-          "description": "发书评或段评时请提供书号。回复评论时，如果本地没有该章对应的书号，也需要填写。",
+          "description": "书评需提供书号。段评和回复可从本地章节补全书号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -4270,9 +4270,9 @@
       "type": "object",
       "properties": {
         "book_id": {
+          "description": "章节所属书号，本地已有章节时可省略。",
           "type": "string",
-          "pattern": "^\\d{1,24}$",
-          "description": "章节所属书号。"
+          "pattern": "^\\d{1,24}$"
         },
         "item_id": {
           "type": "string",
@@ -4305,7 +4305,7 @@
           "maximum": 9007199254740991
         }
       },
-      "required": ["book_id", "item_id", "paragraph_id"],
+      "required": ["item_id", "paragraph_id"],
       "additionalProperties": false
     },
     "outputSchema": {
@@ -4734,7 +4734,7 @@
           "enum": ["highlight", "bookmark", "note"]
         },
         "book_id": {
-          "description": "新建标注时需要书号，更新时可以沿用原书号。",
+          "description": "可从本地章节补全书号，更新可沿用原书号，否则请提供书号。",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -6044,7 +6044,7 @@
     "service": "netease-music",
     "name": "search_music",
     "title": "搜索音乐与热搜",
-    "description": "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。歌曲可含热度和原曲编号。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
+    "description": "按词搜索音乐或用 lyrics 按歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。歌曲可含热度和原曲编号。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -13557,7 +13557,7 @@
     "service": "netease-music",
     "name": "manage_playlist",
     "title": "管理歌单与恢复误删",
-    "description": "创建歌单默认公开，也可换封面、改资料、恢复或按全部歌单编号排序。标签限官方歌单标签白名单。删除和私密转公开须明确确认，公开不可逆。增删和调整歌曲顺序用 update_playlist_tracks。",
+    "description": "创建歌单默认私密，也可换封面、改资料、恢复或按全部歌单编号排序。标签限官方歌单标签白名单。删除、公开创建和私密转公开须明确确认，公开不可逆。增删和调整歌曲顺序用 update_playlist_tracks。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -13604,7 +13604,7 @@
           "maxLength": 100
         },
         "privacy": {
-          "description": "仅创建时可选，默认公开，private 为私密",
+          "description": "创建默认私密，公开须指定 public 并确认",
           "type": "string",
           "enum": ["public", "private"]
         },
@@ -13700,7 +13700,7 @@
           }
         },
         "confirm_public": {
-          "description": "仅私密歌单转为公开时必填，用户确认不可逆后设为真",
+          "description": "公开创建或转为公开时，须先向用户确认公开影响",
           "type": "boolean"
         },
         "confirm_delete": {
@@ -13753,6 +13753,11 @@
           "type": "string",
           "pattern": "^\\d{1,24}$",
           "description": "整单排序时为首项编号。"
+        },
+        "privacy": {
+          "description": "创建后的可见性，缺失时用 get_playlist 核验",
+          "type": "string",
+          "enum": ["private", "public"]
         }
       },
       "required": ["freshness", "lane", "stale", "id"],
@@ -13764,7 +13769,7 @@
     "service": "netease-music",
     "name": "update_playlist_tracks",
     "title": "编辑歌单曲目与撤回",
-    "description": "增删歌曲、按完整列表调序或凭快照撤回。移除或撤回操作若会一次删除超过二十首歌曲，须先征得用户明确确认。撤回仅恢复成员和顺序。",
+    "description": "增删歌曲、按完整列表调序或凭快照撤回。请求移除超过二十首，或撤回会删除超过二十首时，须先征得用户明确确认。撤回仅恢复成员和顺序。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -13803,7 +13808,7 @@
           "maxLength": 128
         },
         "confirm_bulk": {
-          "description": "移除或撤回会删掉超过二十首歌曲时，用户明确确认后设为真",
+          "description": "请求移除或撤回将删除超过二十首时，须先向用户确认影响",
           "type": "boolean"
         }
       },

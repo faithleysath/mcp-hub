@@ -242,7 +242,7 @@ export const quickjs: CodeSandbox = {
   ) {
     const tooLarge = () =>
       new MetaError(
-        "输出超过 32 KiB，请减少返回字段或日志",
+        "输出超过 32 KiB，超过可转存上限或不可转存，请减少返回字段或日志",
         undefined,
         "RESULT_TOO_LARGE",
       );

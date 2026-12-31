@@ -3,6 +3,8 @@ import { catalog } from "../../catalog";
 import type { Env } from "../env";
 import { blocked, snapshot, slugSchema, type Row } from "../upstreams/model";
 import { call } from "../upstreams/transport";
+import { toolFailure } from "../../shared/failure";
+import type { ToolResponse } from "../codemode/images";
 import { valid } from "../upstreams/schema";
 import { error, unavailable } from "./invoke";
 
@@ -39,7 +41,7 @@ export type RuntimeCatalog = readonly RuntimeEntry[];
 export async function runtimeCatalog(db: D1Database): Promise<RuntimeCatalog> {
   const rows = await db
     .prepare(
-      "SELECT id,slug,name,summary,enabled,auth_status,review_status,approved_hash,latest_hash,approved_snapshot_json FROM upstreams WHERE enabled=1 AND auth_status='ready' AND review_status='approved' AND approved_hash IS NOT NULL AND approved_hash=latest_hash",
+      "SELECT id,slug,name,summary,enabled,auth_status,review_status,approved_hash,latest_hash,approved_snapshot_json FROM upstreams WHERE enabled=1 AND auth_status='ready' AND review_status='approved' AND approved_hash IS NOT NULL AND approved_hash=latest_hash ORDER BY slug",
     )
     .all<Row>();
   return [
@@ -70,6 +72,45 @@ export async function invokeExternal(
     }
     const result = await call(env, entry, name, args, signal);
     if (t) t.executed = !result.isError;
+    const structured = result.structuredContent;
+    const invalid =
+      !result.isError &&
+      tool.outputSchema &&
+      !valid(tool.outputSchema, structured);
+    const imagesOnly =
+      !wire &&
+      structured === undefined &&
+      result.content.some((b) => b.type === "image") &&
+      result.content.every(
+        (b) =>
+          b.type === "image" ||
+          (b.type === "text" && !String(b.text ?? "").trim()),
+      );
+    if (!result.isError && (invalid || imagesOnly)) {
+      if (t) t.deliveryFailed = true;
+      const hint =
+        (invalid
+          ? "上游已执行，structuredContent 缺失或不符合 outputSchema。"
+          : "上游已执行，仅返回图片，图片请通过单挂 /mcp/" +
+            entry.slug +
+            " 查看。") +
+        (tool.annotations.readOnlyHint ? "" : "请先核验写入结果，勿重发。");
+      const failure = {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(toolFailure("INVALID_RESPONSE", hint, false)),
+          },
+        ],
+      };
+      const response: ToolResponse = Response.json(
+        { jsonrpc: "2.0", id, result: wire ? wire(failure) : failure },
+        { headers: { "X-MCP-Outcome": "tool_error" } },
+      );
+      response.inlineError = { code: "INVALID_RESPONSE", hint, executed: true };
+      return response;
+    }
     return Response.json(
       { jsonrpc: "2.0", id, result: wire ? wire(result) : result },
       { headers: { "X-MCP-Outcome": result.isError ? "tool_error" : "ok" } },

@@ -1,3 +1,4 @@
+import { schemaProblem } from "./schema";
 import { z } from "zod";
 import { sql } from "../../shared/d1";
 import { sha256Hex } from "../../shared/crypto";
@@ -45,12 +46,31 @@ export function preflight(data: unknown) {
   const parsed = snapshot.safeParse(data);
   const json = canonical(parsed.success ? parsed.data : data);
   const oversized = bytes(json) > 524288;
+  let problem: string | undefined;
+  if (parsed.success && !oversized) {
+    for (const [i, tool] of parsed.data.tools.entries()) {
+      if ("x-mcp-header" in tool) problem = "tools." + i + ".x-mcp-header";
+      for (const field of ["inputSchema", "outputSchema"] as const) {
+        const schema = tool[field];
+        if (!schema) continue;
+        const invalid =
+          schemaProblem(schema) ??
+          (schema.type !== "object" ? "$.type" : undefined);
+        if (invalid) {
+          problem = "tools." + i + "." + field + invalid.slice(1);
+          break;
+        }
+      }
+      if (problem) break;
+    }
+  }
   const rejected =
+    !!problem ||
     !parsed.success ||
     oversized ||
     parsed.data.tools.length > 200 ||
     /\p{Cf}|<\|[^|<>]{1,80}\|>|\[\/?INST\]|<<\/?SYS>>/iu.test(json);
-  return { json, oversized, rejected, data: parsed.data };
+  return { json, oversized, rejected, problem, data: parsed.data };
 }
 import { traceId } from "../observability/ids";
 async function inspect(env: Env, part: Snapshot) {

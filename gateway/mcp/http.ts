@@ -10,6 +10,7 @@ import { catalog } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 
 import { directTools, modern, negotiate, protocol } from "./protocol";
+import { maxDurationMs } from "../../shared/platform-tools";
 import { runArgs } from "../../shared/tools";
 import { MetaError } from "../codemode/errors";
 import { hub, run, search, success } from "../codemode";
@@ -186,15 +187,14 @@ export async function rpc(
       if (name || version)
         root.telemetry.details.client_info = { name, version };
     }
-    const target =
-      e.kind === "hub"
-        ? undefined
-        : directTools(e, access).find((t) => t.def.name === data.params?.name);
+    const mounted = e.kind === "hub" ? [] : directTools(e, access);
+    const target = mounted.find((t) => t.def.name === data.params?.name);
     const tool =
-      (e.kind === "hub"
+      e.kind === "hub"
         ? e.tools.find((t) => t.name === data.params?.name)?.name
-        : target?.def.name) ?? "other";
-    root.tool = method === "tools/call" ? tool : method.slice(0, 128);
+        : target?.def.name;
+    root.tool =
+      method === "tools/call" ? (tool ?? "other") : method.slice(0, 128);
     root.service = target?.owner.slug ?? e.slug;
     root.args = data.params?.arguments;
     const version = negotiate(r.headers, data, id);
@@ -233,9 +233,15 @@ export async function rpc(
       return finish(Response.json({ jsonrpc: "2.0", id, result }));
     }
     if (id == null) return finish(error(400, "请提供请求 id", id));
-    if (version === modern && tool === "other")
+    if (tool === undefined)
       return finish(
-        error(400, "未知工具，请核对工具名", id, undefined, -32602),
+        error(
+          version === modern ? 400 : 200,
+          "未知工具，请核对工具名",
+          id,
+          undefined,
+          -32602,
+        ),
       );
     root.telemetry.stage = "execute";
     const parent = root.call_id;
@@ -311,7 +317,12 @@ export async function rpc(
         if (tool === "inspect_calls" || tool === "report_andon")
           result = await platform(root, tool, args);
         else if (tool === "search_tools")
-          result = success(search(args, access, undefined, root.telemetry));
+          result = success(
+            search(args, access, undefined, root.telemetry, {
+              ...root.receipt(),
+              duration_ms: maxDurationMs,
+            }),
+          );
         else if (tool === "run_code") {
           const parsed = runArgs.safeParse(args);
           if (!parsed.success)
@@ -530,6 +541,7 @@ export async function rpc(
           ...trusted,
           env: traced(env, root),
           direct: project,
+          mounted: new Set(mounted.map((t) => t.def.id)),
         },
         { e: target.owner, tool, args: data.params?.arguments },
       ),

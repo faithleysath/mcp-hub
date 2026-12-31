@@ -1,4 +1,4 @@
-import { TomatoError } from "../errors";
+import { TomatoError, TomatoInputError } from "../errors";
 import { makeFreshness } from "../../../shared/contracts";
 import type { BaseMeta } from "../freshness/matrix";
 import {
@@ -141,6 +141,20 @@ export async function getChapterRow(db: D1Database, itemId: string) {
     .prepare("SELECT * FROM tomato_chapters WHERE item_id = ?")
     .bind(itemId)
     .first<Record<string, unknown>>();
+}
+
+export async function resolveChapter(
+  db: D1Database,
+  itemId?: string,
+  bookId?: string,
+) {
+  const ch = itemId ? await getChapterRow(db, itemId) : null;
+  const owner = ch?.book_id ? String(ch.book_id) : undefined;
+  if (owner && bookId && owner !== bookId)
+    throw new TomatoInputError(
+      "item_id 不属于该 book_id，请按原书重新查 get_directory",
+    );
+  return { ch, bookId: owner ?? bookId };
 }
 
 export async function loadChapterFromR2(

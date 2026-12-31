@@ -11,7 +11,7 @@ import { searchLibraryIndex } from "../search/query";
 import type { TomatoToolContext } from "../ports";
 import type { ToolArgs, ToolInput } from "../tools";
 import { mapMarkRow } from "./parsers";
-import { getJob, jobRowToSummary, localMeta } from "./shared";
+import { resolveChapter, getJob, jobRowToSummary, localMeta } from "./shared";
 import { handleRemotePutMark } from "./user/marks-messages";
 
 export async function handlePutMark(
@@ -23,6 +23,7 @@ export async function handlePutMark(
   const now = ctx.now();
   const action = args.action;
   if (action === "delete") {
+    if (args.item_id && args.book_id) await resolveChapter(ctx.db, args.item_id, args.book_id);
     if (!args.mark_id) throw new TomatoInputError("mark_id 不能为空");
     const existing = await ctx.db
       .prepare("SELECT origin FROM tomato_marks WHERE id = ?")
@@ -57,11 +58,11 @@ export async function handlePutMark(
   if (existing && existing.origin !== "local")
     throw new TomatoInputError("无法覆盖云端标注");
 
-  const bookId =
-    args.book_id ?? (existing?.book_id ? String(existing.book_id) : undefined);
+  const itemId = args.item_id ?? String(existing?.item_id ?? "");
+  const { bookId: resolved } = await resolveChapter(ctx.db, itemId, args.book_id);
+  const bookId = resolved ?? (existing?.book_id ? String(existing.book_id) : undefined);
   if (!bookId) throw new TomatoInputError("新建标注需提供 book_id");
   const markId = args.mark_id ?? "l:" + crypto.randomUUID().replaceAll("-", "");
-  const itemId = args.item_id ?? String(existing?.item_id ?? "");
   const kind = args.kind ?? existing?.kind ?? "note";
   const quote = args.quote_text ?? String(existing?.quote_text ?? "");
   const note = args.note_text ?? String(existing?.note_text ?? "");

@@ -104,6 +104,34 @@ it("ranks music and near-neighbor intents by full id", () => {
   }))
     expect.soft(search({ query, limit: 5 }).items[0]?.id, query).toBe(id);
 });
+it("prioritizes actions and distinguishes platform tools", () => {
+  for (const [query, id] of Object.entries({
+    "分享 文件": "files.create_link",
+    "歌单 添加": "netease-music.update_playlist_tracks",
+    "歌曲 加入 歌单": "netease-music.update_playlist_tracks",
+    修改头像: "netease-music.update_library",
+    查进度: "tomato-novel.get_progress",
+    "search lyrics": "netease-music.search_music",
+  }))
+    expect(search({ query }).items[0]?.id, query).toBe(id);
+  expect(search({ query: "files" }).items).toEqual(
+    search({ service: "files" }).items,
+  );
+  expect(search({ query: "哼唱" }).items[0]?.description).toContain(
+    "不支持纯旋律哼唱",
+  );
+  expect(
+    search({ tool: "list_messages" })
+      .items.map((t) => t.id)
+      .sort(),
+  ).toEqual(["netease-music.list_messages", "tomato-novel.list_messages"]);
+  for (const name of ["inspect_calls", "report_andon"])
+    for (const args of [{ tool: name }, { query: name }])
+      expect(search(args)).toMatchObject({
+        items: [],
+        notice: expect.stringContaining("顶层工具"),
+      });
+});
 it("does not cross services for unsupported requests", () => {
   for (const query of [
     "网易云 书架",

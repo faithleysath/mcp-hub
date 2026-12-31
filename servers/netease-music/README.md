@@ -36,7 +36,7 @@
 - `list_library` 可查粉丝、云盘容量与曲库匹配，云盘操作仍使用条目编号。音乐视频详情列出可用清晰度，`mv_playback_url` 按本人权益请求临时链接。
 - 查看评论回复、@我、通知、好友动态和私信摘要。查私信历史时，用会话中的 `peer_uid` 作为 `uid`，为空时不能用会话编号代替。消息不缓存，摘要可能含私人内容，请勿转发。
 - 管理云盘前先查 `list_library(view="cloud")`。云盘编号不能用歌曲详情编号代替。纠正匹配时提供当前云盘歌曲编号和目标曲库编号，取消匹配时将 `adjust_song_id` 设为 `"0"`。删除须明确确认，每次最多二十首。
-- 创建歌单默认公开，私密建单用 `manage_playlist(action="create", privacy="private")` 并传名称。仅支持将自己的私密歌单转为公开，操作不可逆，需明确确认。
+- `manage_playlist(action="create")` 传名称默认创建私密歌单。公开创建须先确认影响，再指定 `privacy="public"` 和 `confirm_public`。仅支持将自己的私密歌单转为公开，操作不可逆，需明确确认。
 - 单挂可直接用 `put_file`、`fetch_file` 或 `create_upload` 配合 `complete_upload` 暂存文件，用 `get_file` 核对。聚合入口使用 files 服务。只需传 `file_id`，无需分享链接。确需公开下载时才调用 `create_link`。单挂不含文件列表、删除与撤销，管理短链请接入储物柜。
 - 用 `manage_playlist(action="update_cover")` 指定本人歌单编号换封面，或明确确认后用 `update_library(action="update_avatar", confirm_avatar=true)` 更换公开头像。图片支持 JPEG 或 PNG，最大 2 MiB。
 - 仅上传本人有权使用的 MP3，最大 8 MiB。确认后用 `manage_cloud(action="upload", confirm_upload=true)` 上传，可用 `song`、`artist` 和 `album` 指定曲名、艺人和专辑，曲名默认取文件名。

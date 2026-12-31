@@ -7,7 +7,8 @@ const strings = (description: string) =>
 const id = z.string().min(1);
 const call_id = str("调用编号");
 const trace_id = str("调用链编号");
-const duration_ms = z.int().min(0).max(2147483647).describe("耗时毫秒数");
+export const maxDurationMs = 2147483647;
+const duration_ms = z.int().min(0).max(maxDurationMs).describe("耗时毫秒数");
 const andon_id = str("安灯编号");
 const tool = str("工具名");
 const status = str("当前状态");
@@ -60,13 +61,13 @@ export const inspectArgs = z.strictObject({
     .int()
     .nonnegative()
     .optional()
-    .describe("原文起始字符位置，从零计数"),
+    .describe("原文起始字符位置或安灯列表偏移，从零计数"),
   limit: z
     .int()
     .min(1)
     .max(32768)
     .optional()
-    .describe("分段字符数或调用列表条数，列表至多一百条"),
+    .describe("分段字符数或调用、安灯列表条数，列表至多一百条"),
 });
 export const reportArgs = z.strictObject({
   title: z
@@ -175,6 +176,11 @@ const detail = summary.extend({
 const inspectOutput = z.strictObject({
   calls: z.array(summary).optional().describe("按序号倒序排列的调用"),
   call: detail.optional().describe("调用详情"),
+  next_offset: z
+    .int()
+    .nullable()
+    .optional()
+    .describe("安灯列表续页偏移，末页为空"),
   reports: z.array(report).optional().describe("安灯列表"),
   andon: report
     .extend({
@@ -222,36 +228,48 @@ function schema(shape: z.ZodObject) {
     target: "draft-2020-12",
   });
 }
-export const platformTools = [
-  {
-    name: "inspect_calls",
-    title: "查阅调用与安灯",
-    description:
-      "排查错误、耗时或写入结果时，按调用编号查看详情。省略编号可浏览近期摘要。安灯详情保留冻结调用树，可按分段续读证据。",
-    annotations: {
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
+export function makePlatformTools(root: boolean) {
+  const queryScope = root
+    ? "可查本人各入口的调用和问题记录（安灯）。"
+    : "仅查本入口的调用（含伴随工具）和问题记录（安灯）。";
+  const reportScope = root
+    ? "可关联本人各入口发起的调用。"
+    : "仅关联经本入口发起的调用（含伴随工具）。";
+  return [
+    {
+      name: "inspect_calls",
+      title: "查阅调用与安灯",
+      description:
+        queryScope +
+        "排查错误、耗时或写入结果时，按调用编号查看详情。省略编号可浏览近期摘要。安灯详情保留冻结调用树，可按分段续读证据。",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: schema(inspectArgs),
+      outputSchema: schema(inspectOutput),
     },
-    inputSchema: schema(inspectArgs),
-    outputSchema: schema(inspectOutput),
-  },
-  {
-    name: "report_andon",
-    title: "上报安灯",
-    description:
-      "记录工具受阻、降级、绕路或改进建议。关联调用会冻结整条调用链，转存文件续期十四天。五分钟内同锚点合并计数。查阅已有记录用 inspect_calls。",
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
+    {
+      name: "report_andon",
+      title: "上报安灯",
+      description:
+        "上报工具受阻、降级、绕路或改进建议。" +
+        reportScope +
+        "关联调用会冻结整条调用链，转存文件续期十四天。五分钟内同锚点合并计数。查阅已有记录用 inspect_calls。",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      inputSchema: schema(reportArgs),
+      outputSchema: schema(reportOutput),
     },
-    inputSchema: schema(reportArgs),
-    outputSchema: schema(reportOutput),
-  },
-];
+  ];
+}
+export const platformTools = makePlatformTools(true);
 export function reservedPlatformName(name: string) {
   const key = name.replaceAll("-", "_");
   return key === "hub" || platformTools.some((t) => t.name === key);

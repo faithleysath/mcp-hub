@@ -15,7 +15,7 @@ import {
 } from "../parsers";
 import {
   accountScope,
-  getChapterRow,
+  resolveChapter,
   loadChapterFromR2,
   localMeta,
   pickBase,
@@ -525,14 +525,12 @@ async function loadParagraphsForRemoteMark(
   ctx: TomatoToolContext,
   bookId: string,
   itemId: string,
+  ch: Record<string, unknown> | null,
 ): Promise<{
   paragraphs: { idx: number; text: string }[];
   version: string;
   trace: string[];
 }> {
-  const ch = await getChapterRow(ctx.db, itemId);
-  if (ch?.book_id && String(ch.book_id) !== bookId)
-    throw new TomatoInputError("章节不属于指定 book_id，请核对书籍与章节编号");
 
   let expectedVersion = ch?.upstream_version ? String(ch.upstream_version) : "";
   if (!ch) {
@@ -608,6 +606,8 @@ export async function handleRemotePutMark(
   ctx: TomatoToolContext,
 ) {
   const action = args.action;
+  const itemId = args.item_id;
+  const { ch, bookId } = await resolveChapter(ctx.db, itemId, args.book_id);
   if (ctx.account) await isolateRemoteMarksBinding(ctx);
   if (action === "delete") {
     if (!args.mark_id) throw new TomatoInputError("删除远端标注需填写 mark_id");
@@ -697,16 +697,10 @@ export async function handleRemotePutMark(
   if (Array.from(quoteText).length > 2000)
     throw new TomatoInputError("摘录原文过长");
 
-  let itemId = args.item_id ? String(args.item_id) : "";
-  let bookId = args.book_id ? String(args.book_id) : "";
-  if (itemId && !bookId) {
-    const ch = await getChapterRow(ctx.db, itemId);
-    if (ch?.book_id) bookId = String(ch.book_id);
-  }
   if (!bookId || !itemId)
     throw new TomatoInputError("远端新建标注需同时提供 book_id 和 item_id");
 
-  const loaded = await loadParagraphsForRemoteMark(ctx, bookId, itemId);
+  const loaded = await loadParagraphsForRemoteMark(ctx, bookId, itemId, ch);
   let target: { idx: number; text: string } | undefined;
   if (args.para_index !== undefined) {
     target = loaded.paragraphs.find((p) => p.idx === Number(args.para_index));

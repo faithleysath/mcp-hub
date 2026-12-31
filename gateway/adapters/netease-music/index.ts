@@ -1,3 +1,4 @@
+import { formatZodIssues } from "../../../shared/issues";
 import { z } from "zod";
 import { createFilesPort } from "../../policy/files";
 import { Fault } from "../../../shared/failure";
@@ -44,7 +45,10 @@ const hints = new Map([
     "请核对文件类型、内容和大小，图片仅支持 JPEG 或 PNG，音频仅支持 MP3。",
   ],
   ["INVALID_ARGUMENTS", "请核对操作、目标编号、确认条件和分支参数。"],
-  ["CONFIRM_BULK", "请明确确认本次批量移除歌曲。"],
+  [
+    "CONFIRM_BULK",
+    "请先向用户确认批量移除的影响，未获确认不得提交 confirm_bulk。",
+  ],
   ["NOT_OWNER", "只能修改本人创建的歌单。"],
   ["NO_CHANGE", "曲目已符合目标状态。"],
   ["SNAPSHOT_CONFLICT", "歌单已变更或快照不可用，请重新读取。"],
@@ -61,13 +65,18 @@ const hints = new Map([
 export async function netease(call: Call): Promise<ToolResponse> {
   const { env, tool, signal, id } = call;
   let sent = false;
+  let diagnostic: string | undefined;
   let trace: Env["trace"];
   try {
     const def = tools.find((d) => d.name === tool);
     const args = def?.inputSchemaObj.safeParse(
       call.data.params.arguments ?? {},
     );
-    if (!def || !args?.success) throw new MusicError("INVALID_ARGUMENTS");
+    if (!def || !args?.success) {
+      if (def && args?.error)
+        diagnostic = formatZodIssues(def.inputSchemaObj, args.error);
+      throw new MusicError("INVALID_ARGUMENTS");
+    }
     const a = args.data;
     const playback =
       "view" in a &&
@@ -276,7 +285,8 @@ export async function netease(call: Call): Promise<ToolResponse> {
         : failureCode(name);
     const hint = sent
       ? undefined
-      : (accountHint("netease-music", reason) ??
+      : (diagnostic ??
+        accountHint("netease-music", reason) ??
         (tool === "recognize_track" && name === "LIMIT_EXCEEDED"
           ? "请先将音频裁剪到 8 MiB 以内。"
           : (hints.get(name) ?? reasons[code])) + status);

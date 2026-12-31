@@ -24,7 +24,7 @@ export const keywords: Record<string, string> = {
   "tomato-novel.update_shelf":
     "加书架 移出书架 收藏 删书 移动分组 整理书架 书架分组 加入追更 取消追更 shelf add remove update bookshelf chase",
   "tomato-novel.get_progress":
-    "阅读进度 阅读统计 批量进度 已读章节 续读 读到哪 进度同步 已读列表 progress reading position",
+    "查进度 阅读进度 阅读统计 批量进度 已读章节 续读 读到哪 进度同步 已读列表 progress reading position",
   "tomato-novel.put_progress":
     "同步进度 更新段落进度 上传进度 保存进度 同步手机 sync progress update upload",
   "tomato-novel.list_marks":
@@ -54,12 +54,12 @@ export const keywords: Record<string, string> = {
     "文件续期 延长保留 改名 追加文本 修改类型 rename append text update extend retention expire",
   "files.delete_files": "批量删除 删除文件 清空文件 delete remove file",
   "files.create_link":
-    "创建短链 分享链接 下载链接 签发短链 share download link url",
+    "分享 文件 创建短链 分享链接 下载链接 签发短链 share download link url",
   "files.revoke_link": "撤销分享 撤销短链 吊销链接 撤销链接 revoke link",
   "bilibili.echo": "哔哩哔哩 B站 占位 回显 连通性 测试 ping",
   "netease-music.recognize_track":
     "听歌识曲 录音 原声 指纹 音频 identify fingerprint",
-  "netease-music.search_music": "搜歌 热搜 歌词 批量 联想 song",
+  "netease-music.search_music": "搜歌 热搜 批量 联想 song",
   "netease-music.discover_music": "排行榜 新歌 精选 曲风 标签",
   "netease-music.get_track": "播放 试听 歌词 百科 翻唱 音质 lyrics",
   "netease-music.get_playlist": "歌单 过滤 心动 加入时间 playlist tracks",
@@ -78,8 +78,8 @@ export const keywords: Record<string, string> = {
   "netease-music.manage_playlist":
     "创建 删除 恢复 歌单 封面 排序 标签 公开 私密 create playlist cover",
   "netease-music.update_playlist_tracks":
-    "加歌 移除 调序 撤回 add remove reorder",
-  "netease-music.update_library": "喜欢 取消 收藏 红心 订阅 更换 头像",
+    "歌单 添加 歌曲 加入 加歌 移除 调序 撤回 add remove reorder",
+  "netease-music.update_library": "喜欢 取消 收藏 红心 订阅 修改头像 更换 头像",
   "netease-music.post_feedback": "反馈 不喜欢 垃圾桶 点赞 取消赞 播客 单集",
   "ai.echo": "模型与算法 占位 回显 连通性 测试 ping",
 };

@@ -76,6 +76,22 @@ export async function inspect(
   const parsed = inspectArgs.safeParse(args);
   if (!parsed.success) invalid("请核对查询参数与分段名称");
   const q = parsed.data;
+  if (
+    q.resource === "andon" &&
+    (q.before || q.trace_id || q.error_fingerprint || (q.call_id && !q.section))
+  )
+    invalid("安灯不支持调用列表筛选条件，按编号查看详情用 andon_id");
+  if (q.resource === "andon" && !q.andon_id) {
+    if (q.section)
+      invalid("安灯列表仅支持 limit 和 offset，按编号查看详情用 andon_id");
+    const limit = Math.min(q.limit ?? 100, 100),
+      offset = q.offset ?? 0;
+    const rows = await listReports(db, ctx, undefined, limit + 1, offset);
+    return {
+      reports: rows.slice(0, limit).map(reportSummary),
+      next_offset: rows.length > limit ? offset + limit : null,
+    };
+  }
   if (q.section) {
     if (!q.call_id) invalid("读取原文需要调用编号");
     const segment = await readSegment(db, ctx, {
@@ -115,8 +131,7 @@ export async function inspect(
       },
     };
   }
-  if (q.resource === "andon")
-    return { reports: (await listReports(db, ctx)).map(reportSummary) };
+
   if (q.call_id) {
     const row = await callDetails(db, ctx, q.call_id);
     if (!row) missing("未找到调用，请核对编号和入口");

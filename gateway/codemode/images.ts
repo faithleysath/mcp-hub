@@ -13,6 +13,7 @@ export type ToolResponse = Response & {
     reason?: import("../adapters/failures").AccountReason | undefined;
     hint?: string | undefined;
     noWrite?: true | undefined;
+    executed?: true;
   };
   inline?: { structuredContent: object; images: StagedImage[] };
 };

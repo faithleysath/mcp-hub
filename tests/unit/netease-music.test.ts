@@ -727,6 +727,12 @@ it("matches handler annotations, rejects branch mismatches, preserves large ids"
     ],
   ] as const)
     expect(schema(tool).safeParse(args).success).toBe(false);
+  const create = { action: "create", name: "demo", privacy: "public" };
+  expect(schema("manage_playlist").safeParse(create).success).toBe(false);
+  expect(
+    schema("manage_playlist").safeParse({ ...create, confirm_public: true })
+      .success,
+  ).toBe(true);
   expect(
     schema("get_track").safeParse({ view: "playback_url", track_ids: range(5) })
       .success,
@@ -1973,7 +1979,12 @@ it("creates private playlists and invalidates only the owner's liked playlist", 
     ).toBe(true);
     for (const privacy of ["private", "public", undefined] as const) {
       await handlers.manage_playlist(
-        { action: "create", name: "sample", privacy },
+        {
+          action: "create",
+          name: "sample",
+          privacy,
+          ...(privacy === "public" ? { confirm_public: true } : {}),
+        },
         ctx,
       );
       expect(request).toHaveBeenLastCalledWith(
@@ -1981,7 +1992,7 @@ it("creates private playlists and invalidates only the owner's liked playlist", 
         {
           name: "sample",
           type: "NORMAL",
-          privacy: privacy === "private" ? 10 : 0,
+          privacy: privacy === "public" ? 0 : 10,
         },
         expect.any(AbortSignal),
       );

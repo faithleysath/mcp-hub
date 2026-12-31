@@ -532,7 +532,20 @@ it("P1-5 add_reply backfills book_id from tomato_chapters and rejects unresolved
     data: { ok: true, comment_id: "c-new" },
     trace: [],
   }));
-  const ctx = makeCtx({ usr: { communityWrite } });
+  const progressUpload = vi.fn();
+  const ctx = makeCtx({ usr: { communityWrite, progressUpload } });
+  const wrong = { book_id: bookId(), item_id: items[0]!.item_id };
+  await expect(
+    handlePutProgress({ ...wrong, paragraph_id: 1, total_paragraphs: 5 }, ctx),
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  await expect(
+    handlePostCommunity(
+      { ...wrong, action: "add_para_comment", para_index: 1, text: "test" },
+      ctx,
+    ),
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  expect(communityWrite).not.toHaveBeenCalled();
+  expect(progressUpload).not.toHaveBeenCalled();
 
   const r: any = await handlePostCommunity(
     {
@@ -893,12 +906,12 @@ it("Additional real D1 handlers: get_directory item_info/summaries, search_book_
 
   const pp: any = await handlePutProgress(
     {
-      book_id: bid,
       item_id: items[0]!.item_id,
       paragraph_id: 2,
     },
     ctx,
   );
+  expect(pp.book_id).toBe(bid);
   expect(pp.paragraph_id).toBe(2);
   expect(pp.synced_to_app).toBe(true);
 

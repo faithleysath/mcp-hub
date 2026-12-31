@@ -130,12 +130,14 @@ export async function listReports(
   db: D1Database,
   ctx: Scope,
   openFingerprint?: string,
+  limit = 500,
+  offset = 0,
 ) {
   const filter = openFingerprint
     ? sql`AND error_fingerprint=${openFingerprint} AND resolved_at IS NULL`
     : sql``;
   return (
-    await sql`SELECT * FROM andon_reports WHERE ${scope(ctx)} ${filter} ORDER BY updated_at DESC LIMIT 500`
+    await sql`SELECT * FROM andon_reports WHERE ${scope(ctx)} ${filter} ORDER BY updated_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`
       .prepare(db)
       .all()
   ).results;

@@ -41,10 +41,9 @@ function view(row: Row, detail = false) {
   const latest = row.latest_snapshot_json
     ? JSON.parse(row.latest_snapshot_json)
     : null;
+  const check = detail && latest ? preflight(latest) : undefined;
   const invalid =
-    detail &&
-    row.latest_hash !== null &&
-    (!latest || preflight(latest).rejected);
+    detail && row.latest_hash !== null && (!latest || check?.rejected);
   return {
     slug: row.slug,
     name: row.name,
@@ -78,7 +77,10 @@ function view(row: Row, detail = false) {
       ? {
           endpoint_url: row.endpoint_url,
           latest: invalid ? null : latest,
-          preflight_error: invalid ? invalidSnapshot : null,
+          preflight_error: invalid
+            ? invalidSnapshot +
+              (check?.problem ? " 不支持的字段 " + check.problem : "")
+            : null,
           approved: row.approved_snapshot_json
             ? JSON.parse(row.approved_snapshot_json)
             : null,

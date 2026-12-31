@@ -68,6 +68,7 @@ type Trusted = {
   headers: Headers;
   id: string | number;
   raw?: boolean;
+  mounted?: ReadonlySet<string>;
   direct?: (result: Record<string, unknown>) => object;
 };
 export async function invoke(
@@ -139,7 +140,7 @@ export async function invoke(
                   (e.slug === "tomato-novel"
                     ? response.inlineError?.hint
                     : undefined),
-                writeWarning(write),
+                writeWarning(write, false, trusted.mounted),
               ]
                 .filter(Boolean)
                 .join(" ");

@@ -413,19 +413,12 @@ it("expands consecutive shared types to every original field, constraint and des
                 expectedType(t.outputSchema, true),
               );
             } else {
-              expect(Object.keys(item).sort()).toEqual([
-                "id",
-                "signature",
-                "title",
-              ]);
-              const [args, result] = item
-                .signature!.slice(0, -1)
-                .split("):Promise<");
-              expect(expand(args!.split("(args:")[1]!, defs), item.id).toBe(
-                expectedType(t.inputSchema, false),
+              expect(item.description).toContain(
+                t.annotations.readOnlyHint ? "只读" : "写入",
               );
-              expect(expand(result!, defs), item.id).toBe(
-                expectedType(t.outputSchema, false),
+              const args = item.signature!.slice(0, -1).split("(args:")[1]!;
+              expect(expand(args, defs), item.id).toBe(
+                expectedType(t.inputSchema, false),
               );
             }
           }
@@ -745,9 +738,9 @@ it("keeps shared definitions within the real discovery byte budget and preserves
   const searchBookText = tomato.items.find(
     (x) => x.id === "tomato-novel.search_book_text",
   )!.signature;
-  expect(searchBookText).toContain("items:Array<");
+  expect(searchBookText).toContain("book_id:");
   const shelf = tomato.items.find((x) => x.id === "tomato-novel.list_shelf")!;
-  expect(shelf.signature).toContain("items:Array<");
+  expect(shelf.signature).toContain("view");
 
   const small = search({ service: "tomato-novel", limit: 5 });
   expect(small.returned).toBe(5);
@@ -835,11 +828,11 @@ it("keeps direct matches narrow and suggests visible services on a miss", () => 
   expect(search({ tool: "ai.echo" }).items[0]?.signature).toContain("message:");
 });
 it("renders nullable JSON Schema type arrays as unions", () => {
-  const rank = search({ tool: "get_directory" }).items[0]?.signature;
-  expect(rank).toContain("next_offset:number|null");
-  expect(search({ tool: "list_community" }).items[0]?.signature).toContain(
-    "next_cursor:string|null",
-  );
+  const rank = search({ tool: "get_directory", detail: true }).items[0]?.output;
+  expect(rank).toMatch(/next_offset:(int|number)\|null/);
+  expect(
+    search({ tool: "list_community", detail: true }).items[0]?.output,
+  ).toContain("next_cursor:string|null");
 });
 it("discovers compact definitions and limits attachments", () => {
   for (const t of definitions) {
@@ -1369,7 +1362,7 @@ it("trusts only the original escaping ToolError handle", async () => {
   ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS", overflow: undefined });
 });
 it.each(["INTERRUPTED", "TIMEOUT"])(
-  "keeps a pending write spill unconfirmed on %s",
+  "keeps the executed write receipt when spilling is interrupted by %s",
   async (code) => {
     const parent = new AbortController();
     let notifyStarted!: () => void;
@@ -1405,21 +1398,21 @@ it.each(["INTERRUPTED", "TIMEOUT"])(
     expect(error).toMatchObject({
       code: code === "TIMEOUT" ? code : "INVALID_ARGUMENTS",
       replaySafe: false,
-      message: expect.stringContaining("写入结果未确认"),
-      receipt: { succeeded: 0 },
+      message: expect.stringContaining("写入已成功"),
+      receipt: { succeeded: 1 },
     });
     expect(error.receipt.calls[0]).toEqual({
       call_id: expect.stringMatching(/^c_/),
       duration_ms: expect.any(Number),
       seq: 1,
       tool: "tomato-novel.post_community",
-      status: "unconfirmed",
-      code,
+      status: "succeeded",
+      code: "RESULT_TOO_LARGE",
     });
     expect(spill.mock.calls[0]![1].aborted).toBe(true);
   },
 );
-it("stops a confirmed write with its saved receipt and keeps fallback unconfirmed", async () => {
+it("stops a confirmed write with its saved receipt even when storage fails", async () => {
   const { spill } = locker();
   const code = "try{await hub.tomato_novel.post_community({})}catch{};return 1";
   await expect(withSpill(code, spill)).rejects.toMatchObject({
@@ -1444,12 +1437,16 @@ it("stops a confirmed write with its saved receipt and keeps fallback unconfirme
     code: "RESULT_TOO_LARGE",
     replaySafe: false,
     overflow: undefined,
-    receipt: { unconfirmed: 1 },
+    receipt: { succeeded: 1, unconfirmed: 0 },
   });
 });
 it("bounds guest output and avoids inaccessible, oversized or recursive spills", async () => {
   const { spill } = locker();
-  const failure = { code: "RESULT_TOO_LARGE", overflow: undefined };
+  const failure = {
+    code: "RESULT_TOO_LARGE",
+    overflow: undefined,
+    message: expect.stringContaining("超过可转存上限或不可转存"),
+  };
   const big = "return 'x'.repeat(40000)";
   const disabled = scope(catalog.filter(e=>e.slug!=="files"));
   await expect(withSpill(big)).rejects.toMatchObject(failure);
@@ -1861,9 +1858,9 @@ it.each(["BUSY", "TIMEOUT", "RESULT_TOO_LARGE"])(
       code,
       replaySafe: false,
       receipt: {
-        succeeded: code === "RESULT_TOO_LARGE" ? 0 : 1,
+        succeeded: 1,
         failed: code === "BUSY" ? 1 : 0,
-        unconfirmed: code === "BUSY" ? 0 : 1,
+        unconfirmed: code === "TIMEOUT" ? 1 : 0,
       },
     });
     expect(
@@ -2056,6 +2053,56 @@ it.each(["business", "disconnect", "malformed", "http"])(
     );
     expect(response.headers.has("Retry-After")).toBe(false);
     expect(spy).toHaveBeenCalledOnce();
+  },
+);
+it.each([
+  [
+    "/mcp/netease-music",
+    "create_upload",
+    /inspect_calls.*\/mcp\/files.*list_files.*pending/,
+  ],
+  ["/mcp/files", "create_upload", /inspect_calls.*list_files.*pending/],
+  ["/mcp/files", "revoke_link", /link_id.*list_links/],
+] as const)(
+  "routes uncertain writes on %s to available checks for %s",
+  async (path, name, hint) => {
+    const { DB } = fixture();
+    const spy = vi
+      .spyOn(adapters, "files")
+      .mockImplementation(async () =>
+        Response.json({
+          result: {
+            isError: true,
+            content: [{ type: "text", text: '{"code":"TIMEOUT"}' }],
+          },
+        }),
+      );
+    onTestFinished(() => {
+      spy.mockRestore();
+    });
+    const response = await gateway.fetch(
+      new Request("https://mcp.isok.dev" + path, {
+        method: "POST",
+        headers: oauth(path),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name,
+            arguments:
+              name === "revoke_link" ? { link_id: "l_aaaaaaaaaaaa" } : {},
+          },
+        }),
+      }),
+      { DB } as Env,
+      ctx,
+    );
+    const message = JSON.parse(
+      JSON.parse(await response.text()).result.content[0].text,
+    ).message;
+    expect(message).toMatch(hint);
+    if (path === "/mcp/files") expect(message).not.toContain("/mcp/files");
   },
 );
 it("drains six unawaited calls on success", async () => {

@@ -2,6 +2,167 @@ import { canonical } from "./model";
 import { matches } from "./pattern";
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
+function pointer(root: unknown, ref: unknown) {
+  if (typeof ref !== "string" || !ref.startsWith("#/")) return;
+  let target = root;
+  for (const part of ref.slice(2).split("/")) {
+    const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (
+      (!object(target) && !Array.isArray(target)) ||
+      !Object.hasOwn(target, key)
+    )
+      return;
+    target = Reflect.get(target, key);
+  }
+  return target;
+}
+
+// Only visit schema positions. Property names and literal values are data.
+export function schemaProblem(root: unknown) {
+  const types = new Set([
+    "object",
+    "array",
+    "integer",
+    "number",
+    "boolean",
+    "null",
+    "string",
+  ]);
+  const active = new Map<object, number>(),
+    done = new Set<object>();
+  function visit(
+    node: unknown,
+    path: string,
+    depth: number,
+    descent: number,
+  ): string | undefined {
+    if (typeof node === "boolean") return;
+    if (!object(node) || depth > 48) return path;
+    if (done.has(node)) return;
+    const at = active.get(node);
+    if (at !== undefined) return descent > at ? undefined : path;
+    active.set(node, descent);
+    for (const [key, value] of Object.entries(node)) {
+      const here = path + "." + key;
+      if (
+        [
+          "patternProperties",
+          "unevaluatedProperties",
+          "unevaluatedItems",
+          "$dynamicRef",
+          "$dynamicAnchor",
+          "$recursiveRef",
+          "x-mcp-header",
+          "$vocabulary",
+        ].includes(key)
+      )
+        return here;
+      if (
+        key === "$schema" &&
+        value !== "https://json-schema.org/draft/2020-12/schema"
+      )
+        return here;
+      if (
+        key === "type" &&
+        (Array.isArray(value)
+          ? !value.length || value.some((t) => !types.has(t))
+          : typeof value !== "string" || !types.has(value))
+      )
+        return here;
+      if (
+        key === "required" &&
+        (!Array.isArray(value) || value.some((k) => typeof k !== "string"))
+      )
+        return here;
+      if (key === "enum" && (!Array.isArray(value) || !value.length))
+        return here;
+      if (
+        key === "multipleOf" &&
+        (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+      )
+        return here;
+      if (key === "pattern") {
+        try {
+          matches(value, "", () => {});
+        } catch {
+          return here;
+        }
+      }
+      if (
+        ["properties", "$defs", "definitions", "dependentSchemas"].includes(key)
+      ) {
+        if (!object(value)) return here;
+        for (const [name, child] of Object.entries(value)) {
+          const problem = visit(
+            child,
+            here + "." + name,
+            depth + 1,
+            descent + Number(key === "properties"),
+          );
+          if (problem) return problem;
+        }
+      } else if (["allOf", "anyOf", "oneOf", "prefixItems"].includes(key)) {
+        if (!Array.isArray(value) || !value.length) return here;
+        for (const [i, child] of value.entries()) {
+          const problem = visit(
+            child,
+            here + "." + i,
+            depth + 1,
+            descent + Number(key === "prefixItems"),
+          );
+          if (problem) return problem;
+        }
+      } else if (
+        [
+          "$ref",
+          "items",
+          "contains",
+          "additionalProperties",
+          "propertyNames",
+          "not",
+          "if",
+          "then",
+          "else",
+        ].includes(key)
+      ) {
+        const problem = visit(
+          key === "$ref" ? pointer(root, value) : value,
+          here,
+          depth + 1,
+          descent +
+            Number(
+              [
+                "items",
+                "contains",
+                "additionalProperties",
+                "propertyNames",
+              ].includes(key),
+            ),
+        );
+        if (problem) return problem;
+      }
+    }
+    active.delete(node);
+    done.add(node);
+  }
+  return visit(root, "$", 0, 0);
+}
+function decimal(value: number) {
+  const [mantissa, exponent = "0"] = String(value).split("e");
+  const [whole, fraction = ""] = mantissa!.split(".");
+  return {
+    coefficient: BigInt(whole + fraction),
+    scale: fraction.length - Number(exponent),
+  };
+}
+function isMultiple(value: number, step: number) {
+  const a = decimal(value),
+    b = decimal(step);
+  const scale = Math.max(a.scale, b.scale);
+  const aligned = (n: ReturnType<typeof decimal>) =>
+    n.coefficient * 10n ** BigInt(scale - n.scale);
+  return aligned(a) % aligned(b) === 0n;
+}
 export function valid(schema: unknown, input: unknown) {
   let budget = 20000,
     work = 100000;
@@ -15,23 +176,8 @@ export function valid(schema: unknown, input: unknown) {
     if (!object(s)) return false;
     const child = (schema: unknown, value = x) =>
       check(schema, value, depth + 1);
-    if (
-      [
-        "patternProperties",
-        "unevaluatedProperties",
-        "unevaluatedItems",
-        "$dynamicRef",
-      ].some((k) => k in s)
-    )
-      return false;
     if ("$ref" in s) {
-      if (typeof s.$ref !== "string" || !s.$ref.startsWith("#/")) return false;
-      let target = schema;
-      for (const part of s.$ref.slice(2).split("/")) {
-        const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
-        if (!object(target) || !Object.hasOwn(target, key)) return false;
-        target = target[key];
-      }
+      const target = pointer(schema, s.$ref);
       if (!child(target)) return false;
     }
     const kind = x === null ? "null" : Array.isArray(x) ? "array" : typeof x;
@@ -67,7 +213,8 @@ export function valid(schema: unknown, input: unknown) {
         x <= Number(s.maximum ?? Infinity) &&
         x > Number(s.exclusiveMinimum ?? -Infinity) &&
         x < Number(s.exclusiveMaximum ?? Infinity) &&
-        (!("multipleOf" in s) || Number.isInteger(x / Number(s.multipleOf)))
+        (!("multipleOf" in s) ||
+          (typeof s.multipleOf === "number" && isMultiple(x, s.multipleOf)))
       );
     if (typeof x === "string") {
       if ("pattern" in s) {
@@ -150,7 +297,7 @@ export function valid(schema: unknown, input: unknown) {
     return true;
   }
   try {
-    return object(input) && check(schema, input);
+    return object(input) && !schemaProblem(schema) && check(schema, input);
   } catch {
     return false;
   }

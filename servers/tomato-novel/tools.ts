@@ -1236,7 +1236,7 @@ export const tools = [
       book_id: idStr
         .optional()
         .describe(
-          "发书评或段评时请提供书号。回复评论时，如果本地没有该章对应的书号，也需要填写。",
+          "书评需提供书号。段评和回复可从本地章节补全书号。",
         ),
       item_id: idStr
         .optional()
@@ -1489,7 +1489,7 @@ export const tools = [
     openWorld: false,
     confirmation: "caller",
     input: z.strictObject({
-      book_id: idStr.describe("章节所属书号。"),
+      book_id: idStr.optional().describe("章节所属书号，本地已有章节时可省略。"),
       item_id: idStr.describe("读到的章节号。"),
       paragraph_id: z
         .int()
@@ -1623,7 +1623,7 @@ export const tools = [
         ),
       book_id: idStr
         .optional()
-        .describe("新建标注时需要书号，更新时可以沿用原书号。"),
+        .describe("可从本地章节补全书号，更新可沿用原书号，否则请提供书号。"),
       item_id: idStr
         .optional()
         .describe("标注所属的章节编号，更新时可沿用原章节。"),

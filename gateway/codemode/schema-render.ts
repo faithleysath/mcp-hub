@@ -1,4 +1,4 @@
-import { jsonBytes, searchPageBudget } from "../../shared/search-budget";
+import { jsonBytes } from "../../shared/search-budget";
 import type index from "../../catalog/tools.json";
 import type { External } from "../mcp/runtime";
 
@@ -161,7 +161,7 @@ const notices = {
   S1: "输入约束已转为紧凑类型，注释保留参数说明。",
   S2a: "长说明、枚举和深层类型可能截断，已省略返回字段说明。",
   S2b: "仅展示调用结构，已省略字段说明和约束，枚举和深层类型可能截断。",
-  S3: "仅展示部分顶层字段和浅层类型，优先列出必填参数。请先按必填参数试调。",
+  S3: "仅展示部分顶层字段和浅层类型，优先列出必填参数。写入前请查详情确认分支条件。",
 };
 const limits = {
   S0: { depth: 96, choices: Infinity },
@@ -423,6 +423,19 @@ export function signature(schema: unknown, _path = "") {
   return render(schemaType(schema, { mode: "compact", stage: "S0" }));
 }
 
+const distinctions: Record<string, string> = {
+  "netease-music.recognize_track": "向网易云发送音频或指纹，不支持纯旋律哼唱",
+  "netease-music.manage_playlist": "创建默认私密，公开和删除须确认",
+  "netease-music.update_library": "关注或更换公开头像须确认",
+  "netease-music.manage_cloud": "上传或删除云盘歌曲须确认",
+  "netease-music.update_playlist_tracks":
+    "增删、排序或撤回，批量移除须核对范围",
+  "netease-music.search_music": "按关键词找歌，取单首歌词用 get_track",
+  "netease-music.get_track": "详情传 track_ids，歌词传 track_id",
+  "files.create_link": "签发公网短链，持链者可下载",
+  "files.fetch_file": "从公网地址下载到私有文件库",
+  "tomato-novel.post_community": "评论或回复会对外发布",
+};
 const hints = [
   "readOnlyHint",
   "destructiveHint",
@@ -461,12 +474,13 @@ export function renderTools(
             ...options,
             mode: detail ? "input" : "compact",
           });
-    const output = t.outputSchema
-      ? schemaType(
-          upstream || !detail ? t.outputSchema : cleanSchema(t.outputSchema),
-          { ...options, mode: detail ? "output" : "compact" },
-        )
-      : undefined;
+    const output =
+      detail && t.outputSchema
+        ? schemaType(
+            upstream || !detail ? t.outputSchema : cleanSchema(t.outputSchema),
+            { ...options, mode: detail ? "output" : "compact" },
+          )
+        : undefined;
     if (input) roots.push(input);
     if (output) roots.push(output);
     return { t, input, output };
@@ -493,13 +507,17 @@ export function renderTools(
       return {
         id,
         title,
-        signature:
-          call +
-          "(args:" +
-          render(input!) +
-          "):Promise<" +
-          render(output ?? "unknown") +
-          ">",
+        description: [
+          t.annotations?.readOnlyHint
+            ? "只读"
+            : t.annotations?.destructiveHint
+              ? "写入，可能覆盖或删除"
+              : "写入",
+          distinctions[id] ?? clip(t.description.split(/[。；]/)[0] ?? "", 48),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        signature: call + "(args:" + render(input!) + ")",
       };
     const description =
       stage === "S0" || stage === "S1"
@@ -544,15 +562,16 @@ export function renderTools(
 export function fitExternal<T>(
   detail: boolean,
   page: (stage: Stage, width?: number) => T,
+  fits: (page: T) => boolean,
 ) {
   const stages: Stage[] = detail ? ["S1", "S2a", "S2b"] : ["S2a", "S2b"];
   for (const stage of stages) {
     const result = page(stage);
-    if (jsonBytes(result) <= searchPageBudget) return result;
+    if (fits(result)) return result;
   }
-  for (let width = 80; width > 0; width = Math.floor(width / 2)) {
+  for (let width = 80; ; width = Math.floor(width / 2)) {
     const result = page("S3", width);
-    if (jsonBytes(result) <= searchPageBudget) return result;
+    if (fits(result)) return result;
+    if (!width) return undefined;
   }
-  return page("S3", 0);
 }

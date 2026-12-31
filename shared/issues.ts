@@ -9,7 +9,14 @@ type SchemaNode = {
 
 export function formatZodIssues(schema: z.ZodObject, error: z.ZodError) {
   const root = z.toJSONSchema(schema, { io: "input" }) as SchemaNode;
-  return error.issues
+  const basic = error.issues.filter((i) => i.code !== "custom");
+  if (!basic.length) {
+    const branch = error.issues.find(
+      (i) => i.code === "custom" && i.params?.branch,
+    );
+    if (branch) return branch.message.slice(0, 150);
+  }
+  return (basic.length ? basic : error.issues)
     .slice(0, 4)
     .map((issue) => {
       let field: SchemaNode = root;

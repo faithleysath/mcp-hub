@@ -425,7 +425,10 @@ export const tools = [
         file_id: fileId.optional().describe("要撤销全部短链的文件编号。"),
         link_id: linkId.optional().describe("要单独停用的短链编号。"),
       })
-      .refine((a) => !!a.file_id !== !!a.link_id),
+      .refine((a) => !!a.file_id !== !!a.link_id, {
+        message: "link_id 或 file_id 二选一，不能同时传入",
+        params: { branch: true },
+      }),
     output: output({ revoked: z.int().describe("本次实际停用的短链条数。") }),
     openWorld: false,
     destructive: true,

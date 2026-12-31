@@ -71,18 +71,30 @@ export const manage_playlist: MusicHandlers["manage_playlist"] = async (
   return u.withPlaylistLock(async (signal, checkedDeadline) => {
     const api = u.api;
     if (a.action === "create") {
+      if (a.privacy === "public" && !a.confirm_public)
+        throw new MusicError("INVALID_ARGUMENTS");
       const d = obj(
         await api.request(
           "create",
           {
             name: need(a.name),
-            privacy: a.privacy === "private" ? 10 : 0,
+            privacy: a.privacy === "public" ? 0 : 10,
             type: "NORMAL",
           },
           signal,
         ),
       );
-      return { ...meta("user"), id: rid(obj(d.playlist).id ?? d.id) };
+      const privacy = obj(d.playlist).privacy ?? d.privacy;
+      return {
+        ...meta("user"),
+        id: rid(obj(d.playlist).id ?? d.id),
+        ...(privacy === 0 || privacy === 10
+          ? {
+              privacy:
+                privacy === 0 ? ("public" as const) : ("private" as const),
+            }
+          : {}),
+      };
     }
     if (a.action === "reorder_playlists") {
       const ids = need(a.playlist_ids);

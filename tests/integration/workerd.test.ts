@@ -5,7 +5,7 @@ import { protocol } from "../../gateway/mcp/protocol";
 import { scope } from "../../gateway/mcp/scope";
 import { platformTools } from "../../shared/platform-tools";
 import { companionNames } from "../../gateway/mcp/protocol";
-import { measureSearchPage } from "../../shared/search-budget";
+import { measureSearchPage, searchPageBudget } from "../../shared/search-budget";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { compatibility } from "../integration/harness";
@@ -222,7 +222,12 @@ it.each(["tomato-novel", "files", "ai", "bilibili", "netease-music"])("workerd: 
         }
       } else {
         for (const item of page.items)
-          expect(Object.keys(item).sort()).toEqual(["id", "signature", "title"]);
+          expect(item).toMatchObject({
+            id: expect.any(String),
+            title: expect.any(String),
+            signature: expect.any(String),
+            description: expect.stringMatching(/只读|写入/),
+          });
       }
       return {
         ids: page.items.map((i: { id: string }) => i.id) as string[],
@@ -470,6 +475,22 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
     });
     expect(related.open_matches).toMatchObject([{ andon_id }]);
     expect((await inspect({ resource: "andon" }, ai)).reports).toHaveLength(2);
+    const first = await inspect({ resource: "andon", limit: 1 }, ai);
+    const second = await inspect(
+      { resource: "andon", limit: 1, offset: first.next_offset },
+      ai,
+    );
+    expect(first.reports).toHaveLength(1);
+    expect(second.next_offset).toBeNull();
+    expect(second.reports[0].andon_id).not.toBe(first.reports[0].andon_id);
+    const caught = await call(root, "run_code", {
+      code: `
+      const codes=[];
+      try{await hub.inspect_calls({resource:"andon",trace_id:"x"})}catch(e){codes.push(e.code)}
+      try{await hub.report_andon({})}catch(e){codes.push(e.code)}
+      return codes`,
+    });
+    expect(caught.value).toEqual(["INVALID_ARGUMENTS", "INVALID_ARGUMENTS"]);
     expect(
       (await inspect({ resource: "andon" }, "/mcp/files")).reports,
     ).toEqual([]);
@@ -1137,9 +1158,11 @@ it("workerd: netease-music binds verified media once without links or forwarded 
 it("workerd: netease-music discovery-execution, playback privacy and uncertain writes", async () => {
   const marker = "synthetic-media-marker";
   let writes = 0,
+    business = 0,
     plays = 0;
   const { mf, rpc, db, oauth } = await fixture(async (r) => {
     const path = new URL(r.url).pathname;
+    business++;
     if (path === "/eapi/song/enhance/player/url/v1") {
       plays++;
       return Response.json({
@@ -1186,6 +1209,65 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
       401,
     );
     expect((await rpc("/mcp", oauth(path))).status).toBe(401);
+    for (const [tool, args, field] of [
+      ["search_music", { mode: "tracks" }, "query"],
+      ["get_track", { view: "detail", track_id: "123" }, "track_ids"],
+      [
+        "manage_playlist",
+        { action: "delete", playlist_id: "123" },
+        "confirm_delete",
+      ],
+      [
+        "manage_playlist",
+        { action: "create", name: "demo", privacy: "public" },
+        "confirm_public",
+      ],
+      ["manage_cloud", { action: "delete", song_ids: ["1"] }, "confirm_delete"],
+      [
+        "manage_cloud",
+        { action: "upload", file_id: "f_aaaaaaaaaaaa" },
+        "confirm_upload",
+      ],
+      ["update_library", { action: "follow_user", id: "1" }, "confirm_follow"],
+      [
+        "update_library",
+        { action: "update_avatar", file_id: "f_aaaaaaaaaaaa" },
+        "confirm_avatar",
+      ],
+      [
+        "update_playlist_tracks",
+        {
+          action: "remove",
+          playlist_id: "1",
+          track_ids: Array.from({ length: 21 }, (_, i) => String(i + 1)),
+        },
+        "confirm_bulk",
+      ],
+      ["revoke_link", {}, "link_id"],
+    ] as const) {
+      const slug = tool === "revoke_link" ? "files" : service;
+      const direct = JSON.parse(
+        await (await rpc("/mcp/" + slug, {}, tool, args)).text(),
+      ).result;
+      const script = JSON.parse(
+        await (
+          await rpc("/mcp", {}, "run_code", {
+            code: `try{await hub.call("${slug}","${tool}",${JSON.stringify(args)})}catch(e){return e.message}`,
+          })
+        ).text(),
+      ).result;
+      for (const hint of [
+        JSON.parse(direct.content[0].text).message,
+        script.structuredContent?.value,
+      ]) {
+        expect(hint, tool).toContain(field);
+        if (field.startsWith("confirm_")) {
+          expect(hint).toMatch(/向用户确认/);
+          expect(hint).not.toMatch(/true/i);
+        }
+      }
+    }
+    expect(business).toBe(0);
     const probe = await rpc(path, {}, "get_account_status");
     expect(
       JSON.parse(await probe.text()).result.structuredContent,
@@ -1560,8 +1642,40 @@ it.each(routes)(
           await call("notifications/initialized", {}, true);
           expect(await call("ping")).toEqual({});
         }
+        if (path === "/mcp" && (current || v === "2025-11-25")) {
+          const expected = catalog.flatMap((e) =>
+            e.tools.map((t) => e.slug + "." + t.name),
+          );
+          const ids: string[] = [];
+          let cursor: string | undefined,
+            maxBytes = 0;
+          for (;;) {
+            const { structuredContent: page } = await call("tools/call", {
+              name: "search_tools",
+              arguments: { detail: true, limit: 50, cursor },
+            });
+            expect(page.call_meta.call_id).toBeTruthy();
+            const { pageBytes } = measureSearchPage(page);
+            expect(pageBytes).toBeLessThanOrEqual(searchPageBudget);
+            maxBytes = Math.max(maxBytes, pageBytes);
+            ids.push(...page.items.map((item: { id: string }) => item.id));
+            expect(ids.length).toBeLessThanOrEqual(expected.length);
+            if (page.next_cursor === null) break;
+            expect(Number(page.next_cursor)).toBeGreaterThan(
+              Number(cursor ?? 0),
+            );
+            expect(Number(page.next_cursor)).toBe(ids.length);
+            cursor = page.next_cursor;
+          }
+          expect(ids.sort()).toEqual(expected.sort());
+          console.info("discovery detail max bytes", v, maxBytes);
+        }
         const tools = (await call("tools/list")).tools;
         expect(tools).toHaveLength(count);
+        for (const item of tools.slice(-platformTools.length))
+          expect(item.description).toMatch(
+            path === "/mcp" ? /本人各入口/ : /本入口.*伴随工具/,
+          );
         const structured = v >= "2025-06-18";
         if (path === "/mcp") {
           if (structured)

@@ -223,6 +223,57 @@ it("validates public endpoints and every redirect without forwarding controlled 
   ])
     expect(slugSchema.safeParse(slug).success).toBe(false);
 });
+it("validates decimal multiples exactly across scales and signs", () => {
+  const schema = (multipleOf: number) => ({
+    type: "object",
+    properties: { price: { type: "number", multipleOf } },
+  });
+  for (const price of [0.29, 0.3, -0.29, 0, 1e21])
+    expect(valid(schema(0.01), { price })).toBe(true);
+  for (const price of [0.291, -0.291, 0.29000000000000004, 1e-8])
+    expect(valid(schema(1e-2), { price })).toBe(false);
+  expect(valid(schema(1e-9), { price: 2.9e-8 })).toBe(true);
+  for (const step of [0, -1, Infinity, NaN]) {
+    expect(valid(schema(step), { price: 0 })).toBe(false);
+    expect(
+      preflight({
+        ...data,
+        tools: [{ name: "quote", inputSchema: schema(step) }],
+      }).problem,
+    ).toContain("price.multipleOf");
+  }
+});
+it("checks supported schema positions before approval", () => {
+  const check = (field: object) =>
+    preflight({
+      ...data,
+      tools: [
+        {
+          name: "inspect",
+          inputSchema: { type: "object", properties: { key: field } },
+        },
+      ],
+    });
+  for (const field of [
+    { "x-mcp-header": "X-Extra" },
+    { unevaluatedProperties: false },
+    { patternProperties: {} },
+    { $ref: "https://example.invalid/schema" },
+    { pattern: "(x+)+" },
+  ]) {
+    const result = check(field);
+    expect(result.rejected).toBe(true);
+    expect(result.problem).toContain(
+      "inputSchema.properties.key." + Object.keys(field)[0],
+    );
+  }
+  expect(
+    check({
+      type: "object",
+      properties: { "x-mcp-header": { type: "string" } },
+    }).rejected,
+  ).toBe(false);
+});
 it("validates nested JSON input with local references, unions and bounded recursion", () => {
   const schema = {
     type: "object",
@@ -764,11 +815,64 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     expect(h.get("MCP-Session-Id")).toBe("demo-session");
     expect(h.get("MCP-Protocol-Version")).toBe("2025-11-25");
     if (!id) return new Response(null, { status: 202 });
+    const { params } = JSON.parse(String(init.body));
+    const image = { type: "image", mimeType: "image/png", data: "YQ==" };
+    const values: Record<string, object> = {
+      picture: { content: [image] },
+      mixed: { content: [image, { type: "text", text: "message" }, image] },
+      quote: { content: [], structuredContent: { price: 0.29 } },
+      charge: { content: [], structuredContent: { price: 0.29 } },
+      structured: { content: [], structuredContent: { ok: true } },
+      broken: { content: [], structuredContent: { ok: 1 } },
+      failure: {
+        isError: true,
+        content: [{ type: "text", text: "untrusted-secret" }],
+      },
+    };
     const result =
       method === "tools/list"
         ? {
             tools: [
               ...data.tools,
+              ...["quote", "charge"].map((name) => ({
+                name,
+                inputSchema: { type: "object" },
+                annotations: { readOnlyHint: name === "quote" },
+                outputSchema: {
+                  type: "object",
+                  required: ["price"],
+                  properties: { price: { type: "number", multipleOf: 0.01 } },
+                  additionalProperties: false,
+                },
+              })),
+              ...[
+                "other",
+                "lookup.items",
+                "picture",
+                "mixed",
+                "broken",
+                "missing",
+                "structured",
+                "failure",
+              ].map((name) => ({
+                name,
+                inputSchema: { type: "object" },
+                annotations: {
+                  readOnlyHint: name === "failure" || name === "mixed",
+                },
+                ...(["structured", "broken", "missing", "failure"].includes(
+                  name,
+                )
+                  ? {
+                      outputSchema: {
+                        type: "object",
+                        properties: { ok: { type: "boolean" } },
+                        required: ["ok"],
+                        additionalProperties: false,
+                      },
+                    }
+                  : {}),
+              })),
               {
                 name: "large",
                 title: "大工具",
@@ -787,7 +891,9 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
               },
             ],
           }
-        : { content: [{ type: "text", text: "success" }] };
+        : (values[params.name] ?? {
+            content: [{ type: "text", text: "success" }],
+          });
     return new Response(
       "data: " + JSON.stringify({ jsonrpc: "2.0", id, result }) + "\r\n\r\n",
       { headers: { "Content-Type": "text/event-stream" } },
@@ -818,7 +924,7 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     "🌱".repeat(500 - [...suffix].length) + suffix,
   );
   expect(search({ service: "demo" }, access).items[0]?.signature).toContain(
-    "Promise<unknown>",
+    "hub.demo.lookup(",
   );
   const token = "mcp_oat_" + randomBytes(32).toString("base64url");
   db.prepare(
@@ -852,6 +958,96 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
       "key:string",
     );
     expect(page.items[0]).not.toHaveProperty("_meta");
+  }
+  async function result(name: string) {
+    return JSON.parse(await (await rpc("/mcp/demo", direct, name, {})).text())
+      .result;
+  }
+  const script = async (code: string) =>
+    JSON.parse(await (await rpc("/mcp", auth, "run_code", { code })).text())
+      .result;
+  expect(
+    JSON.parse(await (await rpc("/mcp", auth, "bogus", {})).text()).error.code,
+  ).toBe(-32602);
+  expect((await result("other")).content[0].text).toBe("success");
+  const version = "2026-07-28";
+  const modern = await send("/mcp/demo", {
+    method: "POST",
+    headers: {
+      ...direct,
+      "MCP-Protocol-Version": version,
+      "Mcp-Method": "tools/call",
+      "Mcp-Name": "other",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "other",
+        arguments: {},
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": version,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  });
+  expect(JSON.parse(await modern.text()).result.content[0].text).toBe(
+    "success",
+  );
+  expect(
+    (await script('return hub.api("demo.lookup.items").id')).structuredContent
+      .value,
+  ).toBe("demo.lookup.items");
+  for (const name of ["quote", "charge"]) {
+    expect((await result(name)).structuredContent).toEqual({ price: 0.29 });
+    expect(
+      (await script("return hub.demo." + name + "()")).structuredContent.value,
+    ).toEqual({ price: 0.29 });
+  }
+  expect((await result("structured")).structuredContent).toEqual({ ok: true });
+  for (const name of ["broken", "missing"]) {
+    const rootFailure = await script("return hub.demo." + name + "()");
+    const failed = JSON.parse(rootFailure.content[0].text);
+    expect(failed.call_meta.sub_calls[0]).toMatchObject({
+      status: "succeeded",
+      code: "INVALID_RESPONSE",
+    });
+    const failure = await result(name);
+    expect(failure.isError).toBe(true);
+    expect(JSON.parse(failure.content[0].text)).toMatchObject({
+      code: "INVALID_RESPONSE",
+      retryable: false,
+      message: expect.stringContaining("勿重发"),
+    });
+  }
+  expect((await result("failure")).content[0].text).toBe("untrusted-secret");
+  const safe = await script(
+    "try{await hub.demo.failure()}catch(e){return [e.code,e.call_id,e.message]}",
+  );
+  expect(safe.structuredContent.value).toMatchObject([
+    "REQUEST_FAILED",
+    expect.stringMatching(/^c_/),
+    expect.stringContaining("inspect_calls"),
+  ]);
+  expect(JSON.stringify(safe)).not.toContain("untrusted-secret");
+  expect((await result("picture")).content[0].type).toBe("image");
+  for (const raw of ["", "raw."]) {
+    const mixed = await script("return hub." + raw + "demo.mixed()");
+    expect(mixed.structuredContent.value).toMatchObject({
+      omitted_images: 2,
+      content: [{ text: "message" }],
+    });
+    const picture = await script("return hub." + raw + "demo.picture()");
+    expect(picture.isError).toBe(true);
+    const detail = JSON.parse(picture.content[0].text);
+    expect(detail.message).toContain("/mcp/demo");
+    expect(detail.call_meta.sub_calls[0]).toMatchObject({
+      status: "succeeded",
+      code: "INVALID_RESPONSE",
+    });
+    expect(JSON.stringify(picture)).not.toMatch(/https?:|link_id/);
   }
   const called = await rpc("/mcp", auth, "run_code", {
     code: "return await hub.demo.large({key:'x',option:'value5999'})",

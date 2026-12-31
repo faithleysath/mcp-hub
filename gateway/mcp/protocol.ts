@@ -2,7 +2,7 @@ import { catalog, meta } from "../../catalog";
 import index from "../../catalog/tools.json";
 import { hub } from "../../shared/tools";
 import {
-  platformTools,
+  makePlatformTools,
   reservedPlatformName,
 } from "../../shared/platform-tools";
 import { hubTools, withReceipt } from "../codemode";
@@ -29,9 +29,10 @@ export const companionNames = new Set([
   "get_file",
   "create_link",
 ]);
+const platformCompanions = makePlatformTools(false);
 const files = catalog.find((e) => e.slug === "files")!;
 export function directTools(e: RuntimeEntry, access: Scope) {
-  const companions = platformTools.map((t) => ({
+  const companions = platformCompanions.map((t) => ({
     def: withReceipt({ ...t, id: "hub." + t.name, service: hub.slug }),
     owner: hub,
   }));

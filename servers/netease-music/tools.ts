@@ -91,14 +91,45 @@ const playback = z.strictObject({
   md5: text.describe("音频文件校验摘要"),
   expires_in_sec: num.describe("播放地址剩余有效秒数"),
 });
-function fields(args: object, required: string[], optional: string[] = []) {
-  const keys = Object.keys(args).filter(
-    (k) => !["action", "mode", "view"].includes(k),
-  );
-  return (
-    required.every((k) => keys.includes(k)) &&
-    keys.every((k) => required.includes(k) || optional.includes(k))
-  );
+function branch<T extends object>(
+  valid: (
+    a: T,
+    fields: (required: string[], optional?: string[]) => boolean,
+  ) => boolean,
+  fallback = "请核对分支参数",
+) {
+  return (a: T, ctx: z.RefinementCtx) => {
+    let hint = "";
+    const ok = valid(a, (required, optional = []) => {
+      const keys = Object.keys(a).filter(
+        (k) => !["action", "mode", "view"].includes(k),
+      );
+      const confirmation = required.find(
+        (k) => k.startsWith("confirm_") && Reflect.get(a, k) !== true,
+      );
+      const missing = required.filter(
+        (k) => !keys.includes(k) && k !== confirmation,
+      );
+      const extra = keys.filter(
+        (k) => !required.includes(k) && !optional.includes(k),
+      );
+      hint = [
+        confirmation &&
+          "请先向用户确认操作目标及影响，未获确认不得提交 " + confirmation,
+        missing.length && "缺少 " + missing.join("、"),
+        extra.length && "该分支不能传 " + extra.join("、"),
+      ]
+        .filter(Boolean)
+        .join("。");
+      return !hint;
+    });
+    if (!ok)
+      ctx.addIssue({
+        code: "custom",
+        message: hint || fallback,
+        params: { branch: true },
+      });
+  };
 }
 const paging = ["offset", "limit"],
   filters = Object.keys(filter);
@@ -187,7 +218,7 @@ export const tools = [
     name: "search_music",
     title: "搜索音乐与热搜",
     description:
-      "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。歌曲可含热度和原曲编号。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
+      "按词搜索音乐或用 lyrics 按歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。歌曲可含热度和原曲编号。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
     openWorld: true,
     input: z
       .strictObject({
@@ -217,20 +248,19 @@ export const tools = [
           .describe("批量搜歌的有序查询词"),
         ...page,
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           a.mode === "hot" || a.mode === "hot_detail"
-            ? fields(a, [], ["limit"])
+            ? fields([], ["limit"])
             : a.mode === "batch_tracks"
-              ? fields(a, ["queries"])
+              ? fields(["queries"])
               : fields(
-                  a,
                   ["query"],
                   a.mode === "suggest" || a.mode === "suggest_entities"
                     ? ["limit"]
                     : paging,
                 ),
-        "请核对所选分支的参数与确认条件",
+        ),
       ),
     output: z.strictObject({
       ...list,
@@ -358,39 +388,41 @@ export const tools = [
           .optional()
           .describe("MV 排序，默认上升最快"),
       })
-      .refine(
-        (a) =>
-          a.mode === "playlist_tags"
-            ? fields(a, [])
-            : a.mode === "highquality_playlists"
-              ? fields(a, [], ["limit", "tag", "before"])
-              : a.mode === "style_head"
-                ? fields(a, ["style_id"])
-                : (a.area !== "OTHER" || a.mode === "artists") &&
-                  fields(
-                    a,
-                    a.mode.startsWith("style_")
-                      ? ["style_id"]
-                      : a.mode.startsWith("similar_") || a.mode === "artist_mvs"
-                        ? ["id"]
-                        : [],
-                    [
-                      ...paging,
-                      ...((
-                        {
-                          style_songs: ["sort"],
-                          podcasts: ["category_id"],
-                          playlists: ["tag", "order"],
-                          top_podcasts: ["order"],
-                          new_songs: ["area"],
-                          new_albums: ["area"],
-                          artists: ["area", "type", "initial"],
-                          mvs: ["mv_area", "mv_type", "mv_order"],
-                        } as Record<string, string[]>
-                      )[a.mode] ?? []),
-                    ],
-                  ),
-        "请核对所选分支的参数与确认条件",
+      .superRefine(
+        branch(
+          (a, fields) =>
+            a.mode === "playlist_tags"
+              ? fields([])
+              : a.mode === "highquality_playlists"
+                ? fields([], ["limit", "tag", "before"])
+                : a.mode === "style_head"
+                  ? fields(["style_id"])
+                  : (a.area !== "OTHER" || a.mode === "artists") &&
+                    fields(
+                      a.mode.startsWith("style_")
+                        ? ["style_id"]
+                        : a.mode.startsWith("similar_") ||
+                            a.mode === "artist_mvs"
+                          ? ["id"]
+                          : [],
+                      [
+                        ...paging,
+                        ...((
+                          {
+                            style_songs: ["sort"],
+                            podcasts: ["category_id"],
+                            playlists: ["tag", "order"],
+                            top_podcasts: ["order"],
+                            new_songs: ["area"],
+                            new_albums: ["area"],
+                            artists: ["area", "type", "initial"],
+                            mvs: ["mv_area", "mv_type", "mv_order"],
+                          } as Record<string, string[]>
+                        )[a.mode] ?? []),
+                      ],
+                    ),
+          "area 为 OTHER 仅限 artists",
+        ),
       ),
     output: z.strictObject({
       ...list,
@@ -468,23 +500,24 @@ export const tools = [
             "请求档位，sky 为空间音频，dolby 为杜比，vivid 为臻音全景声",
           ),
       })
-      .refine(
-        (a) =>
-          a.view === "playback_url"
-            ? fields(a, ["track_ids"], ["quality", "immerse_type"]) &&
-              (!a.immerse_type ||
-                (/^(vi|vi2|bi2)$/.test(a.immerse_type)
-                  ? a.quality === "vivid"
-                  : a.quality === "sky")) &&
-              (a.track_ids?.length ?? 0) <= 5
-            : a.view === "detail"
-              ? fields(a, ["track_ids"])
-              : fields(
-                  a,
-                  ["track_id"],
-                  a.view === "lyrics" ? ["include_yrc"] : [],
-                ),
-        "请核对所选分支的参数与确认条件",
+      .superRefine(
+        branch(
+          (a, fields) =>
+            a.view === "playback_url"
+              ? fields(["track_ids"], ["quality", "immerse_type"]) &&
+                (!a.immerse_type ||
+                  (/^(vi|vi2|bi2)$/.test(a.immerse_type)
+                    ? a.quality === "vivid"
+                    : a.quality === "sky")) &&
+                (a.track_ids?.length ?? 0) <= 5
+              : a.view === "detail"
+                ? fields(["track_ids"])
+                : fields(
+                    ["track_id"],
+                    a.view === "lyrics" ? ["include_yrc"] : [],
+                  ),
+          "playback_url 最多五首，immerse_type 须匹配 quality 的 vivid 或 sky",
+        ),
       ),
     output: z.strictObject({
       ...base,
@@ -572,29 +605,30 @@ export const tools = [
         ...page,
         ...filter,
       })
-      .refine(
-        (a) =>
-          validTime(a) &&
-          (a.view === "dynamic"
-            ? fields(a, ["playlist_id"])
-            : a.view === "intelligence"
-              ? fields(a, ["playlist_id", "track_id"], ["private"]) &&
-                a.private !== false
-              : a.view === "detail"
-                ? fields(a, ["playlist_id"], ["private"])
-                : fields(
-                    a,
-                    ["playlist_id"],
-                    [
-                      "private",
-                      "version",
-                      ...paging,
-                      ...(a.view === "filter_tracks" ? filters : []),
-                    ],
-                  ) &&
-                  (a.view !== "filter_tracks" ||
-                    filters.some((k) => Object.hasOwn(a, k)))),
-        "请核对所选分支的参数与确认条件",
+      .superRefine(
+        branch(
+          (a, fields) =>
+            validTime(a) &&
+            (a.view === "dynamic"
+              ? fields(["playlist_id"])
+              : a.view === "intelligence"
+                ? fields(["playlist_id", "track_id"], ["private"]) &&
+                  a.private !== false
+                : a.view === "detail"
+                  ? fields(["playlist_id"], ["private"])
+                  : fields(
+                      ["playlist_id"],
+                      [
+                        "private",
+                        "version",
+                        ...paging,
+                        ...(a.view === "filter_tracks" ? filters : []),
+                      ],
+                    ) &&
+                    (a.view !== "filter_tracks" ||
+                      filters.some((k) => Object.hasOwn(a, k)))),
+          "since 须早于 before，intelligence 不能传 private=false，filter_tracks 至少传一个筛选条件",
+        ),
       ),
     output: z.strictObject({
       ...list,
@@ -647,12 +681,11 @@ export const tools = [
           .describe("MV 播放清晰度，默认 1080 像素"),
         ...page,
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           a.view === "resolve_link"
-            ? fields(a, ["link"])
+            ? fields(["link"])
             : fields(
-                a,
                 ["id"],
                 [
                   "artist_songs",
@@ -672,7 +705,7 @@ export const tools = [
                     ? ["r"]
                     : [],
               ),
-        "请核对所选分支的参数与确认条件",
+        ),
       ),
     output: z.strictObject({
       ...list,
@@ -743,12 +776,14 @@ export const tools = [
           .optional()
           .describe("上一页的后续游标"),
       })
-      .refine(
-        (a) =>
-          (a.resource_type === "event") === a.id.startsWith("A_EV_2_") &&
-          (a.view === "replies") === (a.parent_id !== undefined) &&
-          (a.view === "comments" || !a.sort),
-        "请核对所选分支的参数与确认条件",
+      .superRefine(
+        branch(
+          (a) =>
+            (a.resource_type === "event") === a.id.startsWith("A_EV_2_") &&
+            (a.view === "replies") === (a.parent_id !== undefined) &&
+            (a.view === "comments" || !a.sort),
+          "event 的 id 须用 A_EV_2_ 前缀，仅 replies 必传 parent_id，仅 comments 可传 sort",
+        ),
       ),
     output: z.strictObject({
       ...base,
@@ -888,23 +923,24 @@ export const tools = [
           .describe("仅 playlists 可传，匿名查指定用户公开歌单"),
         track_ids: ids.max(30).optional().describe("待检查红心的歌曲编号列表"),
       })
-      .refine(
-        (a) =>
-          validTime(a) &&
-          (a.view === "check_liked"
-            ? fields(a, ["track_ids"])
-            : fields(
-                a,
-                [],
-                a.view === "liked_tracks"
-                  ? [...paging, ...filters]
-                  : a.view === "playlists"
-                    ? [...paging, "uid"]
-                    : a.view === "cloud"
-                      ? [...paging, "query"]
-                      : paging,
-              )),
-        "请核对所选分支的参数与确认条件",
+      .superRefine(
+        branch(
+          (a, fields) =>
+            validTime(a) &&
+            (a.view === "check_liked"
+              ? fields(["track_ids"])
+              : fields(
+                  [],
+                  a.view === "liked_tracks"
+                    ? [...paging, ...filters]
+                    : a.view === "playlists"
+                      ? [...paging, "uid"]
+                      : a.view === "cloud"
+                        ? [...paging, "query"]
+                        : paging,
+                )),
+          "since 须早于 before",
+        ),
       ),
     output: z.strictObject({
       ...list,
@@ -934,9 +970,11 @@ export const tools = [
           .optional()
           .describe("漫游偏好，依次为常规、熟悉、探索、场景"),
       })
-      .refine(
-        (a) => a.mode === "personal_fm" || !a.sub_mode,
-        "请核对所选分支的参数与确认条件",
+      .superRefine(
+        branch(
+          (a) => a.mode === "personal_fm" || !a.sub_mode,
+          "sub_mode 仅用于 personal_fm",
+        ),
       ),
     output: z.strictObject({
       ...base,
@@ -969,16 +1007,15 @@ export const tools = [
           .describe("仅画像，选本周或累计排行，默认累计"),
         ...page,
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           a.view === "profile"
-            ? fields(a, [], ["uid", "scope"])
+            ? fields([], ["uid", "scope"])
             : fields(
-                a,
                 [],
                 a.view.startsWith("top_") ? [...paging, "uid"] : paging,
               ),
-        "请核对所选分支的参数与确认条件",
+        ),
       ),
     output: z.strictObject({
       ...list,
@@ -1065,16 +1102,16 @@ export const tools = [
           .describe("上一页返回的 next_cursor"),
         limit: limit.describe("历史评论每页至多十五条，其余列表默认二十条"),
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           a.view === "unread"
-            ? fields(a, [])
-            : fields(a, a.view === "private_history" ? ["uid"] : [], [
+            ? fields([])
+            : fields(a.view === "private_history" ? ["uid"] : [], [
                 "cursor",
                 "limit",
                 ...(a.view === "events" ? ["uid"] : []),
               ]),
-        "未读汇总不分页，仅私信历史须提供对方编号",
+        ),
       ),
     output: z.strictObject({
       ...base,
@@ -1194,19 +1231,14 @@ export const tools = [
           .optional()
           .describe("仅删除时必填，用户明确确认删除后设为真"),
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           a.action === "upload"
-            ? fields(
-                a,
-                ["file_id", "confirm_upload"],
-                ["song", "artist", "album"],
-              ) && a.confirm_upload === true
+            ? fields(["file_id", "confirm_upload"], ["song", "artist", "album"])
             : a.action === "match"
-              ? fields(a, ["song_id", "adjust_song_id"])
-              : fields(a, ["song_ids", "confirm_delete"]) &&
-                a.confirm_delete === true,
-        "请核对所选分支的参数与确认条件",
+              ? fields(["song_id", "adjust_song_id"])
+              : fields(["song_ids", "confirm_delete"]),
+        ),
       ),
     output: z.strictObject({
       ...write,
@@ -1221,7 +1253,7 @@ export const tools = [
     name: "manage_playlist",
     title: "管理歌单与恢复误删",
     description:
-      "创建歌单默认公开，也可换封面、改资料、恢复或按全部歌单编号排序。标签限官方歌单标签白名单。删除和私密转公开须明确确认，公开不可逆。增删和调整歌曲顺序用 update_playlist_tracks。",
+      "创建歌单默认私密，也可换封面、改资料、恢复或按全部歌单编号排序。标签限官方歌单标签白名单。删除、公开创建和私密转公开须明确确认，公开不可逆。增删和调整歌曲顺序用 update_playlist_tracks。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -1251,7 +1283,7 @@ export const tools = [
         privacy: z
           .enum(["public", "private"])
           .optional()
-          .describe("仅创建时可选，默认公开，private 为私密"),
+          .describe("创建默认私密，公开须指定 public 并确认"),
         file_id: imageFile,
         description: z.string().max(1000).optional().describe("歌单简介"),
         tags: z
@@ -1263,42 +1295,50 @@ export const tools = [
         confirm_public: z
           .boolean()
           .optional()
-          .describe("仅私密歌单转为公开时必填，用户确认不可逆后设为真"),
+          .describe("公开创建或转为公开时，须先向用户确认公开影响"),
         confirm_delete: z.boolean().optional().describe("已确认删除整个歌单"),
       })
-      .refine(
-        (a) =>
-          a.action === "create"
-            ? fields(a, ["name"], ["privacy"])
-            : a.action === "update_cover"
-              ? fields(a, ["playlist_id", "file_id"])
-              : a.action === "reorder_playlists"
-                ? fields(a, ["playlist_ids"])
-                : a.action === "update_meta"
-                  ? fields(
-                      a,
-                      ["playlist_id"],
-                      ["name", "description", "tags"],
-                    ) && Object.keys(a).length > 2
-                  : a.action === "delete"
-                    ? fields(a, ["playlist_id", "confirm_delete"]) &&
-                      a.confirm_delete === true
-                    : a.action === "make_public"
-                      ? fields(a, ["playlist_id", "confirm_public"]) &&
-                        a.confirm_public === true
-                      : fields(a, ["playlist_id"]),
-        "请核对所选分支的参数与确认条件",
+      .superRefine(
+        branch(
+          (a, fields) =>
+            a.action === "create"
+              ? fields(
+                  a.privacy === "public"
+                    ? ["name", "confirm_public"]
+                    : ["name"],
+                  ["privacy"],
+                )
+              : a.action === "update_cover"
+                ? fields(["playlist_id", "file_id"])
+                : a.action === "reorder_playlists"
+                  ? fields(["playlist_ids"])
+                  : a.action === "update_meta"
+                    ? fields(
+                        ["playlist_id"],
+                        ["name", "description", "tags"],
+                      ) && Object.keys(a).length > 2
+                    : a.action === "delete"
+                      ? fields(["playlist_id", "confirm_delete"])
+                      : a.action === "make_public"
+                        ? fields(["playlist_id", "confirm_public"])
+                        : fields(["playlist_id"]),
+          "update_meta 至少提供 name、description 或 tags",
+        ),
       ),
     output: z.strictObject({
       ...write,
       id: write.id.describe("整单排序时为首项编号。"),
+      privacy: z
+        .enum(["private", "public"])
+        .optional()
+        .describe("创建后的可见性，缺失时用 get_playlist 核验"),
     }),
   }),
   writeTool({
     name: "update_playlist_tracks",
     title: "编辑歌单曲目与撤回",
     description:
-      "增删歌曲、按完整列表调序或凭快照撤回。移除或撤回操作若会一次删除超过二十首歌曲，须先征得用户明确确认。撤回仅恢复成员和顺序。",
+      "增删歌曲、按完整列表调序或凭快照撤回。请求移除超过二十首，或撤回会删除超过二十首时，须先征得用户明确确认。撤回仅恢复成员和顺序。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -1323,16 +1363,21 @@ export const tools = [
         confirm_bulk: z
           .boolean()
           .optional()
-          .describe("移除或撤回会删掉超过二十首歌曲时，用户明确确认后设为真"),
+          .describe("请求移除或撤回将删除超过二十首时，须先向用户确认影响"),
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           fields(
-            a,
-            ["playlist_id", a.action === "undo" ? "snapshot_id" : "track_ids"],
+            [
+              "playlist_id",
+              a.action === "undo" ? "snapshot_id" : "track_ids",
+              ...(a.action === "remove" && (a.track_ids?.length ?? 0) > 20
+                ? ["confirm_bulk"]
+                : []),
+            ],
             ["remove", "undo"].includes(a.action) ? ["confirm_bulk"] : [],
           ),
-        "请核对所选分支的参数与确认条件",
+        ),
       ),
     output: z.strictObject({
       ...write,
@@ -1386,15 +1431,14 @@ export const tools = [
           .optional()
           .describe("用户明确确认覆盖公开头像后设为真"),
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           a.action === "update_avatar"
-            ? fields(a, ["file_id", "confirm_avatar"]) &&
-              a.confirm_avatar === true
+            ? fields(["file_id", "confirm_avatar"])
             : a.action === "follow_user" || a.action === "unfollow_user"
-              ? fields(a, ["id", "confirm_follow"]) && a.confirm_follow === true
-              : fields(a, ["id"]),
-        "请核对所选分支的参数与确认条件",
+              ? fields(["id", "confirm_follow"])
+              : fields(["id"]),
+        ),
       ),
     output: z.strictObject({
       ...write,
@@ -1432,15 +1476,14 @@ export const tools = [
           .optional()
           .describe("仅评论点赞或取消赞时提供，指定目标评论编号"),
       })
-      .refine(
-        (a) =>
+      .superRefine(
+        branch((a, fields) =>
           fields(
-            a,
             a.action.endsWith("_comment")
               ? ["id", "resource_type", "comment_id"]
               : ["id"],
           ),
-        "请核对所选分支的参数与确认条件",
+        ),
       ),
     output: z.strictObject({
       ...write,

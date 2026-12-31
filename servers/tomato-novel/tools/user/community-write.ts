@@ -1,6 +1,6 @@
 import { TomatoError, TomatoInputError } from "../../errors";
 import type { TomatoToolContext } from "../../ports";
-import { getChapterRow, loadChapterFromR2 } from "../shared";
+import { resolveChapter, loadChapterFromR2 } from "../shared";
 import type { ToolInput } from "../../tools";
 import { asRecord } from "../../protocol/json";
 import { writeMeta } from "./shared";
@@ -9,6 +9,8 @@ export async function handlePostCommunity(
   args: ToolInput<"post_community">,
   ctx: TomatoToolContext,
 ) {
+  const { ch, bookId } = await resolveChapter(ctx.db, args.item_id, args.book_id);
+  if (bookId) args = { ...args, book_id: bookId };
   const action = args.action;
   if (action === "add_book_review") {
     if (!args.book_id || !args.text)
@@ -51,9 +53,6 @@ export async function handlePostCommunity(
     (action === "add_para_comment" || action === "add_reply") &&
     args.item_id
   ) {
-    const ch = await getChapterRow(ctx.db, args.item_id);
-    const bookId =
-      args.book_id ?? (ch?.book_id ? String(ch.book_id) : undefined);
     const needsPara =
       args.para_content === undefined && args.para_index !== undefined;
     let paraContent = args.para_content ?? "";
