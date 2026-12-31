@@ -1,6 +1,12 @@
-import { diagnostic, type Diagnostic } from "./rules";
+import { diagnostic, rules, type Diagnostic, type RuleId } from "./rules";
 import { coverage } from "./coverage";
-import { ownerViolation, staticRules } from "./static-rules";
+import {
+  ownerViolation,
+  sqlHelperPath,
+  staticRules,
+  suppressionExemptions,
+  type SuppressionExemptionKey,
+} from "./static-rules";
 import { registered, migrationPlan, MigrationError } from "./migrations";
 import { databases } from "../gateway/env";
 import * as ast from "typescript/ast";
@@ -8,7 +14,7 @@ import { check as formatted } from "prettier";
 import { API } from "typescript/sync";
 import { SyntaxKind as K, type Node } from "typescript/ast";
 import { dirname, join } from "node:path";
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { services, type Service } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
@@ -19,8 +25,450 @@ import { assets, pages } from "./build";
 import { lintReadmes, readDocs } from "./readme-lint";
 import { agentsContext, lintAgentsDoc } from "./agents-lint";
 import { lintAllPrompts } from "./prompt-lint";
-import { features } from "./verify-plan";
+import { features, toolingPattern } from "./verify-plan";
 import meta from "../catalog/meta.json";
+
+export const policyOwners = {
+  credentialVault: "gateway/policy/app-accounts.ts",
+  files: "gateway/policy/files.ts",
+  library: "gateway/policy/library.ts",
+  cachePrefix: "gateway/adapters/",
+  authError: "gateway/oauth/error.ts",
+  oauthConsent: "gateway/oauth/authorize.ts",
+  styleBase: "web/styles/base.css",
+  styleComponents: "web/styles/components.css",
+  styleCatalog: "web/styles/catalog.css",
+} as const;
+const mapPath = ".agents/skills/verify-mcp-hub/feature-map.json";
+const defaultFs = {
+  exists: existsSync,
+  isDir: (path: string) => statSync(path).isDirectory(),
+  hasFiles: (path: string) =>
+    readdirSync(path, { recursive: true, withFileTypes: true }).some((e) =>
+      e.isFile(),
+    ),
+  read: (path: string) => readFileSync(path, "utf8"),
+};
+export type ExemptionEntry = {
+  label: string;
+  path: string;
+  requireConsumption?: boolean;
+};
+export function exemptionKey(label: string, path: string) {
+  return `${label}:${path}`;
+}
+export function exemptionEntries(): ExemptionEntry[] {
+  return [
+    ...Object.entries(suppressionExemptions).flatMap(([key, value]) =>
+      value instanceof Set
+        ? [...value].map((path) => ({
+            label: `static-rules.${key}`,
+            path,
+            requireConsumption: true,
+          }))
+        : [
+            {
+              label: `static-rules.${key}`,
+              path: value,
+              requireConsumption: true,
+            },
+          ],
+    ),
+    { label: "static-rules.sqlHelper", path: sqlHelperPath },
+    ...Object.entries(policyOwners).map(([key, path]) => ({
+      label: `lint.${key}`,
+      path,
+    })),
+  ];
+}
+export function staleExemptionErrors(
+  entries: readonly ExemptionEntry[] = exemptionEntries(),
+  fs: {
+    exists: (path: string) => boolean;
+    isDir: (path: string) => boolean;
+    hasFiles: (path: string) => boolean;
+  } = defaultFs,
+  consumed?: ReadonlySet<string>,
+): Diagnostic[] {
+  const issues: Diagnostic[] = [];
+  for (const { label, path, requireConsumption } of entries) {
+    if (path.endsWith("/")) {
+      if (!fs.exists(path) || !fs.isDir(path) || !fs.hasFiles(path))
+        issues.push(
+          diagnostic(
+            "lint/stale-exemption",
+            path,
+            "#/" + label,
+            `豁免目录不存在或为空: ${label}`,
+          ),
+        );
+      continue;
+    }
+    if (!fs.exists(path) || fs.isDir(path)) {
+      issues.push(
+        diagnostic(
+          "lint/stale-exemption",
+          path,
+          "#/" + label,
+          `豁免文件不存在或为目录: ${label}`,
+        ),
+      );
+      continue;
+    }
+    if (
+      requireConsumption &&
+      consumed &&
+      !consumed.has(exemptionKey(label, path))
+    )
+      issues.push(
+        diagnostic(
+          "lint/stale-exemption",
+          path,
+          "#/" + label,
+          `豁免目标未触发对应规则抑制: ${label}`,
+        ),
+      );
+  }
+  return issues;
+}
+export function unusedRuleErrors(
+  api: API,
+  ruleIds: readonly string[],
+  sources: Record<string, string>,
+): Diagnostic[] {
+  const referenced = new Set<string>();
+  type Scope = {
+    vars: Map<string, Node>;
+    ruleParams: Map<string, Set<number>>;
+    ruleCollections: Set<string>;
+    returnIsRuleArray: boolean;
+  };
+  for (const [path, src] of Object.entries(sources)) {
+    if (path === "scripts/rules.ts") continue;
+    using lease = api.createSourceFile(path, src);
+    const file = lease.sourceFile;
+    const raw = (n: Node) => n.getText(file);
+    const mentionsRuleId = (node: Node | undefined): boolean => {
+      if (!node) return false;
+      if (ast.isTypeReferenceNode(node) && raw(node.typeName) === "RuleId")
+        return true;
+      let found = false;
+      node.forEachChild((child) => {
+        if (!found && mentionsRuleId(child)) found = true;
+      });
+      return found;
+    };
+    const scopes: Scope[] = [
+      {
+        vars: new Map(),
+        ruleParams: new Map([["diagnostic", new Set([0])]]),
+        ruleCollections: new Set(),
+        returnIsRuleArray: false,
+      },
+    ];
+    const lookupVar = (name: string) => {
+      for (let i = scopes.length - 1; i >= 0; i--) {
+        const hit = scopes[i]!.vars.get(name);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    const lookupRuleParams = (name: string) => {
+      for (let i = scopes.length - 1; i >= 0; i--) {
+        const hit = scopes[i]!.ruleParams.get(name);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    const isRuleCollection = (name: string) => {
+      for (let i = scopes.length - 1; i >= 0; i--) {
+        if (scopes[i]!.ruleCollections.has(name)) return true;
+      }
+      return false;
+    };
+    const recordExpr = (node: Node | undefined, depth = 0) => {
+      if (!node || depth > 5) return;
+      if (ast.isStringLiteralLikeNode(node)) {
+        referenced.add(node.text);
+        return;
+      }
+      if (
+        ast.isParenthesizedExpression(node) ||
+        ast.isAsExpression(node) ||
+        ast.isNonNullExpression(node)
+      ) {
+        recordExpr(node.expression, depth + 1);
+        return;
+      }
+      if (ast.isIdentifier(node)) {
+        recordExpr(lookupVar(raw(node)), depth + 1);
+        return;
+      }
+      if (ast.isArrayLiteralExpression(node)) {
+        for (const el of node.elements) recordExpr(el, depth + 1);
+      }
+    };
+    const ruleParamIndices = (
+      params: readonly ast.ParameterDeclaration[],
+    ): Set<number> => {
+      const indices = new Set<number>();
+      params.forEach((p, idx) => {
+        if (mentionsRuleId(p.type)) {
+          indices.add(idx);
+          if (p.initializer) recordExpr(p.initializer);
+        }
+      });
+      return indices;
+    };
+    const recordCallable = (
+      name: string,
+      params: readonly ast.ParameterDeclaration[],
+      scope: Scope,
+    ) => {
+      const indices = ruleParamIndices(params);
+      if (indices.size) scope.ruleParams.set(name, indices);
+    };
+    const isFunctionLike = (n: Node) =>
+      ast.isFunctionDeclaration(n) ||
+      ast.isFunctionExpression(n) ||
+      ast.isArrowFunction(n) ||
+      ast.isMethodDeclaration(n) ||
+      ast.isConstructorDeclaration(n);
+    const visit = (n: Node) => {
+      const scope = scopes.at(-1)!;
+      if (ast.isFunctionDeclaration(n) && n.name)
+        recordCallable(raw(n.name), n.parameters, scope);
+      if (ast.isClassDeclaration(n) && n.name) {
+        const ctor = n.members.find(ast.isConstructorDeclaration);
+        if (ctor) recordCallable(raw(n.name), ctor.parameters, scope);
+      }
+      if (ast.isParameterDeclaration(n) && n.type) {
+        if (ast.isFunctionTypeNode(n.type))
+          recordCallable(raw(n.name), n.type.parameters, scope);
+        else if (mentionsRuleId(n.type) && n.initializer)
+          recordExpr(n.initializer);
+      }
+      if (ast.isVariableDeclaration(n) && ast.isIdentifier(n.name)) {
+        const name = raw(n.name);
+        if (n.initializer) scope.vars.set(name, n.initializer);
+        if (n.type && mentionsRuleId(n.type)) {
+          if (n.initializer) recordExpr(n.initializer);
+          if (ast.isArrayTypeNode(n.type)) scope.ruleCollections.add(name);
+        }
+        if (
+          n.initializer &&
+          ast.isNewExpression(n.initializer) &&
+          raw(n.initializer.expression) === "Set" &&
+          n.initializer.typeArguments?.some(mentionsRuleId)
+        )
+          scope.ruleCollections.add(name);
+        if (
+          n.initializer &&
+          (ast.isArrowFunction(n.initializer) ||
+            ast.isFunctionExpression(n.initializer))
+        )
+          recordCallable(name, n.initializer.parameters, scope);
+        if (n.initializer && ast.isObjectLiteralExpression(n.initializer)) {
+          for (const prop of n.initializer.properties) {
+            if (ast.isMethodDeclaration(prop))
+              recordCallable(`${name}.${raw(prop.name)}`, prop.parameters, scope);
+            else if (
+              ast.isPropertyAssignment(prop) &&
+              (ast.isArrowFunction(prop.initializer) ||
+                ast.isFunctionExpression(prop.initializer))
+            )
+              recordCallable(
+                `${name}.${raw(prop.name)}`,
+                prop.initializer.parameters,
+                scope,
+              );
+          }
+        }
+      }
+      if (ast.isCallExpression(n) || ast.isNewExpression(n)) {
+        const args = n.arguments ?? [];
+        const callee = raw(n.expression);
+        const indices = lookupRuleParams(callee);
+        if (indices) {
+          for (const idx of indices) recordExpr(args[idx]);
+        } else if (
+          ast.isCallExpression(n) &&
+          ast.isPropertyAccessExpression(n.expression) &&
+          (raw(n.expression.name) === "add" ||
+            raw(n.expression.name) === "push") &&
+          isRuleCollection(raw(n.expression.expression))
+        ) {
+          recordExpr(args[0]);
+        }
+      }
+      if (ast.isReturnStatement(n) && scope.returnIsRuleArray && n.expression)
+        recordExpr(n.expression);
+      if (isFunctionLike(n)) {
+        const fn = n as ast.FunctionLikeDeclaration;
+        scopes.push({
+          vars: new Map(),
+          ruleParams: new Map(),
+          ruleCollections: new Set(),
+          returnIsRuleArray:
+            !ast.isConstructorDeclaration(n) && mentionsRuleId(fn.type),
+        });
+        n.forEachChild(visit);
+        scopes.pop();
+        return;
+      }
+      n.forEachChild(visit);
+    };
+    visit(file);
+  }
+  return ruleIds
+    .filter((id) => !referenced.has(id))
+    .map((id) =>
+      diagnostic(
+        "rules/unused",
+        "scripts/rules.ts",
+        "#/" + id,
+        `未引用规则: ${id}`,
+      ),
+    );
+}
+export function collectTestFiles(
+  roots = [
+    "tests",
+    "web",
+    "gateway",
+    "servers",
+    "shared",
+    "catalog",
+    "scripts",
+  ],
+) {
+  const files: string[] = [];
+  for (const dir of roots) {
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir, {
+      recursive: true,
+      encoding: "utf8",
+    })) {
+      if (
+        /\.test\.tsx?$/.test(file) &&
+        !file.includes("node_modules/") &&
+        !file.includes(".wrangler/")
+      )
+        files.push(join(dir, file).split("\\").join("/"));
+    }
+  }
+  return files.sort();
+}
+export function featureMapErrors(
+  entries: readonly { id: string; paths: readonly string[] }[],
+  testFiles: readonly string[],
+  fs: {
+    exists: (path: string) => boolean;
+    isDir: (path: string) => boolean;
+    hasFiles: (path: string) => boolean;
+  } = defaultFs,
+  tooling: RegExp = toolingPattern,
+): Diagnostic[] {
+  const issues: Diagnostic[] = [];
+  const flat = entries.flatMap((f) =>
+    f.paths.map((path) => ({ id: f.id, path })),
+  );
+  for (const { id, path } of flat) {
+    const pointer = `#/${id}/${path}`;
+    if (
+      !path ||
+      path.startsWith("/") ||
+      path.startsWith("./") ||
+      path.split("/").includes("..") ||
+      /[*?]/.test(path)
+    ) {
+      issues.push(
+        diagnostic(
+          "feature-map/dead-path",
+          mapPath,
+          pointer,
+          `不支持的路径模式: ${path}`,
+        ),
+      );
+      continue;
+    }
+    if (path.endsWith("/")) {
+      if (!fs.exists(path) || !fs.isDir(path) || !fs.hasFiles(path))
+        issues.push(
+          diagnostic(
+            "feature-map/dead-path",
+            mapPath,
+            pointer,
+            `目录不存在或为空: ${path}`,
+          ),
+        );
+    } else if (!fs.exists(path) || fs.isDir(path)) {
+      issues.push(
+        diagnostic(
+          "feature-map/dead-path",
+          mapPath,
+          pointer,
+          `文件不存在或应以 / 结尾: ${path}`,
+        ),
+      );
+    }
+  }
+  for (let i = 0; i < flat.length; i++) {
+    for (let j = i + 1; j < flat.length; j++) {
+      const a = flat[i]!;
+      const b = flat[j]!;
+      if (a.path === b.path) {
+        issues.push(
+          diagnostic(
+            "feature-map/prefix-overlap",
+            mapPath,
+            `#/${a.id}:${b.id}/${a.path}`,
+            `重复映射路径: ${a.path}`,
+          ),
+        );
+        continue;
+      }
+      const [outer, inner] =
+        a.path.endsWith("/") && b.path.startsWith(a.path)
+          ? [a, b]
+          : b.path.endsWith("/") && a.path.startsWith(b.path)
+            ? [b, a]
+            : [undefined, undefined];
+      if (!outer || !inner) continue;
+      // Service manifests declare discovery metadata while living inside their owning service directory.
+      const sharedServiceManifest =
+        outer.id !== inner.id &&
+        inner.id === "discovery-execution" &&
+        /^servers\/[^/]+\/$/.test(outer.path) &&
+        inner.path === outer.path + "manifest.ts";
+      if (!sharedServiceManifest)
+        issues.push(
+          diagnostic(
+            "feature-map/prefix-overlap",
+            mapPath,
+            `#/${outer.id}:${inner.id}/${inner.path}`,
+            `前缀吞并: ${outer.id}(${outer.path}) 覆盖 ${inner.id}(${inner.path})`,
+          ),
+        );
+    }
+  }
+  for (const file of testFiles) {
+    if (tooling.test(file)) continue;
+    const matched = entries.filter((f) =>
+      f.paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p)),
+    );
+    if (matched.length === 0)
+      issues.push(
+        diagnostic(
+          "feature-map/unmapped-test",
+          mapPath,
+          file,
+          `未映射测试文件: ${file}`,
+        ),
+      );
+  }
+  return issues;
+}
 export function verifyIndexErrors(
   dir = ".agents/skills/verify-mcp-hub/features",
 ) {
@@ -41,7 +489,7 @@ export function verifyIndexErrors(
   return errors;
 }
 export function artifact(path: string, src: string) {
-  const errors: string[] = [];
+  const errors: RuleId[] = [];
   if (/unsafe-(inline|eval)/i.test(src)) errors.push("unsafe");
   if (
     /\.html$|(?:oauth-consent|auth-error)\.ts$/.test(path) &&
@@ -65,7 +513,7 @@ export function configErrors(w: {
   triggers?: { crons: string[] };
   ratelimits?: { name: string }[];
 }) {
-  const errors: string[] = [];
+  const errors: RuleId[] = [];
   const r2 = w.r2_buckets ?? [];
   const dbs = w.d1_databases ?? [];
   try {
@@ -110,7 +558,7 @@ export function serverContract(
   { slug, kind }: Service,
   exists = existsSync,
   read = (file: string) => readFileSync(file, "utf8"),
-) {
+): RuleId[] {
   const base = "servers/" + slug + "/";
   const required = ["manifest.ts", "tools.ts"];
   if (kind === "inline") {
@@ -171,6 +619,7 @@ export function lint(
   src: string,
   graph?: Map<string, string[]>,
   report?: (issue: Diagnostic) => void,
+  usedExemption?: (key: SuppressionExemptionKey, path: string) => void,
 ) {
   const edges: string[] = [];
   graph?.set(path, edges);
@@ -179,7 +628,7 @@ export function lint(
     ids = new Set<string>();
   let offset = 0;
   const errors = {
-    add(rule: string, at = offset) {
+    add(rule: RuleId, at = offset) {
       ids.add(rule);
       if (report) {
         const lines = src.slice(0, at).split("\n");
@@ -200,6 +649,7 @@ export function lint(
     (n) => n.getText(file),
     vars,
     errors.add,
+    usedExemption,
   );
   const raw = (n: Node) => n.getText(file);
   function readsKey(n: Node, target: string) {
@@ -250,7 +700,7 @@ export function lint(
     scan(file);
     return [...ids];
   }
-  const vault = path === "gateway/policy/app-accounts.ts";
+  const vault = path === policyOwners.credentialVault;
   const [layer = "", sub] = path.split("/"),
     client = path.startsWith("web/client/"),
     worker =
@@ -289,8 +739,8 @@ export function lint(
     if (local && runtime) edges.push(target.replace(/\.jsx?$/, ""));
     if (
       (id.startsWith("#jsx/") && (!jsx || !views)) ||
-      (id === "#auth-error" && path !== "gateway/oauth/error.ts") ||
-      (id === "#oauth-consent" && path !== "gateway/oauth/authorize.ts")
+      (id === "#auth-error" && path !== policyOwners.authError) ||
+      (id === "#oauth-consent" && path !== policyOwners.oauthConsent)
     )
       errors.add("import");
     if (layer === "web") {
@@ -453,9 +903,9 @@ export function lint(
     }
     if (!vault && readsKey(n, "CREDENTIAL_ENC_KEY"))
       errors.add("credential-vault");
-    if (path !== "gateway/policy/files.ts" && readsKey(n, "FILES"))
+    if (path !== policyOwners.files && readsKey(n, "FILES"))
       errors.add("files");
-    if (path !== "gateway/policy/library.ts" && readsKey(n, "LIBRARY"))
+    if (path !== policyOwners.library && readsKey(n, "LIBRARY"))
       errors.add("library");
     if (ast.isCallExpression(n) || ast.isNewExpression(n)) {
       const fn = prop(n.expression),
@@ -499,7 +949,7 @@ export function lint(
       if (/(^|\.)AI\.run$/.test(access)) errors.add("ai");
       if (
         /(^|\.)caches\.default$/.test(access) &&
-        !path.startsWith("gateway/adapters/")
+        !path.startsWith(policyOwners.cachePrefix)
       )
         errors.add("cache");
     }
@@ -517,8 +967,8 @@ export function lint(
 }
 export function styleLint(path: string, src: string) {
   const file = path.split("/").pop(),
-    base = file === "base.css";
-  const errors = new Set<string>(),
+    base = file === policyOwners.styleBase.split("/").pop();
+  const errors = new Set<RuleId>(),
     stack: string[] = [];
   const width =
     /\(\s*width\s*(?:<=?|>)\s*(?:370|520|650|760|850|900|980|1120)px\s*\)/g;
@@ -543,7 +993,7 @@ export function styleLint(path: string, src: string) {
           errors.add("style-width");
       } else {
         if (
-          (base || file === "components.css") &&
+          (base || file === policyOwners.styleComponents.split("/").pop()) &&
           (page.test(part) ||
             (base && /\.(?:hero|headline|garden|live)\b/.test(part)))
         )
@@ -569,7 +1019,8 @@ export function styleLint(path: string, src: string) {
       errors.add("style-font");
     const palette =
       (base && selector === ":root") ||
-      (file === "catalog.css" && /^\.poster[0-4]$/.test(selector));
+      (file === policyOwners.styleCatalog.split("/").pop() &&
+        /^\.poster[0-4]$/.test(selector));
     if (
       !palette &&
       /:[\s\S]*(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|(?<![\w-])white(?![\w-]))/i.test(
@@ -589,8 +1040,12 @@ if (import.meta.main) {
   function report(d: Diagnostic) {
     failures.set(JSON.stringify([d.rule, d.path, d.position]), d);
   }
-  const check = (p: string, e: string[]) =>
+  const check = (p: string, e: RuleId[]) =>
     e.forEach((rule) => report(diagnostic(rule, p)));
+  const scriptSources: Record<string, string> = {};
+  const consumedExemptions = new Set<string>();
+  const markExemption = (key: SuppressionExemptionKey, path: string) =>
+    consumedExemptions.add(exemptionKey(`static-rules.${key}`, path));
   coverage().forEach(report);
   try {
     migrationPlan();
@@ -617,16 +1072,14 @@ if (import.meta.main) {
     }
     for (const service of services)
       check("servers/" + service.slug, serverContract(service));
-    lint(
-      api,
-      "scripts/catalog.ts",
-      readFileSync("scripts/catalog.ts", "utf8"),
-      undefined,
-      report,
-    );
+    const catalogPath = "scripts/catalog.ts";
+    const catalogSrc = readFileSync(catalogPath, "utf8");
+    scriptSources[catalogPath] = catalogSrc;
+    lint(api, catalogPath, catalogSrc, undefined, report, markExemption);
     const buildPath = "scripts/build.ts";
     const source = readFileSync(buildPath, "utf8");
-    lint(api, buildPath, source, graph, report);
+    scriptSources[buildPath] = source;
+    lint(api, buildPath, source, graph, report, markExemption);
     if (!(await formatted(source, { filepath: buildPath })))
       report(diagnostic("prettier", buildPath));
     for (const dir of [
@@ -661,12 +1114,21 @@ if (import.meta.main) {
           report(diagnostic("prettier", p));
         // Other CLI scripts are outside the application import graph.
         if (dir === "scripts") {
-          lint(api, p, src, undefined, (issue) => {
-            if (issue.rule === "credential-vault") report(issue);
-          });
-        } else lint(api, p, src, graph, report);
+          scriptSources[p] = src;
+          lint(
+            api,
+            p,
+            src,
+            undefined,
+            (issue) => {
+              if (issue.rule === "credential-vault") report(issue);
+            },
+            markExemption,
+          );
+        } else lint(api, p, src, graph, report, markExemption);
         if (p === "shared/security.ts") check(p, artifact(p, src));
       }
+    unusedRuleErrors(api, Object.keys(rules), scriptSources).forEach(report);
   } finally {
     api.close();
     for (const cycle of cycles(graph))
@@ -697,6 +1159,12 @@ if (import.meta.main) {
     report(
       diagnostic("lintAgentsDoc", "AGENTS.md", error.match(/\d+/)?.[0] ?? "#"),
     );
+  staleExemptionErrors(
+    exemptionEntries(),
+    defaultFs,
+    consumedExemptions,
+  ).forEach(report);
+  featureMapErrors(features, collectTestFiles()).forEach(report);
   for (const error of verifyIndexErrors())
     report(
       diagnostic(

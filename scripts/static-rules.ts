@@ -1,5 +1,6 @@
 import * as ast from "typescript/ast";
 import type { Node } from "typescript/ast";
+import type { RuleId } from "./rules";
 
 export function ownerViolation(path: string, target: string) {
   if (!path.startsWith("gateway/adapters/") || !target.startsWith("servers/"))
@@ -11,26 +12,34 @@ export function ownerViolation(path: string, target: string) {
     entry === "tomato" || entry === "tomato-account" ? "tomato-novel" : entry;
   return owner !== target.split("/")[1];
 }
-const j3Ports = new Set(
-  [
-    "aes",
-    "const",
-    "f13",
-    "gorgon",
-    "helios",
-    "medusa",
-    "prim",
-    "proto",
-    "sm3",
-  ].map((name) => `servers/tomato-novel/protocol/j3/${name}.ts`),
-);
+export const suppressionExemptions = {
+  noCheckJ3Ports: new Set(
+    [
+      "aes",
+      "const",
+      "f13",
+      "gorgon",
+      "helios",
+      "medusa",
+      "prim",
+      "proto",
+      "sm3",
+    ].map((name) => `servers/tomato-novel/protocol/j3/${name}.ts`),
+  ),
+  explicitAny: "web/jsx/jsx-runtime.ts",
+  doubleCast: "gateway/adapters/tomato/rpc-types.ts",
+  failureByCode: "gateway/codemode/quickjs.ts",
+} as const;
+export type SuppressionExemptionKey = keyof typeof suppressionExemptions;
+export const sqlHelperPath = "shared/d1.ts";
 
 export function staticRules(
   path: string,
   src: string,
   raw: (n: Node) => string,
   vars: Map<string, Node>,
-  fail: (rule: string, offset?: number) => void,
+  fail: (rule: RuleId, offset?: number) => void,
+  usedExemption?: (key: SuppressionExemptionKey, path: string) => void,
 ) {
   function resolve(n: Node, depth = 0): Node {
     const value = ast.isIdentifier(n) && vars.get(raw(n));
@@ -108,7 +117,6 @@ export function staticRules(
     )
       fail(id);
     if (
-      !path.endsWith("/style-lint.test.ts") &&
       ast.isCallExpression(n) &&
       ast.isPropertyAccessExpression(n.expression) &&
       raw(n.expression.name) === "indexOf" &&
@@ -175,7 +183,6 @@ export function staticRules(
           fail(id);
       }
       if (
-        !path.endsWith("/style-lint.test.ts") &&
         /^(toContain|toMatch)$/.test(method) &&
         /^(?:css|style|stylesheet)$/i.test(value) &&
         /(?:#[a-z][\w-]*|\.[a-z][\w-]*\s*\\?\{|--[\w-]+\s*:\s*#[0-9a-f]{3,8}|\\\s*\\?\{|\\s\*\\\{)/i.test(
@@ -229,37 +236,44 @@ export function staticRules(
     /^[\t ]*(?:\/\/\/?|\/\*+|\*)[\t ]*(@ts-(ignore|nocheck|expect-error))\b/gm;
   for (const match of src.matchAll(directives)) {
     if (isTest && match[2] === "expect-error") continue;
-    if (j3Ports.has(path) && match[2] === "nocheck") continue;
+    if (
+      suppressionExemptions.noCheckJ3Ports.has(path) &&
+      match[2] === "nocheck"
+    ) {
+      usedExemption?.("noCheckJ3Ports", path);
+      continue;
+    }
     fail("ts/no-suppression", match.index + match[0].indexOf("@"));
   }
   const checksDoubleCast =
-    path !== "gateway/adapters/tomato/rpc-types.ts" &&
-    (path.startsWith("gateway/adapters/") ||
-      path === "gateway/router.ts" ||
-      path.startsWith("servers/tomato-novel/tools/") ||
-      path.startsWith("servers/tomato-novel/protocol/") ||
-      /^servers\/netease-music\/(tools\.ts|(?:tools|protocol)\/)/.test(path));
+    path.startsWith("gateway/adapters/") ||
+    path === "gateway/router.ts" ||
+    path.startsWith("servers/tomato-novel/tools/") ||
+    path.startsWith("servers/tomato-novel/protocol/") ||
+    /^servers\/netease-music\/(tools\.ts|(?:tools|protocol)\/)/.test(path);
   return (n: Node) => {
-    if (
-      checksTypes &&
-      path !== "web/jsx/jsx-runtime.ts" &&
-      n.kind === ast.SyntaxKind.AnyKeyword
-    )
-      fail("ts/no-explicit-any");
+    if (checksTypes && n.kind === ast.SyntaxKind.AnyKeyword) {
+      if (path === suppressionExemptions.explicitAny)
+        usedExemption?.("explicitAny", path);
+      else fail("ts/no-explicit-any");
+    }
     if (checksDoubleCast && ast.isAsExpression(n)) {
       let inner = n.expression;
       while (ast.isParenthesizedExpression(inner)) inner = inner.expression;
       if (
         ast.isAsExpression(inner) &&
         inner.type.kind === ast.SyntaxKind.UnknownKeyword
-      )
-        fail("ts/no-double-cast");
+      ) {
+        if (path === suppressionExemptions.doubleCast)
+          usedExemption?.("doubleCast", path);
+        else fail("ts/no-double-cast");
+      }
     }
     if (isTest) return brittle(n);
-    if (ast.isCallExpression(n) && path !== "shared/d1.ts") budget(n);
+    if (ast.isCallExpression(n) && path !== sqlHelperPath) budget(n);
     if (!/^(gateway|servers|shared)\//.test(path)) return;
     if (
-      path !== "shared/d1.ts" &&
+      path !== sqlHelperPath &&
       ast.isCallExpression(n) &&
       ast.isPropertyAccessExpression(n.expression) &&
       (raw(n.expression.name) === "prepare" ||
@@ -284,21 +298,26 @@ export function staticRules(
         )) ||
       (ast.isCallExpression(n) &&
         ast.isPropertyAccessExpression(n.expression) &&
-        ((/^(includes|match|startsWith|endsWith)$/.test(
-          raw(n.expression.name),
-        ) &&
-          message(n.expression.expression) &&
-          // QuickJS diagnostic renders a small allowlist after the code has already been chosen.
-          !(
-            path === "gateway/codemode/quickjs.ts" &&
-            raw(n.expression) === "message.match"
-          )) ||
-          (/^(test|exec)$/.test(raw(n.expression.name)) &&
-            n.arguments.some(
-              (arg) =>
-                message(arg) || /^(?:[\w?.]+\.)?(?:hint|error)$/.test(raw(arg)),
-            ))))
+        /^(test|exec)$/.test(raw(n.expression.name)) &&
+        n.arguments.some(
+          (arg) =>
+            message(arg) || /^(?:[\w?.]+\.)?(?:hint|error)$/.test(raw(arg)),
+        ))
     )
       fail("failure/by-code");
+    if (
+      ast.isCallExpression(n) &&
+      ast.isPropertyAccessExpression(n.expression) &&
+      /^(includes|match|startsWith|endsWith)$/.test(raw(n.expression.name)) &&
+      message(n.expression.expression)
+    ) {
+      // QuickJS diagnostic renders a small allowlist after the code has already been chosen.
+      if (
+        path === suppressionExemptions.failureByCode &&
+        raw(n.expression) === "message.match"
+      )
+        usedExemption?.("failureByCode", path);
+      else fail("failure/by-code");
+    }
   };
 }

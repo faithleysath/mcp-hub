@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { manifests } from "./catalog";
-import { diagnostic, type Diagnostic } from "./rules";
+import { diagnostic, type Diagnostic, type RuleId } from "./rules";
 import { services } from "../shared/services";
 import { keywords } from "../shared/tool-keywords";
 import { toolTitles } from "../web/content/tool-titles.zh-CN";
@@ -59,7 +59,7 @@ export function inventory() {
 }
 export function coverage(data = inventory()) {
   const issues: Diagnostic[] = [];
-  const report = (rule: string, path: string, key: string, reason: string) =>
+  const report = (rule: RuleId, path: string, key: string, reason: string) =>
     issues.push(
       diagnostic(
         rule,
@@ -72,7 +72,7 @@ export function coverage(data = inventory()) {
     path: string,
     want: string[],
     have: string[],
-    rule = "catalog/coverage",
+    rule: RuleId = "catalog/coverage",
   ) {
     for (const key of new Set([...want, ...have])) {
       if (!have.includes(key)) report(rule, path, key, "缺少键");

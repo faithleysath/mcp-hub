@@ -1,6 +1,18 @@
 import { expect, it, afterAll } from "vitest";
 import { API } from "typescript/sync";
-import { lint } from "../scripts/lint";
+import {
+  lint,
+  exemptionKey,
+  exemptionEntries,
+  unusedRuleErrors,
+  staleExemptionErrors,
+  featureMapErrors,
+} from "../scripts/lint";
+import {
+  sqlHelperPath,
+  suppressionExemptions,
+  type SuppressionExemptionKey,
+} from "../scripts/static-rules";
 import { reviews } from "../scripts/review-inputs";
 import { coverage, inventory, effectValid } from "../scripts/coverage";
 import {
@@ -11,7 +23,7 @@ import {
   apply,
   migrationPlan,
 } from "../scripts/migrations";
-import type { Diagnostic } from "../scripts/rules";
+import { rules, type Diagnostic } from "../scripts/rules";
 const api = new API();
 afterAll(() => api.close());
 const prompt = "gateway/codemode/prompts.ts",
@@ -318,4 +330,295 @@ it("blocks unsafe registration and rewritten history", () => {
   }
   expect(() => migrationPlan("")).toThrow("基线");
   expect(() => migrationPlan("0".repeat(40))).toThrow("基线");
+});
+it("classifies every rule and only counts real rule-emitting sites in unusedRuleErrors", () => {
+  for (const [id, def] of Object.entries(rules)) {
+    expect(["invariant", "guardrail"], id).toContain(def.kind);
+    expect(def.fix.trim().length, id).toBeGreaterThan(0);
+  }
+  const tracked = [
+    "files",
+    "signal",
+    "redirect",
+    "raw",
+    "import",
+    "inline",
+    "prettier",
+  ];
+  const decoy = `
+    import { check } from "prettier";
+    // "files" "signal" "redirect" "raw" "import" "inline" "prettier"
+    const isFiles = slug === "files";
+    const kind = "inline";
+    const req = { signal: 1 };
+    const rawNames = new Set(["raw"]);
+    const seen = new Set<string>();
+    seen.add("redirect");
+    const msgs: string[] = [];
+    msgs.push("import");
+    const verify = (): string[] => ["import"];
+    void [check, isFiles, kind, req, rawNames, verify];
+  `;
+  const bad = unusedRuleErrors(api, tracked, {
+    "scripts/rules.ts": 'export const rules = { files: {}, prettier: {} };',
+    "scripts/decoy.ts": decoy,
+  });
+  expect(bad.map((d) => [d.rule, d.position])).toEqual(
+    tracked.map((id) => ["rules/unused", `#/${id}`]),
+  );
+  for (const d of bad) expect(d.fix).toContain("僵尸规则");
+
+  const active = `
+    ${decoy}
+    function emit(fail: (rule: RuleId) => void) {
+      const id = "raw";
+      fail(id);
+      const errors = { add(rule: RuleId) {} };
+      errors.add("files");
+      const list: RuleId[] = [];
+      list.push("inline");
+      const bucket = new Set<RuleId>();
+      bucket.add("redirect");
+      diagnostic("prettier", "a.ts");
+    }
+    function checkImport(): RuleId[] {
+      return ["import"];
+    }
+    function compare(a: string, rule: RuleId = "signal") {
+      return [a, rule];
+    }
+    void [emit, checkImport, compare];
+  `;
+  expect(
+    unusedRuleErrors(api, tracked, { "scripts/active.ts": active }),
+  ).toEqual([]);
+});
+it("tracks real suppression consumption and checks ownership allowlist existence", () => {
+  const samplePort = [...suppressionExemptions.noCheckJ3Ports][0]!;
+  const targets = [
+    {
+      key: "noCheckJ3Ports" as const,
+      path: samplePort,
+      dirty: "// @ts-nocheck\nexport const x = 1;",
+    },
+    {
+      key: "explicitAny" as const,
+      path: suppressionExemptions.explicitAny,
+      dirty: "export const f = (props: any) => props;",
+    },
+    {
+      key: "doubleCast" as const,
+      path: suppressionExemptions.doubleCast,
+      dirty: "export const rpc = (x as unknown) as Rpc;",
+    },
+    {
+      key: "failureByCode" as const,
+      path: suppressionExemptions.failureByCode,
+      dirty: "export const m = (message: string) => message.match(/ok/);",
+    },
+  ];
+  const subset = exemptionEntries().filter(
+    (e) =>
+      e.path === sqlHelperPath ||
+      e.path === "gateway/adapters/" ||
+      targets.some((t) => t.path === e.path),
+  );
+  const fs = {
+    exists: (p: string) =>
+      p !== "gone.ts" &&
+      ["empty/", "no-slash", sqlHelperPath, "gateway/adapters/"].includes(p)
+        ? true
+        : targets.some((t) => t.path === p),
+    isDir: (p: string) =>
+      ["empty/", "no-slash", "gateway/adapters/"].includes(p),
+    hasFiles: (p: string) => p === "gateway/adapters/",
+  };
+
+  const unconsumed = new Set<string>();
+  const recordUnconsumed = (k: SuppressionExemptionKey, p: string) =>
+    unconsumed.add(exemptionKey(`static-rules.${k}`, p));
+  for (const t of targets) {
+    expect(
+      lint(api, t.path, "export const clean = 1;", undefined, undefined, recordUnconsumed),
+    ).toEqual([]);
+  }
+  const bad = staleExemptionErrors(
+    [
+      ...subset,
+      { label: "missing", path: "gone.ts" },
+      { label: "emptyDir", path: "empty/" },
+      { label: "dirNoSlash", path: "no-slash" },
+    ],
+    fs,
+    unconsumed,
+  );
+  expect(bad.map((d) => d.position)).toEqual([
+    ...targets.map((t) => `#/static-rules.${t.key}`),
+    "#/missing",
+    "#/emptyDir",
+    "#/dirNoSlash",
+  ]);
+  for (const d of bad) {
+    expect(d.rule).toBe("lint/stale-exemption");
+    expect(d.fix).toContain("僵尸豁免");
+  }
+
+  const consumed = new Set<string>();
+  const recordConsumed = (k: SuppressionExemptionKey, p: string) =>
+    consumed.add(exemptionKey(`static-rules.${k}`, p));
+  for (const t of targets) {
+    expect(
+      lint(api, t.path, t.dirty, undefined, undefined, recordConsumed),
+    ).toEqual([]);
+  }
+  expect(staleExemptionErrors(subset, fs, consumed)).toEqual([]);
+});
+it("enforces feature-map prefix overlap, dead path, and unmapped test checks with both sides", () => {
+  const files = new Set([
+    "web/client/connect.ts",
+    "servers/tomato-novel/manifest.ts",
+    "servers/tomato-novel/tools.ts",
+    "gateway/adapters/tomato.ts",
+    "gateway/adapters/tomato/rpc.ts",
+    "shared/app-accounts.ts",
+    "shared/app-account-types.ts",
+    "gateway/codemode/prompts.ts",
+    "shared/tools.ts",
+    "servers/ai/check.test.ts",
+    "tests/unit/demo.test.ts",
+    "tests/lint.test.ts",
+  ]);
+  const dirs = new Set([
+    "web/",
+    "servers/",
+    "servers/tomato-novel/",
+    "servers/empty/",
+    "servers/ai/",
+    "gateway/adapters/tomato/",
+    "gateway/codemode/",
+  ]);
+  const fs = {
+    exists: (p: string) => files.has(p) || dirs.has(p),
+    isDir: (p: string) => dirs.has(p),
+    hasFiles: (p: string) => dirs.has(p) && p !== "servers/empty/",
+  };
+  const overlap = featureMapErrors(
+    [
+      {
+        id: "files-public-surface",
+        paths: ["web/", "shared/tools.ts"],
+      },
+      {
+        id: "auth-revocation",
+        paths: [
+          "web/client/connect.ts",
+          "servers/tomato-novel/manifest.ts",
+        ],
+      },
+      {
+        id: "discovery-execution",
+        paths: [
+          "servers/",
+          "gateway/codemode/",
+          "gateway/codemode/prompts.ts",
+          "servers/tomato-novel/tools.ts",
+          "shared/tools.ts",
+        ],
+      },
+      {
+        id: "business-persistence",
+        paths: ["servers/tomato-novel/"],
+      },
+    ],
+    [],
+    fs,
+  );
+  const overlapPositions = overlap
+    .filter((d) => d.rule === "feature-map/prefix-overlap")
+    .map((d) => d.position);
+  expect(overlapPositions).toEqual(
+    expect.arrayContaining([
+      "#/files-public-surface:auth-revocation/web/client/connect.ts",
+      "#/files-public-surface:discovery-execution/shared/tools.ts",
+      "#/discovery-execution:business-persistence/servers/tomato-novel/",
+      "#/discovery-execution:discovery-execution/gateway/codemode/prompts.ts",
+      "#/business-persistence:auth-revocation/servers/tomato-novel/manifest.ts",
+      "#/business-persistence:discovery-execution/servers/tomato-novel/tools.ts",
+    ]),
+  );
+  for (const d of overlap) expect(d.fix).toContain("feature-map.json");
+
+  const dead = featureMapErrors(
+    [
+      {
+        id: "files-public-surface",
+        paths: [
+          "servers/missing/tools.ts",
+          "servers/empty/",
+          "servers/ai",
+          "tests/*.test.ts",
+          "./shared/tools.ts",
+          "shared/../gateway/adapters/tomato.ts",
+        ],
+      },
+    ],
+    [],
+    {
+      exists: (p) => fs.exists(p) || p === "servers/ai",
+      isDir: (p) => fs.isDir(p) || p === "servers/ai",
+      hasFiles: fs.hasFiles,
+    },
+  );
+  expect(dead.filter((d) => d.rule === "feature-map/dead-path")).toHaveLength(
+    6,
+  );
+  for (const d of dead) expect(d.fix).toContain("feature-map.json");
+
+  const unmapped = featureMapErrors(
+    [{ id: "discovery-execution", paths: ["servers/ai/"] }],
+    [
+      "tests/unit/new-unmapped.test.ts",
+      "web/client/new-widget.test.ts",
+      "gateway/router.test.ts",
+      "servers/ai/check.test.ts",
+      "tests/lint.test.ts",
+    ],
+    fs,
+  ).filter((d) => d.rule === "feature-map/unmapped-test");
+  expect(unmapped.map((d) => d.position)).toEqual([
+    "tests/unit/new-unmapped.test.ts",
+    "web/client/new-widget.test.ts",
+    "gateway/router.test.ts",
+  ]);
+  for (const d of unmapped) {
+    expect(d.fix).toContain("feature-map.json");
+    expect(d.fix).toContain("toolingPattern");
+  }
+
+  expect(
+    featureMapErrors(
+      [
+        {
+          id: "discovery-execution",
+          paths: [
+            "servers/tomato-novel/manifest.ts",
+            "servers/ai/",
+            "shared/app-accounts.ts",
+          ],
+        },
+        {
+          id: "business-persistence",
+          paths: [
+            "servers/tomato-novel/",
+            "gateway/adapters/tomato/",
+            "gateway/adapters/tomato.ts",
+            "shared/app-account-types.ts",
+            "tests/unit/demo.test.ts",
+          ],
+        },
+      ],
+      ["servers/ai/check.test.ts", "tests/unit/demo.test.ts", "tests/lint.test.ts"],
+      fs,
+    ),
+  ).toEqual([]);
 });
