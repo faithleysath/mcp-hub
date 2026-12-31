@@ -1,10 +1,17 @@
-import { hub as root, tools as hubTools } from "../shared/tools";
+import { hub as root } from "../shared/tools";
+import { catalog, type Entry } from "../catalog";
+import { platformTools } from "../shared/platform-tools";
 import { hubTools as scopedTools, signature } from "../gateway/codemode";
 import { services } from "../shared/services";
 import { scope } from "../gateway/mcp/scope";
 const chars = (text: string) => [...text].length;
 import { contractErrors } from "../shared/tool-contract";
-import { protocol, modern } from "../gateway/mcp/protocol";
+import {
+  companionNames,
+  directTools,
+  protocol,
+  modern,
+} from "../gateway/mcp/protocol";
 
 export const PROMPT_HYGIENE_SERVICES = services.map((s) => s.slug);
 
@@ -233,7 +240,7 @@ function checkSchemaParams(
 }
 
 function referenceNames(tools: PromptTool[]) {
-  const known = new Set<string>(hubTools.map((t) => t.name));
+  const known = new Set<string>();
   for (const t of tools) {
     known.add(t.name);
     collectFieldNames(t.inputSchema, known);
@@ -318,9 +325,11 @@ export function lintPromptGroup(options: {
   tools: PromptTool[];
   limits: (typeof PROMPT_LIMITS)["hub"] | (typeof PROMPT_LIMITS)["service"];
   mounted?: Record<string, string[]>;
+  companions?: PromptTool[];
   warnings?: string[] | undefined;
 }): string[] {
-  const { scope, instructions, tools, limits } = options;
+  const { scope, instructions, limits } = options;
+  const tools = [...options.tools, ...(options.companions ?? [])];
   const errors: string[] = [];
 
   if (options.account) {
@@ -328,7 +337,7 @@ export function lintPromptGroup(options: {
     if (!recoveryGuide(instructions))
       errors.push(scope + ".instructions: account-recovery 请" + fix);
     if (
-      !tools.some(
+      !options.tools.some(
         (t) =>
           t.annotations?.readOnlyHint === true &&
           /(?:^|_)status(?:_|$)/.test(t.name) &&
@@ -375,16 +384,16 @@ export function lintPromptGroup(options: {
     }
     checkForbidden(`${scope}.instructions`, instructions, errors, warnings);
     checkRefs(`${scope}.instructions`, instructions);
-    if (tools.length >= 6) {
+    if (options.tools.length >= 6) {
       const words = new Set(instructions.match(/\w+/g));
-      const mentioned = tools.filter((t) => words.has(t.name)).length;
-      if (mentioned / tools.length > 0.4)
+      const mentioned = options.tools.filter((t) => words.has(t.name)).length;
+      if (mentioned / options.tools.length > 0.4)
         errors.push(
           scope +
             ": instructions-tool-mention-ratio (" +
             mentioned +
             "/" +
-            tools.length +
+            options.tools.length +
             ")",
         );
     }
@@ -392,13 +401,14 @@ export function lintPromptGroup(options: {
 
   for (const tool of tools) {
     const tLabel = `${scope}.${tool.name}`;
+    const owner = options.companions?.includes(tool) ? tool.service : scope;
     for (const problem of contractErrors(
       tool,
       undefined,
-      PROMPT_HYGIENE_SERVICES.some((slug) => slug === scope),
+      PROMPT_HYGIENE_SERVICES.some((slug) => slug === owner),
     ))
       errors.push(tLabel + ": " + problem);
-    checkContract(tLabel, tool, errors);
+    checkContract(`${owner}.${tool.name}`, tool, errors);
     if (tool.title)
       checkForbidden(tLabel + ".title", tool.title, errors, warnings);
     const desc = tool.description ?? "";
@@ -501,6 +511,47 @@ function scan(value: unknown, path: string, errors: string[], field = "") {
   }
 }
 
+export function serviceProjection(
+  entry: Entry,
+  direct: readonly ReturnType<typeof directTools>[number][] = directTools(
+    entry,
+    scope(),
+  ),
+) {
+  const expected = new Set([
+    ...entry.tools.map((t) => entry.slug + "." + t.name),
+    ...(entry.fileIO ? [...companionNames].map((name) => "files." + name) : []),
+    ...platformTools.map((t) => root.slug + "." + t.name),
+  ]);
+  const allowed = new Set<string>();
+  const map: Record<string, string[]> = Object.create(null);
+  const names = new Set<string>();
+  const errors: string[] = [];
+  for (const { def, owner } of direct) {
+    const id = owner.slug + "." + def.name;
+    if (
+      def.id !== id ||
+      def.service !== owner.slug ||
+      names.has(def.name) ||
+      !expected.delete(id)
+    ) {
+      errors.push(entry.slug + ": unexpected or duplicate direct tool " + id);
+      continue;
+    }
+    names.add(def.name);
+    if (owner.slug === root.slug) continue;
+    allowed.add(id);
+    (map[owner.slug] ??= []).push(def.name);
+  }
+  for (const id of expected)
+    errors.push(entry.slug + ": missing direct tool " + id);
+  return {
+    errors,
+    access: { allowed, map, notice: "" },
+    tools: direct.map(({ def }) => def),
+  };
+}
+
 export function lintAllPrompts(options: {
   meta: PromptMeta;
   catalogTools: PromptTool[];
@@ -527,12 +578,14 @@ export function lintAllPrompts(options: {
     }),
   );
 
-  for (const { slug } of services) {
-    const access = scope(
-      Object.fromEntries(
-        services.map((s) => [s.slug, { enabled: s.slug === slug }]),
-      ),
-    );
+  const projections = new Map<string, ReturnType<typeof serviceProjection>>();
+  for (const entry of catalog) {
+    const { slug } = entry;
+    const direct = serviceProjection(entry);
+    projections.set(slug, direct);
+    errors.push(...direct.errors);
+    if (direct.errors.length) continue;
+    const { access } = direct;
     const projection = scopedTools(access);
     const previousErrors = errors.length;
     scan(projection, "hub:" + slug, errors);
@@ -575,6 +628,8 @@ export function lintAllPrompts(options: {
   for (const slug of targetServices) {
     const service = services.find((s) => s.slug === slug);
     const svcTools = options.catalogTools.filter((t) => t.service === slug);
+    const companions =
+      projections.get(slug)?.tools.filter((t) => t.service !== slug) ?? [];
     const instructions = options.meta[slug]?.instructions ?? "";
     const chinese = (label: string, value?: string) => {
       if (value && !/\p{Script=Han}/u.test(value))
@@ -591,6 +646,7 @@ export function lintAllPrompts(options: {
         account: service && "account" in service ? service.account : undefined,
         instructions,
         tools: svcTools,
+        companions: companions as PromptTool[],
         limits: PROMPT_LIMITS.service,
         warnings: options.warnings,
       }),

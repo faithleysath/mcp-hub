@@ -15,7 +15,7 @@ import { API } from "typescript/sync";
 import { SyntaxKind as K, type Node } from "typescript/ast";
 import { dirname, join } from "node:path";
 import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
-import { services, type Service } from "../shared/services";
+import { services } from "../shared/services";
 import tools from "../catalog/tools.json";
 import { headers } from "../shared/security";
 import { renderConsentPage, renderErrorPages } from "../web/views/render";
@@ -564,32 +564,18 @@ export function configErrors(w: {
   return errors;
 }
 export function serverContract(
-  { slug, kind }: Service,
+  { slug, kind }: { slug: string; kind: string },
   exists = existsSync,
-  read = (file: string) => readFileSync(file, "utf8"),
 ): RuleId[] {
   const base = "servers/" + slug + "/";
-  const required = ["manifest.ts", "tools.ts"];
-  if (kind === "inline") {
-    if (
-      ["index.ts", "main.ts", "wrangler.jsonc"].some((name) =>
-        exists(base + name),
-      )
+  if (
+    kind !== "inline" ||
+    ["manifest.ts", "tools.ts"].some((name) => !exists(base + name)) ||
+    ["index.ts", "main.ts", "wrangler.jsonc"].some((name) =>
+      exists(base + name),
     )
-      return ["server-contract"];
-  } else required.push("index.ts");
-  if (kind === "remote") required.push("main.ts");
-  if (kind === "service") required.push("wrangler.jsonc");
-  if (required.some((name) => !exists(base + name))) return ["server-contract"];
-  if (kind === "service") {
-    const w = JSON.parse(read(base + "wrangler.jsonc"));
-    if (
-      w.main !== "index.ts" ||
-      w.workers_dev !== false ||
-      w.preview_urls !== false
-    )
-      return ["server-contract"];
-  }
+  )
+    return ["server-contract"];
   return [];
 }
 export function cycles(graph: Map<string, string[]>) {
@@ -735,11 +721,7 @@ export function lint(
   const vault = path === policyOwners.credentialVault;
   const [layer = "", sub] = path.split("/"),
     client = path.startsWith("web/client/"),
-    worker =
-      layer === "gateway" ||
-      (layer === "servers" &&
-        (services as readonly Service[]).find((s) => s.slug === sub)?.kind !==
-          "remote");
+    worker = layer === "gateway" || layer === "servers";
   const views = path.startsWith("web/views/");
   if (
     layer === "web" &&
