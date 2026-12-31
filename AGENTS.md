@@ -10,7 +10,7 @@
 
 ## 2. 真相源
 
-`mcp-hub` 的上游协议调研与排查报告统一存放在 `.local/` 下，不提交入库。
+`mcp-hub` 的上游协议调研与排查报告统一存放在根目录的 .local 目录下，不提交入库。
 
 服务清单见 `shared/services.ts`，装配见 `gateway/adapters/index.ts`，资源与迁移见 `gateway/wrangler.jsonc`。
 
