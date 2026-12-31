@@ -2,7 +2,13 @@ import { z } from "zod";
 import { sql } from "../../shared/d1";
 import type { Env } from "../env";
 import { credentials, headers, blocked, lookup, type Row } from "./model";
-import { custom, json, outbound } from "./network";
+import {
+  custom,
+  json,
+  outbound,
+  UpstreamFailure,
+  failureReason,
+} from "./network";
 import { current, discover } from "./oauth";
 import { schedule } from "./review";
 import { createLeasePort } from "../policy/leases";
@@ -24,7 +30,6 @@ export async function result(
 ) {
   function checked(value: unknown) {
     if (
-      telemetry &&
       value &&
       typeof value === "object" &&
       "id" in value &&
@@ -35,8 +40,14 @@ export async function result(
       "code" in value.error &&
       typeof value.error.code === "number"
     ) {
-      telemetry.code = String(value.error.code);
-      throw Error("Upstream RPC failed");
+      if (telemetry) telemetry.code = String(value.error.code);
+      const code = value.error.code;
+      throw new UpstreamFailure(
+        "上游返回 JSON-RPC 错误" +
+          (Number.isInteger(code) && code >= -32768 && code <= -32000
+            ? " " + code
+            : ""),
+      );
     }
     return envelope.safeParse(value);
   }
@@ -94,14 +105,14 @@ function send(
 export async function challenge(url: string) {
   const id = crypto.randomUUID(),
     r = await send(url, new Headers(), "initialize", init, id);
-  const metadata = /resource_metadata="([^"]+)"/i.exec(
+  const metadata = /\bresource_metadata\s*=\s*"([^"]+)"/i.exec(
     r.headers.get("WWW-Authenticate") ?? "",
   )?.[1];
   if (r.status === 401 || r.status === 403) {
     await r.body?.cancel();
     return { metadata, auth: true };
   }
-  if (!r.ok) throw Error();
+  if (!r.ok) throw new UpstreamFailure("初始化返回 HTTP " + r.status);
   const data = await result(r, id);
   return {
     auth: false,
@@ -111,7 +122,11 @@ export async function challenge(url: string) {
 export async function probe(url: string) {
   const resp = await challenge(url);
   if (!resp.auth) return { auth_kind: "none", name: resp.name };
-  const info = await discover(url, resp.metadata).catch(() => null);
+  const info = await discover(url, resp.metadata).catch((error) => {
+    if (resp.metadata)
+      throw new UpstreamFailure(failureReason("发现 OAuth 元数据", error));
+    return null;
+  });
   return info
     ? {
         auth_kind: "oauth2",
@@ -149,7 +164,7 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
       await sql`UPDATE upstreams SET session_id=NULL,protocol_version=NULL WHERE id=${row.id} AND session_id=${h.get("MCP-Session-Id")}`
         .prepare(env.DB)
         .run();
-    if (!r.ok) throw Error();
+    if (!r.ok) throw new UpstreamFailure(method + " 返回 HTTP " + r.status);
     if (!id) {
       await r.body?.cancel();
       return {} as Record<string, unknown>;
@@ -186,16 +201,19 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
   };
 }
 export async function sync(env: Env, ctx: ExecutionContext, row: Row) {
-  if (row.auth_status !== "ready") throw Error();
+  if (row.auth_status !== "ready") throw new UpstreamFailure("请先完成授权");
   const acquire = await createLeasePort(env.DB, `upstream:${row.id}`)(
     "sync",
     60000,
   );
-  if (!acquire) throw Error();
+  if (!acquire) throw new UpstreamFailure("已有同步任务，请稍后重试");
+  let stage = "读取授权";
   try {
     const c = await connection(env, row);
+    stage = "初始化服务";
     c.reset();
     const { serverInfo, instructions = "" } = await c.initialize();
+    stage = "获取工具清单";
     const tools: unknown[] = [];
     let payloadBytes = 0;
     let cursor: string | undefined;
@@ -218,17 +236,19 @@ export async function sync(env: Env, ctx: ExecutionContext, row: Row) {
       if (payloadBytes > 524288 + 600) break;
       cursor = page.nextCursor;
       if (cursor !== undefined) {
-        if (seen.has(cursor) || seen.size >= 200) throw Error();
+        if (seen.has(cursor) || seen.size >= 200)
+          throw new UpstreamFailure("分页游标重复或页数超限");
         seen.add(cursor);
       }
     } while (cursor !== undefined && tools.length <= 200);
+    stage = "保存审核快照";
     await acquire.check();
     await schedule(env, ctx, row, { serverInfo, instructions, tools });
     await sql`UPDATE upstreams SET last_synced_at=${Date.now()},last_sync_error=NULL WHERE id=${row.id} AND credential_epoch=${row.credential_epoch}`
       .prepare(env.DB)
       .run();
-  } catch {
-    await sql`UPDATE upstreams SET last_sync_error='SYNC_FAILED',review_id=NULL,review_status='review_error' WHERE id=${row.id} AND credential_epoch=${row.credential_epoch}`
+  } catch (error) {
+    await sql`UPDATE upstreams SET last_sync_error=${failureReason(stage, error)},review_id=NULL,review_status='review_error' WHERE id=${row.id} AND credential_epoch=${row.credential_epoch}`
       .prepare(env.DB)
       .run();
   } finally {

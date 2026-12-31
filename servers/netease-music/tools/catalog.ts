@@ -6,7 +6,6 @@ import {
   decodeCursor,
   resourceIdPattern,
 } from "../../../shared/contracts";
-import { neteasePlaybackEnabled } from "../../../shared/policy";
 import type { MusicHandlers } from "../tools";
 import {
   arr,
@@ -33,7 +32,6 @@ import { songs } from "./playlist";
 
 export const get_track: MusicHandlers["get_track"] = async (a, c) => {
   if (a.view === "playback_url") {
-    if (!neteasePlaybackEnabled) throw new MusicError("PLAYBACK_DISABLED");
     const ids = [...new Set(need(a.track_ids))];
     const d = obj(
       await user(c).api.request(
@@ -482,7 +480,6 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
     };
   }
   if (a.view === "mv_playback_url") {
-    if (!neteasePlaybackEnabled) throw new MusicError("PLAYBACK_DISABLED");
     const x = obj(
       obj(
         await user(c).api.request(

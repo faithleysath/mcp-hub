@@ -1433,19 +1433,6 @@ details[open] > summary > svg:last-child {
   resize: vertical;
   font: 16px/1.5 var(--font-mono);
 }
-#manage .fields .sms-row {
-  display: flex;
-  gap: 10px;
-}
-#manage .sms-row .quiet {
-  flex-shrink: 0;
-  width: auto;
-  padding-inline: 14px;
-  font-size: 14px;
-}
-#manage .fields small {
-  color: var(--success);
-}
 @media (width <= 520px) {
   #manage {
     --edge: 20px;

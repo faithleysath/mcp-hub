@@ -23,22 +23,20 @@ function provider(slug: string): AppAccountProvider {
       account,
       qr_poll_interval_ms: 1000,
       qr_ttl_ms: 10000,
-      limits: { cookie_max_chars: 100, password_max_chars: 50 },
+      limits: { cookie_max_chars: 100 },
     }),
     verify: async () => account,
     disconnect: vi.fn(),
     startQr: vi.fn(),
     pollQr: vi.fn(),
-    sendSms: vi.fn(),
   };
 }
 it("requires complete capabilities per provider and rejects undeclared response fields", async () => {
   const a = provider("first"),
     b = provider("second");
   a.cancelQr = vi.fn();
-  a.verifySms = vi.fn();
   a.connectCookie = vi.fn();
-  expect(loginMethods(a)).toEqual(["qr", "sms", "cookie"]);
+  expect(loginMethods(a)).toEqual(["qr", "cookie"]);
   expect(loginMethods(b)).toEqual([]);
   const call = (path: string, method = "GET") =>
     appAccountHttp(

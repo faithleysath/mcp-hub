@@ -1,8 +1,8 @@
 import { sql } from "../shared/d1";
 import type { Env } from "./env";
 import { sha256Hex } from "../shared/crypto";
-import { internal, getObject, type Row } from "./policy/files";
-import { policy } from "../shared/policy";
+import { getObject, type Row } from "./policy/files";
+import { systemCall } from "./observability/resources";
 export const missing = () =>
   new Response(null, {
     status: 404,
@@ -21,9 +21,6 @@ export async function download(r: Request, env: Env, token: string) {
       status: 429,
       headers: { "Retry-After": "60", "Cache-Control": "private, no-store" },
     });
-  const c = policy;
-  if (c.services.files?.enabled === false || c.upstreams.r2 === false)
-    return missing();
   const hash = await sha256Hex(token),
     now = Date.now();
   const row =
@@ -77,10 +74,8 @@ export async function download(r: Request, env: Env, token: string) {
   h.set("Content-Length", String(length));
   const init = { status: range ? 206 : 200, headers: h };
   if (r.method === "HEAD") return new Response(null, init);
-  const body = await getObject(
-    internal(env),
-    row,
-    range ? { offset, length } : undefined,
+  const body = await systemCall(env, "r2", "download", (job) =>
+    getObject(job, row, range ? { offset, length } : undefined),
   );
   return body && "body" in body ? new Response(body.body, init) : missing();
 }

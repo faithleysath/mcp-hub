@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { createFilesPort } from "../../policy/files";
-import { Fault } from "../../policy/dependencies";
+import { Fault } from "../../../shared/failure";
 import { MusicError } from "../../../servers/netease-music/errors";
 import type { Call } from "../index";
 import type { ToolResponse } from "../../codemode/images";
 import { reasons, failureCode, toolFailure } from "../../../shared/failure";
-import { neteasePlaybackEnabled } from "../../../shared/policy";
 import { accountHint } from "../failures";
 import { createLeasePort, type Lease } from "../../policy/leases";
 import { tools } from "../../../servers/netease-music/tools";
@@ -56,7 +55,6 @@ const hints = new Map([
   ["UPSTREAM_UNAVAILABLE", "网易云服务暂不可用。"],
   ["UPSTREAM_REJECTED", "网易云未接受请求。"],
   ["PLAYLIST_CHANGED", "歌单已变化，请从头重新读取。"],
-  ["PLAYBACK_DISABLED", "播放链接暂未开放。"],
   ["BINDING_CHANGED", "连接已更改，请核实当前账号。"],
   ["VAULT_UNAVAILABLE", "账号服务未就绪。"],
 ]);
@@ -74,8 +72,6 @@ export async function netease(call: Call): Promise<ToolResponse> {
     const playback =
       "view" in a &&
       (a.view === "playback_url" || a.view === "mv_playback_url");
-    if (playback && !neteasePlaybackEnabled)
-      throw new MusicError("PLAYBACK_DISABLED");
     signal.throwIfAborted();
     trace = env.trace;
     if (!env.NETEASE_DB || !env.DB) throw new MusicError("MAINTENANCE");
@@ -106,16 +102,14 @@ export async function netease(call: Call): Promise<ToolResponse> {
     const protocol = await runtime.protocol();
     const db = env.NETEASE_DB;
     let lease: Lease | undefined;
+    let verified = false;
     async function check() {
       signal.throwIfAborted();
-      if (lease) await lease.check();
-      const latest = await runtime.port.current();
-      if (
-        !latest ||
-        latest.binding_epoch !== live?.binding_epoch ||
-        latest.row_version !== live.row_version
-      )
-        throw new MusicError("BINDING_CHANGED");
+      if (lease) {
+        await lease.check();
+        if ((await runtime.port.binding()).epoch !== live?.binding_epoch)
+          throw new MusicError("BINDING_CHANGED");
+      }
     }
     const ctx: NeteaseContext = {
       now: Date.now,
@@ -124,6 +118,12 @@ export async function netease(call: Call): Promise<ToolResponse> {
       anon: protocol.anon,
       publicCache: musicCache(db, { lane: "anon", binding_epoch: 0 }),
       binding: async () => {
+        if (live && !verified)
+          return {
+            ...live.account,
+            auth_method: live.account.auth_method ?? null,
+            last_refreshed_at: live.last_refreshed_at,
+          };
         const row = await env.DB.prepare(
           "SELECT account_id,display_name,auth_method,connected_at,last_verified_at,last_refreshed_at,last_error_code FROM app_accounts WHERE slug='netease-music'",
         ).first<Awaited<ReturnType<NonNullable<NeteaseContext["binding"]>>>>();
@@ -161,7 +161,10 @@ export async function netease(call: Call): Promise<ToolResponse> {
             snapshots: snapshotStore(db, live.binding_epoch),
             async status(verify) {
               const state = await runtime.state.summary(live.binding_epoch);
-              if (verify || !state) return runtime.verify(live, signal);
+              if (verify || !state) {
+                verified = true;
+                return runtime.verify(live, signal);
+              }
               return { vip_type: state.vip_type };
             },
             async withPlaylistLock(run) {
@@ -209,11 +212,6 @@ export async function netease(call: Call): Promise<ToolResponse> {
         await runtime.port.invalidate(live);
       throw e;
     }
-    if (
-      live &&
-      (await runtime.port.current())?.binding_epoch !== live.binding_epoch
-    )
-      throw new MusicError("BINDING_CHANGED");
     const structuredContent = def.output.parse(value);
     if (env.trace?.telemetry)
       env.trace.telemetry.details.music = {
@@ -273,11 +271,9 @@ export async function netease(call: Call): Promise<ToolResponse> {
           : undefined;
     const code = reason
       ? "TOOL_NOT_ALLOWED"
-      : name === "PLAYBACK_DISABLED"
-        ? "TOOL_UNAVAILABLE"
-        : ["SHORT_AUDIO", "BAD_AUDIO", "AUDIO_ENGINE"].includes(name)
-          ? "INVALID_ARGUMENTS"
-          : failureCode(name);
+      : ["SHORT_AUDIO", "BAD_AUDIO", "AUDIO_ENGINE"].includes(name)
+        ? "INVALID_ARGUMENTS"
+        : failureCode(name);
     const hint = sent
       ? undefined
       : (accountHint("netease-music", reason) ??

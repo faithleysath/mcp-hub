@@ -6,7 +6,7 @@ import type { Env } from "../env";
 import { upstreamVault } from "../policy/app-accounts";
 import { createLeasePort, dbNow } from "../policy/leases";
 import { credentials, lookup, secrets, type Row, type Secrets } from "./model";
-import { endpoint, outbound, json } from "./network";
+import { endpoint, outbound, json, UpstreamFailure } from "./network";
 const callback = origin + "/auth/upstreams/callback";
 export const clientDocument = {
   client_id: origin + "/.well-known/mcp-client.json",
@@ -36,8 +36,12 @@ export async function discover(raw: string, challenge?: string) {
         url.origin + "/.well-known/oauth-protected-resource",
       ];
   let issuer = "";
+  let failure: unknown;
   for (const path of paths) {
-    const data = await get(endpoint(path).href).catch(() => null);
+    const data = await get(endpoint(path).href).catch((error) => {
+      failure = error;
+      return null;
+    });
     if (!data) continue;
     const info = z
       .object({
@@ -45,12 +49,15 @@ export async function discover(raw: string, challenge?: string) {
         authorization_servers: z.array(z.string()).min(1),
       })
       .parse(data);
-    if (endpoint(info.resource).href !== url.href) throw Error();
+    if (endpoint(info.resource).href !== url.href)
+      throw new UpstreamFailure("OAuth 资源地址不匹配");
     issuer = info.authorization_servers[0]!;
     break;
   }
+  if (!issuer && failure instanceof UpstreamFailure) throw failure;
   const authority = endpoint(issuer);
-  if (authority.search || issuer.includes("#")) throw Error();
+  if (authority.search || issuer.includes("#"))
+    throw new UpstreamFailure("OAuth 颁发者地址无效");
   const info = metadata.parse(
     await get(
       authority.origin +
@@ -63,7 +70,7 @@ export async function discover(raw: string, challenge?: string) {
     (info.code_challenge_methods_supported &&
       !info.code_challenge_methods_supported.includes("S256"))
   )
-    throw Error();
+    throw new UpstreamFailure("授权服务器元数据不符合 OAuth 要求");
   endpoint(info.authorization_endpoint);
   endpoint(info.token_endpoint);
   if (info.registration_endpoint) endpoint(info.registration_endpoint);

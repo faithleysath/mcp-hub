@@ -2,10 +2,22 @@ import { publicUrl } from "../policy/fetch-file";
 import { origin } from "../account/identity";
 import { boundedBody } from "../../shared/crypto";
 import { headers } from "./model";
+export class UpstreamFailure extends Error {}
+export function failureReason(stage: string, error: unknown) {
+  const reason =
+    error instanceof UpstreamFailure
+      ? error.message
+      : "配置或响应格式不符合协议";
+  return stage + "失败，" + reason;
+}
 export function endpoint(raw: string, base?: URL) {
-  const url = publicUrl(raw, origin, base);
-  if (url.origin === origin) throw Error();
-  return url;
+  try {
+    const url = publicUrl(raw, origin, base);
+    if (url.origin === origin) throw Error();
+    return url;
+  } catch {
+    throw new UpstreamFailure("请使用允许访问的公网 HTTPS 地址");
+  }
 }
 export function custom(...sets: Record<string, string>[]) {
   const result = new Headers();
@@ -41,6 +53,13 @@ export async function outbound(
       body: body ?? null,
       redirect: "manual",
       signal: deadline,
+    }).catch(() => {
+      signal?.throwIfAborted();
+      throw new UpstreamFailure(
+        deadline.aborted
+          ? "请求超时或已取消"
+          : "无法连接上游，请检查域名和 TLS 配置",
+      );
     });
     if (res.status < 300 || res.status >= 400) return res;
     await res.body?.cancel();
@@ -49,12 +68,12 @@ export async function outbound(
       next.origin !== url.origin ||
       (body !== undefined && ![307, 308].includes(res.status))
     )
-      throw Error();
+      throw new UpstreamFailure("上游返回了不允许的重定向");
     url = next;
   }
-  throw Error();
+  throw new UpstreamFailure("上游重定向次数过多");
 }
 export async function json(res: Response, max = 131072): Promise<unknown> {
-  if (!res.ok) throw Error();
+  if (!res.ok) throw new UpstreamFailure("HTTP " + res.status);
   return JSON.parse(new TextDecoder().decode(await boundedBody(res, max)));
 }

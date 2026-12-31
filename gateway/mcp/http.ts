@@ -16,7 +16,6 @@ import { hub, run, search, success } from "../codemode";
 
 import { bearer } from "../oauth/tokens";
 import { origin as issuer } from "../account/identity";
-import { policy } from "../../shared/policy";
 import { scope } from "./scope";
 
 import type { Env } from "../env";
@@ -140,19 +139,9 @@ export async function rpc(
           { status: 503 },
         ),
       );
-    const config = policy;
-    const state =
-      e.kind === "hub" || e.kind === "upstream"
-        ? undefined
-        : config.services[e.slug];
-    if (state?.enabled === false)
-      return finish(
-        error(503, "服务维护中", id, undefined, undefined, "MAINTENANCE"),
-      );
     const catalogStart = Date.now();
     root.telemetry.stage = "catalog";
     const access = scope(
-      config.services,
       e.kind === "hub"
         ? await runtimeCatalog(traced(env, root).DB)
         : e.kind === "upstream"

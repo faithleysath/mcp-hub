@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { measured } from "./files";
+import { r2, recordBytes } from "../observability/resources";
 
 export function hasLibrary(env: Env) {
   return !!env.LIBRARY;
@@ -73,7 +73,9 @@ export function libraryStore(env: Env): LibraryBlobStore {
       assertLibraryKey(key);
       if (body.byteLength < 1 || body.byteLength > MAX_LIBRARY_OBJECT_BYTES)
         throw new Error("Invalid library object size");
-      const result = await measured(env, "class_a", () =>
+      const result = await r2(
+        env,
+        "class_a",
         env.LIBRARY.put(key, body, {
           httpMetadata: {
             contentType: opts.contentType ?? "application/gzip",
@@ -87,14 +89,14 @@ export function libraryStore(env: Env): LibraryBlobStore {
         }),
       );
       if (result) {
-        await measured(env, "write_bytes", async () => true, body.byteLength);
+        recordBytes(env, body.byteLength);
         return true;
       }
       return false;
     },
     async get(key) {
       assertLibraryKey(key);
-      const obj = await measured(env, "class_b", () => env.LIBRARY.get(key));
+      const obj = await r2(env, "class_b", env.LIBRARY.get(key));
       if (!obj || !("body" in obj)) return null;
       const bytes = new Uint8Array(await obj.arrayBuffer());
       return {
@@ -106,16 +108,13 @@ export function libraryStore(env: Env): LibraryBlobStore {
     async delete(keys) {
       const list = (Array.isArray(keys) ? keys : [keys]).map(assertLibraryKey);
       if (list.length)
-        await measured(
-          env,
-          "delete",
-          () => env.LIBRARY.delete(list),
-          list.length,
-        );
+        await r2(env, "delete", env.LIBRARY.delete(list), list.length);
     },
     async list(prefix, cursor, limit = 100) {
       assertLibraryPrefix(prefix);
-      const res = await measured(env, "class_a", () =>
+      const res = await r2(
+        env,
+        "class_a",
         env.LIBRARY.list({
           prefix,
           ...(cursor !== undefined ? { cursor } : {}),

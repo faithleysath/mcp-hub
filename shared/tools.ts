@@ -1,5 +1,5 @@
 import { platformTools } from "./platform-tools";
-import { codeMode } from "./policy";
+export const codeMode = { calls: 32, parallel: 4, timeoutMs: 120000 };
 import { failureCodes } from "./failure";
 import { z } from "zod";
 export const searchArgs = z.strictObject({

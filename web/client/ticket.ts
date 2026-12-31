@@ -61,19 +61,22 @@ export type Service = {
   blocked: string | null;
   auto_review_count: number;
   last_sync_error: string | null;
+  preflight_error: string | null;
   endpoint_url: string;
   public_headers: Record<string, string>;
   secret_keys: string[];
   latest: Snapshot | null;
   approved: Snapshot | null;
   latest_hash: string | null;
+  credential_epoch: number;
   approved_hash: string | null;
   review_trigger: string;
   reviewed_at: number | null;
   report: {
     summary: string;
-    model: string;
-    risk_level: string;
+    manual_override?: boolean;
+    model?: string;
+    risk_level?: string;
     findings: {
       tool: string;
       severity: string;
@@ -110,12 +113,15 @@ export function apiClient(csrf: string) {
       body: body ? JSON.stringify(body) : null,
       signal: AbortSignal.timeout(60000),
     });
-    if (!res.ok)
+    if (!res.ok) {
+      const detail = await res.json().catch(() => null);
+      if (typeof detail?.reason === "string") throw Error(detail.reason);
       throw Error(
         res.status === 409
           ? "服务标识已存在或配置已更新，请检查后再试。"
           : "操作失败，请检查服务地址、认证信息与服务状态。",
       );
+    }
     if (res.status === 204) return JSON.parse("null");
     return res.json();
   };

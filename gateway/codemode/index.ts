@@ -2,7 +2,7 @@ import { redact } from "../observability/redact";
 import { deliveries, flags, type Telemetry } from "../observability/telemetry";
 import { accountHint, writeWarning } from "../adapters/failures";
 import { failureCode, reasons } from "../../shared/failure";
-import { codeMode } from "../../shared/policy";
+import { codeMode } from "../../shared/tools";
 import { toolPolicy } from "../../shared/mcp";
 import {
   jsonBytes,
@@ -304,16 +304,12 @@ export function search(
       undefined,
       "INVALID_ARGUMENTS",
     );
-  const notice = [
-    access.notice,
+  const notice =
     !found.length && access.allowed.size
       ? `未找到工具，请选择 service 枚举中的服务并省略 query 浏览。 当前可用服务：${serviceList(access)}。`
       : !access.allowed.size && (a.query || a.tool || a.service)
         ? "未找到工具，请核对入口授权。 当前可用服务：无。"
-        : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+        : "";
   const limit = a.limit ?? 20;
   const candidates = found.slice(offset, offset + limit).map(({ t }) => t);
   const external = new Map(

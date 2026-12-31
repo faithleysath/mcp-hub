@@ -124,7 +124,7 @@ it("does not cross services for unsupported requests", () => {
         next_cursor: null,
         notice: expect.stringContaining("浏览"),
       });
-  const disabled = scope({ "netease-music": { enabled: false } });
+  const disabled = scope(catalog.filter(e=>e.slug!=="netease-music"));
   expect(
     JSON.stringify(search({ query: "网易云 私信" }, disabled)),
   ).not.toMatch(/netease-music|网易云/);
@@ -132,11 +132,7 @@ it("does not cross services for unsupported requests", () => {
 
 it("keeps hub tools bound to scoped examples and service enums", () => {
   for (const { slug } of services) {
-    const access = scope(
-      Object.fromEntries(
-        services.map((s) => [s.slug, { enabled: s.slug === slug }]),
-      ),
-    );
+    const access = scope(catalog.filter(e=>e.slug===slug));
     const rootTools = hubTools(access).tools;
     if (!rootTools[0] || !rootTools[1]) throw Error("Missing root tools");
     expect(rootTools.map((t) => t.name)).toEqual([

@@ -6,11 +6,8 @@ type Registration = {
   name: string;
   summary: string;
   tags: readonly string[];
-} & (
-  | { kind: "service"; binding: string; service: string }
-  | { kind: "remote"; origin: string }
-  | { kind: "inline" }
-);
+  kind: "inline";
+};
 export const services = [
   {
     slug: "tomato-novel",

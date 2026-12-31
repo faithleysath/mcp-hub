@@ -1,3 +1,4 @@
+import { safeDiagnostic } from "../observability/redact";
 import {
   tomatoAccounts,
   userSessionPorts,
@@ -212,7 +213,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       files: createFilesPort(env, "tomato-novel", images, c.signal),
       api: remoteApi(
         stub,
-        userSessionPorts(accounts, binding.epoch),
+        userSessionPorts(accounts, binding.epoch, binding.open),
         env.trace,
       ),
       account: binding.account,
@@ -312,30 +313,43 @@ function failure(
   noWrite?: true,
 ): ToolResponse {
   let code = "REQUEST_FAILED";
-  let message = "响应无法确认，请先核对目标状态";
+  const def = tomatoTools.find((t) => t.name === c.tool);
+  const write = def && !toolPolicy(def.annotations).allowReplay;
+  let message = write
+    ? "写入结果无法确认，请先核对目标状态"
+    : "读取失败，请稍后重试";
+  function fallback(code: keyof typeof reasons) {
+    if (!write && (code === "INVALID_RESPONSE" || code === "REQUEST_FAILED"))
+      return code === "INVALID_RESPONSE"
+        ? "读取响应无效"
+        : "读取失败，请稍后重试";
+    return reasons[code];
+  }
   let retryable = false;
   let retryAfter: number | undefined;
   let trace: string[] = [];
   if (e instanceof TomatoError) {
     code = e.code;
     message =
-      accountHint("tomato-novel", e.opts.reason) ?? reasons[failureCode(code)];
+      accountHint("tomato-novel", e.opts.reason) ??
+      (safeDiagnostic(e.safeMessage) || fallback(failureCode(code)));
     retryable = e.retryable;
     retryAfter = e.retryAfterSec;
     trace = e.opts.trace ?? [];
   } else if (e instanceof Fault) {
     code = e.code;
-    message = reasons[e.code];
+    message = fallback(e.code);
     retryable = false;
   } else if (e instanceof z.ZodError) {
     code = "INVALID_RESPONSE";
-    message = "工具响应不符合约定，请核对目标状态";
+    message = write
+      ? "写入响应不符合约定，请先核对目标状态"
+      : "读取响应不符合约定";
   }
-  const hint = e instanceof TomatoInputError ? e.safeMessage : undefined;
   if (e instanceof TomatoInputError) noWrite = true;
-  if (code === "INVALID_ARGUMENTS") message = hint ?? "请核对必填字段和类型";
-  const def = tomatoTools.find((t) => t.name === c.tool);
-  if (def && !toolPolicy(def.annotations).allowReplay) {
+  if (code === "INVALID_ARGUMENTS" && !(e instanceof TomatoError))
+    message = "请核对必填字段和类型";
+  if (write) {
     retryable = false;
     retryAfter = undefined;
   }
@@ -378,7 +392,7 @@ function failure(
   response.inlineError = {
     code: failureCode(code),
     reason: e instanceof TomatoError ? e.opts.reason : undefined,
-    hint,
+    hint: message,
     noWrite,
   };
   return response;

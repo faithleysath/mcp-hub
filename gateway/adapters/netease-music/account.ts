@@ -68,7 +68,7 @@ export const musicAccount = {
       account: await account(env).port.status(),
       qr_poll_interval_ms: 2000,
       qr_ttl_ms: 180000,
-      limits: { cookie_max_chars: 16384, password_max_chars: 0 },
+      limits: { cookie_max_chars: 16384 },
     };
   },
   async startQr({ env, signal, ownerHash }) {

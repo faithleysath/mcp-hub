@@ -14,8 +14,15 @@ import {
   type Secrets,
   type Row,
 } from "./model";
-import { custom, endpoint } from "./network";
-import { expireReviews, schedule, today } from "./review";
+import { custom, endpoint, failureReason } from "./network";
+import {
+  expireReviews,
+  schedule,
+  today,
+  overrideReview,
+  invalidSnapshot,
+  preflight,
+} from "./review";
 import { deny } from "../account/identity";
 const fields = z.strictObject({
   name: z.string().trim().min(1).max(64),
@@ -34,6 +41,10 @@ function view(row: Row, detail = false) {
   const latest = row.latest_snapshot_json
     ? JSON.parse(row.latest_snapshot_json)
     : null;
+  const invalid =
+    detail &&
+    row.latest_hash !== null &&
+    (!latest || preflight(latest).rejected);
   return {
     slug: row.slug,
     name: row.name,
@@ -66,11 +77,13 @@ function view(row: Row, detail = false) {
     ...(detail
       ? {
           endpoint_url: row.endpoint_url,
-          latest,
+          latest: invalid ? null : latest,
+          preflight_error: invalid ? invalidSnapshot : null,
           approved: row.approved_snapshot_json
             ? JSON.parse(row.approved_snapshot_json)
             : null,
           latest_hash: row.latest_hash,
+          credential_epoch: row.credential_epoch,
           approved_hash: row.approved_hash,
           review_trigger: row.review_trigger,
           report: row.review_report_json
@@ -209,7 +222,7 @@ export async function upstreamRoute(
           )
         : deny(405);
     const [, slug, action] =
-      /^\/api\/me\/upstreams(?:\/([\w-]+)(?:\/(sync|review|oauth\/start))?)?$/.exec(
+      /^\/api\/me\/upstreams(?:\/([\w-]+)(?:\/(sync|review|override|oauth\/start))?)?$/.exec(
         url.pathname,
       ) ?? [];
     await expireReviews(env.DB);
@@ -245,6 +258,26 @@ export async function upstreamRoute(
         owner,
         (await challenge(row.endpoint_url)).metadata,
       );
+    if (action === "override") {
+      const input = z
+        .strictObject({
+          latest_hash: z.string().regex(/^[a-f0-9]{64}$/),
+          credential_epoch: z.int().nonnegative(),
+          confirm: z.literal(true),
+        })
+        .safeParse(await body());
+      if (!input.success) return deny(400);
+      const outcome = await overrideReview(
+        env,
+        row,
+        input.data.latest_hash,
+        input.data.credential_epoch,
+      );
+      if (outcome === "invalid")
+        return Response.json({ reason: invalidSnapshot }, { status: 422 });
+      if (outcome === "conflict") return deny(409);
+      return await show(env, slug);
+    }
     if (action === "sync") await sync(env, ctx, row);
     else if (
       action === "review" &&
@@ -254,7 +287,16 @@ export async function upstreamRoute(
       await schedule(env, ctx, row, JSON.parse(row.latest_snapshot_json), true);
     else return deny(400);
     return await show(env, slug);
-  } catch {
-    return deny(400);
+  } catch (error) {
+    if (url.pathname === "/auth/upstreams/callback") return deny(400);
+    const stage = url.pathname.endsWith("/probe")
+      ? "探测服务"
+      : url.pathname.endsWith("/oauth/start")
+        ? "发现 OAuth 配置"
+        : "处理上游配置";
+    return Response.json(
+      { reason: failureReason(stage, error) },
+      { status: 400 },
+    );
   }
 }

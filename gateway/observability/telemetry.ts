@@ -2,7 +2,18 @@ import type { Env } from "../env";
 export const flags = { swallowed: 1, retry: 2, limit: 4, degraded: 8 };
 export const deliveries = new WeakMap<Response, Telemetry>();
 export class Telemetry {
-  details: Record<string, unknown> = {};
+  details: Record<string, unknown> & {
+    resources?: {
+      r2_ops: number;
+      class_a: number;
+      class_b: number;
+      delete: number;
+      read_bytes: number;
+      write_bytes: number;
+      failed: number;
+      ai_tokens?: number;
+    };
+  } = {};
   spans: {
     stage: string;
     offset_ms: number;

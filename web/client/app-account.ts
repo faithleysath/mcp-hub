@@ -13,9 +13,7 @@ import type {
   AppStatusDto as StatusDto,
   QrStartDto,
   QrPollDto,
-  SmsStartDto,
   DisconnectDto,
-  ChallengeResult,
 } from "../../shared/app-account-types";
 type Mode = "loading" | "guest" | "disconnected" | "pending" | "connected";
 type Stage = "waiting" | "scanned" | "expired" | "failed" | "checking";
@@ -32,16 +30,12 @@ class HttpError extends Error {
 
 const LABELS: Record<LoginMethod, string> = {
   qr: "扫码登录",
-  sms: "短信登录",
-  password: "账号密码",
   cookie: "Cookie",
 };
 
 const paths = {
   qr: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h2v3h-2zM20 14h1v3M14 21h3m3-1h1v1",
   cookie: "M21 13A9 9 0 1 1 11 3q-1 7 5 6 0 5 5 4M8 9h.2m3 4h.2m-3 3h.2m7 1h.2",
-  sms: "M4 4h16q2 0 2 2v10q0 2-2 2H9l-6 4v-4q-1 0-1-2V6q0-2 2-2ZM7 10h10m-10 4h6",
-  password: "M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3",
   time: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
   refresh:
     "M20 9A8.5 8.5 0 0 0 5 7M20 4v5h-5M4 15a8.5 8.5 0 0 0 15 2M4 20v-5h5",
@@ -133,7 +127,6 @@ export function appAccount(slug: string) {
   let opAbort: AbortController | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let tickTimer: ReturnType<typeof setInterval> | undefined;
-  let coolTimer: ReturnType<typeof setInterval> | undefined;
   let attemptId = "";
   let qrMatrix: boolean[][] | null = null;
   let qrEnd = 0;
@@ -149,10 +142,8 @@ export function appAccount(slug: string) {
   function stopTimers() {
     clearTimeout(pollTimer);
     clearInterval(tickTimer);
-    clearInterval(coolTimer);
     pollTimer = undefined;
     tickTimer = undefined;
-    coolTimer = undefined;
   }
 
   function clearAlert() {
@@ -556,128 +547,25 @@ export function appAccount(slug: string) {
 
   function renderFields(panel: HTMLElement) {
     panel.className = "fields";
-    const inputs: HTMLInputElement[] = [];
-    let challengeId = "";
     const submit = action("登录并连接", verifyMethod);
     const cookie = el("textarea");
-    let sentPhone = "";
-    function field(label: string, type: string, pattern?: string) {
-      const input = el("input");
-      input.type = type;
-      input.placeholder = label;
-      input.setAttribute("aria-label", label);
-      input.autocomplete = type === "password" ? "current-password" : "off";
-      input.required = true;
-      if (pattern) {
-        input.pattern = pattern;
-        input.inputMode = "numeric";
-      }
-      inputs.push(input);
-      return input;
-    }
     function update() {
-      submit.disabled =
-        method === "cookie"
-          ? !cookie.value.trim()
-          : inputs.some(
-              (input) =>
-                input.disabled || !input.validity.valid || !input.value.trim(),
-            );
+      submit.disabled = !cookie.value.trim();
     }
-    if (method === "cookie") {
-      cookie.rows = 4;
-      cookie.maxLength = statusDto!.limits.cookie_max_chars;
-      cookie.placeholder = "粘贴 Cookie";
-      cookie.setAttribute("aria-label", "Cookie");
-      cookie.autocomplete = "off";
-      cookie.spellcheck = false;
-      panel.append(cookie);
-    } else if (method === "sms") {
-      const phone = field("手机号", "tel", "1[0-9]{10}");
-      phone.maxLength = 11;
-      const code = field("短信验证码", "text", "[0-9]{6}");
-      code.maxLength = 6;
-      const note = el("small");
-      note.setAttribute("role", "status");
-      let until = 0;
-      const send = action(
-        "发送验证码",
-        async () => {
-          clearAlert();
-          const token = flowToken;
-          const ctrl = (opAbort = new AbortController());
-          send.disabled = phone.disabled = true;
-          update();
-          try {
-            const data = await request<SmsStartDto>(
-              `/api/me/apps/${encodeURIComponent(slug)}/start`,
-              "POST",
-              { method: "sms", phone: phone.value, area_code: "+86" },
-              ctrl.signal,
-            );
-            if (token !== flowToken || !box.open) return;
-            challengeId = data.challenge_id;
-            sentPhone = phone.value;
-            code.value = "";
-            until = Date.now() + data.resend_after_sec * 1000;
-            note.textContent =
-              "验证码已发送至尾号 " + sentPhone.slice(-4) + " 的手机";
-            coolTimer = setInterval(updateSms, 500);
-          } finally {
-            if (token === flowToken && box.open) {
-              phone.disabled = false;
-              updateSms();
-              code.focus();
-            }
-          }
-        },
-        undefined,
-        "quiet",
-      );
-      function updateSms() {
-        const seconds = Math.ceil((until - Date.now()) / 1000);
-        if (seconds <= 0) clearInterval(coolTimer);
-        send.disabled = seconds > 0 || !phone.validity.valid;
-        send.textContent =
-          seconds > 0
-            ? seconds + " 秒后重发"
-            : sentPhone
-              ? "重新发送"
-              : "发送验证码";
-        note.hidden = code.disabled = !sentPhone || phone.value !== sentPhone;
-        update();
-      }
-      phone.addEventListener("input", updateSms);
-      updateSms();
-      panel.append(group("sms-row", phone, send), code, note);
-    } else {
-      const user = field("账号", "text"),
-        pass = field("密码", "password");
-      pass.maxLength = statusDto!.limits.password_max_chars;
-      panel.append(user, pass);
-    }
+    cookie.rows = 4;
+    cookie.maxLength = statusDto!.limits.cookie_max_chars;
+    cookie.placeholder = "粘贴 Cookie";
+    cookie.setAttribute("aria-label", "Cookie");
+    cookie.autocomplete = "off";
+    cookie.spellcheck = false;
+    panel.append(cookie);
     panel.addEventListener("input", update);
-    panel.addEventListener("keydown", (e) => {
-      if (
-        method !== "cookie" &&
-        e.key === "Enter" &&
-        !e.isComposing &&
-        e.target instanceof HTMLInputElement
-      ) {
-        e.preventDefault();
-        submit.click();
-      }
-    });
     panel.append(submit);
     update();
 
     async function verifyMethod() {
       clearAlert();
       const capturedMethod = method;
-      const inputVals = inputs.map((i) => i.value);
-      const userVal = inputVals[0] ?? "";
-      const passVal = inputVals[1] ?? "";
-      const codeVal = inputVals[1] ?? "";
       const cookieVal = cookie.value;
 
       reset("pending", "checking");
@@ -687,26 +575,9 @@ export function appAccount(slug: string) {
       waiting("正在验证账号…");
       view.append(btn("取消并返回", () => cancelFlow(), "plain back"));
 
-      let body: Record<string, unknown>;
-      if (capturedMethod === "cookie") {
-        body = { method: "cookie", cookie: cookieVal };
-      } else if (capturedMethod === "password") {
-        body = {
-          method: "password",
-          username: userVal,
-          password: passVal,
-          ...(challengeId ? { challenge_id: challengeId } : {}),
-        };
-      } else {
-        body = {
-          method: "sms",
-          challenge_id: challengeId,
-          phone: userVal,
-          code: codeVal,
-        };
-      }
+      const body = { method: "cookie", cookie: cookieVal };
       try {
-        const data = await request<ChallengeResult>(
+        const data = await request<{ account: SafeAccount }>(
           `/api/me/apps/${encodeURIComponent(slug)}/submit`,
           "POST",
           body,
@@ -714,13 +585,6 @@ export function appAccount(slug: string) {
         );
         if (!box.open || token !== flowToken) return;
         opAbort = null;
-        if (data.status === "challenge_required") {
-          disconnected(
-            capturedMethod,
-            "此登录方式需要额外验证，请选择其他方式",
-          );
-          return;
-        }
         account = data.account;
         renderConnected();
       } catch (e) {

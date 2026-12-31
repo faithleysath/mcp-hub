@@ -26,17 +26,7 @@ import { netease } from "../../gateway/adapters/netease-music";
 import { account } from "../../gateway/adapters/netease-music/account";
 import type { Call } from "../../gateway/adapters";
 import router, { type Env } from "../../gateway/router";
-import { policy } from "../../shared/policy";
-import { ready } from "../../gateway/adapters";
-const switchState = vi.hoisted(() => ({ enabled: true }));
-vi.mock("../../shared/policy", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../shared/policy")>()),
-  get neteasePlaybackEnabled() {
-    return switchState.enabled;
-  },
-}));
 afterEach(() => {
-  switchState.enabled = true;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -1707,31 +1697,6 @@ it.each([20, 21])(
     }
   },
 );
-it("rejects playback before touching any binding without disabling other calls", async () => {
-  switchState.enabled = false;
-  const touched = vi.fn(() => {
-    throw Error("unexpected binding");
-  });
-  const call = {
-    env: new Proxy({}, { get: touched }),
-    tool: "get_track",
-    id: 1,
-    signal: new AbortController().signal,
-    data: { params: { arguments: { view: "playback_url", track_ids: ["5"] } } },
-  } as Call;
-  expect((await netease(call)).inlineError?.code).toBe("TOOL_UNAVAILABLE");
-  expect(touched).not.toHaveBeenCalled();
-  const { ctx, db } = setup();
-  try {
-    expect(
-      (await handlers.get_track({ view: "detail", track_ids: ["1"] }, ctx))
-        .items?.[0]?.id,
-    ).toBe("1");
-    expect(ready("ai", { DB: {} } as Env)).toBe(true);
-  } finally {
-    db.close();
-  }
-});
 it("requests chronological comments with the returned timestamp and increasing page number", async () => {
   const { ctx, db } = setup();
   const request = vi.fn(async (_key: string, a: Input) => {
@@ -3018,10 +2983,7 @@ it("preserves later hourly work after independent failures", async () => {
         )
         .all(),
     ).toEqual([]);
-    policy.services["netease-music"] = { enabled: false };
-    expect(ready("netease-music", env)).toBe(false);
   } finally {
-    delete policy.services["netease-music"];
     db.close();
   }
 });

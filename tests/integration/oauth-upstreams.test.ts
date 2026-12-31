@@ -7,7 +7,12 @@ vi.mock("../../gateway/codemode/wasm", () => ({
     ),
   ]),
 }));
-import { randomBytes } from "node:crypto";
+import { randomBytes, createCipheriv, hkdfSync } from "node:crypto";
+import { accountSchemas } from "../../servers/netease-music/account/workflow";
+import {
+  tomatoAccounts,
+  userSessionPorts,
+} from "../../gateway/adapters/tomato-account";
 import { fixture, auth } from "../unit/db";
 import gateway, { type Env } from "../../gateway/router";
 import { sha256Hex, s256 } from "../../shared/crypto";
@@ -69,18 +74,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-function setup() {
+function setup(master = randomBytes(32)) {
   const { db, DB } = fixture();
   const run = vi.fn(
     async (
       _model: string,
       _options: { messages: { content: string }[] },
-    ): Promise<{ response: unknown }> => ({ response: approved }),
+    ): Promise<{ response: unknown; usage?: { total_tokens: number } }> => ({
+      response: approved,
+      usage: { total_tokens: 37 },
+    }),
   );
   const env = {
     DB,
     AI: { run },
-    CREDENTIAL_ENC_KEY: randomBytes(32).toString("base64"),
+    CREDENTIAL_ENC_KEY: master.toString("base64"),
     ASSETS: {
       fetch: async () =>
         new Response("public shell", { headers: { "Set-Cookie": "fixture" } }),
@@ -105,6 +113,51 @@ function setup() {
     gateway.fetch(new Request(origin + path, init), env, ctx);
   return { db, DB, env, ctx, run, drain, row, seed, send };
 }
+it.each(["tomato-novel", "netease-music"] as const)(
+  "reads stored v1 %s credentials without rewriting them",
+  async (slug) => {
+    const master = randomBytes(32);
+    const { db, env } = setup(master);
+    const domain = JSON.stringify(["mcp-hub/app", slug, "credentials", 1]);
+    const key = Buffer.from(
+      hkdfSync("sha256", master, "mcp-hub/app", domain, 32),
+    );
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(Buffer.from(JSON.stringify([domain, 4, "42"])));
+    const value =
+      slug === "tomato-novel"
+        ? { sessionid: "example" }
+        : { MUSIC_U: "example" };
+    const enc =
+      "1." +
+      Buffer.concat([
+        iv,
+        cipher.update(JSON.stringify(value)),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]).toString("base64");
+    db.prepare(
+      "INSERT INTO app_accounts(slug,binding_epoch,account_id,auth_method,session_status,credentials_enc,updated_at) VALUES(?,4,'42','cookie','active',?,0)",
+    ).run(slug, enc);
+    if (slug === "tomato-novel") {
+      const port = tomatoAccounts(env),
+        binding = await port.binding();
+      const open = vi.fn(binding.open);
+      const session = userSessionPorts(port, binding.epoch, open);
+      for (let i = 0; i < 3; i++)
+        expect((await session.getUserSession()).jar).toEqual(value);
+      expect(open).toHaveBeenCalledOnce();
+    } else {
+      const port = createAppAccountPort(env, slug, accountSchemas);
+      expect((await port.current())?.credentials).toEqual(value);
+    }
+    expect(
+      db.prepare("SELECT credentials_enc FROM app_accounts").get()
+        ?.credentials_enc === enc,
+    ).toBe(true);
+  },
+);
 it("isolates upstream secrets from account, other row, purpose and epoch", async () => {
   const { env, db } = setup();
   const app = createAppAccountPort(env, "tomato-novel", {
@@ -199,6 +252,168 @@ it("validates nested JSON input with local references, unions and bounded recurs
       {},
     ),
   ).toBe(false);
+});
+it("accepts bounded schema patterns and rejects unsafe expressions", () => {
+  const check = (pattern: string, value: string) =>
+    valid({ properties: { value: { type: "string", pattern } } }, { value });
+  for (const [pattern, value] of [
+    ["^\\d{4}-\\d{2}-\\d{2}$", "2026-01-02"],
+    [
+      "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+      crypto.randomUUID(),
+    ],
+    ["^https?://[^\\s]+$", "https://example.org/a"],
+    ["^https?://(?:[a-z0-9-]+\\.)+[a-z]{2,}$", "https://docs.example.org"],
+    ["^[\\w.+-]+@(?:[a-z0-9-]+\\.)+[a-z]{2,}$", "me+work@mx.example.com"],
+    ["^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$", "docs.example.org"],
+    ["^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$", crypto.randomUUID()],
+    ["^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", "demo@example.org"],
+    ["^(?:id|ref)_[A-Z0-9-]{1,20}$", "id_3-A"],
+    ["中文", "测试中文字符"],
+  ] as const) {
+    expect(check(pattern, value)).toBe(true);
+    expect(check(pattern, "!")).toBe(false);
+  }
+  for (const pattern of [
+    "^(a+)+$",
+    "^(?:.*\\.)+$",
+    "(a|aa)+",
+    "([a-z]*)*",
+    "(a)\\1",
+    "[",
+    "a{999999}",
+    "a".repeat(513),
+  ])
+    expect(check(pattern, "aa")).toBe(false);
+  expect(
+    check("^https?://(?:[a-z0-9-]+\\.)+[a-z]{2,}$", "https://a..org"),
+  ).toBe(false);
+  expect(check("^(a+)+$", "a".repeat(4000) + "!")).toBe(false);
+  expect(check(".*", "a".repeat(4097))).toBe(false);
+  expect(valid({ dependentRequired: { key: ["other"] } }, { key: 1 })).toBe(
+    false,
+  );
+  expect(
+    valid(
+      { properties: { ids: { contains: { type: "integer" } } } },
+      { ids: [1] },
+    ),
+  ).toBe(true);
+});
+
+it("requires owner confirmation of this exact valid snapshot and revokes approval on a change", async () => {
+  const { db, ctx, env, seed, row, send, run, drain } = setup();
+  seed();
+  run.mockResolvedValueOnce({ response: { ...approved, verdict: "reject" } });
+  await schedule(env, ctx, await row(), data);
+  await drain();
+  const before = await row();
+  expect(blocked(before)).toBe("REVIEW_REQUIRED");
+  const sid = randomBytes(32).toString("hex");
+  db.prepare("INSERT INTO web_sessions VALUES(?,'tester',?)").run(
+    await sha256Hex(sid),
+    Date.now() + 60000,
+  );
+  const headers = {
+    Cookie: "__Host-hub=" + sid,
+    Origin: origin,
+    "X-CSRF-Token": await sha256Hex("csrf:" + sid),
+  };
+  const post = (extra: object = {}, h: HeadersInit = headers) =>
+    send("/api/me/upstreams/demo/override", {
+      method: "POST",
+      headers: h,
+      body: JSON.stringify({
+        latest_hash: before.latest_hash,
+        credential_epoch: before.credential_epoch,
+        confirm: true,
+        ...extra,
+      }),
+    });
+  expect((await post({}, {})).status).toBe(401);
+  expect((await post({}, { ...headers, Origin: issuer })).status).toBe(403);
+  expect((await post({}, { ...headers, "X-CSRF-Token": "bad" })).status).toBe(
+    403,
+  );
+  expect((await post({ confirm: false })).status).toBe(400);
+  expect((await post({ credential_epoch: 1 })).status).toBe(409);
+  expect((await post({ latest_hash: "0".repeat(64) })).status).toBe(409);
+  const detailView = async () =>
+    (await send("/api/me/upstreams/demo", { headers })).json<{
+      preflight_error: string | null;
+      latest: unknown;
+    }>();
+  expect((await detailView()).preflight_error).toBeNull();
+  expect((await post()).status).toBe(200);
+  const live = await row();
+  expect(blocked(live)).toBeNull();
+  expect(live.approved_snapshot_json).toBe(before.latest_snapshot_json);
+  expect(live.auto_review_count).toBe(before.auto_review_count);
+  expect(JSON.parse(live.review_report_json!)).toMatchObject({
+    manual_override: true,
+    reviewed_hash: before.latest_hash,
+    reviewed_at: live.reviewed_at,
+  });
+  run.mockResolvedValueOnce({ response: { ...approved, verdict: "reject" } });
+  expect(db.prepare("SELECT count(*) n FROM usage_events").get()?.n).toBe(0);
+  await schedule(env, ctx, live, { ...data, instructions: "更新" });
+  await drain();
+  expect(blocked(await row())).toBe("REVIEW_REQUIRED");
+  expect((await post()).status).toBe(409);
+  for (const instructions of ["\u200b", "x".repeat(524289)]) {
+    await schedule(env, ctx, await row(), { ...data, instructions });
+    const snapshot = await detailView();
+    expect(snapshot.latest).toBeNull();
+    expect(snapshot.preflight_error).toContain("未通过基础检查");
+    const refused = await post({ latest_hash: (await row()).latest_hash });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      reason: snapshot.preflight_error,
+    });
+    expect(blocked(await row())).toBe("REVIEW_REQUIRED");
+  }
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response("Bearer demo-marker", { status: 502 }),
+  );
+  const probeResult = await send("/api/me/upstreams/probe", {
+    headers,
+    method: "POST",
+    body: JSON.stringify({ endpoint_url: url }),
+  });
+  const detail = await probeResult.text();
+  expect(detail).toContain("502");
+  expect(detail).not.toContain("demo-marker");
+  await sync(env, ctx, await row());
+  const failed = await row();
+  expect(failed.last_sync_error).toContain("502");
+  expect(failed.last_sync_error).not.toContain("demo-marker");
+});
+it("surfaces advertised OAuth discovery failures but permits plain Bearer challenges", async () => {
+  let advertised = true;
+  let invalid = false;
+  vi.stubGlobal("fetch", async (address: URL) => {
+    if (address.href === url)
+      return new Response(null, {
+        status: 401,
+        headers: {
+          "WWW-Authenticate": advertised
+            ? 'Bearer resource_metadata="' + issuer + '/resource"'
+            : "Bearer",
+        },
+      });
+    if (invalid)
+      return Response.json({
+        resource: issuer,
+        authorization_servers: [issuer],
+      });
+    return new Response("Bearer demo-marker", { status: 503 });
+  });
+  await expect(probe(url)).rejects.toThrow(/OAuth.*503/);
+  invalid = true;
+  await expect(probe(url)).rejects.toThrow(/OAuth.*地址不匹配/);
+  advertised = false;
+  await expect(probe(url)).resolves.toEqual({ auth_kind: "bearer" });
 });
 it("preflights hostile or oversized snapshots without AI and applies conservative hints", async () => {
   const { env, ctx, run, seed, row } = setup();
@@ -375,10 +590,11 @@ it("counts distinct hashes atomically, promotes only current approved snapshots 
   expect(
     db
       .prepare(
-        "SELECT count(*) AS n FROM usage_events WHERE provider='workers_ai' AND status='ok'",
+        "SELECT count(*) AS n FROM call_logs WHERE service='workers_ai' AND auth_kind='system' AND status='ok' AND json_extract(meta_json,'$.resources.ai_tokens')=37",
       )
       .get()?.n,
   ).toBe(11);
+  expect(db.prepare("SELECT count(*) AS n FROM usage_events").get()?.n).toBe(0);
   expect(today(Date.parse("2026-01-01T16:00:00Z"))).toBe("2026-01-02");
   db.exec("UPDATE upstreams SET auto_review_day='2000-01-01'");
   await schedule(env, ctx, await row(), data);
@@ -596,7 +812,7 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   expect(await (await send("/servers")).text()).not.toContain("Demo");
   const current = await row();
   expect(blocked(current)).toBeNull();
-  const access = scope({}, await runtimeCatalog(DB));
+  const access = scope(await runtimeCatalog(DB));
   const suffix = "…（指令已截断）";
   expect(search({ service: "demo" }, access).service_instructions.demo).toBe(
     "🌱".repeat(500 - [...suffix].length) + suffix,
@@ -731,8 +947,18 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     ).text(),
   ).toContain("success");
   await drain();
-  for(const mode of ["external","sandbox"]){
-    expect(db.prepare("SELECT upstream_hash,upstream_status,spans_json FROM call_logs l JOIN call_payloads p ON l.id=p.call_id WHERE entry_mode=? AND tool='lookup' AND status='ok'").get(mode)).toMatchObject({upstream_hash:current.approved_hash,upstream_status:200,spans_json:expect.stringContaining("upstream.tools/call")});
+  for (const mode of ["external", "sandbox"]) {
+    expect(
+      db
+        .prepare(
+          "SELECT upstream_hash,upstream_status,spans_json FROM call_logs l JOIN call_payloads p ON l.id=p.call_id WHERE entry_mode=? AND tool='lookup' AND status='ok'",
+        )
+        .get(mode),
+    ).toMatchObject({
+      upstream_hash: current.approved_hash,
+      upstream_status: 200,
+      spans_json: expect.stringContaining("upstream.tools/call"),
+    });
   }
   for (const [set, code] of [
     ["enabled=0", "DISABLED"],

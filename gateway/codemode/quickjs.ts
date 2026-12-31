@@ -1,3 +1,4 @@
+import { safeDiagnostic, redact } from "../observability/redact";
 import { atIndex } from "../../shared/indexed";
 import { catalog } from "../../catalog";
 import { MetaError, ToolError } from "./errors";
@@ -10,7 +11,7 @@ import {
 } from "quickjs-emscripten-core";
 import wasmModule from "./wasm";
 import { OVERFLOW_POLICY } from "./overflow";
-import { codeMode } from "../../shared/policy";
+import { codeMode } from "../../shared/tools";
 
 type RunInfo = {
   trace_id: string;
@@ -113,7 +114,6 @@ function nearest(tool: string, names: string[]) {
   return best;
 }
 
-// Only fixed diagnostics cross the trust boundary, never a guest message or stack.
 function denied(
   service: string,
   tool: string,
@@ -149,7 +149,12 @@ const reasons: Record<string, string> = {
 const prefix =
   '(async()=>{ "use strict"; const encode=JSON.stringify;\nconst value=await (async()=>{\n';
 const offset = prefix.split("\n").length - 1;
-function diagnostic(code: string, raw: string, compile: boolean) {
+function diagnostic(
+  code: string,
+  raw: string,
+  compile: boolean,
+  issued?: ReadonlySet<string>,
+) {
   const [kind = "", message = "", stack = "", lineNumber] = raw.split("\u001f");
   const name = compile
     ? "SyntaxError"
@@ -169,7 +174,21 @@ function diagnostic(code: string, raw: string, compile: boolean) {
       message.match(
         /^(unexpected token(?: in expression)?|expecting|unterminated|invalid|missing|duplicate|illegal|redefinition)\b/,
       )?.[1] ?? "";
-  } else if (source && !/\bthrow\b/.test(code)) {
+  } else if (name === "Error" || /\bthrow\b/.test(code)) {
+    const text = safeDiagnostic(issued ? redact(message, issued) : message);
+    const frames = Array.from(
+      stack.matchAll(/script\.js:(\d{1,6})(?::(\d{1,6}))?/g),
+    )
+      .filter(
+        (m) => Number(m[1]) > offset && Number(m[1]) <= lines.length + offset,
+      )
+      .slice(0, 4)
+      .map(
+        (m) =>
+          "script.js:" + (Number(m[1]) - offset) + (m[2] ? ":" + m[2] : ""),
+      );
+    if (text) detail = [text, ...frames].join("\n  at ");
+  } else if (source) {
     const prop = message.match(
       /^cannot (?:read|set) property '([A-Za-z0-9_$]{1,40})' of (?:undefined|null)$/,
     );
@@ -410,11 +429,12 @@ const types=[TypeError,RangeError,ReferenceError,SyntaxError];
 const cut=String.prototype.slice.call.bind(String.prototype.slice);
 return e=>{
 try{
+if(typeof e==="string")return "Error\\x1f"+cut(e,0,512)+"\\x1f\\x1f";
 let name="Error";const p=proto(e);
 for(let i=0;i<4;i++)if(p===types[i].prototype)name=["TypeError","RangeError","ReferenceError","SyntaxError"][i];
 const read=(key,n)=>{const v=own(e,key)?.value;return typeof v==="string"?cut(v,0,n):""};
 const line=own(e,"lineNumber")?.value;
-return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeof line==="number"?line:"");
+return name+"\\x1f"+read("message",512)+"\\x1f"+read("stack",512)+"\\x1f"+(typeof line==="number"?line:"");
 }catch{return ""}
 }
 })()`),
@@ -439,6 +459,7 @@ return (error,json)=>define(error,"overflow",{__proto__:null,value:freeze(parse(
           code,
           raw.split("\u001f").length === 4 ? raw : "",
           compile,
+          telemetry?.issued,
         );
       }
       try {

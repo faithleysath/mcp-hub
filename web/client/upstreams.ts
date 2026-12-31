@@ -132,20 +132,32 @@ export function changedText(old: string, next: string, reason = "") {
     b.slice(b.length - end).join(""),
   ] as const;
 }
+export function reviewFailure(s: Service) {
+  if (s.last_sync_error === "SYNC_FAILED")
+    return "同步失败，请检查连接后重新同步。";
+  return (
+    s.last_sync_error ||
+    s.preflight_error ||
+    s.report?.summary ||
+    "请检查工具定义并重新同步。"
+  );
+}
 function report(api: Api, s: Service, update: (s: Service) => void) {
-  const { page, foot } = sheet(s.name + " 安全审核"),
+  const { d, page, foot } = sheet(s.name + " 安全审核"),
     key = state(s),
     r = s.report;
   page.dataset.report = s.slug;
   const [glyph, title, reason] = {
-    online: ["check", "已通过", s.count + " 个工具可用"],
+    online: [
+      "check",
+      r?.manual_override ? "站长已手动放行" : "已通过",
+      s.count + " 个工具可用",
+    ],
     checking: ["sync", "审核中", "正在检查工具说明和访问范围。"],
     failed: [
       "risk",
       s.review_status === "review_error" ? "审核异常" : "审核未通过",
-      s.last_sync_error
-        ? "同步失败，请检查连接后重新同步。"
-        : (r?.summary ?? "请检查工具定义并重新同步。"),
+      reviewFailure(s),
     ],
     auth: [
       "person",
@@ -154,8 +166,8 @@ function report(api: Api, s: Service, update: (s: Service) => void) {
     ],
     quota: [
       "lock",
-      "需要手动审核",
-      "今天的自动审核次数已用完，手动审核通过后即可使用。",
+      s.preflight_error ? "审核未通过" : "需要手动审核",
+      s.preflight_error ?? "今天的自动审核次数已用完，手动审核通过后即可使用。",
     ],
     off: ["lock", "服务已停用", "启用后通过审核即可使用。"],
   }[key] as [string, string, string];
@@ -206,8 +218,9 @@ function report(api: Api, s: Service, update: (s: Service) => void) {
       ),
     );
   }
-  for (const name of previous.keys())
-    if (!latest.some((t) => t.name === name)) changes.push("移除 " + name);
+  if (s.latest)
+    for (const name of previous.keys())
+      if (!latest.some((t) => t.name === name)) changes.push("移除 " + name);
   if (changes.length)
     page.append(
       box(
@@ -229,7 +242,11 @@ function report(api: Api, s: Service, update: (s: Service) => void) {
   const meta = fold("审核详情", "audit-meta"),
     list = el("dl");
   for (const [label, value] of Object.entries({
-    触发方式: s.review_trigger === "manual" ? "手动审核" : "自动审核",
+    触发方式: r?.manual_override
+      ? "站长手动放行"
+      : s.review_trigger === "manual"
+        ? "手动审核"
+        : "自动审核",
     当前指纹: s.latest_hash?.slice(0, 12),
     通过指纹: s.approved_hash?.slice(0, 12),
     风险等级: r?.risk_level,
@@ -252,6 +269,62 @@ function report(api: Api, s: Service, update: (s: Service) => void) {
       ),
     );
   page.append(meta);
+  const reviewable = !!s.latest && !s.last_sync_error && !s.preflight_error;
+  if (
+    (key === "failed" || key === "quota") &&
+    reviewable &&
+    s.latest_hash &&
+    ["rejected", "review_error", "quota_exceeded"].includes(s.review_status)
+  ) {
+    const row = box("row spread");
+    const trust = action("信任并放行此版本", () => {
+      retry.remove();
+      meta.inert = true;
+      const warning = el(
+        "p",
+        "放行后，助手可调用此版本的工具。请确认你信任上游及其工具说明。",
+        "reason",
+      );
+      const cancel = action("取消", () => {
+        foot.append(retry);
+        meta.inert = false;
+        warning.remove();
+        row.replaceChildren(trust);
+        trust.focus();
+      });
+      const confirm = action(
+        "确认放行",
+        async () => {
+          const controls = Array.from(
+            d.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+          );
+          for (const control of controls) control.disabled = true;
+          d.oncancel = (event) => event.preventDefault();
+          confirm.textContent = "放行中…";
+          try {
+            const next = await api("/" + s.slug + "/override", "POST", {
+              confirm: true,
+              latest_hash: s.latest_hash,
+              credential_epoch: s.credential_epoch,
+            });
+            update(next);
+          } finally {
+            if (confirm.isConnected) {
+              for (const control of controls) control.disabled = false;
+              d.oncancel = null;
+              confirm.textContent = "确认放行";
+            }
+          }
+        },
+        "primary",
+      );
+      row.before(warning);
+      row.replaceChildren(cancel, confirm);
+      cancel.focus();
+    });
+    row.append(trust);
+    page.append(row);
+  }
   const retry = action(
     key === "off"
       ? "服务管理"
@@ -261,7 +334,7 @@ function report(api: Api, s: Service, update: (s: Service) => void) {
           ? "审核中"
           : key === "online"
             ? "接入服务"
-            : s.latest && !s.last_sync_error
+            : reviewable
               ? "手动审核"
               : "同步工具",
     () =>
@@ -269,7 +342,7 @@ function report(api: Api, s: Service, update: (s: Service) => void) {
         ? connect(s)
         : key === "auth" || key === "off"
           ? editor(api, s)
-          : send(s.latest && !s.last_sync_error ? "review" : "sync"),
+          : send(reviewable ? "review" : "sync"),
     "primary",
   );
   retry.disabled = key === "checking";

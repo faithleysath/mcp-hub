@@ -6,9 +6,7 @@ import {
   statusSchema,
   qrStartSchema,
   qrPollSchema,
-  challengeSchema,
   disconnectSchema,
-  smsSchema,
   appPollBodySchema,
   appStartBodySchema,
   appSubmitBodySchema,
@@ -134,45 +132,13 @@ export async function appAccountHttp(
       const parsed = appStartBodySchema.safeParse(await parseJsonBody(r));
       if (!parsed.success)
         throw new AppHttpError(400, "INVALID_INPUT", "Invalid start request");
-      const { method: loginMethod } = parsed.data;
-      if (!methods.includes(loginMethod))
+      if (!methods.includes("qr") || !provider.startQr)
         throw new AppHttpError(
           501,
           "LOGIN_METHOD_UNSUPPORTED",
-          "Login method is not enabled for this app",
+          "QR login is not supported",
         );
-      if (loginMethod === "qr") {
-        if (!provider.startQr)
-          throw new AppHttpError(
-            501,
-            "LOGIN_METHOD_UNSUPPORTED",
-            "QR login is not supported",
-          );
-        return json(qrStartSchema.parse(await provider.startQr(ctx)));
-      }
-      if (loginMethod === "sms") {
-        if (!provider.sendSms)
-          throw new AppHttpError(
-            501,
-            "LOGIN_METHOD_UNSUPPORTED",
-            "SMS login is not supported",
-          );
-        if (!parsed.data.phone)
-          throw new AppHttpError(400, "INVALID_INPUT", "phone is required");
-        return json(
-          smsSchema.parse(
-            await provider.sendSms(ctx, {
-              phone: parsed.data.phone,
-              area_code: parsed.data.area_code,
-            }),
-          ),
-        );
-      }
-      throw new AppHttpError(
-        400,
-        "INVALID_INPUT",
-        "Submit credentials via the submit endpoint",
-      );
+      return json(qrStartSchema.parse(await provider.startQr(ctx)));
     }
     if (segment === "poll") {
       if (!methods.includes("qr"))
@@ -210,75 +176,17 @@ export async function appAccountHttp(
       const parsed = appSubmitBodySchema.safeParse(raw);
       if (!parsed.success)
         throw new AppHttpError(400, "INVALID_INPUT", "Invalid submit request");
-      const { method: loginMethod } = parsed.data;
-      if (!methods.includes(loginMethod))
+      if (!provider.connectCookie)
         throw new AppHttpError(
           501,
           "LOGIN_METHOD_UNSUPPORTED",
-          "Login method is not enabled for this app",
+          "Cookie login is not supported",
         );
-      if (loginMethod === "cookie") {
-        if (!provider.connectCookie || !parsed.data.cookie)
-          throw new AppHttpError(400, "INVALID_INPUT", "cookie is required");
-        const account = await provider.connectCookie(ctx, parsed.data.cookie);
-        return json(challengeSchema.parse({ status: "connected", account }));
-      }
-      if (loginMethod === "password") {
-        if (!provider.passwordLogin)
-          throw new AppHttpError(
-            501,
-            "LOGIN_METHOD_UNSUPPORTED",
-            "Password login is not supported",
-          );
-        if (!parsed.data.username || !parsed.data.password)
-          throw new AppHttpError(
-            400,
-            "INVALID_INPUT",
-            "username and password are required",
-          );
-        return json(
-          challengeSchema.parse(
-            await provider.passwordLogin(ctx, {
-              username: parsed.data.username,
-              password: parsed.data.password,
-              ...(parsed.data.challenge_id
-                ? { challenge_id: parsed.data.challenge_id }
-                : {}),
-              ...(parsed.data.captcha_text
-                ? { captcha_text: parsed.data.captcha_text }
-                : {}),
-            }),
-          ),
-        );
-      }
-      if (loginMethod === "sms") {
-        if (!provider.verifySms)
-          throw new AppHttpError(
-            501,
-            "LOGIN_METHOD_UNSUPPORTED",
-            "SMS login is not supported",
-          );
-        if (
-          !parsed.data.challenge_id ||
-          !parsed.data.phone ||
-          !parsed.data.code
-        )
-          throw new AppHttpError(
-            400,
-            "INVALID_INPUT",
-            "SMS challenge fields are required",
-          );
-        return json(
-          challengeSchema.parse(
-            await provider.verifySms(ctx, {
-              challenge_id: parsed.data.challenge_id,
-              phone: parsed.data.phone,
-              code: parsed.data.code,
-            }),
-          ),
-        );
-      }
-      throw new AppHttpError(400, "INVALID_INPUT", "Unsupported submit method");
+      const account = await provider.connectCookie(ctx, parsed.data.cookie);
+      return json({
+        status: "connected",
+        account: accountSchema.parse(account),
+      });
     }
     if (segment === "verify") {
       if (method !== "POST") return allow(["POST"], 405);

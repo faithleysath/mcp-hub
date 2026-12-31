@@ -88,20 +88,7 @@ it.each([part - 1, part, part + 1, 10 * part - 1, 10 * part, 10 * part + 1])(
           Math.min(part, size - i * part),
         ),
       );
-    expect(
-      db
-        .prepare(
-          "SELECT sum(units) n FROM usage_events WHERE model_or_op='class_a'",
-        )
-        .get()?.n,
-    ).toBe(size <= part ? 1 : sizes.length + 2);
-    expect(
-      db
-        .prepare(
-          "SELECT sum(units) n FROM usage_events WHERE model_or_op='write_bytes'",
-        )
-        .get()?.n,
-    ).toBe(size);
+    expect(db.prepare("SELECT * FROM usage_events").all()).toEqual([]);
   },
 );
 it("validates the destination before I/O and on redirects", async () => {

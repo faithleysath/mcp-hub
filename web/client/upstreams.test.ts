@@ -1,7 +1,13 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { apiClient, state, type Service } from "./ticket";
-import { changedText } from "./upstreams";
+import { changedText, reviewFailure } from "./upstreams";
 import { saveDisabled } from "./upstream-editor";
+it("renders historical sync failures in Chinese and preserves specific diagnostics", () => {
+  const failure = (last_sync_error: string) =>
+    reviewFailure({ last_sync_error } as Service);
+  expect(failure("SYNC_FAILED")).toBe("同步失败，请检查连接后重新同步。");
+  expect(failure("初始化服务失败，HTTP 502")).toBe("初始化服务失败，HTTP 502");
+});
 it("highlights a quoted risk or only changed code points without introducing markup", () => {
   expect(
     changedText(

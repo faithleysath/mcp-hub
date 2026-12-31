@@ -402,20 +402,9 @@ it("enforces session, CSRF, Origin, method and unsupported-method boundaries on 
   );
   expect((await apiReq("/api/me/apps/unknown-app/status")).status).toBe(404);
 
-  for (const method of ["password", "sms"] as const) {
-    const s = await authPost("/api/me/apps/tomato-novel/start", {
-      method,
-      phone: "13800138000",
-    });
-    expect(s.status).toBe(501);
-    expect(((await s.json()) as any).error.code).toBe(
-      "LOGIN_METHOD_UNSUPPORTED",
-    );
-    const sub = await authPost("/api/me/apps/tomato-novel/submit", {
-      method,
-      cookie: "x".repeat(30),
-    });
-    expect(sub.status).toBe(501);
+  for (const action of ["start", "submit"]) {
+    const invalid = await authPost("/api/me/apps/tomato-novel/" + action, { method: "unsupported" });
+    expect(invalid.status).toBe(400);
   }
 
   const wrongMethod = await apiReq("/api/me/apps/tomato-novel/status", {
@@ -434,7 +423,6 @@ it("enforces session, CSRF, Origin, method and unsupported-method boundaries on 
   );
   expect(badLogout.status).toBe(400);
 
-  // AUTH_PERIMETER rejection returns JSON 429 + Retry-After (tested directly with controlled limit).
   const f = dbFixture();
   await f.DB.prepare("INSERT INTO web_sessions VALUES(?,?,?)")
     .bind(sha(sidA), "o", Date.now() + 60000)
@@ -446,8 +434,9 @@ it("enforces session, CSRF, Origin, method and unsupported-method boundaries on 
     GITHUB_CLIENT_ID: "x",
     GITHUB_CLIENT_SECRET: "x",
   } as unknown as Env;
-  const r429 = await router.fetch(
-    new Request(origin + "/api/me/apps/tomato-novel/start", {
+  for (const action of ["start", "submit"]) {
+  const response = await router.fetch(
+    new Request(origin + "/api/me/apps/tomato-novel/" + action, {
       method: "POST",
       headers: {
         Cookie: `__Host-hub=${sidA}`,
@@ -455,14 +444,14 @@ it("enforces session, CSRF, Origin, method and unsupported-method boundaries on 
         "X-CSRF-Token": csrfA,
         "Content-Type": "application/json",
       },
-      body: '{"method":"qr"}',
+      body: '{}',
     }),
     env,
     { waitUntil() {} } as unknown as ExecutionContext,
   );
-  expect(r429.status).toBe(429);
-  expect(r429.headers.get("Retry-After")).toBe("60");
-  expect(((await r429.json()) as any).error.code).toBe("RATE_LIMITED");
+  expect(response.status).toBe(400);
+  }
+  expect((await router.fetch(new Request(origin + "/auth/github"),env, {waitUntil(){}} as unknown as ExecutionContext)).status).toBe(429);
 }, 30_000);
 it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean logout semantics", async () => {
   const st = await apiReq("/api/me/apps/tomato-novel/status");

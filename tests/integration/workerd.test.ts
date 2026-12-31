@@ -42,18 +42,9 @@ async function fixture(
     headers: { has(name: string): boolean; get(name: string): string | null };
     arrayBuffer(): Promise<ArrayBuffer>;
   }) => Promise<Response>,
-  disableFiles = false,
 ) {
   const bundle = await build({
-    ...(disableFiles
-      ? {
-          stdin: {
-            resolveDir: process.cwd(),
-            contents:
-              'import {policy} from "./shared/policy"; policy.services.files={enabled:false}; export {default, TomatoRuntimeDO} from "./gateway/worker";',
-          },
-        }
-      : { entryPoints: ["gateway/worker.ts"] }),
+    entryPoints: ["gateway/worker.ts"],
     platform: "node",
     external: ["cloudflare:*"],
     plugins: [
@@ -1769,25 +1760,6 @@ it("workerd: stores oversized output privately for one hour and restores the env
     await mf.dispose();
   }
 });
-it("workerd: disabled files leaves no overflow capability", async () => {
-  const { mf, rpc } = await fixture(undefined, true);
-  try {
-    for (const code of [
-      "return 'a'.repeat(40000)",
-      "await hub.tomato_novel.search_books({query:'BIG',limit:50})",
-    ]) {
-      const out = (
-        (await (await rpc("/mcp", {}, "run_code", { code })).json()) as any
-      ).result;
-      expect(out.isError).toBe(true);
-      const error = JSON.parse(out.content[0].text);
-      expect(error.code).toBe("RESULT_TOO_LARGE");
-      expect(error).not.toHaveProperty("overflow");
-    }
-  } finally {
-    await mf.dispose();
-  }
-});
 it("workerd: QuickJS attachment, size and execution limits", async () => {
   const { mf, rpc } = await fixture();
   try {
@@ -2022,7 +1994,8 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     const reloaded=await rpc("/mcp",{},"run_code",{code:"let first;for(const id of "+JSON.stringify(images)+"){const {file}=await hub.files.get_file({file_id:id,mode:'image'});first??=file}return first"});
     expect(JSON.parse(await reloaded.text()).result.content[1]?.data).toBe("/9j/");
     const usage=await mf.getD1Database("DB");
-    await expect.poll(()=>usage.prepare("SELECT e.model_or_op,json_extract(e.meta_json,'$.read_bytes') AS bytes FROM usage_events e JOIN call_logs l ON e.call_id=l.id WHERE l.trace_id=? AND l.parent_id IS NULL AND e.model_or_op='class_b'").bind(reloaded.headers.get("X-Trace-Id")).first()).toMatchObject({model_or_op:"class_b",bytes:3});
+    await expect.poll(()=>usage.prepare("SELECT json_extract(meta_json,'$.resources.read_bytes') AS bytes FROM call_logs WHERE trace_id=? AND parent_id IS NULL").bind(reloaded.headers.get("X-Trace-Id")).first()).toMatchObject({bytes:3});
+    expect(await usage.prepare("SELECT count(*) FROM usage_events").first("count(*)")).toBe(0);
     const large = (await (
       await rpc("/mcp", {}, "run_code", {
         code: "const {file}=await hub.files.put_file({name:'notes.md',content:'a'.repeat(65536)});return await hub.files.update_file({file_id:file.file_id,append_text:'b'.repeat(65536)})",

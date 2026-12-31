@@ -114,6 +114,18 @@ it.each([
   expect(e.message).toContain(message);
   expect(e.message).not.toContain("SECRET");
 });
+it("reports only bounded script frames and safe guest messages", async () => {
+  const error = await run('function parse(){throw new Error("没有匹配的章节")}\nparse()').catch(e=>e);
+  expect(error.message).toContain("没有匹配的章节");
+  expect(error.message).toContain("script.js:1");
+  await expect(run('throw "缺少参数"')).rejects.toThrow("缺少参数");
+  for (const value of ["Cookie: id=demo-marker", "Bearer demo-marker", "https://example.test/?sig=demo-marker", "api_key: demo-marker"]) {
+    const failure = await run("throw Error(" + JSON.stringify(value) + ")").catch(e=>e);
+    expect(failure.message).not.toContain("demo-marker");
+  }
+  const long = await run('throw Error("错".repeat(1000))').catch(e=>e);
+  expect(long.message.length).toBeLessThan(512);
+});
 it("keeps printing after an unsupported value", async () => {
   expect(await run("print(1n);return 1")).toEqual({
     value: 1,
@@ -179,7 +191,6 @@ it("measures exact UTF-8 boundaries, advances across 50 and refuses an oversized
   const access = {
     ...scope(),
     allowed: new Set(sample.map((t) => t.id)),
-    notice: "页",
   };
   const browse = (cursor?: string) =>
     search({ limit: 50, cursor }, access, sample);
@@ -193,9 +204,9 @@ it("measures exact UTF-8 boundaries, advances across 50 and refuses an oversized
     if (cursor) expect(Number(cursor)).toBe(ids.length);
   } while (cursor);
   expect(ids).toEqual(sample.map((t) => t.id));
-  access.notice += "x".repeat(measureSearchPage(browse()).remainingBytes);
+  sample[0]!.title += "x".repeat(measureSearchPage(browse()).remainingBytes);
   expect(measureSearchPage(browse()).pageBytes).toBe(searchPageBudget);
-  access.notice += "x";
+  sample[0]!.title += "x";
   expect(browse().returned).toBeLessThan(50);
   const huge = { ...echo, title: "超".repeat(8192) };
   expect(() => search({ detail: true }, scope(), [huge])).toThrow(
@@ -240,11 +251,7 @@ it("ranks exact names and titles first, paging stable ties by count and UTF-8 by
 });
 it("describes every enabled service and keeps scoped searches tool-specific", () => {
   for (const slug of [undefined, ...catalog.map((e) => e.slug)]) {
-    const access = scope(
-      Object.fromEntries(
-        catalog.map((e) => [e.slug, { enabled: !slug || e.slug === slug }]),
-      ),
-    );
+    const access = scope(catalog.filter(e => !slug || e.slug === slug));
     const description = hubTools(access).tools[0]?.description;
     if (!description) throw Error("Missing root description");
     expect([...description].length).toBeLessThanOrEqual(240);
@@ -462,7 +469,7 @@ function externalPage(
     },
     ...extra,
   };
-  const access = scope({}, [
+  const access = scope([
     {
       kind: "upstream",
       slug: "demo",
@@ -804,7 +811,7 @@ it("suggests a scoped tool for misspellings without executing it or echoing gues
     execute(
       'await hub.call("files","creat_link",{})',
       invoke,
-      scope({ files: { enabled: false } }),
+      scope(catalog.filter(e=>e.slug!=="files")),
     ),
   ).rejects.toMatchObject({
     code: "INVALID_ARGUMENTS",
@@ -813,19 +820,15 @@ it("suggests a scoped tool for misspellings without executing it or echoing gues
   expect(invoke).not.toHaveBeenCalled();
 });
 
-it("keeps direct matches narrow and combines recovery with access notices", () => {
+it("keeps direct matches narrow and suggests visible services on a miss", () => {
   expect(search({ query: "wyy" })).toEqual(
     search({ service: "netease-music" }),
   );
   expect(() => search({ tool: "get_book_detail", cursor: "1" })).toThrow(
     /cursor/,
   );
-  const access = scope({
-    bilibili: { enabled: false },
-  });
-  expect(search({ query: "zzzz_missing" }, access).notice).toContain(
-    access.notice + " 未找到工具",
-  );
+  const access = scope(catalog.filter(e=>e.slug!=="bilibili"));
+  expect(search({ query: "zzzz_missing" }, access).notice).toContain("未找到工具");
   expect(search({ tool: "get_book" }).items[0]?.signature).toContain(
     "book_id?:string",
   );
@@ -1096,11 +1099,7 @@ it.each([
   },
 );
 it("discovers only scoped tools synchronously without spending business calls", async () => {
-  const access = scope(
-    Object.fromEntries(
-      catalog.map((e) => [e.slug, { enabled: e.slug === "tomato-novel" }]),
-    ),
-  );
+  const access = scope(catalog.filter(e=>e.slug==="tomato-novel"));
   const invoke = vi.fn(async () => Response.json({ result: { content: [] } }));
   const script = (code: string) => execute(code, invoke, access);
   const first = await script(
@@ -1164,7 +1163,7 @@ it("preserves structured errors across QuickJS without trusting guest messages",
             ],
           },
         }),
-      scope({ files: { enabled: false } }),
+      scope(catalog.filter(e=>e.slug!=="files")),
     );
   await expect(script("await hub.ai.echo({})")).rejects.toMatchObject({
     code: "INVALID_ARGUMENTS",
@@ -1452,7 +1451,7 @@ it("bounds guest output and avoids inaccessible, oversized or recursive spills",
   const { spill } = locker();
   const failure = { code: "RESULT_TOO_LARGE", overflow: undefined };
   const big = "return 'x'.repeat(40000)";
-  const disabled = scope({ files: { enabled: false } });
+  const disabled = scope(catalog.filter(e=>e.slug!=="files"));
   await expect(withSpill(big)).rejects.toMatchObject(failure);
   for (const code of [big, "await hub.ai.echo({})"])
     await expect(
@@ -1640,7 +1639,7 @@ it.each([false, true])(
         invoke,
       ),
     ).rejects.toMatchObject({
-      message: expect.stringContaining("脚本主动抛错"),
+      message: expect.stringContaining("stop"),
       receipt: {
         started: 4,
         succeeded: awaitFirst ? 1 : 0,

@@ -1,27 +1,10 @@
 import { z } from "zod";
 
-export const appLoginMethodSchema = z.enum(["qr", "password", "sms", "cookie"]);
-export const appStartBodySchema = z.strictObject({
-  method: appLoginMethodSchema,
-  phone: z
-    .string()
-    .regex(/^[0-9+\- ]{5,24}$/)
-    .optional(),
-  area_code: z
-    .string()
-    .regex(/^\+\d{1,4}$/)
-    .default("+86"),
-});
-
+export const appLoginMethodSchema = z.enum(["qr", "cookie"]);
+export const appStartBodySchema = z.strictObject({ method: z.literal("qr") });
 export const appSubmitBodySchema = z.strictObject({
-  method: appLoginMethodSchema,
-  cookie: z.string().min(20).max(16384).optional(),
-  username: z.string().max(128).optional(),
-  password: z.string().max(512).optional(),
-  challenge_id: z.string().max(128).optional(),
-  captcha_text: z.string().max(64).optional(),
-  phone: z.string().max(24).optional(),
-  code: z.string().max(16).optional(),
+  method: z.literal("cookie"),
+  cookie: z.string().min(20).max(16384),
 });
 
 export const appPollBodySchema = z.strictObject({
@@ -49,7 +32,6 @@ export const statusSchema = z.strictObject({
   qr_ttl_ms: z.number(),
   limits: z.strictObject({
     cookie_max_chars: z.number(),
-    password_max_chars: z.number(),
   }),
 });
 export const qrStartSchema = z.strictObject({
@@ -66,21 +48,6 @@ export const qrPollSchema = z.strictObject({
   expires_at: z.number(),
   account: accountSchema.nullable(),
   error_code: nullableText,
-});
-export const challengeSchema = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.literal("connected"), account: accountSchema }),
-  z.strictObject({
-    status: z.literal("challenge_required"),
-    challenge_id: z.string(),
-    challenge_kind: z.enum(["captcha", "sms", "confirm"]),
-    expires_at: z.number(),
-    message: z.string(),
-  }),
-]);
-export const smsSchema = z.strictObject({
-  challenge_id: z.string(),
-  expires_at: z.number(),
-  resend_after_sec: z.number(),
 });
 export const disconnectSchema = z.strictObject({
   disconnected: z.literal(true),

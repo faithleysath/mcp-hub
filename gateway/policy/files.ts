@@ -1,7 +1,6 @@
 import { sql } from "../../shared/d1";
 import type { Env } from "../env";
-import { policy } from "../../shared/policy";
-import { start } from "../usage";
+import { r2, recordBytes, systemCall } from "../observability/resources";
 import {
   publicUrl,
   publicBody,
@@ -14,8 +13,8 @@ import { sha256Hex } from "../../shared/crypto";
 import { sign, presignAvailable } from "./sign";
 import type { ServiceSlug } from "../../shared/services";
 import type { FilesPort, StagedImage } from "../../shared/files-port";
-import { guard } from "./dependencies";
 import {
+  defaultFileTtl,
   fileObject,
   upload,
   classifyMime,
@@ -24,7 +23,6 @@ import {
   limits,
 } from "../../shared/files";
 import type { z } from "zod";
-import { traceId, callId } from "../observability/ids";
 export function extendOverflowFiles(
   db: D1Database,
   report: string,
@@ -34,62 +32,8 @@ export function extendOverflowFiles(
     db,
   );
 }
-export function internal(env: Env): Env {
-  return env.trace
-    ? env
-    : {
-        ...env,
-        trace: { trace_id: traceId(), call_id: callId() },
-      };
-}
 export function hasBucket(env: Env) {
   return !!env.FILES;
-}
-export async function measured<T>(
-  env: Env,
-  op: "class_a" | "class_b" | "write_bytes" | "delete",
-  fn: () => Promise<T>,
-  units = 1,
-) {
-  const finish = await start(
-    internal(env),
-    "r2",
-    op,
-    op === "write_bytes" ? "bytes" : "ops",
-  );
-  let result: T;
-  try {
-    result = await fn();
-  } catch (e) {
-    await finish("failed");
-    throw e;
-  }
-  const range =
-    result && typeof result === "object" && "range" in result
-      ? result.range
-      : null;
-  const size =
-    range &&
-    typeof range === "object" &&
-    "length" in range &&
-    typeof range.length === "number"
-      ? range.length
-      : op === "class_b" &&
-          result &&
-          typeof result === "object" &&
-          "size" in result &&
-          typeof result.size === "number"
-        ? result.size
-        : 0;
-  await finish("ok", {
-    ...(op === "class_b" ? { meta: { read_bytes: size } } : {}),
-    units,
-    usd:
-      op === "write_bytes" || op === "delete"
-        ? 0
-        : (units * (op === "class_a" ? 4.5 : 0.36)) / 1e6,
-  });
-  return result;
 }
 export type Row = z.output<typeof fileObject> & {
   id: string;
@@ -141,7 +85,7 @@ export async function reserve(
 ) {
   const a = upload.parse(input),
     now = signed ? Math.floor(Date.now() / 1000) * 1000 : Date.now(),
-    expires = now + (a.ttl_sec ?? policy.file_ttl_sec) * 1000,
+    expires = now + (a.ttl_sec ?? defaultFileTtl) * 1000,
     id = shortId("f_"),
     key =
       "f/" +
@@ -178,7 +122,7 @@ export async function fetchFile(
         "/" +
         crypto.randomUUID();
     const row =
-      await sql`INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ${shortId("f_")},${key},'download.bin','application/octet-stream','binary','files','pending',min(${limits.fetch_max_bytes},${maxBytes}-used),${now},${now + (input.ttl_sec ?? policy.file_ttl_sec) * 1000},0 FROM (SELECT coalesce(sum(max_bytes),0) AS used,count(*) AS slots FROM files) WHERE used<${maxBytes} AND slots<${maxFiles} RETURNING *`
+      await sql`INSERT INTO files(id,object_key,name,mime_type,kind,source_service,state,max_bytes,created_at,expires_at,upload_until) SELECT ${shortId("f_")},${key},'download.bin','application/octet-stream','binary','files','pending',min(${limits.fetch_max_bytes},${maxBytes}-used),${now},${now + (input.ttl_sec ?? defaultFileTtl) * 1000},0 FROM (SELECT coalesce(sum(max_bytes),0) AS used,count(*) AS slots FROM files) WHERE used<${maxBytes} AND slots<${maxFiles} RETURNING *`
         .prepare(env.DB)
         .first<Row>();
     if (!row) throw new LocalRejection("LIMIT_EXCEEDED");
@@ -223,11 +167,10 @@ async function ingest(
       details ??= fileDetails(input, remote.headers, buffer.subarray(0, used));
       return { httpMetadata: { contentType: details.type } };
     }
-    const write = <T>(fn: () => Promise<T>) =>
-      measured(env, "class_a", () => {
-        signal.throwIfAborted();
-        return fn();
-      });
+    const write = <T>(fn: () => Promise<T>) => {
+      signal.throwIfAborted();
+      return r2(env, "class_a", fn());
+    };
     async function flush() {
       if (!multipart) {
         const options = metadata();
@@ -275,7 +218,7 @@ async function ingest(
     committing = false;
     multipart = undefined;
     if (!obj?.etag || obj.size !== total) throw new Fault("INVALID_RESPONSE");
-    await measured(env, "write_bytes", async () => true, total);
+    recordBytes(env, total);
     signal.throwIfAborted();
     const { name, type } = details!;
     const ready =
@@ -345,9 +288,7 @@ export async function complete(
     (row.upload_until && row.upload_until <= Date.now())
   )
     throw new Fault("NOT_FOUND");
-  const obj = await measured(env, "class_b", () =>
-    env.FILES.head(row.object_key),
-  );
+  const obj = await r2(env, "class_b", env.FILES.head(row.object_key));
   if (
     !obj ||
     !obj.etag ||
@@ -362,10 +303,7 @@ export async function complete(
     await sql`UPDATE files SET state='ready',size_bytes=${obj.size},max_bytes=${obj.size},etag=${obj.etag} WHERE id=${id} AND state='pending' AND expires_at>${now} AND (upload_until=0 OR upload_until>${now}) RETURNING *`
       .prepare(env.DB)
       .first<Row>();
-  if (updated) {
-    if (row.upload_until) await measured(env, "class_a", async () => true);
-    await measured(env, "write_bytes", async () => true, obj.size);
-  }
+  if (updated) recordBytes(env, obj.size, !!row.upload_until);
   return { file: meta(updated ?? (await ready(env, id))), changed: !!updated };
 }
 export async function put(
@@ -386,13 +324,15 @@ export async function put(
     false,
   );
   try {
-    await measured(env, "class_a", () => {
-      signal.throwIfAborted();
-      return env.FILES.put(row.object_key, body, {
+    signal.throwIfAborted();
+    await r2(
+      env,
+      "class_a",
+      env.FILES.put(row.object_key, body, {
         httpMetadata: { contentType: mime },
         onlyIf: { etagDoesNotMatch: "*" },
-      });
-    });
+      }),
+    );
     return (await complete(env, row.id, size, signal)).file;
   } catch (error) {
     const pending = await env.DB.prepare(
@@ -405,7 +345,9 @@ export async function put(
   }
 }
 export function getObject(env: Env, row: Row, range?: R2Range) {
-  return measured(env, "class_b", () =>
+  return r2(
+    env,
+    "class_b",
     env.FILES.get(row.object_key, {
       ...(range ? { range } : {}),
       onlyIf: { etagMatches: row.etag },
@@ -450,12 +392,12 @@ export async function issue(
   return { ...row, url: downloadOrigin(env) + "/d/" + token };
 }
 async function discard(env: Env, key: string) {
-  await measured(env, "delete", () => env.FILES.delete(key)).catch(() =>
+  await r2(env, "delete", env.FILES.delete(key)).catch(() =>
     console.error("File cleanup failed"),
   );
 }
 export function guardFiles(env: Env) {
-  guard(hasBucket(env), policy, "files", "r2");
+  if (!hasBucket(env)) throw new LocalRejection("MAINTENANCE");
 }
 export function createFilesPort(
   env: Env,
@@ -491,7 +433,7 @@ export function createFilesPort(
       a.mime_type ?? inferMime(a.name, a.body),
       body,
       size,
-      a.ttl_sec ?? policy.file_ttl_sec,
+      a.ttl_sec ?? defaultFileTtl,
       source,
       signal,
     );
@@ -507,7 +449,7 @@ export function createFilesPort(
         name: a.name,
         mime_type: mime,
         body: a.bytes,
-        ttl_sec: a.ttl_sec ?? policy.file_ttl_sec,
+        ttl_sec: a.ttl_sec ?? defaultFileTtl,
       });
       if (
         a.preview !== false &&
@@ -579,7 +521,7 @@ export async function fileStatus(env: Env) {
       available_bytes: maxBytes - storage.used_bytes,
       max_files: maxFiles,
     },
-    limits: { ...limits, default_ttl_sec: policy.file_ttl_sec },
+    limits: { ...limits, default_ttl_sec: defaultFileTtl },
     presign_available: presignAvailable(env),
     by_service: results,
   };
@@ -623,7 +565,9 @@ export async function updateFile(
       signal.throwIfAborted();
       // Keep the original signed key identifiable until its PUT window closes.
       key = row.object_key.split(".")[0] + "." + crypto.randomUUID();
-      const obj = await measured(env, "class_a", () =>
+      const obj = await r2(
+        env,
+        "class_a",
         env.FILES.put(key, bytes, {
           httpMetadata: { contentType: mime },
           onlyIf: { etagDoesNotMatch: "*" },
@@ -631,7 +575,7 @@ export async function updateFile(
       );
       if (!obj?.etag || obj.size !== size) throw new Fault("INVALID_RESPONSE");
       etag = obj.etag;
-      await measured(env, "write_bytes", async () => true, size);
+      recordBytes(env, size);
     }
     signal.throwIfAborted();
     updated =
@@ -668,7 +612,7 @@ async function purge(env: Env, rows: Row[], now: number) {
   );
   for (let i = 0; i < keys.length; i += 100) {
     const batch = keys.slice(i, i + 100);
-    await measured(env, "delete", () => env.FILES.delete(batch), batch.length);
+    await r2(env, "delete", env.FILES.delete(batch), batch.length);
   }
   // A signed PUT can still recreate the object until its window closes.
   const ids = rows.filter((r) => r.upload_until <= now).map((r) => r.id);
@@ -698,7 +642,6 @@ export async function cleanFiles(env: Env) {
   await sql`DELETE FROM file_links WHERE id IN (SELECT id FROM file_links WHERE expires_at<${now - 86400000} OR revoked_at<${now - 86400000} LIMIT 2000)`
     .prepare(env.DB)
     .run();
-  const job = internal(env);
   let cursor = "";
   for (let batch = 0; batch < 10 && Date.now() - now < 60000; batch++) {
     const { results } =
@@ -706,7 +649,10 @@ export async function cleanFiles(env: Env) {
         .prepare(env.DB)
         .all<Row>();
     try {
-      await purge(job, results, now);
+      if (results.length)
+        await systemCall(env, "r2", "cleanup", (job) =>
+          purge(job, results, now),
+        );
     } catch {
       console.error("Expired file cleanup failed");
     }

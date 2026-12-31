@@ -1,4 +1,4 @@
-export type AppLoginMethod = "qr" | "password" | "sms" | "cookie";
+export type AppLoginMethod = "qr" | "cookie";
 export type SafeAccountDto = {
   connected: boolean;
   auth_method?: AppLoginMethod | null;
@@ -18,7 +18,7 @@ export type AppStatusDto = {
   account: SafeAccountDto;
   qr_poll_interval_ms: number;
   qr_ttl_ms: number;
-  limits: { cookie_max_chars: number; password_max_chars: number };
+  limits: { cookie_max_chars: number };
 };
 
 export type QrStartDto = {
@@ -38,25 +38,10 @@ export type QrPollDto = {
   error_code: string | null;
 };
 
-export type ChallengeResult =
-  | { status: "connected"; account: SafeAccountDto }
-  | {
-      status: "challenge_required";
-      challenge_id: string;
-      challenge_kind: "captcha" | "sms" | "confirm";
-      expires_at: number;
-      message: string;
-    };
-
 export type ProviderStatus = Omit<
   AppStatusDto,
   "slug" | "app_name" | "methods" | "upstream_logout"
 >;
-export type SmsStartDto = {
-  challenge_id: string;
-  expires_at: number;
-  resend_after_sec: number;
-};
 export type DisconnectDto = {
   disconnected: true;
   upstream_logout: "confirmed" | "not_requested" | "unconfirmed";

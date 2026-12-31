@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { services } from "./services";
 export const serviceSlugs = services.map((s) => s.slug);
+export const defaultFileTtl = 259200;
 export const limits = {
   max_file_bytes: 104857600,
   fetch_max_bytes: 52_428_800,

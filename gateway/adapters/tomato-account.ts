@@ -46,8 +46,19 @@ export function tomatoAccounts(env: Env) {
   });
 }
 type Accounts = ReturnType<typeof tomatoAccounts>;
-export function userSessionPorts(accounts: Accounts, epoch: number) {
-  const current = () => accounts.current(epoch);
+export function userSessionPorts(
+  accounts: Accounts,
+  epoch: number,
+  open?: () => Awaited<ReturnType<Accounts["current"]>>,
+) {
+  let snapshot: ReturnType<Accounts["current"]> | undefined;
+  function current() {
+    if (!snapshot) {
+      snapshot = open ? Promise.resolve(open()) : accounts.current(epoch);
+      open = undefined;
+    }
+    return snapshot;
+  }
   return {
     async getUserSession() {
       const live = await current();
@@ -63,14 +74,13 @@ export function userSessionPorts(accounts: Accounts, epoch: number) {
       for (let i = 0; i < 2; i++) {
         const live = await current();
         if (!live) return;
-        if (
-          await accounts.updateCredentials(live, {
-            account_id: live.account.account_id!,
-            display_name: live.account.display_name,
-            credentials: mergeSetCookieLines(live.credentials, lines),
-          })
-        )
-          return;
+        const updated = await accounts.updateCredentials(live, {
+          account_id: live.account.account_id!,
+          display_name: live.account.display_name,
+          credentials: mergeSetCookieLines(live.credentials, lines),
+        });
+        snapshot = undefined;
+        if (updated) return;
       }
       throw Error("BINDING_CHANGED");
     },
@@ -78,6 +88,7 @@ export function userSessionPorts(accounts: Accounts, epoch: number) {
       if (expected !== epoch) return;
       for (let i = 0; i < 2; i++) {
         const live = await current();
+        snapshot = undefined;
         if (!live || (await accounts.invalidate(live))) return;
       }
       throw Error("BINDING_CHANGED");
@@ -210,7 +221,7 @@ export class TomatoAccountProvider implements AppAccountProvider {
       account: await tomatoAccounts(env).status(),
       qr_poll_interval_ms: 2000,
       qr_ttl_ms: 55000,
-      limits: { cookie_max_chars: 16384, password_max_chars: 512 },
+      limits: { cookie_max_chars: 16384 },
     };
   }
   async startQr({ env, ownerHash }: ProviderContext) {

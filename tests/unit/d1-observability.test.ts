@@ -25,7 +25,8 @@ import { pack, unpack } from "../../gateway/observability/gzip";
 import { traceId } from "../../gateway/observability/ids";
 import { flags } from "../../gateway/observability/telemetry";
 import { libraryStore, chapterBodyKey } from "../../gateway/policy/library";
-import { prepareUpload, issue, measured } from "../../gateway/policy/files";
+import { prepareUpload, issue } from "../../gateway/policy/files";
+import { r2, recordBytes } from "../../gateway/observability/resources";
 const owner = {
   scopeEndpoint: null,
   endpoint: "/mcp",
@@ -189,6 +190,13 @@ it("pins whole trees once, extends overflow, separates effects and delivery, sco
     deliveryFailed: true,
     overflow: ["f_1"],
   });
+  const tracedEnv = { ...env, trace: child };
+  const writes = db.prepare("SELECT total_changes() AS n").get()?.n;
+  await r2(tracedEnv,"class_a",Promise.resolve(true));
+  recordBytes(tracedEnv,31);
+  await r2(tracedEnv, "class_b", Promise.resolve({size:31}));
+  await r2(tracedEnv, "class_b", Promise.resolve({size:31,body:new ReadableStream(),range:{length:5}}));
+  expect(db.prepare("SELECT total_changes() AS n").get()?.n).toBe(writes);
   child.commit(new Response(), 1, 2, undefined, false, { large: "data" });
   root.commit(new Response(), 1, 2);
   const other = log().begin("files", "get_file", {}, principal);
@@ -202,6 +210,7 @@ it("pins whole trees once, extends overflow, separates effects and delivery, sco
     write_effect: "applied",
     has_payload: 1,
   });
+  db.prepare("INSERT INTO usage_events(id,trace_id,call_id,provider,model_or_op,units,unit_type,status,meta_json,created_at) VALUES('legacy',?,?,'r2','delete',2,'ops','ok','{}',0)").run(child.trace_id,child.call_id);
   const input = {
     ...report,
     call_ids: [child.call_id],
@@ -254,6 +263,9 @@ it("pins whole trees once, extends overflow, separates effects and delivery, sco
   });
   const frozen = await readReport(DB, owner, id);
   expect(frozen?.failure).toHaveLength(2);
+  const evidence = frozen?.evidence.find(e=>e.call.id===child.call_id);
+  expect(evidence?.events).toMatchObject([{id:"legacy",units:2}]);
+  expect(JSON.parse(String(evidence?.call.meta_json)).resources).toMatchObject({r2_ops:3,class_b:2,read_bytes:5,write_bytes:31});
   expect(frozen?.only_workaround[0]?.tool).toBe("get_file");
   const q = { andon_id: id, call_id: child.call_id, field: "args" as const };
   expect(await readSegment(DB, isolated, q)).toBeNull();
@@ -406,29 +418,13 @@ it("evicts only closed reports at capacity and admits distinct reports without c
   expect(await readReport(DB, owner, String(first.id))).toBeTruthy();
   expect(quota()?.report_rows).toBe(500);
 });
-it("rotates by sequence and compressed bytes, recalibrates without TTL, and links system usage", async () => {
+it("rotates by sequence and compressed bytes without billing R2 operations", async () => {
   const { env, db, DB, quota } = setup();
-  await measured(env, "class_b", async () => ({ size: 31 }));
-  expect(
-    db
-      .prepare(
-        "SELECT auth_kind,duration_ms,meta_json FROM (SELECT l.auth_kind,e.duration_ms,e.meta_json FROM usage_events e JOIN call_logs l ON l.id=e.call_id)",
-      )
-      .get(),
-  ).toMatchObject({
-    auth_kind: "system",
-    duration_ms: expect.any(Number),
-    meta_json: '{"read_bytes":31}',
-  });
   await libraryStore({
     ...env,
     LIBRARY: { delete: async () => {} } as unknown as R2Bucket,
   }).delete(["1", "2"].map((n) => chapterBodyKey("1", n, "a".repeat(64))));
-  expect(
-    db
-      .prepare("SELECT units FROM usage_events WHERE model_or_op='delete'")
-      .get()?.units,
-  ).toBe(2);
+  expect(db.prepare("SELECT * FROM usage_events").all()).toEqual([]);
   db.exec(`DELETE FROM call_logs;DELETE FROM usage_events;
  WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20001) INSERT INTO call_logs(id,trace_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,duration_ms,req_bytes,res_bytes,created_at) SELECT i,'t','a','b','/mcp','oauth','c','c','ok',200,1,1,1,0 FROM n;
  INSERT INTO call_payloads(call_id,seq,spans_json,overflow_files_json,sizes_json,stored_bytes,created_at) SELECT id,seq,'[]','[]','{}',1,0 FROM call_logs ORDER BY seq DESC LIMIT 5001;

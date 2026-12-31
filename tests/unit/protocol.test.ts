@@ -33,7 +33,7 @@ it("compiles modern wire schemas and matches the structured legacy projection", 
 import { Ajv2020 } from "ajv/dist/2020.js";
 it("omits companion files when storage service is disabled", () => {
   const entry = catalog.find((e) => e.slug === "netease-music")!;
-  const access = scope({ files: { enabled: false } });
+  const access = scope(catalog.filter(e=>e.slug!=="files"));
   const result = protocol(entry, "2025-11-25").control("tools/list", access);
   expect(result).toMatchObject({
     tools: [

@@ -107,24 +107,7 @@ async function route(r: Request, env: Env, ctx?: ExecutionContext) {
     return report ? Response.json(report) : deny(404);
   }
   if (upstream && ctx) return upstreamRoute(r, env, ctx, user.hash, body);
-  if (isAppAccountsPath(p)) {
-    if (
-      method === "POST" &&
-      (p.endsWith("/start") || p.endsWith("/submit")) &&
-      !(await env.AUTH_PERIMETER.limit({ key: "app:" + ip })).success
-    )
-      return Response.json(
-        {
-          error: {
-            code: "RATE_LIMITED",
-            message: "Too many attempts; retry later",
-            retryable: true,
-          },
-        },
-        { status: 429, headers: { "Retry-After": "60" } },
-      );
-    return appAccountRoute(r, env, user);
-  }
+  if (isAppAccountsPath(p)) return appAccountRoute(r, env, user);
   if (method === "PUT" && p === "/api/me/pairing") {
     const input = z.strictObject({ open: z.boolean() }).safeParse(await body());
     if (!input.success) return deny(400);

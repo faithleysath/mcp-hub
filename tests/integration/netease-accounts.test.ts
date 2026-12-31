@@ -94,7 +94,7 @@ it("drives owner QR, session fences, cancellation, cookie replacement and local 
     expect(await (await request("/status")).json()).toMatchObject({
       methods: ["qr", "cookie"],
       upstream_logout: false,
-      limits: { cookie_max_chars: 16384, password_max_chars: 0 },
+      limits: { cookie_max_chars: 16384 },
     });
     const id = await start();
     expect(await poll(id, b)).toMatchObject({ status: "expired" });

@@ -291,8 +291,7 @@ export function createAppAccountPort<C, Q>(
         .run();
     return result.meta.changes === 1;
   }
-  async function current(expectedEpoch?: number) {
-    const row = await read();
+  function decode(row: Account, expectedEpoch?: number) {
     if (
       (expectedEpoch !== undefined && row.binding_epoch !== expectedEpoch) ||
       row.session_status !== "active" ||
@@ -310,6 +309,9 @@ export function createAppAccountPort<C, Q>(
         row.account_id,
       ),
     };
+  }
+  async function current(expectedEpoch?: number) {
+    return decode(await read(), expectedEpoch);
   }
   async function refreshIfDue(
     due: (last: number) => boolean,
@@ -355,7 +357,11 @@ export function createAppAccountPort<C, Q>(
     status: async () => safe(await read()),
     async binding() {
       const row = await read();
-      return { epoch: row.binding_epoch, account: safe(row) };
+      return {
+        epoch: row.binding_epoch,
+        account: safe(row),
+        open: () => decode(row),
+      };
     },
     async updateCredentials(
       rev: Revision,

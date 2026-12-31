@@ -5,7 +5,6 @@ import { fixture } from "./db";
 import { inline, adapters } from "../../gateway/adapters";
 import gateway, { type Env } from "../../gateway/router";
 import { cleanFiles, complete, reserve } from "../../gateway/policy/files";
-import { policy } from "../../shared/policy";
 import { createFilesPort } from "../../gateway/policy/files";
 import {
   attachImageBlocks,
@@ -259,11 +258,7 @@ it("isolates downloads from assets, streams ranges, hashes links and rechecks re
   await call("delete_files", { file_ids: [a.file_id] });
   expect(objects.size).toBe(0);
   expect(db.prepare("SELECT * FROM file_links").all()).toHaveLength(0);
-  expect(
-    db
-      .prepare("SELECT units FROM usage_daily WHERE model_or_op='write_bytes'")
-      .get()?.units,
-  ).toBe(6);
+  expect(db.prepare("SELECT * FROM usage_daily").all()).toEqual([]);
 });
 it("pages only active shares across files without exposing download credentials", async () => {
   const { call, db } = setup();
@@ -377,9 +372,6 @@ it("signs exact upload headers, refuses bad heads and never resurrects a deletin
   expect(db.prepare("SELECT state FROM files").get()?.state).toBe("deleting");
   await expect(complete(env, upload.file_id)).rejects.toThrow();
   db.exec("UPDATE files SET upload_until=0");
-  vi.spyOn(policy, "services", "get").mockReturnValue({
-    files: { enabled: false },
-  });
   await cleanFiles(env);
   expect(db.prepare("SELECT * FROM files").all()).toHaveLength(0);
 });
@@ -390,10 +382,11 @@ it("counts pending and deleting reservations and checks dependencies before writ
     expect((await call("put_file", { name, content: "x" })).code).toBe(
       "INVALID_ARGUMENTS",
     );
-  vi.spyOn(policy, "upstreams", "get").mockReturnValue({ r2: false });
+  const bucket = env.FILES; Reflect.deleteProperty(env, "FILES");
   expect((await call("put_file", { name: "x", content: "test" })).code).toBe(
     "MAINTENANCE",
   );
+  env.FILES = bucket;
   expect(db.prepare("SELECT * FROM files").all()).toHaveLength(0);
   const results = await Promise.allSettled(
     Array.from({ length: 104 }, () => reserve(env, input, "files", true)),
@@ -682,9 +675,5 @@ it("does not publish a pending upload when cancelled during R2 head", async () =
   expect(
     db.prepare("SELECT state FROM files WHERE id=?").get(row.id)?.state,
   ).toBe("pending");
-  expect(
-    db
-      .prepare("SELECT status FROM usage_events WHERE model_or_op='class_b'")
-      .get()?.status,
-  ).toBe("ok");
+  expect(db.prepare("SELECT * FROM usage_events").all()).toEqual([]);
 });

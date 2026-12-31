@@ -1,10 +1,8 @@
 import type { Env } from "../env";
 import type {
   AppLoginMethod,
-  ChallengeResult,
   SafeAccountDto,
   ProviderStatus,
-  SmsStartDto,
   DisconnectDto,
   QrStartDto,
   QrPollDto,
@@ -23,23 +21,6 @@ export interface AppAccountProvider {
   startQr?(ctx: ProviderContext): Promise<QrStartDto>;
   pollQr?(ctx: ProviderContext, attemptId: string): Promise<QrPollDto>;
   cancelQr?(ctx: ProviderContext, attemptId: string): Promise<void>;
-  passwordLogin?(
-    ctx: ProviderContext,
-    input: {
-      username: string;
-      password: string;
-      challenge_id?: string;
-      captcha_text?: string;
-    },
-  ): Promise<ChallengeResult>;
-  sendSms?(
-    ctx: ProviderContext,
-    input: { phone: string; area_code: string },
-  ): Promise<SmsStartDto>;
-  verifySms?(
-    ctx: ProviderContext,
-    input: { challenge_id: string; phone: string; code: string },
-  ): Promise<ChallengeResult>;
   connectCookie?(
     ctx: ProviderContext,
     cookieHeader: string,
@@ -66,8 +47,6 @@ export class AppHttpError extends Error {
 export function loginMethods(p: AppAccountProvider) {
   const methods: AppLoginMethod[] = [];
   if (p.startQr && p.pollQr && p.cancelQr) methods.push("qr");
-  if (p.passwordLogin) methods.push("password");
-  if (p.sendSms && p.verifySms) methods.push("sms");
   if (p.connectCookie) methods.push("cookie");
   return methods;
 }

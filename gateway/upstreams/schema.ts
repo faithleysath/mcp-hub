@@ -1,8 +1,14 @@
 import { canonical } from "./model";
+import { matches } from "./pattern";
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 export function valid(schema: unknown, input: unknown) {
-  let budget = 20000;
+  let budget = 20000,
+    work = 100000;
+  function spend(amount = 1) {
+    work -= amount;
+    if (work < 0) throw Error();
+  }
   function check(s: unknown, x: unknown, depth = 0): boolean {
     if (--budget < 0 || depth > 48) throw Error();
     if (typeof s === "boolean") return s;
@@ -11,14 +17,9 @@ export function valid(schema: unknown, input: unknown) {
       check(schema, value, depth + 1);
     if (
       [
-        "pattern",
         "patternProperties",
         "unevaluatedProperties",
         "unevaluatedItems",
-        "dependentSchemas",
-        "dependentRequired",
-        "contains",
-        "propertyNames",
         "$dynamicRef",
       ].some((k) => k in s)
     )
@@ -68,13 +69,30 @@ export function valid(schema: unknown, input: unknown) {
         x < Number(s.exclusiveMaximum ?? Infinity) &&
         (!("multipleOf" in s) || Number.isInteger(x / Number(s.multipleOf)))
       );
-    if (typeof x === "string")
+    if (typeof x === "string") {
+      if ("pattern" in s) {
+        spend(
+          x.length + (typeof s.pattern === "string" ? s.pattern.length : 0),
+        );
+        if (!matches(s.pattern, x, spend)) return false;
+      }
+      if (!("minLength" in s || "maxLength" in s)) return true;
+      const size = Array.from(x).length;
       return (
-        [...x].length >= Number(s.minLength ?? 0) &&
-        [...x].length <= Number(s.maxLength ?? Infinity)
+        size >= Number(s.minLength ?? 0) &&
+        size <= Number(s.maxLength ?? Infinity)
       );
+    }
     if (Array.isArray(x)) {
       const prefix = Array.isArray(s.prefixItems) ? s.prefixItems : [];
+      if ("contains" in s) {
+        const count = x.filter((v) => child(s.contains, v)).length;
+        if (!(
+          count >= Number(s.minContains ?? 1) &&
+          count <= Number(s.maxContains ?? Infinity)
+        ))
+          return false;
+      }
       return (
         x.length >= Number(s.minItems ?? 0) &&
         x.length <= Number(s.maxItems ?? Infinity) &&
@@ -85,6 +103,31 @@ export function valid(schema: unknown, input: unknown) {
     if (object(x)) {
       const props = s.properties ?? {},
         keys = Object.keys(x);
+      if ("propertyNames" in s && !keys.every((k) => child(s.propertyNames, k)))
+        return false;
+      if ("dependentRequired" in s) {
+        const deps = s.dependentRequired;
+        if (
+          !object(deps) ||
+          !keys.every(
+            (k) =>
+              !Object.hasOwn(deps, k) ||
+              (Array.isArray(deps[k]) &&
+                deps[k].every(
+                  (name) => typeof name === "string" && Object.hasOwn(x, name),
+                )),
+          )
+        )
+          return false;
+      }
+      if ("dependentSchemas" in s) {
+        const deps = s.dependentSchemas;
+        if (
+          !object(deps) ||
+          !keys.every((k) => !Object.hasOwn(deps, k) || child(deps[k]))
+        )
+          return false;
+      }
       return (
         object(props) &&
         keys.length >= Number(s.minProperties ?? 0) &&

@@ -134,7 +134,15 @@ export async function invoke(
           const account = accountHint(e.slug, response.inlineError?.reason);
           const message = response.inlineError?.noWrite
             ? (response.inlineError.hint ?? account ?? reasons[code])
-            : [account, writeWarning(write)].filter(Boolean).join(" ");
+            : [
+                account ??
+                  (e.slug === "tomato-novel"
+                    ? response.inlineError?.hint
+                    : undefined),
+                writeWarning(write),
+              ]
+                .filter(Boolean)
+                .join(" ");
           msg.result.content = [
             {
               type: "text",

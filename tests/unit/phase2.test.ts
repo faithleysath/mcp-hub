@@ -1,5 +1,3 @@
-import { policy } from "../../shared/policy";
-import { oauth } from "./db";
 import { readFileSync } from "node:fs";
 vi.mock("../../gateway/codemode/wasm", () => ({
   default: Reflect.construct(WebAssembly.Module, [
@@ -71,54 +69,4 @@ it("batches root and child calls with independent IDs, redacted arguments and tr
   db.exec("UPDATE call_logs SET created_at=0");
   await prune(DB);
   expect(db.prepare("SELECT * FROM call_logs").all()).toHaveLength(rows.length);
-});
-
-it("excludes a disabled service from direct access, discovery and execution", async () => {
-  const { db, DB } = fixture(),
-    previous = policy.services;
-  const waits: Promise<unknown>[] = [];
-  const post = async (path: string, name: string, args: object) =>
-    gateway.fetch(
-      new Request("https://mcp.isok.dev" + path, {
-        method: "POST",
-        headers: { ...oauth(path), "MCP-Protocol-Version": "2025-11-25" },
-        body: JSON.stringify({
-          id: 1,
-          jsonrpc: "2.0",
-          method: "tools/call",
-          params: { name, arguments: args },
-        }),
-      }),
-      { DB } as Env,
-      {
-        waitUntil: (p: Promise<unknown>) => waits.push(p),
-      } as unknown as ExecutionContext,
-    );
-  try {
-    policy.services = { ...previous, files: { enabled: false } };
-    expect((await post("/mcp/files", "list_files", {})).status).toBe(503);
-    const page = await (
-      await post("/mcp", "search_tools", { limit: 50 })
-    ).json<{ result: { structuredContent: { items: { id: string }[] } } }>();
-    const items = page.result.structuredContent.items;
-    expect(items.length).toBeGreaterThan(0);
-    expect(items.some((t) => t.id.startsWith("files."))).toBe(false);
-    const targeted = await (
-      await post("/mcp", "search_tools", { tool: "files.list_files" })
-    ).json<{ result: { structuredContent: { total: number } } }>();
-    expect(targeted.result.structuredContent.total).toBe(0);
-    const result = await (
-      await post("/mcp", "run_code", {
-        code: "return await hub.files.list_files({})",
-      })
-    ).json<{ result: { isError: boolean; content: { text: string }[] } }>();
-    expect(result.result.isError).toBe(true);
-    expect(result.result.content[0]?.text).toMatch(
-      /MAINTENANCE|UNKNOWN_TOOL|TOOL_NOT_ALLOWED/,
-    );
-  } finally {
-    policy.services = previous;
-    await Promise.all(waits);
-    db.close();
-  }
 });

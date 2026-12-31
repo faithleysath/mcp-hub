@@ -1,6 +1,5 @@
 import { MusicError } from "../errors";
 import { z } from "zod";
-import { neteasePlaybackEnabled } from "../../../shared/policy";
 import { classify, playlistTagSchema } from "../constants";
 import type { MusicApi } from "../ports";
 import { endpoints, type Endpoint, type Input } from "./endpoints";
@@ -181,10 +180,6 @@ export function createProtocol(transport: HttpTransport, device: Device) {
     return {
       async request(endpoint, input, signal) {
         if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
-        if (endpoint === "playback_url" || endpoint === "mvPlayback") {
-          if (!neteasePlaybackEnabled)
-            throw new MusicError("PLAYBACK_DISABLED");
-        }
         if (endpoint === "playback_url") {
           const ids = z
             .array(z.string().regex(/^\d{1,24}$/))

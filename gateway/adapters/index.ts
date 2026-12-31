@@ -1,7 +1,6 @@
 import { vaultConfigured } from "../policy/app-accounts";
 import { hasLibrary } from "../policy/library";
 import { hasBucket } from "../policy/files";
-import { policy } from "../../shared/policy";
 import { formatZodIssues } from "../../shared/issues";
 import type { ServiceSlug } from "../../shared/services";
 import type { Env } from "../env";
@@ -12,7 +11,7 @@ import { netease } from "./netease-music";
 import { tools as biliTools } from "../../servers/bilibili/tools";
 import { fileHandlers, type FileContext } from "./files";
 import { guardFiles } from "../policy/files";
-import { Fault } from "../policy/dependencies";
+import { Fault } from "../../shared/failure";
 import { makeFreshness } from "../../shared/contracts";
 import { reasons, toolFailure, LocalRejection } from "../../shared/failure";
 import { type ToolDef, type Handlers, toolPolicy } from "../../shared/mcp";
@@ -144,10 +143,7 @@ function adapter(
   return Object.assign(invoke, { ready, placeholder });
 }
 export const adapters: Record<ServiceSlug, ReturnType<typeof adapter>> = {
-  files: adapter(
-    (c) => inline(c, "files", fileTools, fileHandlers),
-    (env) => policy.upstreams.r2 !== false && hasBucket(env),
-  ),
+  files: adapter((c) => inline(c, "files", fileTools, fileHandlers), hasBucket),
   "tomato-novel": adapter(
     tomato,
     (env) =>
@@ -164,9 +160,5 @@ export const adapters: Record<ServiceSlug, ReturnType<typeof adapter>> = {
   ),
 };
 export function ready(slug: ServiceSlug, env: Env) {
-  return (
-    !!env.DB &&
-    policy.services[slug]?.enabled !== false &&
-    adapters[slug].ready(env)
-  );
+  return !!env.DB && adapters[slug].ready(env);
 }

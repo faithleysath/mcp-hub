@@ -3,7 +3,6 @@ import type { Handlers } from "../../shared/mcp";
 import type { tools } from "../../servers/files/tools";
 import type { Env } from "../env";
 import { Fault, LocalRejection } from "../../shared/failure";
-import { policy } from "../../shared/policy";
 import {
   complete,
   fetchFile,
@@ -18,7 +17,7 @@ import {
   removeFiles,
   type Row,
 } from "../policy/files";
-import { limits, inferMime } from "../../shared/files";
+import { defaultFileTtl, limits, inferMime } from "../../shared/files";
 import type { FilesPort } from "../../shared/files-port";
 async function links(env: Env, id: string) {
   return (
@@ -81,7 +80,7 @@ export const fileHandlers = {
   },
   async put_file(a, ctx) {
     const { files: port } = ctx;
-    const ttl = a.ttl_sec ?? policy.file_ttl_sec;
+    const ttl = a.ttl_sec ?? defaultFileTtl;
 
     const binary = a.encoding === "base64";
     let bytes: Uint8Array<ArrayBuffer>;
@@ -112,7 +111,7 @@ export const fileHandlers = {
   },
   async create_upload(a, ctx) {
     const { env } = ctx;
-    const ttl = a.ttl_sec ?? policy.file_ttl_sec;
+    const ttl = a.ttl_sec ?? defaultFileTtl;
     return prepareUpload(env, { ...a, ttl_sec: ttl });
   },
   async complete_upload(a, ctx) {
@@ -257,7 +256,7 @@ export const fileHandlers = {
   async create_link(a, ctx) {
     const { env, signal } = ctx;
     const id = a.file_id;
-    const ttl = a.ttl_sec ?? policy.file_ttl_sec;
+    const ttl = a.ttl_sec ?? defaultFileTtl;
     return { link: await issue(env, id, ttl, a.filename, signal) };
   },
   async revoke_link(a, ctx) {

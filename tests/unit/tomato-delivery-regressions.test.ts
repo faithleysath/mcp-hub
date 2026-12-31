@@ -496,6 +496,18 @@ it("adapter _meta reports local_only, last_verified_at, and real refresh_error_c
   expect(tdb).toBeTruthy();
 });
 
+it("reports safe read failures without disclosing credentials or suggesting write recovery", async () => {
+  const { env, invokeMethod, raw } = makeAdapterEnv();
+  try {
+    for (const safeMessage of ["章节索引不存在", "Cookie: marker=demo"]) {
+      invokeMethod.mockResolvedValueOnce({ok:false, code:"REQUEST_FAILED", reason:"", safeMessage, retryable:false});
+      const response = await callAdapter(env,"list_community",{kind:"praise_status",book_id:"7422707296066604094"});
+      const text = await response.text();
+      if (safeMessage === "章节索引不存在") expect(text).toContain(safeMessage);
+      expect(text).not.toMatch(/marker|核对目标状态/);
+    }
+  } finally { raw.close(); }
+});
 it("reads top-level praise status even at zero and keeps rejection evidence out of user text", async () => {
   const { env, invokeMethod, raw } = makeAdapterEnv();
   try {
