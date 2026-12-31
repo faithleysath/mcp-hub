@@ -3,24 +3,8 @@ set -eu
 
 policy=$(mktemp /tmp/hub-gate-XXXXXX)
 trap 'rm -f "$policy"' EXIT
-if [ "$(git rev-parse HEAD)" = "3c5a9ecffa88d2bf9ed6ca56098dfa18f544b4b9" ]; then
-  git show :scripts/gate-policy.mjs > "$policy"
-else
-  git show HEAD:scripts/gate-policy.mjs > "$policy"
-fi
+git show HEAD:scripts/gate-policy.mjs > "$policy"
 node --input-type=module - --mode staged < "$policy"
-TSX="./node_modules/.bin/tsx"
-test -x "$TSX" || { echo "请运行 npm ci --ignore-scripts" >&2; exit 1; }
-REVIEWS=$(node scripts/review-inputs.ts)
-if [ -z "$REVIEWS" ]; then exit 0; fi
-case "$REVIEWS" in *prompts*)
-  "$TSX" scripts/prompt-lint.ts --staged
-  "$TSX" scripts/prompt-review.ts
-  ;;
-esac
-
-case "$REVIEWS" in *agents*)
-  "$TSX" scripts/agents-lint.ts --staged
-  "$TSX" scripts/agents-review.ts
-  ;;
-esac
+test -x ./node_modules/.bin/tsx || { echo "请运行 npm ci --ignore-scripts" >&2; exit 1; }
+git diff --quiet --no-ext-diff --no-textconv -- scripts/review-inputs.ts scripts/review scripts/verify-report.ts scripts/verify-plan.ts || { echo "review/input-mismatch 请对齐审稿入口" >&2; exit 1; }
+./node_modules/.bin/tsx scripts/review-inputs.ts

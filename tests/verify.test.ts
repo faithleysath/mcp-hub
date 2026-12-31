@@ -18,12 +18,8 @@ import {
   suites,
   toolingPattern,
 } from "../scripts/verify-plan";
-import {
-  cards,
-  contractDiff,
-  discovery,
-  report,
-} from "../scripts/verify-report";
+import { contractDiff } from "../scripts/review/contracts";
+import { cards, discovery, report } from "../scripts/verify-report";
 
 it("selects each journey cleanly and maps every test file and suite entry", () => {
   for (const f of features) {

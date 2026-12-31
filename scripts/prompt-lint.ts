@@ -1,5 +1,3 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { hub as root, tools as hubTools } from "../shared/tools";
 import { hubTools as scopedTools, signature } from "../gateway/codemode";
 import { services } from "../shared/services";
@@ -602,47 +600,13 @@ export function lintAllPrompts(options: {
   return errors;
 }
 
-function readCatalogFromGitIndex(): {
-  meta: PromptMeta;
-  catalogTools: PromptTool[];
-} {
-  const metaText = execFileSync("git", ["show", ":catalog/meta.json"], {
-    encoding: "utf8",
-  });
-  const toolsText = execFileSync("git", ["show", ":catalog/tools.json"], {
-    encoding: "utf8",
-  });
-  return {
-    meta: JSON.parse(metaText) as PromptMeta,
-    catalogTools: JSON.parse(toolsText) as PromptTool[],
-  };
-}
-
-function readCatalogFromDisk(): {
-  meta: PromptMeta;
-  catalogTools: PromptTool[];
-} {
-  return {
-    meta: JSON.parse(readFileSync("catalog/meta.json", "utf8")) as PromptMeta,
-    catalogTools: JSON.parse(
-      readFileSync("catalog/tools.json", "utf8"),
-    ) as PromptTool[],
-  };
-}
-
 if (import.meta.main) {
-  const staged = process.argv.includes("--staged");
-  const { meta, catalogTools } = staged
-    ? readCatalogFromGitIndex()
-    : readCatalogFromDisk();
-  const warnings: string[] = [];
-  const errors = lintAllPrompts({ meta, catalogTools, warnings });
-  for (const warning of new Set(warnings))
-    console.warn("Prompt warning: " + warning);
-  if (errors.length) {
-    console.error(
-      "Prompt lint failed:\n" + errors.map((e) => `  - ${e}`).join("\n"),
-    );
-    process.exit(1);
-  }
+  const { run } = await import("./review-inputs");
+  await run(
+    process.argv.includes("--staged")
+      ? { kind: "index" }
+      : { kind: "worktree" },
+    "copy",
+    true,
+  );
 }

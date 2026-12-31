@@ -1,7 +1,7 @@
 import { dialect, contractErrors } from "../shared/tool-contract";
 import { echoTool } from "../shared/echo";
 import { it, expect, afterAll } from "vitest";
-import { passed, reviewSchema } from "../scripts/prompt-review";
+import { promptReviewSchema } from "../scripts/review/copy";
 import { API } from "typescript/sync";
 import {
   styleLint,
@@ -342,7 +342,9 @@ it.each([
   expect(configErrors({ ...w, [k]: undefined })).not.toEqual([]);
 });
 it("rejects forbidden services binding in gateway config", () => {
-  expect(configErrors({ ...w, services: [{ binding: "X", service: "x" }] })).toContain("wrangler");
+  expect(
+    configErrors({ ...w, services: [{ binding: "X", service: "x" }] }),
+  ).toContain("wrangler");
 });
 
 it.each([
@@ -687,24 +689,16 @@ it("checks hub signatures and reports the full hub only once", () => {
   expect(errors.join()).not.toContain("hub:all");
 });
 
-it("requires strict PASS and zero blocks from magpie", () => {
-  const ok = reviewSchema.parse({ verdict: "PASS", blocks: [], nits: [] });
-  expect(passed(ok)).toBe(true);
-  expect(passed({ ...ok, verdict: "FAIL" })).toBe(false);
-  expect(
-    passed({
-      ...ok,
-      blocks: [
-        { location: "位置", rule: "规则", reason: "原因", suggestion: "建议" },
-      ],
-    }),
-  ).toBe(false);
+it("rejects verdicts and free rules from the model", () => {
   for (const bad of [
-    { ...ok, extra: true },
-    { ...ok, blocks: [{}] },
-    { ...ok, nits: undefined },
+    { verdict: "PASS" },
+    { blocks: [] },
+    { findings: [{ rule: "annotation_contradiction" }] },
   ])
-    expect(reviewSchema.safeParse(bad).success).toBe(false);
+    expect(
+      promptReviewSchema.safeParse({ scores: [], findings: [], ...bad })
+        .success,
+    ).toBe(false);
 });
 
 it("checks Chinese input descriptions inside array items and schema branches only for localized scopes", () => {
@@ -1283,7 +1277,10 @@ it("prompt-lint catches length, title echo, schema duplication, forbidden terms,
     "forbidden-term (归一化)",
     "forbidden-term (DO SQLite)",
   ])
-    expect(warnings.some((e) => e.includes(key)), key).toBe(true);
+    expect(
+      warnings.some((e) => e.includes(key)),
+      key,
+    ).toBe(true);
 });
 
 it.each([

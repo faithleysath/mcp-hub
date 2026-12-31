@@ -6,7 +6,6 @@ import {
   appendFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { migrationPlan } from "./migrations.ts";
 import { features, type Plan } from "./verify-plan.ts";
@@ -29,38 +28,7 @@ function prior(path: string) {
   if (base !== "HEAD" && !/^[a-f0-9]{40}$/.test(base)) throw Error();
   return git("show", base + ":" + path);
 }
-const fields = [
-  "title",
-  "description",
-  "annotations",
-  "inputSchema",
-  "outputSchema",
-] as const;
-type Tool = { id: string } & Partial<Record<(typeof fields)[number], unknown>>;
-export function contractDiff(before: Tool[], now: Tool[]) {
-  const old = new Map(before.map((t) => [t.id, t]));
-  const changes = [];
-  for (const t of now) {
-    const from = old.get(t.id);
-    old.delete(t.id);
-    const changed = fields.filter(
-      (key) => !isDeepStrictEqual(from?.[key], t[key]),
-    );
-    if (!from || changed.length)
-      changes.push({
-        id: t.id,
-        action: from ? "modified" : "added",
-        fields: changed,
-      });
-  }
-  for (const id of old.keys())
-    changes.push({ id, action: "removed", fields: [] });
-  return changes.map(({ id, action, fields }) => ({
-    tool: /^[a-z][a-z0-9-]*\.[a-z][a-z0-9_]*$/.test(id) ? id : "redacted",
-    action,
-    fields,
-  }));
-}
+import { contractDiff, type Tool } from "./review/contracts";
 const bytes = z.number().int().nonnegative();
 export function discovery(raw: unknown) {
   const { pages, ...proof } = z

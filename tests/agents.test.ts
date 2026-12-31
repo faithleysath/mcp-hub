@@ -1,13 +1,9 @@
 import { lintReadmes } from "../scripts/readme-lint";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { agentsContext, lintAgentsDoc } from "../scripts/agents-lint";
-import {
-  agentsTicketKey,
-  buildAgentsFacts,
-  validAgentsTicket,
-} from "../scripts/agents-review";
-import { reviewConfig, requestReview } from "../scripts/prompt-review";
-
+import { assessAgents } from "../scripts/review/agents";
+import { projectTree } from "../scripts/review/project";
+import { plan } from "../scripts/review/plan";
 const base = `# Hub
 ## 边界
 ## 结构
@@ -134,7 +130,10 @@ it("checks service tables, capabilities, local references and volatile counts wi
   for (const r of [
     root.replace(/^\|.*mcp\/alpha.*$/m, ""),
     root.replace(/^\|.*mcp\/alpha.*$/m, "$&\n$&"),
-    root.replace("servers/alpha/README.md) | 业务", "servers/beta/README.md) | 业务"),
+    root.replace(
+      "servers/alpha/README.md) | 业务",
+      "servers/beta/README.md) | 业务",
+    ),
     root.replace("| 业务 |", "| 占位 |"),
     root.replace(/^- \[Alpha\].*$/m, ""),
     root + "\n- [Beta](servers/beta/README.md)",
@@ -161,76 +160,55 @@ it("checks service tables, capabilities, local references and volatile counts wi
   );
 });
 
-const config = { model: "test", base: new URL("http://127.0.0.1:3425") };
-it("derives non-empty review anchors from repository metadata", () => {
-  const facts = buildAgentsFacts();
-  expect(facts.services.length).toBeGreaterThan(0);
-  expect(facts.tool_counts_summary.total).toBeGreaterThan(0);
-  expect(facts.lint_rules.length).toBeGreaterThan(0);
-  expect(facts.ci_release_steps.length).toBeGreaterThan(0);
-  expect(facts.active_env_names.length).toBeGreaterThan(0);
-  expect(facts.package_scripts.length).toBeGreaterThan(0);
-  expect(facts.top_level_dirs.length).toBeGreaterThan(0);
-  expect(facts.migrations.do_tags.length).toBeGreaterThan(0);
-  expect(Object.keys(facts.migrations).length).toBeGreaterThan(1);
+it("limits facts to referenced configuration and keeps deployment unknown", async () => {
+  const tree = await projectTree(["agents"], true);
+  const task = tree.agents!;
+  expect(task.facts.some((f) => f.id === "ci" && f.source === "unknown")).toBe(
+    true,
+  );
+  expect(task.facts.every((f) => f.lines.length > 0)).toBe(true);
+  expect(
+    plan(tree, structuredClone(tree), [".github/workflows/ci.yml"]),
+  ).toEqual([]);
+  const changed = structuredClone(tree);
+  changed.agents!.facts[0]!.value += " changed";
+  expect(plan(tree, changed)).toHaveLength(1);
 });
-it("reuses only an unchanged PASS with no blocks", () => {
-  const facts = buildAgentsFacts();
-  const key = agentsTicketKey(base, facts, config);
-  const review = { verdict: "PASS", blocks: [], nits: [] };
-  const ticket = { ...key, model: config.model, review };
-  expect(validAgentsTicket(ticket, key)).toBe(true);
-  for (const changed of [
-    agentsTicketKey(base + "x", facts, config),
-    agentsTicketKey(base, { ...facts, lint_rules: [] }, config),
-    agentsTicketKey(base, facts, { ...config, model: "other" }),
-    agentsTicketKey(base, facts, {
-      ...config,
-      base: new URL("http://localhost"),
-    }),
+it("accepts short safety rules and labelled plans, rejects unsupported conflicts", () => {
+  const task = {
+    document: "禁止绕过检查。\n待实施审稿。\n服务为占位。",
+    facts: [
+      { id: "ci", source: "unknown" as const, value: "unknown", lines: [2] },
+      {
+        id: "service",
+        source: "configuration" as const,
+        value: "active",
+        lines: [3],
+      },
+    ],
+  };
+  const finding = {
+    kind: "conflict",
+    severity: "block",
+    quote: "占位",
+    line: 3,
+    factId: "service",
+    reason: "冲突",
+    fix: "核对状态",
+  };
+  const assess = (...findings: unknown[]) => assessAgents({ findings }, task);
+  expect(assess().ok).toBe(true);
+  expect(assess(finding).ok).toBe(false);
+  expect(assess({ ...finding, kind: "plan", factId: null }).ok).toBe(false);
+  for (const patch of [
+    { kind: "other" },
+    { line: 1 },
+    { factId: null },
+    { factId: "missing" },
+    { line: 2, quote: "待实施", factId: "ci" },
+    { quote: "编造" },
+    { fix: "" },
   ])
-    expect(validAgentsTicket(ticket, changed)).toBe(false);
-  for (const bad of [
-    null,
-    {},
-    { ...review, verdict: "FAIL" },
-    {
-      ...review,
-      blocks: [{ location: "x", reason: "x", rule: "x", suggestion: "x" }],
-    },
-  ])
-    expect(validAgentsTicket({ ...ticket, review: bad }, key)).toBe(false);
-});
-it("restricts both reviewers to local HTTP(S) and rejects invalid responses", async () => {
-  try {
-    for (const url of [
-      "https://example.org",
-      "file://localhost/path",
-      "http://x@localhost",
-      "http://localhost/?x",
-      "http://localhost/#x",
-    ]) {
-      vi.stubEnv("MAGPIE_BASE_URL", url);
-      expect(reviewConfig).toThrow();
-    }
-    vi.stubEnv("MAGPIE_BASE_URL", "http://[::1]:3425");
-    expect(reviewConfig().base.hostname).toBe("[::1]");
-    const fetch = vi.fn();
-    vi.stubGlobal("fetch", fetch);
-    fetch
-      .mockRejectedValueOnce(new Error("timeout"))
-      .mockResolvedValueOnce(new Response(null, { status: 500 }));
-    for (const content of ["invalid", "{}"])
-      fetch.mockResolvedValueOnce(
-        Response.json({ choices: [{ message: { content } }] }),
-      );
-    for (const message of ["timeout", "HTTP 500", undefined, "JSON 契约"])
-      await expect(requestReview(config, "system", {})).rejects.toThrow(
-        message,
-      );
-    expect(fetch.mock.calls[0]?.[1].redirect).toBe("error");
-  } finally {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-  }
+    expect(() => assess({ ...finding, ...patch })).toThrow();
+  expect(() => assessAgents({ findings: [], verdict: "PASS" }, task)).toThrow();
 });

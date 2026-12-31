@@ -1,6 +1,8 @@
 import type { ToolDef } from "../../shared/mcp";
 import { isDeepStrictEqual } from "node:util";
 
+import { appendFileSync } from "node:fs";
+const measured = Symbol("measured");
 type Hints = ToolDef["annotations"];
 type Wire = { name: string; annotations: Hints };
 const contradictions = {
@@ -34,11 +36,13 @@ export async function observe<T>(
     !def.id.endsWith("." + wire.name)
   )
     missing(def.id);
+  let sampled = false;
   const kinds = new Set<keyof typeof contradictions>();
   return {
     async entity(owner: string, subject: (result: T) => string | undefined) {
       const value = subject(await run(wire.name));
       if (!owner || !value) missing(def.id);
+      sampled = true;
       if (value !== owner) kinds.add("externalEntity");
     },
     async repeat(read: () => Promise<unknown>) {
@@ -48,6 +52,7 @@ export async function observe<T>(
       await run(wire.name);
       const second = await read();
       if (first === undefined || second === undefined) missing(def.id);
+      sampled = true;
       if (!isDeepStrictEqual(before, first)) kinds.add("businessMutation");
       if (!isDeepStrictEqual(first, second)) kinds.add("repeatAddsEffect");
     },
@@ -55,13 +60,24 @@ export async function observe<T>(
       const before = await read();
       await run(wire.name);
       const after = await read();
-      if (before && after && before !== after) {
+      if (!before || !after) missing(def.id);
+      sampled = true;
+      if (before !== after) {
         kinds.add("businessMutation");
         kinds.add("destructiveChange");
       }
     },
     evidence() {
-      return { id: def.id, caseId, kinds, wireName: wire.name };
+      return {
+        [measured]: {
+          id: def.id,
+          caseId,
+          kinds: new Set(kinds),
+          sampled,
+          wireName: wire.name,
+          annotations: { ...wire.annotations },
+        },
+      };
     },
   };
 }
@@ -69,19 +85,20 @@ type Evidence = ReturnType<Awaited<ReturnType<typeof observe>>["evidence"]>;
 export function checkEffect(
   def: Wire & { id: string },
   wire: Wire,
-  observed: Evidence,
+  evidence: Evidence,
 ): Conflict[] {
+  const observed = evidence[measured];
   const { id } = def;
   if (
     id !== observed.id ||
     wire.name !== observed.wireName ||
     def.name !== wire.name ||
-    !observed.kinds.size
+    !observed.sampled
   )
     missing(id);
   if (!isDeepStrictEqual(def.annotations, wire.annotations))
     throw Error("review/input-mismatch " + id + " wire");
-  return Array.from(observed.kinds).flatMap((kind) => {
+  const conflicts = Array.from(observed.kinds).flatMap<Conflict>((kind) => {
     const [hint, unsafe] = contradictions[kind];
     return wire.annotations[hint] === unsafe
       ? [
@@ -94,8 +111,17 @@ export function checkEffect(
         ]
       : [];
   });
+  const path = process.env.REVIEW_EVIDENCE;
+  if (path && isDeepStrictEqual(observed.annotations, wire.annotations))
+    appendFileSync(
+      path,
+      JSON.stringify({ id, caseId: observed.caseId, conflicts }) + "\n",
+    );
+  return conflicts;
 }
-export function checkRoot(tools: readonly Wire[]) {
+export function checkRoot(
+  tools: readonly { name: string; annotations?: unknown }[],
+) {
   const expected = ["search_tools", "run_code"].map((name, i) => ({
     name,
     annotations: {

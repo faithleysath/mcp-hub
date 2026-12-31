@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { services } from "../shared/services";
-import tools from "../catalog/tools.json";
 import { scripts } from "../package.json";
+import { API } from "typescript/sync";
+import * as ast from "typescript/ast";
 
 export type AgentsLintContext = {
   exists: (path: string) => boolean;
@@ -12,13 +13,17 @@ export type AgentsLintContext = {
   roots?: ReadonlySet<string>;
 };
 
-export const localized = tools.filter((t) =>
-  /\p{Script=Han}/u.test(t.title + t.description),
-).length;
 const ignored =
   /(?:^|\/)(?:\.git|node_modules|dist|build|\.wrangler|\.env[^/]*|\.dev\.vars[^/]*)(?:\/|$)|\.(?:log|local)$/;
 
-export function agentsContext() {
+export function agentsContext(isolated = false) {
+  const tracked = isolated
+    ? undefined
+    : new Set(
+        execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
+          .split("\0")
+          .filter(Boolean),
+      );
   const config = JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"));
   const envNames = new Set<string>([
     ...Object.keys(config.vars ?? {}),
@@ -28,32 +33,43 @@ export function agentsContext() {
       (b) => b.name,
     ),
   ]);
-  for (const file of readdirSync("gateway", {
-    recursive: true,
-    encoding: "utf8",
-  })) {
-    if (!file.endsWith(".ts") || ignored.test(file)) continue;
-    const source = readFileSync(`gateway/${file}`, "utf8");
-    if (file === "env.ts")
-      for (const match of source.matchAll(/^\s*([A-Z][A-Z0-9_]+)\??:/gm))
-        if (match[1]) envNames.add(match[1]);
-    for (const match of source.matchAll(/\benv\.([A-Z][A-Z0-9_]+)\b/g))
-      if (match[1]) envNames.add(match[1]);
+  const api = new API();
+  try {
+    const path = "gateway/env.ts";
+    using lease = api.createSourceFile(path, readFileSync(path, "utf8"));
+    for (const node of lease.sourceFile.statements) {
+      if (!ast.isInterfaceDeclaration(node) || node.name.text !== "Env")
+        continue;
+      for (const member of node.members)
+        if (
+          ast.isPropertySignatureDeclaration(member) &&
+          ast.isIdentifier(member.name)
+        )
+          envNames.add(member.name.text);
+    }
+  } finally {
+    api.close();
   }
   return {
-    exists: existsSync,
+    exists: (path: string) =>
+      existsSync(path) &&
+      (!tracked ||
+        tracked.has(path) ||
+        [...tracked].some((f) => f.startsWith(path.replace(/\/$/, "") + "/"))),
     isIgnored: (path: string) => ignored.test(path),
     roots: new Set(
       readdirSync(".", { withFileTypes: true })
-        .filter((e) => e.isDirectory() && !ignored.test(e.name))
+        .filter(
+          (e) =>
+            e.isDirectory() &&
+            !ignored.test(e.name) &&
+            (!tracked || [...tracked].some((f) => f.startsWith(e.name + "/"))),
+        )
         .map((e) => e.name)
         .sort(),
     ),
     npmScripts: new Set(Object.keys(scripts)),
     envNames,
-    migrationTags: config.migrations.map(
-      (m: { tag: string }) => m.tag,
-    ) as string[],
   };
 }
 
@@ -163,19 +179,13 @@ export function lintAgentsDoc(src: string, ctx: AgentsLintContext): string[] {
   return errors;
 }
 
-export function stagedAgents() {
-  const src = execFileSync("git", ["show", ":AGENTS.md"], { encoding: "utf8" });
-  if (src !== readFileSync("AGENTS.md", "utf8"))
-    throw Error("请先对齐 AGENTS.md 工作区与暂存区。");
-  return src;
-}
 if (import.meta.main) {
-  const errors = lintAgentsDoc(
+  const { run } = await import("./review-inputs");
+  await run(
     process.argv.includes("--staged")
-      ? stagedAgents()
-      : readFileSync("AGENTS.md", "utf8"),
-    agentsContext(),
+      ? { kind: "index" }
+      : { kind: "worktree" },
+    "agents",
+    true,
   );
-  if (errors.length) throw Error(errors.join("\n"));
-  console.log("[agents-lint] PASS");
 }

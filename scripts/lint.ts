@@ -1156,11 +1156,23 @@ if (import.meta.main) {
     "gateway/wrangler.jsonc",
     configErrors(JSON.parse(readFileSync("gateway/wrangler.jsonc", "utf8"))),
   );
-  for (const error of lintAllPrompts({ meta, catalogTools: tools })) {
+  const warnings: string[] = [];
+  const promptErrors = lintAllPrompts({ meta, catalogTools: tools, warnings });
+  for (const warning of new Set(warnings)) console.warn(warning);
+  for (const error of promptErrors) {
     const [, key = "prompt", reason = "提示词不符合规则"] =
       error.match(/^([\w.\[\]:-]+): (.+)/) ?? [];
     report(
-      diagnostic("lintAllPrompts", "catalog/tools.json", "#/" + key, reason),
+      diagnostic(
+        "lintAllPrompts",
+        key.startsWith("hub")
+          ? "gateway/codemode/prompts.ts"
+          : key.includes("instructions")
+            ? "catalog/meta.json"
+            : "catalog/tools.json",
+        "#/" + key,
+        reason,
+      ),
     );
   }
   const context = agentsContext();
@@ -1175,7 +1187,12 @@ if (import.meta.main) {
   }
   for (const error of lintAgentsDoc(readFileSync("AGENTS.md", "utf8"), context))
     report(
-      diagnostic("lintAgentsDoc", "AGENTS.md", error.match(/\d+/)?.[0] ?? "#"),
+      diagnostic(
+        "lintAgentsDoc",
+        "AGENTS.md",
+        error.match(/\d+/)?.[0] ?? "#",
+        error,
+      ),
     );
   staleExemptionErrors(
     exemptionEntries(),

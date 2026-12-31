@@ -101,7 +101,8 @@ it("Wave 2 restricts recent history to self and observes an external profile at 
     expect([endpoint, input]).toEqual(["history", { uid: "3", type: 0 }]);
     return input.uid;
   });
-  expect(() => own.check()).toThrow(/evidence_missing/);
+  expect(own.check()).toEqual([]);
+  expect(() => recent.check()).toThrow(/evidence_missing/);
   const other = await scenario({
     view: "profile",
     uid: "4",
