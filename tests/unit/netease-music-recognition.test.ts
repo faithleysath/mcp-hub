@@ -110,6 +110,7 @@ it("WAV defaults to fingerprint and manual lyrics recognition sends only the sel
   const args = { file_id, offset_sec: 1, duration_sec: 2 } as const;
   expect(await recognize_track(args, ctx)).toMatchObject({
     matches: [],
+    no_match_reason: 10,
     engine: "fingerprint",
   });
   expect(requests[0]?.rawdata).toBe(fingerprint(wav(source, 1, 2)));
@@ -121,6 +122,24 @@ it("WAV defaults to fingerprint and manual lyrics recognition sends only the sel
       encodeWav(tone.slice(8000)),
     ),
   ).toBe(true);
+  ctx.anon.request = async () => ({
+    data: {
+      result: [
+        {
+          song: {
+            id: 1,
+            name: "sample",
+            duration: 3456,
+            album: { id: 2, name: "record" },
+            artists: [{ id: 3, name: "artist" }],
+          },
+        },
+      ],
+    },
+  });
+  expect(await recognize_track(args, ctx)).toMatchObject({
+    matches: [{ album_id: "2", artist_ids: ["3"], duration_ms: 3456 }],
+  });
   ctx.anon.request = async () => ({ data: { result: null } });
   await expect(
     recognize_track({ ...args, engine: "unifymatch" }, ctx),

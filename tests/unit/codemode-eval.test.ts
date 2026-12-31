@@ -81,6 +81,7 @@ const file = {
   kind: "text",
   mime_type: "text/plain",
   source_service: "files",
+  etag: "fixture",
   size_bytes: 10,
   created_at: now - 1,
   expires_at: now + 10000,

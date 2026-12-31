@@ -232,6 +232,7 @@ it("joins privileges by id, filters albums and retains the complete detail card"
     al: { id: 2, name: "record", picUrl: "https://example.org/art" },
     mv: 8,
     alia: ["alias"],
+    originCoverType: 2,
     publishTime: 100,
   };
   const request = vi.fn(async (key: string) =>
@@ -245,6 +246,8 @@ it("joins privileges by id, filters albums and retains the complete detail card"
               st: -100,
               pl: 0,
               maxBrLevel: "hires",
+              dl: 0,
+              downloadMaxBrLevel: "standard",
               freeTrialPrivilege: { cannotListenReason: 1 },
             },
           ],
@@ -267,10 +270,13 @@ it("joins privileges by id, filters albums and retains the complete detail card"
       artist_ids: ["9"],
       mv_id: "8",
       alias: ["alias"],
+      origin_cover_type: 2,
       publish_time_ms: 100,
       privileges: {
         playable: false,
         max_quality: "hires",
+        download_bitrate: 0,
+        download_quality: "standard",
         cannot_listen_reason: 1,
       },
     });
@@ -284,6 +290,134 @@ it("joins privileges by id, filters albums and retains the complete detail card"
       ).items[0]?.id,
     ).toBe("6");
     expect(request).toHaveBeenCalledTimes(2);
+    expect(
+      await handlers.get_playlist(
+        { playlist_id: "1", view: "filter_tracks", query: "ALIAS" },
+        ctx,
+      ),
+    ).toMatchObject({ items: [{ id: "6" }], total_count: 1 });
+  } finally {
+    db.close();
+  }
+});
+it("forwards only the selected discovery and catalog filters and returns nested style IDs", async () => {
+  const { ctx, db } = setup();
+  const request = vi.fn(
+    async (key: string) =>
+      ({
+        styles: {
+          data: {
+            tags: [
+              {
+                tagId: 1,
+                tagName: "parent",
+                childrenTags: [{ tagId: 2, tagName: "child" }],
+              },
+            ],
+          },
+        },
+        artists: { artists: [], total: 0 },
+        playlists: { playlists: [] },
+        newAlbums: { albums: [] },
+        newSongs: { data: [] },
+        mvs: { data: [] },
+        artistSongs: { songs: [], total: 20 },
+        programs: { programs: [], count: 12 },
+        mvPlayback: { data: { id: 1, code: 404, r: 480 } },
+        cloudCheck: { songId: 1, needUpload: false },
+        nosAlloc: { result: { resourceId: 2 } },
+        cloudInfo: { songId: 3 },
+        cloudPublish: {},
+      })[key],
+  );
+  ctx.anon = { request };
+  ctx.user!.api = { request };
+  try {
+    const discover = async (args: object) =>
+      handlers.discover_music(
+        schema("discover_music").parse(args) as never,
+        ctx,
+      );
+    expect(await discover({ mode: "styles" })).toMatchObject({
+      items: [{ id: "1", children: [{ id: "2", name: "child" }] }],
+      total_count: 1,
+    });
+    for (const [args, key, body] of [
+      [{ mode: "new_songs", area: "KR" }, "newSongs", { areaId: 16 }],
+      [{ mode: "new_albums", area: "ZH" }, "newAlbums", { area: "ZH" }],
+      [
+        { mode: "artists", area: "JP", type: "female", initial: "a" },
+        "artists",
+        { area: 8, type: 2, initial: 65 },
+      ],
+      [{ mode: "playlists", order: "new" }, "playlists", { order: "new" }],
+      [
+        { mode: "mvs", mv_area: "内地", mv_type: "现场版", mv_order: "最新" },
+        "mvs",
+        {
+          tags: JSON.stringify({ 地区: "内地", 类型: "现场版", 排序: "最新" }),
+        },
+      ],
+    ] as const) {
+      await discover(args);
+      expect(request).toHaveBeenLastCalledWith(
+        key,
+        expect.objectContaining(body),
+        ctx.signal,
+      );
+    }
+    expect(
+      schema("discover_music").safeParse({ mode: "styles", area: "JP" })
+        .success,
+    ).toBe(false);
+    for (const [view, filter, count] of [
+      ["artist_songs", { order: "time" }, 20],
+      ["podcast_programs", { asc: true }, 12],
+      ["mv_playback_url", { r: 480 }, null],
+    ] as const) {
+      const result = await handlers.get_catalog_entity(
+        schema("get_catalog_entity").parse({
+          view,
+          id: "1",
+          ...filter,
+        }) as never,
+        ctx,
+      );
+      expect(request).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.objectContaining(filter),
+        ctx.signal,
+      );
+      if (count !== null) expect(result.total_count).toBe(count);
+    }
+    vi.mocked(ctx.readBytes).mockResolvedValue({
+      bytes: new Uint8Array([255, 251, 144, 0]),
+      file: { name: "demo.mp3", mime_type: "audio/mpeg" },
+    } as Awaited<ReturnType<typeof ctx.readBytes>>);
+    const metadata = { song: "track", artist: "artist", album: "album" };
+    const upload = {
+      action: "upload",
+      file_id: "f_123456789012",
+      confirm_upload: true,
+      ...metadata,
+    };
+    await handlers.manage_cloud(
+      schema("manage_cloud").parse(upload) as never,
+      ctx,
+    );
+    expect(request).toHaveBeenCalledWith(
+      "cloudInfo",
+      expect.objectContaining(metadata),
+      ctx.signal,
+    );
+    expect(
+      schema("manage_cloud").safeParse({
+        action: "match",
+        song_id: "1",
+        adjust_song_id: "2",
+        artist: "artist",
+      }).success,
+    ).toBe(false);
   } finally {
     db.close();
   }
@@ -317,12 +451,27 @@ it("projects observed read shapes with scoped permissions and compact pages", as
   const data: Record<string, object> = {
     library: { playlist: [mix, { id: 5, userId: 6 }] },
     publicPlaylists: { playlist: [{ ...mix, privacy: 0 }] },
-    myProfile: { profile, level: 6, createDays: 500, listenSongs: 21 },
+    myProfile: {
+      profile: { ...profile, peopleCanSeeMyPlayRecord: false },
+      level: 6,
+      createDays: 500,
+      listenSongs: 21,
+    },
+    recentTracks: {
+      data: { list: [{ data: song, playTime: 123 }], total: 123 },
+    },
     publicUser: { profile, level: 6 },
-    level: { data: { nowPlayCount: 20, nextPlayCount: 30 } },
-    subcount: { artistCount: 9 },
-    vip: { data: { associator: { expireTime: 123 }, redVipLevel: 2 } },
-    followers: { followeds: [profile], more: false },
+    level: { data: { nowPlayCount: 20, nextPlayCount: 30, progress: 0.6 } },
+    subcount: { artistCount: 9, createDjRadioCount: 2 },
+    vip: {
+      data: {
+        associator: { expireTime: 123 },
+        redplus: { expireTime: 456 },
+        musicPackage: { expireTime: 789 },
+        redVipLevel: 2,
+      },
+    },
+    followers: { followeds: [profile], more: false, total: 12 },
     cloud: {
       size: 200,
       maxSize: 500,
@@ -357,6 +506,7 @@ it("projects observed read shapes with scoped permissions and compact pages", as
     },
     intelligence: { data: [{ songInfo: song, recommended: false }] },
     mv: {
+      subed: false,
       data: { id: 8, artistName: "artist", playCount: 9, brs: [{ br: 720 }] },
     },
     mvPlayback: { data: { id: 8, code: 404, url: null, r: 720 } },
@@ -366,6 +516,7 @@ it("projects observed read shapes with scoped permissions and compact pages", as
     },
     episode: {
       program: {
+        liked: true,
         id: 10,
         dj: profile,
         mainSong: { id: 2, duration: 455 },
@@ -376,6 +527,7 @@ it("projects observed read shapes with scoped permissions and compact pages", as
       data: {
         id: 9,
         programCount: 4,
+        subed: true,
         dj: profile,
         category: "talk",
         subCount: 6,
@@ -383,7 +535,12 @@ it("projects observed read shapes with scoped permissions and compact pages", as
     },
     suggestions: { result: { songs: [song], artists: [artist] } },
     hotDetail: { data: { itemList: [{ searchWord: "demo", score: 12 }] } },
-    search: { result: { songs: [{ ...song, lyrics: ["<em>demo</em>"] }] } },
+    search: {
+      result: {
+        songCount: 51,
+        songs: [{ ...song, lyrics: ["x".repeat(58) + "<em>demo</em>"] }],
+      },
+    },
     relations: { data: { blocks: [{ rnData: { simSongs: [song] } }] } },
     charts: {
       list: range(30).map((id) => ({
@@ -479,7 +636,11 @@ it("projects observed read shapes with scoped permissions and compact pages", as
           subscribed_playlist_count: 1,
           level: 6,
           vip_expires_at: 123,
-          subscriptions: { artists: 9 },
+          subscriptions: { artists: 9, created_podcasts: 2 },
+          svip_expires_at: 456,
+          music_package_expires_at: 789,
+          level_progress: { progress: 0.6 },
+          public_play_record: false,
         },
       ],
       [
@@ -497,7 +658,7 @@ it("projects observed read shapes with scoped permissions and compact pages", as
       [
         "list_library",
         { view: "followers" },
-        { items: [{ id: "3", followers: 12 }] },
+        { total_count: 12, items: [{ id: "3", followers: 12 }] },
       ],
       [
         "list_library",
@@ -519,6 +680,11 @@ it("projects observed read shapes with scoped permissions and compact pages", as
         "get_recommendations",
         { mode: "daily_tracks" },
         { items: [{ recommend_reason: "demo" }] },
+      ],
+      [
+        "get_listening_history",
+        { view: "recent_tracks" },
+        { total_count: 123, items: [{ id: "2", played_at: 123 }] },
       ],
       [
         "get_listening_history",
@@ -545,12 +711,18 @@ it("projects observed read shapes with scoped permissions and compact pages", as
       [
         "get_catalog_entity",
         { view: "mv", id: "8" },
-        { entity: { artists: ["artist"], resolutions: [720] } },
+        {
+          entity: {
+            subscribed: false,
+            artists: ["artist"],
+            resolutions: [720],
+          },
+        },
       ],
       [
         "get_catalog_entity",
         { view: "mv_playback_url", id: "8" },
-        { playback: { url: null, resolution: 720 } },
+        { playback: { url: null, resolution: 720, code: 404 } },
       ],
       [
         "get_catalog_entity",
@@ -567,13 +739,18 @@ it("projects observed read shapes with scoped permissions and compact pages", as
       [
         "get_catalog_entity",
         { view: "podcast_episode", id: "10" },
-        { entity: { main_song_id: "2", play_count: 9 } },
+        { entity: { main_song_id: "2", play_count: 9, liked: true } },
       ],
       [
         "get_catalog_entity",
         { view: "podcast", id: "9" },
         {
-          entity: { program_count: 4, creator_name: "name", category: "talk" },
+          entity: {
+            subscribed: true,
+            program_count: 4,
+            creator_name: "name",
+            category: "talk",
+          },
         },
       ],
       [
@@ -589,7 +766,7 @@ it("projects observed read shapes with scoped permissions and compact pages", as
       [
         "search_music",
         { mode: "lyrics", query: "demo" },
-        { items: [{ lyric_match: "demo" }] },
+        { total_count: 51, items: [{ lyric_match: "x".repeat(58) + "de" }] },
       ],
       [
         "get_track",
@@ -751,6 +928,11 @@ it("confirms reverse head insertion, then discards only deleted playlist snapsho
       );
     const one = await add(["1"]);
     const many = await add(["2", "1", "3", "4"]);
+    expect(many).toMatchObject({
+      added_count: 3,
+      removed_count: 0,
+      skipped_ids: ["1"],
+    });
     expect(request).toHaveBeenCalledWith(
       "editTracks",
       expect.objectContaining({ trackIds: '["2","3","4"]' }),
@@ -813,8 +995,13 @@ it.each([20, 21])(
       set([...track_ids, "99"]);
       const removed = await edit({
         action: "remove",
-        track_ids,
+        track_ids: [...track_ids, "101"],
         confirm_bulk: n > 20,
+      });
+      expect(removed).toMatchObject({
+        removed_count: n,
+        added_count: 0,
+        skipped_ids: ["101"],
       });
       set(["100"]);
       await expect(
@@ -945,6 +1132,9 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
     lyrics: {
       lrc: { lyric: '{"t":0,"c":[]}\n[00:00]' },
       yrc: { lyric: "timed" },
+      klyric: { lyric: "karaoke" },
+      ytlrc: { lyric: "translated" },
+      yromalrc: { lyric: "romanized" },
     },
   };
   const request = vi.fn(async (key: string, _args: Input) => data[key]);
@@ -1048,7 +1238,13 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
           ctx,
         )
       ).lyrics,
-    ).toMatchObject({ lrc: expect.stringContaining('"t":0'), yrc: "timed" });
+    ).toMatchObject({
+      lrc: expect.stringContaining('"t":0'),
+      yrc: "timed",
+      klyric: "karaoke",
+      ytlrc: "translated",
+      yromalrc: "romanized",
+    });
     expect(request).toHaveBeenCalledWith(
       "lyrics",
       expect.objectContaining({ yv: 0, lv: 0, tv: 0, rv: 0, cp: false }),
@@ -2073,6 +2269,18 @@ it("checks short links at every hop without credentials or query leakage", async
         { view: "resolve_link", link: "https://163cn.tv/abc?secret=test" },
         ctx,
       );
+    for (const [link, resource_type] of [
+      [
+        "分享 http://music.163.com/m/share/user/home?id=7（来自客户端）",
+        "user",
+      ],
+      ["https://music.163.com/share/radio/7", "djradio"],
+      ["https://y.music.163.com/#/user/home?id=7", "user"],
+    ] as const) {
+      expect(
+        await handlers.get_catalog_entity({ view: "resolve_link", link }, ctx),
+      ).toMatchObject({ id: "7", resource_type });
+    }
     await expect(resolve()).rejects.toThrow("INVALID_ARGUMENTS");
     const result = await resolve();
     expect(result.id).toBe("9");

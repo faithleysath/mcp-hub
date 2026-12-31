@@ -66,7 +66,15 @@ function mp3Frame(bytes: Uint8Array) {
     (rate & 12) !== 12
   );
 }
-export async function uploadSong(c: NeteaseContext, id: string) {
+export async function uploadSong(
+  c: NeteaseContext,
+  id: string,
+  metadata: {
+    song?: string | undefined;
+    artist?: string | undefined;
+    album?: string | undefined;
+  },
+) {
   const u = user(c),
     signal = c.signal;
   const { file, bytes } = await c.readBytes(id, {
@@ -117,9 +125,9 @@ export async function uploadSong(c: NeteaseContext, id: string) {
         md5,
         songid,
         filename: file.name,
-        song,
-        artist: "未知艺术家",
-        album: "未知专辑",
+        song: metadata.song ?? song,
+        artist: metadata.artist ?? "未知艺术家",
+        album: metadata.album ?? "未知专辑",
         bitrate,
         resourceId,
       },

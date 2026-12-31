@@ -16,7 +16,7 @@ const page = {
   limit,
 };
 const filter = {
-  query: query.optional().describe("按歌名、艺人或专辑筛选"),
+  query: query.optional().describe("按歌名、别名、艺人或专辑筛选"),
   since: z.int().nonnegative().optional().describe("加入时间下限，毫秒时间戳"),
   before: z
     .int()
@@ -40,6 +40,11 @@ const base = {
 };
 const list = {
   ...base,
+  total_count: z
+    .int()
+    .nullable()
+    .optional()
+    .describe("过滤后总条数，上游未给出且无法计算时为空"),
   items: z.array(card).describe("本页资源卡片"),
   next_offset: z.int().nullable().describe("续页起点，末页为空"),
 };
@@ -117,6 +122,7 @@ export const tools = [
         .describe("根据文件内容识别的音频格式"),
       offset_sec: z.number().describe("请求片段距文件开头的秒数"),
       duration_sec: z.int().describe("本次识别窗口长度，单位秒"),
+      no_match_reason: z.int().optional().describe("无候选时上游提供的原因码"),
       matches: z
         .array(
           z
@@ -126,6 +132,12 @@ export const tools = [
               artists: z
                 .array(z.string().describe("艺人署名"))
                 .describe("演唱或演奏者名单"),
+              album_id: id.optional().describe("专辑编号"),
+              artist_ids: z
+                .array(id)
+                .optional()
+                .describe("按署名顺序返回有编号的歌手"),
+              duration_ms: z.int().optional().describe("原曲时长，毫秒"),
               album: text.describe("所属专辑名称，未提供时为空"),
               start_time_ms: num.describe(
                 "片段起点相对原曲开头的毫秒偏移，可为负，未定位时为空",
@@ -217,7 +229,7 @@ export const tools = [
     name: "discover_music",
     title: "榜单、精选与曲风",
     description:
-      "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
+      "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。普通歌单可按标签和排序查找，新歌和新碟可选地区。查细分曲风歌曲先从 styles 的 children 取编号。",
     openWorld: true,
     input: z
       .strictObject({
@@ -240,22 +252,73 @@ export const tools = [
         tag: playlistTagSchema
           .optional()
           .describe("官方歌单标签白名单中的标签"),
-        style_id: id.optional().describe("曲风编号"),
+        style_id: id
+          .optional()
+          .describe("从 styles 父项或 children 取曲风编号"),
+        area: z
+          .enum(["ALL", "ZH", "EA", "JP", "KR", "OTHER"])
+          .optional()
+          .describe(
+            "新歌、新碟或歌手地区，依次为全部、华语、欧美、日本、韩国、其他，其他仅限歌手",
+          ),
+        type: z
+          .enum(["all", "male", "female", "group"])
+          .optional()
+          .describe("歌手类别，默认全部"),
+        initial: z
+          .string()
+          .regex(/^[a-zA-Z#]$/)
+          .optional()
+          .describe("歌手首字母，# 表示其他"),
+        order: z
+          .enum(["hot", "new"])
+          .optional()
+          .describe("普通歌单按热门或最新排序，默认热门"),
+        mv_area: z
+          .enum(["全部", "内地", "港台", "欧美", "日本", "韩国"])
+          .optional()
+          .describe("MV 地区，默认全部"),
+        mv_type: z
+          .enum(["全部", "官方版", "原生", "现场版", "网易出品"])
+          .optional()
+          .describe("MV 类型，默认全部"),
+        mv_order: z
+          .enum(["上升最快", "最热", "最新"])
+          .optional()
+          .describe("MV 排序，默认上升最快"),
       })
       .refine(
         (a) =>
           a.mode === "playlist_tags"
             ? fields(a, [])
-            : fields(a, a.mode === "style_songs" ? ["style_id"] : [], [
+            : (a.area !== "OTHER" || a.mode === "artists") &&
+              fields(a, a.mode === "style_songs" ? ["style_id"] : [], [
                 ...paging,
-                ...(["playlists", "highquality_playlists"].includes(a.mode)
-                  ? ["tag"]
-                  : []),
+                ...((
+                  {
+                    playlists: ["tag", "order"],
+                    highquality_playlists: ["tag"],
+                    new_songs: ["area"],
+                    new_albums: ["area"],
+                    artists: ["area", "type", "initial"],
+                    mvs: ["mv_area", "mv_type", "mv_order"],
+                  } as Record<string, string[]>
+                )[a.mode] ?? []),
               ]),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
       ...list,
+      items: z
+        .array(
+          card.extend({
+            children: z
+              .array(card.pick({ id: true, name: true }))
+              .optional()
+              .describe("可直接按编号查歌的子曲风"),
+          }),
+        )
+        .describe("本页资源卡片"),
       tags: z.array(z.string()).optional().describe("可用于筛选歌单的标签"),
     }),
   }),
@@ -280,7 +343,10 @@ export const tools = [
           .describe("查看内容"),
         track_ids: ids.max(30).optional().describe("详情或播放的歌曲编号列表"),
         track_id: id.optional().describe("单曲编号"),
-        include_yrc: z.boolean().optional().describe("歌词是否包含逐字时间轴"),
+        include_yrc: z
+          .boolean()
+          .optional()
+          .describe("是否加查逐字时间轴和对应译文、罗马音"),
         quality: z
           .enum([
             "standard",
@@ -425,7 +491,16 @@ export const tools = [
           .min(1)
           .max(2048)
           .optional()
-          .describe("网易云音乐分享链接"),
+          .describe("网易云音乐官方链接或含链接的分享文案"),
+        order: z
+          .enum(["hot", "time"])
+          .optional()
+          .describe("歌手歌曲按热度或时间排序，默认热度"),
+        asc: z.boolean().optional().describe("播客节目是否从最早一期开始"),
+        r: z
+          .literal([240, 480, 720, 1080])
+          .optional()
+          .describe("MV 播放清晰度，默认 1080 像素"),
         ...page,
       })
       .refine(
@@ -441,8 +516,17 @@ export const tools = [
                   "podcast_programs",
                   "album",
                 ].includes(a.view)
-                  ? paging
-                  : [],
+                  ? [
+                      ...paging,
+                      ...(a.view === "artist_songs"
+                        ? ["order"]
+                        : a.view === "podcast_programs"
+                          ? ["asc"]
+                          : []),
+                    ]
+                  : a.view === "mv_playback_url"
+                    ? ["r"]
+                    : [],
               ),
         "请核对所选分支的参数与确认条件",
       ),
@@ -460,6 +544,7 @@ export const tools = [
         .strictObject({
           id: id.describe("平台资源编号，保留数字字符串"),
           url: text.describe("本人临时播放链接，不可用时为空"),
+          code: num.optional().describe("上游播放状态码"),
           resolution: num.describe("实际清晰度，像素高度"),
           expires_in_sec: num.describe("有效秒数"),
         })
@@ -561,9 +646,16 @@ export const tools = [
       subscribed_playlist_count: num.describe("收藏歌单数，未取全时为空"),
       ...profileFields,
       vip_expires_at: num.optional().describe("黑胶会员到期时间，毫秒时间戳"),
+      svip_expires_at: num.optional().describe("黑胶 SVIP 到期毫秒时间戳"),
+      music_package_expires_at: num.optional().describe("音乐包到期毫秒时间戳"),
+      public_play_record: z
+        .boolean()
+        .optional()
+        .describe("他人能否查看听歌记录"),
       red_vip_level: num.optional().describe("黑胶会员等级"),
       level_progress: z
         .strictObject({
+          progress: z.number().nullable().describe("升级进度，0 到 1"),
           plays: num.describe("当前等级累计听歌数"),
           required_plays: num.describe("升至下一级所需听歌数"),
           login_days: num.describe("已累计登录天数"),
@@ -573,6 +665,7 @@ export const tools = [
         .describe("当前听歌数、登录天数与下一级门槛"),
       subscriptions: z
         .strictObject({
+          created_podcasts: num.describe("自建播客数"),
           artists: num.describe("收藏歌手数"),
           podcasts: num.describe("已订阅播客数"),
           mvs: num.describe("已收藏音乐视频数"),
@@ -645,7 +738,6 @@ export const tools = [
       ...list,
       used_bytes: num.optional().describe("云盘已用字节数"),
       max_bytes: num.optional().describe("云盘容量，字节"),
-      total_count: num.optional().describe("云盘歌曲总数"),
     }),
   }),
   readTool({
@@ -801,7 +893,7 @@ export const tools = [
     name: "manage_cloud",
     title: "管理云盘歌曲",
     description:
-      "确认后上传授权 MP3 或删除至多二十首歌曲，也可纠正或取消匹配。当前编号用 list_library 查云盘。",
+      "确认后上传授权 MP3 或删除至多二十首歌曲，也可纠正或取消匹配。当前编号用 list_library 查云盘。上传可指定曲名、艺人和专辑，未填艺人或专辑时标为未知。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -814,6 +906,27 @@ export const tools = [
         file_id: fileId
           .optional()
           .describe("上传时提供储物柜文件编号，仅支持不超过 8 MiB 的 MP3"),
+        song: z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("上传曲名，默认取文件名去掉扩展名"),
+        artist: z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("上传歌曲的艺术家署名"),
+        album: z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("上传歌曲所属专辑"),
         confirm_upload: z
           .boolean()
           .optional()
@@ -837,8 +950,11 @@ export const tools = [
       .refine(
         (a) =>
           a.action === "upload"
-            ? fields(a, ["file_id", "confirm_upload"]) &&
-              a.confirm_upload === true
+            ? fields(
+                a,
+                ["file_id", "confirm_upload"],
+                ["song", "artist", "album"],
+              ) && a.confirm_upload === true
             : a.action === "match"
               ? fields(a, ["song_id", "adjust_song_id"])
               : fields(a, ["song_ids", "confirm_delete"]) &&
@@ -976,6 +1092,9 @@ export const tools = [
       snapshot_id: z
         .string()
         .describe("本次曲目变更的撤回凭据，仅对应当前歌单。"),
+      added_count: z.int().describe("已确认新增的曲目数"),
+      removed_count: z.int().describe("已确认移除的曲目数"),
+      skipped_ids: z.array(id).describe("添加时已在歌单或移除时不存在的编号"),
       track_count: z.int().describe("变更后的歌单曲目数"),
     }),
   }),

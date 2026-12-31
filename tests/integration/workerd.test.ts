@@ -190,10 +190,9 @@ async function fixture(
     throw err;
   }
 }
-it("workerd: tomato-novel discovery detail pages stay within the structured budget", async () => {
+it.each(["tomato-novel", "files"])("workerd: %s discovery detail pages stay within the structured budget", async (service) => {
   const { mf, rpc } = await fixture();
   try {
-    const service = "tomato-novel";
     const expected = catalog
       .find((e) => e.slug === service)!
       .tools.map((t) => service + "." + t.name);
@@ -234,9 +233,12 @@ it("workerd: tomato-novel discovery detail pages stay within the structured budg
       expect(seen.length).toBeLessThanOrEqual(expected.length);
     } while (cursor);
     expect(seen.toSorted()).toEqual(expected.toSorted());
-    if (process.env.TOMATO_DISCOVERY_CAPTURE)
+    const capture = service === "files"
+      ? process.env.FILES_DISCOVERY_CAPTURE
+      : process.env.TOMATO_DISCOVERY_CAPTURE;
+    if (capture)
       writeFileSync(
-        process.env.TOMATO_DISCOVERY_CAPTURE,
+        capture,
         JSON.stringify({ compact, details, pages }),
       );
   } finally {
@@ -564,6 +566,8 @@ it("workerd: netease-music companion files share storage, quota and resource bou
       ["/mcp/tomato-novel", "put_file"],
       [path, "delete_files"],
       [path, "list_files"],
+      [path, "list_links"],
+      ["/mcp/tomato-novel", "list_links"],
     ] as const)
       expect(
         JSON.parse(await (await rpc(to, {}, name)).text()).error.code,
@@ -1595,6 +1599,9 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     expect(file.file_id).toMatch(/^f_[0-9a-z]{12}$/);
     const { link } = await call("create_link", { file_id: file.file_id });
     expect(link.link_id).toMatch(/^l_[0-9a-z]{12}$/);
+    expect((await call("list_links", {})).items).toContainEqual(
+      expect.objectContaining({ link_id: link.link_id }),
+    );
     expect(link.url).toMatch(/\/d\/[\w-]{43}$/);
     expect(await call("revoke_link", { link_id: link.link_id })).toMatchObject({
       revoked: 1,

@@ -54,7 +54,18 @@ export function bookCards(json: unknown) {
 }
 
 export function detailFields(d: Record<string, unknown>) {
+  const rank = asRecord(d.dianfeng_rank_label);
   return {
+    forum_id: idText(d.forum_id),
+    first_chapter_item_id: idText(d.first_chapter_item_id),
+    first_chapter_title: cleanText(d.first_chapter_title, 200) || undefined,
+    finish_rate_10: cleanText(d.finish_rate_10, 32) || undefined,
+    dianfeng_rank_label: d.dianfeng_rank_label
+      ? {
+          main: cleanText(asRecord(rank.main).content, 80),
+          sub: cleanText(asRecord(rank.sub).content, 80),
+        }
+      : undefined,
     read_count: optionalInt(
       d.read_count ?? asRecord(d.reader_schema).read_count,
     ),
@@ -93,14 +104,49 @@ export function detailBook(bookId: string, raw: unknown, now = Date.now()) {
 
 export function parseAuthorData(authorId: string, raw: unknown) {
   const d = asRecord(raw);
+  const tag = asRecord(d.user_read_time_tag);
   const books = collectBookCards(d.author_book_info ?? [], 50);
   return {
     author_id: String(d?.user_id ?? authorId),
     name: cleanText(d?.user_name || d?.author_name || d?.name, 100),
     bio: cleanText(
-      d?.author_desc || d?.abstract || d?.desc || d?.introduction,
+      d?.author_desc ||
+        d?.description ||
+        d?.abstract ||
+        d?.desc ||
+        d?.introduction,
       1000,
     ),
+    stats: {
+      read_book_num: optionalInt(d.read_book_num),
+      read_book_time: optionalInt(d.read_book_time),
+      recv_digg_num: optionalInt(d.recv_digg_num),
+      fans_num: optionalInt(d.fans_num),
+      follow_user_num: optionalInt(d.follow_user_num),
+      ugc_read_book_count: optionalInt(d.ugc_read_book_count),
+      ugc_savior_comment_count: optionalInt(d.ugc_savior_comment_count),
+      has_medal: optionalFlag(d.has_medal),
+      is_vip: optionalFlag(d.is_vip),
+      is_pub_vip: optionalFlag(d.is_pub_vip),
+      is_story_vip: optionalFlag(d.is_story_vip),
+      is_ad_free_vip: optionalFlag(d.is_adFree_vip),
+      is_official_cert: optionalFlag(d.is_official_cert),
+      is_cp: optionalFlag(d.is_cp),
+      is_author: optionalFlag(d.is_author),
+      author_type: optionalInt(d.author_type),
+      user_avatar: cleanText(d.user_avatar, 512) || undefined,
+      expand_user_avatar: cleanText(d.expand_user_avatar, 512) || undefined,
+    },
+    user_read_time_tag: d.user_read_time_tag
+      ? {
+          read_time_this_month:
+            cleanText(tag.read_time_this_month, 80) || undefined,
+          read_time_this_month_rank:
+            cleanText(tag.read_time_this_month_rank, 80) || undefined,
+          read_minute_total: optionalInt(tag.read_minute_total),
+          schema: cleanText(tag.schema, 512) || undefined,
+        }
+      : undefined,
     book_num: toInt(d?.author_book_num, books.length),
     books,
   };
@@ -285,15 +331,30 @@ export function parseSuggestions(json: unknown) {
     .slice(0, 20);
 }
 
+export function searchTab(json: unknown, tabType: number) {
+  return asArray(asRecord(json).search_tabs)
+    .map(asRecord)
+    .find((t) => Number(t.tab_type) === tabType);
+}
 export function parseSearchBooks(json: unknown, tabType?: number) {
   const root = asRecord(json);
   if (Array.isArray(root.search_tabs)) {
     if (tabType !== undefined) {
-      const wanted = asArray(root.search_tabs)
-        .map(asRecord)
-        .find((t) => Number(t.tab_type) === tabType);
-      if (wanted && Array.isArray(wanted.data))
-        return collectBookCards(wanted.data, 50);
+      const wanted = searchTab(root, tabType);
+      if (wanted && Array.isArray(wanted.data)) {
+        const seen = new Set<string>();
+        const books = [];
+        for (const cell of wanted.data) {
+          const use_recommend = optionalFlag(asRecord(cell).use_recommend);
+          for (const card of collectBookCards(cell, 50)) {
+            if (seen.has(card.book_id)) continue;
+            seen.add(card.book_id);
+            books.push({ ...card, use_recommend });
+            if (books.length === 50) return books;
+          }
+        }
+        return books;
+      }
       if (wanted && wanted.data === null) return [];
     }
     const cards = collectBookCards(root.search_tabs, 50);
@@ -320,12 +381,12 @@ export function rawCommunityListLength(json: unknown, kind?: string): number {
   return 0;
 }
 
-function optionalInt(value: unknown) {
+export function optionalInt(value: unknown) {
   if (value == null || value === "") return undefined;
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
 }
-function optionalFlag(value: unknown) {
+export function optionalFlag(value: unknown) {
   return value == null ? undefined : toFlag(value);
 }
 function replyText(raw: unknown) {
@@ -709,6 +770,10 @@ export function parseMessageItems(
     sender_name?: string;
     sender_user_id?: string | undefined;
     item_id?: string | undefined;
+    service_id?: number | undefined;
+    group_id?: string | undefined;
+    relative_id?: string | undefined;
+    post_id?: string | undefined;
     reply_id?: string | undefined;
     origin_content?: string | undefined;
     time: string;
@@ -798,6 +863,10 @@ export function parseMessageItems(
           senderInfo.user_id,
       ),
       item_id: idText(extra.item_id),
+      service_id: optionalInt(extra.service_id) || undefined,
+      group_id: idText(extra.group_id ?? m.group_id),
+      relative_id: idText(extra.relative_id ?? m.relative_id),
+      post_id: idText(extra.post_id ?? m.post_id),
       reply_id: idText(extra.reply_id),
       origin_content:
         view === "notifications"

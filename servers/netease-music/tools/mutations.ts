@@ -21,7 +21,7 @@ export const manage_cloud: MusicHandlers["manage_cloud"] = async (a, c) => {
   const u = user(c);
   if (a.action === "upload") {
     if (a.confirm_upload !== true) throw new MusicError("INVALID_ARGUMENTS");
-    const id = await uploadSong(c, need(a.file_id));
+    const id = await uploadSong(c, need(a.file_id), a);
     return { ...meta("user"), id, matched_song_id: null, deleted_count: null };
   }
   if (a.action === "delete") {
@@ -210,7 +210,20 @@ export const update_playlist_tracks: MusicHandlers["update_playlist_tracks"] =
           ))
         )
           throw new MusicError("UNCONFIRMED");
-        return { ...meta("user"), id, snapshot_id, track_count: actual.length };
+        return {
+          ...meta("user"),
+          id,
+          snapshot_id,
+          track_count: actual.length,
+          added_count: add.length,
+          removed_count: remove.length,
+          skipped_ids:
+            a.action === "add" || a.action === "remove"
+              ? need(a.track_ids).filter(
+                  (x) => present.has(x) === (a.action === "add"),
+                )
+              : [],
+        };
       } finally {
         await invalidate(c, id);
       }

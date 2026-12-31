@@ -152,14 +152,14 @@ export async function tracks(c: NeteaseContext, a: Selection, liked = false) {
   const result = query
     ? slice(
         items.filter((x) =>
-          [x.name, x.album, ...(details.get(x.id)?.artists ?? [])]
+          [x.name, x.album, ...(x.artists ?? []), ...(x.alias ?? [])]
             .join(" ")
             .toLowerCase()
             .includes(query),
         ),
         a,
       )
-    : compactPage(items, a.offset ?? 0, window.next_offset);
+    : compactPage(items, a.offset ?? 0, window.next_offset, filtered.length);
   return {
     ...meta(
       personal ? "user" : "anon",

@@ -141,6 +141,13 @@ const messageItem = z.strictObject({
   sender_user_id: z.string().optional().describe("互动发起者账号编号"),
   item_id: z.string().optional().describe("平台章节号，保留数字字符串"),
   reply_id: z.string().optional().describe("楼内回复编号，区别于原评论"),
+  service_id: z
+    .int()
+    .optional()
+    .describe("原评论业务码，可传给 list_community 的 comment_detail"),
+  group_id: z.string().optional().describe("关联内容组编号"),
+  post_id: z.string().optional().describe("关联帖子编号"),
+  relative_id: z.string().optional().describe("关联资源编号"),
   origin_content: z.string().optional().describe("互动所针对的原文摘录"),
   time: z.string().describe("消息时间，ISO格式"),
   unread: z.boolean().describe("该条消息是否未读"),
@@ -212,7 +219,17 @@ export const tools = [
     }),
     output: z.strictObject({
       mode: z.string().describe("实际执行的查询分支"),
-      books: z.array(bookCard).optional().describe("本页作品卡片"),
+      books: z
+        .array(
+          bookCard.extend({
+            use_recommend: z
+              .boolean()
+              .optional()
+              .describe("是否为平台推荐填充，缺失时来源未知"),
+          }),
+        )
+        .optional()
+        .describe("本页作品卡片"),
       suggestions: z
         .array(z.string())
         .optional()
@@ -242,7 +259,10 @@ export const tools = [
         .describe("搜索框推荐词及关联作品"),
       characters: z.array(bookCard).optional().describe("角色命中的作品"),
       returned: z.int().describe("本页实际条数"),
-      has_more: z.boolean().describe("是否还有后续页"),
+      has_more: z
+        .boolean()
+        .nullable()
+        .describe("搜索按上游分页标记判断，未提供时为空"),
       next_offset: z.int().nullable().describe("续页起点，末页为空"),
       ...baseOutputShape,
     }),
@@ -355,7 +375,7 @@ export const tools = [
     name: "get_book",
     title: "书籍详情与链接解析",
     description:
-      "从分享链接解析书号，或用书号查详情、作者、相似书和催更人数。可生成分享链接或读短篇正文，长篇章节列表用 get_directory。",
+      "从分享链接解析书号，或用书号查详情、作者、相似书和催更人数。author 视图用纯数字查读者，作者传 2_<id>。可生成分享链接或读短篇正文，长篇章节列表用 get_directory。",
     openWorld: true,
     input: z.strictObject({
       view: z
@@ -385,12 +405,10 @@ export const tools = [
         ),
       author_id: z
         .string()
-        .min(1)
+        .regex(/^(?:2_)?\d+$/)
         .max(64)
         .optional()
-        .describe(
-          "查作者作品时请提供作者编号，也可以提供 book_id 让系统查找作者。",
-        ),
+        .describe("纯数字查读者，2_<id> 查作者，也可用 book_id 查作者。"),
       post_id: idStr.optional().describe("读短篇需提供短篇列表里的作品号。"),
       url: z
         .string()
@@ -410,6 +428,17 @@ export const tools = [
         .extend({
           author_id: z.string().describe("作者账号编号，按字符串保留"),
           tags: z.array(z.string()).describe("平台题材标签"),
+          forum_id: z.string().optional().describe("作品书圈编号"),
+          first_chapter_item_id: z.string().optional().describe("首章编号"),
+          first_chapter_title: z.string().optional().describe("首章标题"),
+          finish_rate_10: z.string().optional().describe("平台完读率原值"),
+          dianfeng_rank_label: z
+            .strictObject({
+              main: z.string().describe("主标签"),
+              sub: z.string().describe("副标签"),
+            })
+            .optional()
+            .describe("巅峰榜标签"),
           read_count: z.int().optional().describe("平台累计阅读量"),
           read_count_text: z
             .string()
@@ -440,9 +469,56 @@ export const tools = [
       related_books: z.array(bookCard).optional().describe("相似作品推荐"),
       author: z
         .strictObject({
-          author_id: z.string().describe("作者账号编号，按字符串保留"),
-          name: z.string().describe("作者展示名"),
-          bio: z.string().describe("作者个人简介"),
+          author_id: z.string().describe("平台返回的用户编号"),
+          name: z.string().describe("用户展示名"),
+          bio: z.string().describe("作者简介或读者签名"),
+          stats: z
+            .strictObject({
+              read_book_num: z.int().optional().describe("阅读本数"),
+              read_book_time: z.int().optional().describe("累计阅读时长原值"),
+              recv_digg_num: z.int().optional().describe("累计获赞数"),
+              fans_num: z.int().optional().describe("粉丝数"),
+              follow_user_num: z.int().optional().describe("关注人数"),
+              ugc_read_book_count: z.int().optional().describe("社区阅读书数"),
+              ugc_savior_comment_count: z
+                .int()
+                .optional()
+                .describe("拯救书荒数"),
+              has_medal: z.boolean().optional().describe("是否持有勋章"),
+              is_vip: z.boolean().optional().describe("是否为会员"),
+              is_pub_vip: z.boolean().optional().describe("是否为出版会员"),
+              is_story_vip: z.boolean().optional().describe("是否为故事会员"),
+              is_ad_free_vip: z
+                .boolean()
+                .optional()
+                .describe("是否享有免广告会员权益"),
+              is_official_cert: z.boolean().optional().describe("是否官方认证"),
+              is_cp: z.boolean().optional().describe("是否为内容合作方"),
+              is_author: z.boolean().optional().describe("是否为作者"),
+              author_type: z.int().optional().describe("作者类型码"),
+              user_avatar: z.string().optional().describe("用户头像地址"),
+              expand_user_avatar: z
+                .string()
+                .optional()
+                .describe("大图头像地址"),
+            })
+            .optional()
+            .describe("个人主页公开统计与身份标志"),
+          user_read_time_tag: z
+            .strictObject({
+              read_time_this_month: z
+                .string()
+                .optional()
+                .describe("本月听读时长原文"),
+              read_time_this_month_rank: z
+                .string()
+                .optional()
+                .describe("本月听读排名原文"),
+              schema: z.string().optional().describe("平台档案链接，仅供展示"),
+              read_minute_total: z.int().optional().describe("累计听读分钟数"),
+            })
+            .optional()
+            .describe("个人档案听读摘要"),
           book_num: z.int().describe("作者名下作品总数"),
           books: z.array(bookCard).describe("本页作品卡片"),
         })
@@ -468,6 +544,20 @@ export const tools = [
         .strictObject({
           post_id: z.string().describe("短篇帖子编号，区别于书号"),
           title: z.string().optional().describe("短篇帖子标题"),
+          digg_cnt: z.int().optional().describe("帖子获赞数"),
+          reply_cnt: z.int().optional().describe("帖子评论数"),
+          create_time: z.int().optional().describe("平台发布时间戳原值"),
+          post_type: z.int().optional().describe("帖子类型码"),
+          has_digg: z.boolean().optional().describe("当前通道是否点赞"),
+          tags: z.array(z.string()).optional().describe("帖子标签"),
+          book_card: bookCard.optional().describe("帖子关联书卡"),
+          user_info: z
+            .strictObject({
+              user_id: z.string().describe("发帖人编号"),
+              user_name: z.string().describe("发帖人昵称"),
+            })
+            .optional()
+            .describe("发帖人资料"),
           relate_book_id: z.string().optional().describe("短篇关联的长篇书号"),
           relate_item_id: z.string().optional().describe("短篇关联的章节号"),
           text: z.string().describe("短篇帖子正文"),
@@ -544,6 +634,13 @@ export const tools = [
             word_count: z.int().optional().describe("本章字数"),
             archived: z.boolean().describe("本地是否已保存正文"),
             summary: z.string().optional().describe("平台提供的章节摘要"),
+            first_pass_time: z
+              .int()
+              .optional()
+              .describe("章节首次发布时间戳原值"),
+            need_unlock: z.boolean().optional().describe("是否需解锁"),
+            ad_for_free: z.boolean().optional().describe("是否可看广告免费读"),
+            is_review: z.boolean().optional().describe("上游章节审核标记"),
           }),
         )
         .optional()
@@ -714,6 +811,13 @@ export const tools = [
         .max(10000)
         .optional()
         .describe("查段评需指定段落号。"),
+      service_id: z
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          "仅 comment_detail 使用，传 list_messages 的业务码，默认 2 为书评，1 为段评",
+        ),
       comment_id: idStr
         .optional()
         .describe("查看回复或查询单条评论详情时，填写对应评论编号。"),
@@ -751,6 +855,25 @@ export const tools = [
         .optional()
         .describe("作品评分与参与人数"),
       forum_id: z.string().optional().describe("作品书圈定位编号"),
+      forum: z
+        .strictObject({
+          title: z.string().optional().describe("书圈名称"),
+          cover: z.string().optional().describe("书圈封面地址"),
+          relative_id: z.string().optional().describe("关联资源编号"),
+          join_count: z.int().optional().describe("参与人数"),
+          post_count: z.int().optional().describe("帖子数"),
+          topic_count: z.int().optional().describe("话题数"),
+          relative_type: z.int().optional().describe("关联资源类型码"),
+          item_related_count: z.int().optional().describe("章节关联内容数"),
+          deleted: z.boolean().optional().describe("是否已删除"),
+          not_allowed_add_book: z
+            .boolean()
+            .optional()
+            .describe("是否禁止关联作品"),
+          has_hot_comment: z.boolean().optional().describe("是否有热门评论"),
+        })
+        .optional()
+        .describe("书圈规模、关联与状态"),
       para_counts: z
         .array(
           z.strictObject({
@@ -1140,6 +1263,7 @@ export const tools = [
               .describe("镜像内最近标注时间，ISO 格式。"),
             remote_highlights: z.int().describe("云端划线条数"),
             remote_bookmarks: z.int().describe("云端书签条数"),
+            remote_notes: z.int().describe("云端笔记条数"),
             local_notes: z.int().describe("仅在本地保存的笔记数"),
             local_bookmarks: z.int().describe("仅在本地保存的书签数"),
           }),

@@ -33,7 +33,7 @@ const checks: Record<string, string> = {
   "netease-music.post_feedback": "请在本人应用中核实反馈。",
   "files.fetch_file": file,
   "files.put_file": file + "完整短链不可重读。",
-  "files.create_upload": "核对已返回的预留编号和期限，待传文件不在列表中。",
+  "files.create_upload": "用 list_files 的 pending 状态核对预留编号和期限。",
   "files.complete_upload": link,
   "files.update_file": "按原 file_id 用 get_file 核对文件内容与属性。",
   "files.delete_files": "用 get_file 逐项核对原文件编号。",

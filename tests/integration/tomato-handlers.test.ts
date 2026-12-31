@@ -295,7 +295,9 @@ it("P1-6 get_book subview validation, local author_id priority and related pagin
   );
   expect(author.author?.author_id).toBe("777888");
   expect(bookDetail).not.toHaveBeenCalled();
-  expect(calls.find((c) => c.view === "author")!.args.author_id).toBe("777888");
+  expect(calls.find((c) => c.view === "author")!.args.author_id).toBe(
+    "2_777888",
+  );
 
   const related: any = await handleGetBook(
     { view: "related", book_id: bid, limit: 1 },

@@ -37,6 +37,8 @@ import {
   rawCommunityListLength,
   toInt,
   cleanText,
+  optionalFlag,
+  optionalInt,
 } from "../parsers";
 import {
   accountScope,
@@ -118,6 +120,8 @@ export async function handleListCommunity(
   )
     requireId(bookId, "book_id");
   if (kind === "comment_detail") requireId(args.comment_id, "comment_id");
+  if (kind !== "comment_detail" && args.service_id !== undefined)
+    throw new TomatoInputError("service_id 仅用于 comment_detail");
   if (
     [
       "chapter_comments",
@@ -168,6 +172,8 @@ export async function handleListCommunity(
       item_id: itemId || undefined,
       para_index: args.para_index,
       comment_id: args.comment_id,
+      service_id:
+        kind === "comment_detail" ? (args.service_id ?? 2) : undefined,
       reply_space: args.reply_space,
       ref_reply_id: args.ref_reply_id,
       author_user_id: args.author_user_id,
@@ -176,7 +182,7 @@ export async function handleListCommunity(
       offset: effectiveOffset,
       limit,
       item_version: itemVersion,
-      pv: 5,
+      pv: 6,
     },
     tier: "F3",
     windowSec: windowClean,
@@ -232,10 +238,29 @@ export async function handleListCommunity(
         const useUserTopics = Boolean(asArray(metadata.user_topic).length > 0);
         more = useUserTopics && metadata.has_more === true;
       } else if (kind === "circle_forum") {
-        const fid = findForumId(j);
-        if (fid) value.forum_id = fid;
-        count = fid ? 1 : 0;
-        meaningful = Boolean(fid);
+        const forum = findForum(metadata.forum_data ?? j);
+        if (forum) {
+          value.forum_id = String(forum.forum_id);
+          value.forum = {
+            title: cleanText(forum.title, 120) || undefined,
+            cover: cleanText(forum.cover, 512) || undefined,
+            join_count: optionalInt(forum.join_count),
+            post_count: optionalInt(forum.post_count),
+            topic_count: optionalInt(forum.topic_count),
+            relative_id: cleanText(forum.relative_id, 24) || undefined,
+            relative_type: optionalInt(forum.relative_type),
+            deleted: optionalFlag(forum.deleted),
+            not_allowed_add_book: optionalFlag(forum.not_allowed_add_book),
+            item_related_count: optionalInt(
+              metadata.item_related_count ?? j.item_related_count,
+            ),
+            has_hot_comment: optionalFlag(
+              metadata.has_hot_comment ?? j.has_hot_comment,
+            ),
+          };
+          count = 1;
+          meaningful = true;
+        }
       } else {
         const p = parseComments(j, { lane: "public" });
         value.comments = p.comments.slice(0, limit);
@@ -298,18 +323,21 @@ export async function handleListCommunity(
   };
 }
 
-function findForumId(obj: unknown, depth = 0): string {
-  if (!obj || typeof obj !== "object" || depth > 10) return "";
+function findForum(
+  obj: unknown,
+  depth = 0,
+): Record<string, unknown> | undefined {
+  if (!obj || typeof obj !== "object" || depth > 10) return undefined;
   if (
     !Array.isArray(obj) &&
     Object.prototype.hasOwnProperty.call(obj, "forum_id")
   ) {
     const v = String(asRecord(obj).forum_id ?? "");
-    if (/^\d+$/.test(v)) return v;
+    if (/^\d+$/.test(v)) return asRecord(obj);
   }
   for (const v of Object.values(obj)) {
-    const f = findForumId(v, depth + 1);
+    const f = findForum(v, depth + 1);
     if (f) return f;
   }
-  return "";
+  return undefined;
 }

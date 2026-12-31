@@ -14,6 +14,9 @@ export const lyrics = z.strictObject({
   translation: z.string().optional().describe("译文歌词，可能含时间标签"),
   romanization: z.string().optional().describe("按发音转写的歌词"),
   yrc: z.string().optional().describe("逐字时间轴歌词"),
+  klyric: z.string().optional().describe("卡拉 OK 逐字歌词"),
+  ytlrc: z.string().optional().describe("逐字版译文"),
+  yromalrc: z.string().optional().describe("逐字版罗马音"),
   nolyric: z.boolean().optional().describe("上游明确标为纯音乐"),
   uncollected: z.boolean().optional().describe("上游未收录歌词"),
   lyric_user: z.string().optional().describe("歌词贡献者"),
@@ -53,10 +56,13 @@ export const card = z.strictObject({
   mv_id: id.optional().describe("关联音乐视频编号"),
   publish_time_ms: z.int().optional().describe("发行时间，毫秒时间戳"),
   fee: z.int().optional().describe("上游收费类型，实际权益以播放结果为准"),
+  origin_cover_type: z.int().optional().describe("上游原唱或翻唱类型码"),
   privileges: z
     .strictObject({
       max_quality: z.string().optional().describe("资源最高音质"),
       play_quality: z.string().optional().describe("当前通道最高播放音质"),
+      download_bitrate: z.int().optional().describe("可下载码率，位每秒"),
+      download_quality: z.string().optional().describe("最高下载音质"),
       status: z.int().optional().describe("上游版权状态码"),
       playable: z
         .boolean()

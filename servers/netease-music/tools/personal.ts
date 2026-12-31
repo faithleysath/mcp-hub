@@ -82,17 +82,24 @@ export const get_account_status: MusicHandlers["get_account_status"] = async (
     const l = obj(obj(level).data),
       s = obj(counts),
       v = obj(obj(vip).data);
+    const visibility = obj(obj(detail).profile).peopleCanSeeMyPlayRecord;
     return {
       ...profile(obj(detail)),
       red_vip_level: int(v.redVipLevel),
       vip_expires_at: int(obj(v.associator).expireTime),
+      svip_expires_at: int(obj(v.redplus).expireTime),
+      music_package_expires_at: int(obj(v.musicPackage).expireTime),
+      public_play_record:
+        typeof visibility === "boolean" ? visibility : undefined,
       level_progress: {
+        progress: typeof l.progress === "number" ? l.progress : null,
         plays: int(l.nowPlayCount),
         required_plays: int(l.nextPlayCount),
         login_days: int(l.nowLoginCount),
         required_days: int(l.nextLoginCount),
       },
       subscriptions: {
+        created_podcasts: int(s.createDjRadioCount),
         artists: int(s.artistCount),
         podcasts: int(s.djRadioCount),
         mvs: int(s.mvCount),
@@ -128,12 +135,12 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
   if (a.view === "liked_tracks") {
     const { liked_playlist_id } = await library(c);
     if (!liked_playlist_id) return { ...base, items: [], next_offset: null };
-    const { items, next_offset, freshness } = await tracks(
+    const { items, next_offset, total_count, freshness } = await tracks(
       c,
       { ...a, view: "tracks", private: true, playlist_id: liked_playlist_id },
       true,
     );
-    return { ...base, items, next_offset, freshness };
+    return { ...base, items, next_offset, total_count, freshness };
   }
   if (a.view === "check_liked") {
     const ids = need(a.track_ids),
@@ -188,7 +195,6 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
       ? {
           used_bytes: int(d.size),
           max_bytes: int(d.maxSize),
-          total_count: int(d.count),
         }
       : {}),
   };
@@ -324,5 +330,9 @@ export const get_listening_history: MusicHandlers["get_listening_history"] =
         played_at: int(x.playTime),
       };
     });
-    return { ...base, ...slice(rows, a) };
+    return {
+      ...base,
+      ...slice(rows, a),
+      total_count: int(obj(d.data).total) ?? rows.length,
+    };
   };

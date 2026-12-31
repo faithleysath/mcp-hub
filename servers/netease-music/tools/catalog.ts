@@ -130,7 +130,8 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
       "lrc",
       "tlyric",
       "romalrc",
-      ...(a.include_yrc ? ["yrc"] : []),
+      "klyric",
+      ...(a.include_yrc ? ["yrc", "ytlrc", "yromalrc"] : []),
     ].map((k) => obj(d?.[k]).lyric);
     let remaining = 15500,
       truncated = false;
@@ -152,7 +153,10 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
         lrc: output[0] ?? "",
         translation: output[1],
         romanization: output[2],
-        yrc: output[3],
+        klyric: output[3] || undefined,
+        yrc: output[4],
+        ytlrc: output[5] || undefined,
+        yromalrc: output[6] || undefined,
         nolyric: typeof d?.pureMusic === "boolean" ? d.pureMusic : undefined,
         uncollected:
           typeof d?.uncollected === "boolean" ? d.uncollected : undefined,
@@ -283,8 +287,11 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
   };
 };
 async function resolve(link: string, signal: AbortSignal) {
-  let url = new URL(link);
+  const raw = link.match(/https?:\/\/[^\s，。！？、；“”‘’<>【】（）()]+/i)?.[0];
+  if (!raw || !URL.canParse(raw)) throw new MusicError("INVALID_ARGUMENTS");
+  let url = new URL(raw);
   for (let hop = 0; hop <= 3; hop++) {
+    if (url.protocol === "http:") url.protocol = "https:";
     if (url.protocol !== "https:" || url.username || url.password || url.port)
       break;
     if (["music.163.com", "y.music.163.com"].includes(url.hostname)) {
@@ -297,13 +304,21 @@ async function resolve(link: string, signal: AbortSignal) {
       )
         break;
       const match =
-        /^\/(?:m\/)?(song|playlist|album|artist|mv|djradio|program)(?:\/(\d+))?\/?$/.exec(
+        /^\/(?:m\/)?(?:share\/)?(song|playlist|album|artist|mv|djradio|radio|program|user\/home)(?:\/(\d+))?\/?$/.exec(
           url.pathname,
         );
       if (!match) break;
       const id = url.searchParams.get("id") ?? match[2];
       if (!id || !resourceIdPattern.test(id)) break;
-      return { id, resource_type: need(match[1]) };
+      return {
+        id,
+        resource_type:
+          match[1] === "user/home"
+            ? "user"
+            : match[1] === "radio"
+              ? "djradio"
+              : need(match[1]),
+      };
     }
     if (
       url.hostname !== "163cn.tv" ||
@@ -340,8 +355,13 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
   if (a.view === "mv_playback_url") {
     if (!neteasePlaybackEnabled) throw new MusicError("PLAYBACK_DISABLED");
     const x = obj(
-      obj(await user(c).api.request("mvPlayback", { id, r: 1080 }, c.signal))
-        .data,
+      obj(
+        await user(c).api.request(
+          "mvPlayback",
+          { id, r: a.r ?? 1080 },
+          c.signal,
+        ),
+      ).data,
     );
     if (rid(x.id) !== id) throw new MusicError("INVALID_RESPONSE");
     return {
@@ -356,6 +376,7 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
           /^https?:\/\//.test(x.url)
             ? x.url
             : null,
+        code: int(x.code),
         resolution: int(x.r),
         expires_in_sec: int(x.expi),
       },
@@ -392,11 +413,11 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
         ...(endpoint === "artist" ? {} : bounds(a)),
         ...(endpoint === "artistAlbums" ? { total: true } : {}),
         ...(endpoint === "programs"
-          ? { radioId: id }
+          ? { radioId: id, ...(a.asc === undefined ? {} : { asc: a.asc }) }
           : endpoint === "mv"
             ? { mvid: id }
             : endpoint === "artistSongs"
-              ? { order: "hot" }
+              ? { order: a.order ?? "hot" }
               : {}),
       },
       c.signal,
@@ -423,7 +444,10 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
     };
   return {
     ...base,
-    entity: entity(d.djRadio ?? d.program ?? d.data),
+    entity: entity({
+      ...obj(d.djRadio ?? d.program ?? d.data),
+      ...(typeof d.subed === "boolean" ? { subed: d.subed } : {}),
+    }),
     items: [],
     next_offset: null,
   };

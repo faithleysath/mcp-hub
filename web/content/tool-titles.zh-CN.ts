@@ -22,6 +22,7 @@ export const toolTitles: Record<string, string> = {
   "files.create_upload": "申请大文件上传",
   "files.complete_upload": "确认上传入库",
   "files.list_files": "浏览储物柜文件",
+  "files.list_links": "查看有效分享",
   "files.get_file": "查看与预览文件",
   "files.get_status": "查看储物柜容量",
   "files.update_file": "更新文件与续期",

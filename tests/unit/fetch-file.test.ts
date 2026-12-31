@@ -165,7 +165,7 @@ it("uses clean GETs, follows three redirects and closes the fourth", async () =>
   expect(cancel).toHaveBeenCalledTimes(7);
   expect(net).toHaveBeenCalledTimes(8);
 });
-it("checks magic across chunks and never uses remote names", async () => {
+it("checks magic across chunks independently of the disposition name", async () => {
   const { net, run, bucket } = setup();
   const pdf = () =>
     new Response(
@@ -177,7 +177,7 @@ it("checks magic across chunks and never uses remote names", async () => {
       }),
       {
         headers: {
-          "Content-Disposition": "attachment; filename=SECRET",
+          "Content-Disposition": "attachment; filename=report.txt",
           "Content-Type": "text/plain",
         },
       },
@@ -188,10 +188,47 @@ it("checks magic across chunks and never uses remote names", async () => {
   });
   expect(bucket.put).not.toHaveBeenCalled();
   expect((await run()).file).toMatchObject({
-    name: "download.pdf",
+    name: "report.txt",
     mime_type: "application/pdf",
   });
 });
+it.each([
+  ["attachment; filename=plain.txt", "plain.txt"],
+  ['attachment; filename="a;b.txt"', "a;b.txt"],
+  ["attachment; filename=a.txt; FILENAME*=UTF-8'zh'%E4%B9%A6.md", "书.md"],
+  ["attachment; filename*=utf-8''%FF; filename=safe.txt", "download.bin"],
+  ["attachment; filename*=utf-8''%C0", "download.bin"],
+  ["attachment; filename*=utf-8''%xx", "download.bin"],
+  ["attachment; filename*=utf-8''..%2Fbad", "download.bin"],
+  ["attachment; filename*=utf-8''%00a", "download.bin"],
+  ["attachment; filename*=utf-8''%E2%80%AEa", "download.bin"],
+  ["attachment; filename*=utf-8''" + "%E4%B9%A6".repeat(61), "download.bin"],
+  ["attachment; filename=../bad", "download.bin"],
+  ['attachment; filename="a\\b"', "download.bin"],
+  ["attachment; filename=a; filename=b", "download.bin"],
+  ["attachment; filename=picture.jpg", "picture.jpg"],
+  ["inline", "download.bin"],
+])(
+  "selects safe disposition names without changing media type: %s",
+  async (value, expected) => {
+    const { net, run } = setup();
+    const response = () =>
+      new Response(new Uint8Array([0, 1]), {
+        headers: { "Content-Disposition": value },
+      });
+    net.mockResolvedValueOnce(response()).mockResolvedValueOnce(response());
+    expect(
+      (
+        await run({
+          url: "https://source.example.com/private.jpg?filename=another.png",
+        })
+      ).file,
+    ).toMatchObject({ name: expected, mime_type: "application/octet-stream" });
+    expect((await run({ name: "explicit.bin" })).file.name).toBe(
+      "explicit.bin",
+    );
+  },
+);
 it("closes rejected responses and rejects inaccurate lengths", async () => {
   const { run, net, bucket } = setup();
   for (const status of [206, 302, 404, 410, 429, 500, 200]) {

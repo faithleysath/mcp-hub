@@ -795,6 +795,14 @@ it("projects book and account fields, joins the current binding and measures str
           book_name: "测试",
           author: "作者",
           author_id: "2_90",
+          forum_id: "11",
+          first_chapter_item_id: "22",
+          first_chapter_title: "首章",
+          finish_rate_10: "0.87",
+          dianfeng_rank_label: {
+            main: { content: "top" },
+            sub: { content: "sub" },
+          },
           thumb_url: "cover",
           score: "9.1",
           tags: "科幻,都市",
@@ -816,13 +824,80 @@ it("projects book and account fields, joins the current binding and measures str
         trace: [],
       }),
       summaries: async () => ({
-        data: [{ item_id, summary: "章节摘要" }],
+        data: [{ item_id, summary: "章节摘要", is_review: 1 }],
         trace: [],
       }),
-      itemInfo: async () => ({ data: [{ item_id, title: "章节" }], trace: [] }),
-      bookView: async () => ({ data: fixture("short_story_102"), trace: [] }),
-      communityRead: async () => ({
-        json: fixture("book_reviews_105"),
+      itemInfo: async () => ({
+        data: [
+          {
+            item_id,
+            title: "章节",
+            is_review: 0,
+            need_unlock: true,
+            ad_for_free: 1,
+            first_pass_time: "42",
+          },
+        ],
+        trace: [],
+      }),
+      bookView: async (
+        view: string,
+        args: { author_id?: string; post_id?: string },
+      ) => ({
+        data:
+          view === "author"
+            ? {
+                user_id: args.author_id,
+                user_name: "reader",
+                description: "bio",
+                read_book_num: "5",
+                read_book_time: 10,
+                recv_digg_num: 3,
+                fans_num: 0,
+                follow_user_num: 1,
+                ugc_savior_comment_count: 4,
+                has_medal: false,
+                user_read_time_tag: {
+                  read_time_this_month: "2h",
+                  read_time_this_month_rank: "90%",
+                  read_minute_total: 123,
+                },
+              }
+            : args.post_id === "456"
+              ? { content: "正文" }
+              : {
+                  ...fixture("short_story_102"),
+                  digg_cnt: "2",
+                  reply_cnt: 3,
+                  has_digg: false,
+                  create_time: 123,
+                  post_type: 5,
+                  tags: ["test"],
+                  book_card: { book_id: "12", book_name: "book" },
+                  user_info: { user_id: 6, user_name: "writer" },
+                },
+        trace: [],
+      }),
+      communityRead: async (kind: string) => ({
+        json:
+          kind === "circle_forum"
+            ? {
+                code: 0,
+                data: {
+                  forum_data: {
+                    forum_id: "11",
+                    title: "book",
+                    join_count: 5,
+                    post_count: 6,
+                    topic_count: 7,
+                    deleted: 0,
+                    not_allowed_add_book: true,
+                  },
+                  item_related_count: 1,
+                  has_hot_comment: true,
+                },
+              }
+            : fixture("book_reviews_105"),
         trace: [],
       }),
       search: async () => ({ json: fixture("search_072_hot"), trace: [] }),
@@ -883,6 +958,11 @@ it("projects book and account fields, joins the current binding and measures str
   const first = await call("get_book", { book_id, force_refresh: true });
   expect(first.book).toMatchObject({
     author_id: "2_90",
+    forum_id: "11",
+    first_chapter_item_id: "22",
+    first_chapter_title: "首章",
+    finish_rate_10: "0.87",
+    dianfeng_rank_label: { main: "top", sub: "sub" },
     tags: ["科幻", "都市"],
     latest_chapter_id: latest,
     latest_chapter_at: ms,
@@ -896,12 +976,59 @@ it("projects book and account fields, joins the current binding and measures str
     creation_status: "updated_today",
   });
   expect((await call("get_book", { book_id })).book).toEqual(first.book);
+  expect(
+    (await call("get_book", { view: "author", author_id: "90" })).author,
+  ).toMatchObject({
+    author_id: "90",
+    bio: "bio",
+    stats: {
+      read_book_num: 5,
+      read_book_time: 10,
+      recv_digg_num: 3,
+      fans_num: 0,
+      follow_user_num: 1,
+      ugc_savior_comment_count: 4,
+      has_medal: false,
+    },
+    user_read_time_tag: {
+      read_time_this_month: "2h",
+      read_time_this_month_rank: "90%",
+      read_minute_total: 123,
+    },
+  });
+  expect(
+    (await call("get_book", { view: "short_story", post_id: "456" }))
+      .short_story.text,
+  ).toBe("正文");
+  expect(
+    await call("list_community", { kind: "circle_forum", book_id, item_id }),
+  ).toMatchObject({
+    forum_id: "11",
+    forum: {
+      title: "book",
+      join_count: 5,
+      post_count: 6,
+      topic_count: 7,
+      deleted: false,
+      not_allowed_add_book: true,
+      item_related_count: 1,
+      has_hot_comment: true,
+    },
+  });
   const story = fixture("short_story_102");
   expect(
     (await call("get_book", { view: "short_story", post_id: "123" }))
       .short_story,
   ).toMatchObject({
     title: story.title,
+    digg_cnt: 2,
+    reply_cnt: 3,
+    has_digg: false,
+    create_time: 123,
+    post_type: 5,
+    tags: ["test"],
+    book_card: { book_id: "12", title: "book" },
+    user_info: { user_id: "6", user_name: "writer" },
     relate_book_id: String(story.relate_book_id),
     relate_item_id: String(story.relate_item_id),
   });
@@ -940,6 +1067,7 @@ it("projects book and account fields, joins the current binding and measures str
     version: "2",
     archived: true,
     summary: "章节摘要",
+    is_review: true,
   });
   const toc = await call("get_directory", { mode: "toc", book_id });
   expect(toc.toc_md5).toBe("toc");
@@ -953,7 +1081,14 @@ it("projects book and account fields, joins the current binding and measures str
   });
   expect(
     (await call("get_directory", { mode: "item_info", ...ids })).chapters[0],
-  ).toMatchObject({ book_id, content_md5: "hash" });
+  ).toMatchObject({
+    book_id,
+    content_md5: "hash",
+    is_review: false,
+    need_unlock: true,
+    ad_for_free: true,
+    first_pass_time: 42,
+  });
   expect((await call("get_book", { book_id })).book.in_bookshelf).toBe(true);
   const shelf = await call("list_shelf", { view: "shelf", group_name: "分组" });
   expect(shelf.items[0]).toMatchObject({
@@ -1500,6 +1635,16 @@ it("list_community comment_detail and post_community delete actions validate inp
   expect(detail.next_cursor).toBeNull();
   expect(pubRead.mock.calls[0]![0] as string).toBe("comment_detail");
   expect((pubRead.mock.calls[0]![1] as any).service_id).toBeUndefined();
+  await handleListCommunity(
+    {
+      kind: "comment_detail",
+      book_id: bookId,
+      comment_id: detail.comments[0].comment_id,
+      service_id: 1,
+    },
+    ctx,
+  );
+  expect((pubRead.mock.calls[1]![1] as any).service_id).toBe(1);
 
   await expect(
     handleListCommunity({ kind: "comment_detail", book_id: bookId }, ctx),

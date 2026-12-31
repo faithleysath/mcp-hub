@@ -52,6 +52,7 @@ type MarkedBookRow = {
   cover_url?: string | undefined;
   rh: number;
   rb: number;
+  rn?: number;
   ln: number;
   lb: number;
 };
@@ -61,6 +62,7 @@ type RemoteBook = {
   title: string;
   remote_highlights: number;
   remote_bookmarks: number;
+  remote_notes: number;
 };
 
 function isPositiveInt64Id(v: unknown): boolean {
@@ -164,7 +166,7 @@ export async function handleListMarks(
           apiId: "API-144",
           tier: "F5",
           windowSec: FRESHNESS_SECONDS.tenMin,
-          params: { view: "books" },
+          params: { view: "books", pv: 2 },
           forceRefresh: args.force_refresh ?? false,
           now: ctx.now(),
           nowFn: ctx.now,
@@ -178,6 +180,7 @@ export async function handleListMarks(
                 title: cleanText(dig(row, "data", "book_name"), 200),
                 remote_highlights: toInt(row?.underline_num, 0),
                 remote_bookmarks: toInt(row?.bookmark_num, 0),
+                remote_notes: toInt(row?.notes_num, 0),
               }))
               .filter((x) => /^\d+$/.test(x.book_id));
             return {
@@ -391,6 +394,7 @@ async function mergeMarkedBooks(
       cover_url: prev?.cover_url,
       last_mark_at: prev?.last_mark_at,
       rh: Math.max(Number(b.remote_highlights) || 0, Number(prev?.rh) || 0),
+      rn: b.remote_notes,
       rb: Math.max(Number(b.remote_bookmarks) || 0, Number(prev?.rb) || 0),
       ln: Number(prev?.ln) || 0,
       lb: Number(prev?.lb) || 0,
@@ -417,6 +421,7 @@ async function mergeMarkedBooks(
         : undefined,
       remote_highlights: Number(b.rh) || 0,
       remote_bookmarks: Number(b.rb) || 0,
+      remote_notes: b.rn ?? 0,
       local_notes: Number(b.ln) || 0,
       local_bookmarks: Number(b.lb) || 0,
     }));

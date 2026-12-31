@@ -784,6 +784,7 @@ it("exports eligible files in first-use order and omits excess images", async ()
     name: i + ".png",
     mime_type: "image/png",
     size_bytes: 1,
+    etag: "fixture",
     source_service: "ai",
     created_at: 1,
     expires_at: 2,

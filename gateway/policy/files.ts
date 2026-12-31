@@ -68,7 +68,6 @@ export type Row = z.output<typeof fileObject> & {
   object_key: string;
   state: string;
   max_bytes: number;
-  etag: string;
   upload_until: number;
 };
 export const meta = (r: Row) =>
@@ -79,6 +78,7 @@ export const meta = (r: Row) =>
     kind: r.kind,
     source_service: r.source_service,
     size_bytes: r.size_bytes,
+    etag: r.etag,
     created_at: r.created_at,
     expires_at: r.expires_at,
   });

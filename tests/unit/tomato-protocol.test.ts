@@ -705,6 +705,8 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
         200,
         '{"code":0,"data":{"comment":[{"comment_id":"1","text":"hi"}],"comment_cnt":20,"has_more":true,"next_offset":10}}',
       );
+    if (url.includes("novel_comment/item/"))
+      return makeTrRes(200, '{"code":0}');
     if (url.includes("ugc/idea/comment_list/v/"))
       return makeTrRes(
         200,
@@ -728,10 +730,20 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
     item_id: "7777777777777777777",
     para_index: 3,
     item_version: "1",
+    sort: "latest",
     limit: 10,
     offset: 0,
   });
   expect(pr.fallbackUsed).toBe(true);
+  const lastParam = (name: string) =>
+    new URL(cPorts.calls.at(-1)!.url).searchParams.get(name);
+  expect(lastParam("sort")).toBe("3");
+  await cEng.pub.communityRead("chapter_comments", {
+    book_id: "1",
+    item_id: "2",
+    sort: "latest",
+  });
+  expect(lastParam("sort")).toBe("3");
 
   // Write operations: exactly one POST attempt on network failure, no auto retry.
   const wPorts = mockPorts(

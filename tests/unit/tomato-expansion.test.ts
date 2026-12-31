@@ -286,6 +286,7 @@ it("communityRead uses book/v2 as 110001 fallback and supports comment_detail", 
   const fb = calls[1]!;
   expect(fb.url.pathname).toBe("/reading/ugc/novel_comment/book/v2/");
   expect(fb.url.searchParams.get("offset")).toBe("20");
+  expect(fb.url.searchParams.get("sort")).toBe("1");
   expect(fb.headers["x-argus"]).toBeTruthy();
 
   await engine.pub.communityRead("comment_detail", {
@@ -296,7 +297,12 @@ it("communityRead uses book/v2 as 110001 fallback and supports comment_detail", 
     limit: 20,
   });
   const det = calls[2]!;
-  expect(det.url.searchParams.get("service_id")).toBe("2");
+  expect(det.url.searchParams.get("service_id")).toBe("1");
+  await engine.pub.communityRead("comment_detail", {
+    book_id: "7143038691944959011",
+    comment_id: "9988",
+  });
+  expect(calls[3]!.url.searchParams.get("service_id")).toBe("2");
   expect(det.url.searchParams.get("comment_id")).toBe("9988");
 });
 
@@ -382,7 +388,14 @@ it("message parsers handle mixed case, nested wrappers and anti-loop cursors in 
             msg_sender: { base_info: { user_name: "发送者" } },
             ugc_msg_content: { content: { body: "回复内容" } },
             msg_expand: { msg_jump_tag: { text: "某书名" } },
-            extra: { comment_id: "12345678901234567890", book_id: "0" },
+            extra: {
+              comment_id: "12345678901234567890",
+              book_id: "0",
+              service_id: "1",
+              group_id: "43",
+              post_id: "44",
+              relative_id: "45",
+            },
           },
         },
       ],
@@ -396,6 +409,10 @@ it("message parsers handle mixed case, nested wrappers and anti-loop cursors in 
     text: "回复内容",
     sender_name: "发送者",
     comment_id: "12345678901234567890",
+    service_id: 1,
+    group_id: "43",
+    post_id: "44",
+    relative_id: "45",
     unread: true,
   });
   expect(ugc.items[0]!.book_id).toBeUndefined();
@@ -725,11 +742,18 @@ it("P1-3/P1-4 protocol marksRemote delete checks del_count and items checks stat
   }
 });
 
-it("simplification & convention checks: no service_id input on list_community, destructive post_community, slim recipe opts", async () => {
+it("simplification & convention checks: positive service_id on list_community, destructive post_community, slim recipe opts", async () => {
   const listCommunity = tomatoTools.find(
     (t) => t.name === "list_community",
   ) as any;
-  expect("service_id" in listCommunity.inputSchemaObj.shape).toBe(false);
+  const detail = { kind: "comment_detail", book_id: "12", comment_id: "34" };
+  expect(
+    listCommunity.inputSchemaObj.parse({ ...detail, service_id: 1 }).service_id,
+  ).toBe(1);
+  for (const service_id of [0, -1, 1.5])
+    expect(
+      listCommunity.inputSchemaObj.safeParse({ ...detail, service_id }).success,
+    ).toBe(false);
   const post = tomatoTools.find((t) => t.name === "post_community") as any;
   expect(post.annotations.destructiveHint).toBe(true);
 

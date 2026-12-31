@@ -230,6 +230,7 @@ it("isolates downloads from assets, streams ranges, hashes links and rechecks re
     ttl_sec: 60,
   });
   expect(file.size_bytes).toBe(6);
+  expect(file.etag).toBe("fixture");
   expect(link.expires_at).toBe(file.expires_at);
   expect(link.url).toMatch(/^https:\/\/dl\.isok\.dev\/d\/[\w-]{43}$/);
   expect(
@@ -263,6 +264,85 @@ it("isolates downloads from assets, streams ranges, hashes links and rechecks re
       .prepare("SELECT units FROM usage_daily WHERE model_or_op='write_bytes'")
       .get()?.units,
   ).toBe(6);
+});
+it("pages only active shares across files without exposing download credentials", async () => {
+  const { call, db } = setup();
+  const issued = [];
+  for (const name of ["a", "b", "c", "d", "e"])
+    issued.push(
+      await call("put_file", { name, content: "text", create_link: true }),
+    );
+  const [a, b, c, d, e] = issued;
+  await call("revoke_link", { link_id: c.link.link_id });
+  db.prepare("UPDATE file_links SET expires_at=1 WHERE id=?").run(
+    d.link.link_id,
+  );
+  db.prepare("UPDATE files SET expires_at=1 WHERE id=?").run(e.file.file_id);
+  const first = await call("list_links", { limit: 1 });
+  expect(first.next_cursor).toMatch(/^\d{13}:l_/);
+  const last = await call("list_links", {
+    limit: 1,
+    cursor: first.next_cursor,
+  });
+  expect(last.next_cursor).toBeNull();
+  expect([...first.items, ...last.items]).toEqual(
+    expect.arrayContaining(
+      [a, b].map(({ file, link }) => ({
+        file_id: file.file_id,
+        link_id: link.link_id,
+        filename: link.filename,
+        created_at: link.created_at,
+        expires_at: link.expires_at,
+      })),
+    ),
+  );
+});
+it("exposes only active direct reservations and keeps deletion protection until the PUT deadline", async () => {
+  const { call, db } = setup();
+  const create = () =>
+    call("create_upload", {
+      name: "pending.txt",
+      mime_type: "text/plain",
+      size_bytes: 7,
+    });
+  const expired = await create();
+  db.prepare("UPDATE files SET upload_until=1 WHERE id=?").run(expired.file_id);
+  const internal = await create();
+  db.prepare("UPDATE files SET upload_until=0 WHERE id=?").run(
+    internal.file_id,
+  );
+  const { file_id, upload } = await create();
+  expect((await call("list_files", {})).items).toEqual([]);
+  const list = () => call("list_files", { state: "pending" });
+  const { items } = await list();
+  expect(items).toMatchObject([
+    {
+      state: "pending",
+      file_id,
+      upload_until: upload.expires_at,
+      max_bytes: 7,
+    },
+  ]);
+  expect(JSON.stringify(items)).not.toMatch(
+    /object_key|etag|size_bytes|headers|url/,
+  );
+  expect(await call("get_file", { file_id })).toMatchObject({
+    file: items[0],
+    links: [],
+  });
+  for (const args of [
+    { file_id: internal.file_id },
+    { file_id: expired.file_id },
+    { file_id, mode: "text" },
+  ])
+    expect((await call("get_file", args)).code).toBe("NOT_FOUND");
+  expect(
+    (await call("delete_files", { file_ids: [file_id] })).deleted_ids,
+  ).toEqual([file_id]);
+  expect((await list()).items).toEqual([]);
+  expect(
+    db.prepare("SELECT state FROM files WHERE id=?").get(file_id)?.state,
+  ).toBe("deleting");
 });
 it("signs exact upload headers, refuses bad heads and never resurrects a deleting file", async () => {
   const { env, db, call, objects } = setup();

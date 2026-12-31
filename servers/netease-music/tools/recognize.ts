@@ -5,7 +5,7 @@ import { wav, encodeWav } from "../audio/pcm";
 import { clipAac } from "../audio/aac";
 import { MusicError } from "../errors";
 import type { MusicHandlers } from "../tools";
-import { arr, obj, int, str, rid, meta } from "./common";
+import { arr, obj, int, str, rid, meta, optionalId } from "./common";
 
 function formatOf(b: Buffer) {
   if (b.toString("latin1", 0, 4) === "RIFF") return "wav";
@@ -95,6 +95,11 @@ export const recognize_track: MusicHandlers["recognize_track"] = async (
         .slice(0, 12)
         .map((artist) => str(obj(artist).name))
         .filter(Boolean),
+      album_id: optionalId(obj(song.album).id),
+      artist_ids: arr(song.artists)
+        .slice(0, 12)
+        .flatMap((v) => optionalId(obj(v).id) ?? []),
+      duration_ms: int(song.duration) ?? undefined,
       album: str(obj(song.album).name) || null,
       start_time_ms: int(row.startTime),
     };
@@ -105,6 +110,9 @@ export const recognize_track: MusicHandlers["recognize_track"] = async (
     format,
     offset_sec: offset,
     duration_sec: duration,
+    no_match_reason: matches.length
+      ? undefined
+      : (int(data.noMatchReason) ?? undefined),
     matches,
   };
 };

@@ -1,7 +1,7 @@
 import { sql, selectByIds } from "../../../shared/d1";
 import { z } from "zod";
 import { card, lyrics } from "../cards";
-const versionPrefix = "2:";
+const versionPrefix = "3:";
 const track = z.object({
   id: card.shape.id,
   added_at: z.int().nullable().optional(),

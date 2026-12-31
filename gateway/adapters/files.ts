@@ -33,6 +33,20 @@ async function links(env: Env, id: string) {
   ).results;
 }
 
+function pendingMeta(row: Row) {
+  return {
+    state: "pending" as const,
+    file_id: row.id,
+    name: row.name,
+    mime_type: row.mime_type,
+    kind: row.kind,
+    source_service: row.source_service,
+    created_at: row.created_at,
+    expires_at: row.expires_at,
+    max_bytes: row.max_bytes,
+    upload_until: row.upload_until,
+  };
+}
 export type FileContext = {
   env: Env;
   files: FilesPort;
@@ -109,19 +123,49 @@ export const fileHandlers = {
     return saved(ctx, a, result.file, result.changed);
   },
   async list_files(a, ctx) {
-    const db = ctx.env.DB;
+    const db = ctx.env.DB,
+      now = Date.now();
     const [time = null, last = null] = a.cursor?.split(":") ?? [null, null];
     const rows =
-      await sql`SELECT * FROM files WHERE id GLOB 'f_*' AND state='ready' AND expires_at>${Date.now()} AND kind=coalesce(${a.kind ?? null},kind) AND source_service=coalesce(${a.source_service ?? null},source_service) AND instr(lower(name),lower(${a.query ?? ""}))>0 AND (${time} IS NULL OR (created_at,id)<(${Number(time)},${last})) ORDER BY created_at DESC,id DESC LIMIT ${a.limit + 1}`
+      await sql`SELECT * FROM files WHERE id GLOB 'f_*' AND state=${a.state} AND (state='ready' OR upload_until>${now}) AND expires_at>${now} AND kind=coalesce(${a.kind ?? null},kind) AND source_service=coalesce(${a.source_service ?? null},source_service) AND instr(lower(name),lower(${a.query ?? ""}))>0 AND (${time} IS NULL OR (created_at,id)<(${Number(time)},${last})) ORDER BY created_at DESC,id DESC LIMIT ${a.limit + 1}`
         .prepare(db)
         .all<Row>();
     const page = rows.results.slice(0, a.limit),
       tail = page.at(-1);
     return {
-      items: page.map(meta),
+      items: page.map((row) =>
+        row.state === "pending" ? pendingMeta(row) : meta(row),
+      ),
       next_cursor:
         tail && rows.results.length > a.limit
           ? tail.created_at + ":" + tail.id
+          : null,
+    };
+  },
+  async list_links(a, ctx) {
+    const now = Date.now();
+    const [time = null, last = null] = a.cursor?.split(":") ?? [];
+    const { results } =
+      await sql`SELECT l.id link_id,l.file_id,l.filename,l.created_at,l.expires_at
+      FROM file_links l JOIN files f ON f.id=l.file_id
+      WHERE l.id GLOB 'l_*' AND f.id GLOB 'f_*' AND l.revoked_at IS NULL AND l.expires_at>${now}
+      AND f.state='ready' AND f.expires_at>${now} AND (${time} IS NULL OR (l.created_at,l.id)<(${Number(time)},${last}))
+      ORDER BY l.created_at DESC,l.id DESC LIMIT ${a.limit + 1}`
+        .prepare(ctx.env.DB)
+        .all<{
+          link_id: string;
+          file_id: string;
+          filename: string;
+          created_at: number;
+          expires_at: number;
+        }>();
+    const items = results.slice(0, a.limit),
+      tail = items.at(-1);
+    return {
+      items,
+      next_cursor:
+        tail && results.length > a.limit
+          ? tail.created_at + ":" + tail.link_id
           : null,
     };
   },
@@ -134,9 +178,18 @@ export const fileHandlers = {
         file: await port.attachPreview(id),
         links: await links(env, id),
       };
+    if (a.mode === "meta") {
+      const now = Date.now();
+      const row =
+        await sql`SELECT * FROM files WHERE id=${id} AND expires_at>${now} AND (state='ready' OR (state='pending' AND upload_until>${now}))`
+          .prepare(env.DB)
+          .first<Row>();
+      if (!row) throw new Fault("NOT_FOUND");
+      if (row.state === "pending") return { file: pendingMeta(row), links: [] };
+      return { file: meta(row), links: await links(env, id) };
+    }
     const row = await ready(env, id),
       result = { file: meta(row), links: await links(env, id) };
-    if (a.mode === "meta") return result;
     if (row.kind !== "text" && row.mime_type !== "image/svg+xml")
       throw new Fault();
     const object = await getObject(env, row);

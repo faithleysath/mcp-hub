@@ -37,6 +37,15 @@ const file = fileSchema.extend({
   file_id: fileId.describe("储物柜内的稳定引用，区别于下载短链。"),
   name: name.describe("入库时保留的名称，不含路径。"),
 });
+const pending = file
+  .omit({ size_bytes: true, etag: true, content_index: true })
+  .extend({
+    state: z.literal("pending").describe("尚待完成的直传预留"),
+    max_bytes: size.describe("已预留的字节数"),
+    upload_until: z.int().describe("直传截止时间，毫秒时间戳"),
+  });
+const inspectable = z.union([file, pending]);
+const linkCursor = z.string().regex(/^\d{13}:l_[0-9a-z]{12}$/);
 const linkFields = {
   created_at: linkSchema.shape.created_at.describe("签发短链的毫秒时间戳"),
   expires_at: linkSchema.shape.expires_at.describe("短链失效的毫秒时间戳"),
@@ -67,7 +76,11 @@ export const tools = [
         .min(1)
         .max(2048)
         .describe("可公开访问的 HTTPS 文件地址。"),
-      name: name.optional().describe("保存的文件名，省略时使用中性名称。"),
+      name: name
+        .optional()
+        .describe(
+          "优先使用此名称，否则取响应头中安全的 UTF-8 filename* 或 filename，缺失或无效时用中性名称。",
+        ),
       mime_type: mime
         .optional()
         .describe(
@@ -175,8 +188,12 @@ export const tools = [
     name: "list_files",
     title: "浏览储物柜文件",
     description:
-      "按创建时间从新到旧分页列出已入库且未过期的文件，支持按类别、来源服务和文件名关键字筛选。",
+      "按创建时间倒序查未过期文件或有效直传预留。用 pending 找回上传编号，放弃上传可用 delete_files，查看所有有效分享用 list_links。",
     input: z.strictObject({
+      state: z
+        .enum(["ready", "pending"])
+        .default("ready")
+        .describe("默认已入库，pending 只查仍在直传窗口内的预留"),
       kind: fileKind
         .optional()
         .describe(
@@ -202,7 +219,7 @@ export const tools = [
         .describe("本页返回的文件条数。"),
     }),
     output: output({
-      items: z.array(file).describe("当前页已入库文件"),
+      items: z.array(inspectable).describe("本页文件或直传预留"),
       next_cursor: listing.shape.cursor
         .unwrap()
         .nullable()
@@ -211,10 +228,32 @@ export const tools = [
     openWorld: false,
   }),
   readTool({
+    name: "list_links",
+    title: "查看有效分享",
+    description:
+      "按签发时间倒序分页核查所有文件仍有效的下载短链，仅返回摘要，不显示完整地址。查单个文件用 get_file，停止分享用 revoke_link。",
+    input: z.strictObject({
+      cursor: linkCursor.optional().describe("上一页的 next_cursor，首页省略"),
+      limit: z
+        .int()
+        .min(1)
+        .max(50)
+        .default(20)
+        .describe("本页最多返回的短链数"),
+    }),
+    output: output({
+      items: z
+        .array(link.extend({ file_id: fileId.describe("分享源文件编号") }))
+        .describe("有效短链及对应文件编号"),
+      next_cursor: linkCursor.nullable().describe("下一页游标，末页为空"),
+    }),
+    openWorld: false,
+  }),
+  readTool({
     name: "get_file",
     title: "查看与预览文件",
     description:
-      "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。签发新地址用 create_link。",
+      "查询文件详情和有效短链摘要（直传预留仅限 meta），或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。签发新地址用 create_link。",
     input: z.strictObject({
       file_id: fileId.describe("要查看的文件编号。"),
       mode: z
@@ -234,7 +273,7 @@ export const tools = [
         .describe("目标字符数，实际长度受响应体积影响。"),
     }),
     output: output({
-      file: file.describe("入库文件的元数据"),
+      file: inspectable.describe("已入库文件或有效直传预留的元数据"),
       links: z.array(link).describe("当前有效的下载短链摘要列表。"),
       text: z.string().optional().describe("文本模式返回的当前分段正文。"),
       next_offset: z
@@ -339,7 +378,7 @@ export const tools = [
     name: "delete_files",
     title: "删除储物柜文件",
     description:
-      "确认范围后永久删除文件，关联短链全部失效，无法撤回。跳过已过期或不存在的编号。仅停止分享用 revoke_link。",
+      "确认范围后永久删除文件或取消有效直传预留，关联短链失效，无法撤回。直传窗口关闭后释放预留占用。跳过已过期或不存在的编号。仅停止分享用 revoke_link。",
     input: z.strictObject({
       file_ids: z
         .array(fileId.describe("待删除的文件编号。"))

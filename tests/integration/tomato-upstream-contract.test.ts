@@ -33,10 +33,11 @@ import {
   handleGetDirectory,
   handleSearchBookText,
 } from "../../servers/tomato-novel/tools/public/book-chapter";
+import { handleListCommunity } from "../../servers/tomato-novel/tools/public/community-read";
 import {
-  handleListCommunity,
-} from "../../servers/tomato-novel/tools/public/community-read";
-import { handleGetProgress, handlePutProgress } from "../../servers/tomato-novel/tools/user/progress";
+  handleGetProgress,
+  handlePutProgress,
+} from "../../servers/tomato-novel/tools/user/progress";
 import { handleListMarks } from "../../servers/tomato-novel/tools/user/marks-messages";
 import { handleManageLibrary } from "../../servers/tomato-novel/tools/local-handlers";
 
@@ -574,6 +575,8 @@ describe("search, short_story, related and item_info contracts", () => {
       ctx,
     );
     expect(ft.books).toHaveLength(3);
+    expect(ft.books[0].use_recommend).toBe(true);
+    expect(ft.has_more).toBeNull();
     expect(ft.degraded).toBe(false);
     expect(j3UrlCheck).toHaveLength(1);
     expect(j3UrlCheck[0]).toContain("tab_type=5");
@@ -585,6 +588,35 @@ describe("search, short_story, related and item_info contracts", () => {
     expect(hot.degraded).toBe(false);
   });
 
+  it("respects the selected tab's explicit end before passback or page length", async () => {
+    const tab = {
+      tab_type: 3,
+      has_more: false as boolean | undefined,
+      passback: "next",
+      data: [
+        {
+          use_recommend: false,
+          book_data: [{ book_id: "123", book_name: "test" }],
+        },
+      ],
+    };
+    const { engine } = makeEngine(() =>
+      jsonRes({ code: 0, search_tabs: [{ tab_type: 1, has_more: true }, tab] }),
+    );
+    const ctx = makeCtx(engine);
+    const read = () =>
+      handleSearchBooks(
+        { mode: "search", query: "test", limit: 1, force_refresh: true },
+        ctx,
+      );
+    expect(await read()).toMatchObject({
+      has_more: false,
+      next_offset: null,
+      books: [{ use_recommend: false }],
+    });
+    tab.has_more = undefined;
+    expect(await read()).toMatchObject({ has_more: true, next_offset: 1 });
+  });
   it("parses short_story html_content and marks true skeleton as degraded", async () => {
     const f = fixture("short_story_102");
     let empty = false;
@@ -902,7 +934,7 @@ describe("progress, marks, FTS backfill and R2 v2 contracts", () => {
                   },
                   underline_num: 0,
                   bookmark_num: 1,
-                  notes_num: 0,
+                  notes_num: "3",
                 },
               ],
             },
@@ -917,6 +949,7 @@ describe("progress, marks, FTS backfill and R2 v2 contracts", () => {
     );
     expect(r.books).toHaveLength(1);
     expect(r.books[0].remote_bookmarks).toBe(1);
+    expect(r.books[0].remote_notes).toBe(3);
     expect(r.books[0].remote_highlights).toBe(0);
   });
 

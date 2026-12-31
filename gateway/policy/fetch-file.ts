@@ -1,6 +1,6 @@
 import { Fault, LocalRejection } from "../../shared/failure";
 import { origin } from "../account/identity";
-import { inferMime, mime } from "../../shared/files";
+import { inferMime, mime, name } from "../../shared/files";
 
 const protectedDomains = [
   "localhost",
@@ -120,6 +120,36 @@ const extensions: Record<string, string> = {
   "image/webp": "webp",
   "image/gif": "gif",
 };
+function dispositionName(header: string | null) {
+  if (!header || header.length > 4096) return;
+  const params =
+    /;\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s"]+))\s*(?=;|$)/gy;
+  let pos = header.indexOf(";");
+  if (pos < 0) return;
+  let simple: string | undefined, extended: string | undefined;
+  while (pos < header.length) {
+    params.lastIndex = pos;
+    const part = params.exec(header);
+    if (!part) return;
+    pos = params.lastIndex;
+    const key = part[1]!.toLowerCase();
+    if (key === "filename*") {
+      const encoded = /^utf-8'[a-z0-9-]*'([a-z0-9!#$&+.^_|~%\-]+)$/i.exec(
+        part[3] ?? "",
+      );
+      if (!encoded || extended !== undefined) return;
+      try {
+        extended = decodeURIComponent(encoded[1]!);
+      } catch {
+        return;
+      }
+    } else if (key === "filename") {
+      if (simple !== undefined) return;
+      simple = part[2]?.replace(/\\"/g, '"') ?? part[3];
+    }
+  }
+  return name.safeParse(extended ?? simple).data;
+}
 export function fileDetails(
   input: FetchInput,
   headers: Headers,
@@ -140,7 +170,10 @@ export function fileDetails(
           ? header.data
           : inferMime(input.name ?? "", head)));
   return {
-    name: input.name ?? "download." + (extensions[type] ?? "bin"),
+    name:
+      input.name ??
+      dispositionName(headers.get("content-disposition")) ??
+      "download." + (extensions[type] ?? "bin"),
     type,
   };
 }

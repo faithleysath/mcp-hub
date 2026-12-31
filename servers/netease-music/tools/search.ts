@@ -128,12 +128,36 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
     } as const
   )[mode];
   const { offset, limit } = bounds(a);
+  const area = { ALL: -1, ZH: 7, EA: 96, JP: 8, KR: 16, OTHER: 0 }[
+    a.area ?? "ALL"
+  ];
   const args = {
     offset,
     limit,
     ...(a.tag ? { cat: a.tag } : {}),
-    ...(mode === "new_songs" ? { areaId: 0 } : {}),
-    ...(mode === "artists" ? { type: -1, area: -1, initial: -1 } : {}),
+    ...(mode === "playlists" ? { order: a.order ?? "hot" } : {}),
+    ...(mode === "new_songs" ? { areaId: Math.max(area, 0) } : {}),
+    ...(mode === "new_albums" ? { area: a.area ?? "ALL" } : {}),
+    ...(mode === "mvs"
+      ? {
+          tags: JSON.stringify({
+            地区: a.mv_area ?? "全部",
+            类型: a.mv_type ?? "全部",
+            排序: a.mv_order ?? "上升最快",
+          }),
+          total: "true",
+        }
+      : {}),
+    ...(mode === "artists"
+      ? {
+          type: { all: -1, male: 1, female: 2, group: 3 }[a.type ?? "all"],
+          area,
+          initial:
+            a.initial === "#"
+              ? 0
+              : (a.initial?.toUpperCase().charCodeAt(0) ?? -1),
+        }
+      : {}),
   };
   const base = meta("anon");
   if (mode === "style_songs") {
@@ -170,6 +194,7 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
             items.slice(0, limit),
             offset,
             items.length > limit ? offset + limit : null,
+            int(d.total),
           ),
         };
       const next = Number(obj(rows.at(-1)).updateTime);
@@ -185,7 +210,20 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
   if (["charts", "new_songs", "styles"].includes(mode))
     return {
       ...base,
-      ...slice(arr(nested.tags ?? nested.list ?? rows).map(card), a),
+      ...slice(
+        arr(nested.tags ?? nested.list ?? rows).map((v) => {
+          const children = obj(v).childrenTags;
+          if (mode !== "styles" || !Array.isArray(children)) return card(v);
+          return {
+            ...card(v),
+            children: children.map((x) => {
+              const { id, name } = card(x);
+              return { id, name };
+            }),
+          };
+        }),
+        a,
+      ),
     };
   return {
     ...base,

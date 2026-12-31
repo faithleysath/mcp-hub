@@ -30,6 +30,8 @@ import {
   parseHotTerms,
   parseParaCounts,
   parseSearchBooks,
+  searchTab,
+  optionalFlag,
   parseSuggestions,
   parseTopics,
   parseMallChannels,
@@ -86,7 +88,7 @@ export async function handleSearchBooks(
       tab: args.tab ?? "book",
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 3,
+      pv: 4,
     },
     tier: "F4",
     windowSec,
@@ -104,9 +106,15 @@ export async function handleSearchBooks(
       const j = asRecord(r.json);
       const payload: Record<string, unknown> = {};
       let count = 0;
+      let more: boolean | null = null;
       if (mode === "search") {
         const tabType =
           args.tab === "all" ? 1 : args.tab === "fulltext" ? 5 : 3;
+        const tab = searchTab(j, tabType) ?? j;
+        const passback = tab.passback;
+        more =
+          optionalFlag(tab.has_more) ??
+          (passback == null ? null : !!passback && passback !== "0");
         const cards = parseSearchBooks(j, tabType).slice(0, args.limit ?? 15);
         if (cards.length) {
           if (signal.aborted)
@@ -135,13 +143,13 @@ export async function handleSearchBooks(
         payload.characters = cards;
         count = cards.length;
       }
-      const hasMore = count >= (args.limit ?? 15);
+      const hasMore = mode === "search" ? more : count >= (args.limit ?? 15);
       return {
         value: {
           ...payload,
           returned: count,
           has_more: hasMore,
-          next_offset: hasMore ? (args.offset ?? 0) + count : null,
+          next_offset: hasMore && count ? (args.offset ?? 0) + count : null,
         },
         meaningful: count > 0,
         trace: r.trace,

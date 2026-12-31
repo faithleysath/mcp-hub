@@ -55,6 +55,7 @@ export const fileObject = z.strictObject({
   source_service: z.enum(serviceSlugs),
   content_index: z.int().min(1).optional(),
   size_bytes: size,
+  etag: z.string().min(1).describe("已入库对象的实体标签，不含引号"),
   created_at: z.int(),
   expires_at: z.int(),
 });

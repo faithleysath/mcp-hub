@@ -103,7 +103,8 @@ export function card(v: unknown): Card {
       (x.artist || x.artists ? x.size : undefined),
     album_count: x.albumSize,
     mv_count: x.mvSize,
-    fee: x.fee,
+    fee: x.fee ?? priv.fee,
+    origin_cover_type: x.originCoverType,
     publish_time_ms: x.publishTime,
     play_count: x.playCount ?? x.playcount ?? x.listenerCount,
     subscribed_count: x.subscribedCount ?? x.subCount,
@@ -138,12 +139,14 @@ export function card(v: unknown): Card {
     signature: x.signature,
     lyric_match: array(x.lyrics)
       .slice(0, 2)
-      .map((v) => str(v, 60))
-      .join(" ")
-      .replace(/<[^>]+>/g, ""),
+      .map((v) => (typeof v === "string" ? v.replace(/<[^>]+>/g, "") : ""))
+      .join(" "),
   };
   for (const [key, value] of Object.entries(strings))
-    if (str(value)) Object.assign(item, { [key]: str(value) });
+    if (str(value))
+      Object.assign(item, {
+        [key]: str(value, key === "lyric_match" ? 60 : 160),
+      });
   const links = {
     album_id: album.id,
     mv_id: x.mv ?? x.mvid,
@@ -155,7 +158,9 @@ export function card(v: unknown): Card {
     if (optionalId(value)) Object.assign(item, { [key]: String(value) });
   if (x.privacy === 0 || x.privacy === 10)
     item.privacy = x.privacy === 10 ? "private" : "public";
-  if (typeof x.subscribed === "boolean") item.subscribed = x.subscribed;
+  const subscribed = x.subscribed ?? x.subed;
+  if (typeof subscribed === "boolean") item.subscribed = subscribed;
+  if (typeof x.liked === "boolean") item.liked = x.liked;
   if (Array.isArray(x.tags))
     item.tags = x.tags.slice(0, 10).map((v) => str(v, 24));
   if (Array.isArray(x.brs))
@@ -172,6 +177,8 @@ export function card(v: unknown): Card {
     const pl = int(priv.pl),
       status = int(priv.st);
     item.privileges = {
+      download_bitrate: int(priv.dl) ?? undefined,
+      download_quality: str(priv.downloadMaxBrLevel) || undefined,
       max_quality: str(priv.maxBrLevel) || undefined,
       play_quality: str(priv.playMaxBrLevel) || undefined,
       status: status ?? undefined,
@@ -192,14 +199,15 @@ export function compactPage<T>(
   items: T[],
   offset: number,
   next_offset: number | null,
+  total_count: number | null,
 ) {
   let bytes = 2;
   for (const [i, item] of items.entries()) {
     bytes += jsonBytes(item) + 1;
     if (i && bytes > 14500)
-      return { items: items.slice(0, i), next_offset: offset + i };
+      return { items: items.slice(0, i), next_offset: offset + i, total_count };
   }
-  return { items, next_offset };
+  return { items, next_offset, total_count };
 }
 export function slice<T>(items: T[], args: Page) {
   const { offset, limit } = bounds(args),
@@ -208,20 +216,23 @@ export function slice<T>(items: T[], args: Page) {
     items.slice(offset, end),
     offset,
     end < items.length ? end : null,
+    items.length,
   );
 }
 export function page(data: Row, v: unknown, args: Page, total?: unknown) {
   const items = arr(v),
     { limit, offset } = bounds(args),
     end = offset + limit;
+  const count = int(total) ?? int(data.total) ?? int(data.count);
   const more =
     data.more ??
     data.hasMore ??
-    (typeof total === "number" ? total > end : items.length >= limit);
+    (count !== null ? count > end : items.length >= limit);
   return compactPage(
     items.slice(0, limit).map(card),
     offset,
     items.length && more ? end : null,
+    count,
   );
 }
 export function trimSummaries<K extends string>(

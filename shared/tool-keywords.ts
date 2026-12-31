@@ -42,6 +42,7 @@ export const keywords: Record<string, string> = {
   "files.create_upload":
     "创建上传 分步上传 预上传 大文件上传 直传地址 create upload reserve",
   "files.complete_upload": "确认上传 完成上传 上传入库 complete finish upload",
+  "files.list_links": "有效短链 分享列表 外链总览 list links",
   "files.list_files": "文件列表 储物柜列表 查找文件 list files storage",
   "files.get_file":
     "查看文件 预览文件 读取文本 文件信息 get read file preview text image",

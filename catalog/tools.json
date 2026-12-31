@@ -114,6 +114,10 @@
               "creation_status": {
                 "description": "平台连载或完结状态",
                 "type": "string"
+              },
+              "use_recommend": {
+                "description": "是否为平台推荐填充，缺失时来源未知",
+                "type": "boolean"
               }
             },
             "required": [
@@ -247,7 +251,10 @@
           "maximum": 9007199254740991,
           "description": "本页实际条数"
         },
-        "has_more": { "type": "boolean", "description": "是否还有后续页" },
+        "has_more": {
+          "description": "搜索按上游分页标记判断，未提供时为空",
+          "type": ["boolean", "null"]
+        },
         "next_offset": {
           "anyOf": [
             {
@@ -669,7 +676,7 @@
     "service": "tomato-novel",
     "name": "get_book",
     "title": "书籍详情与链接解析",
-    "description": "从分享链接解析书号，或用书号查详情、作者、相似书和催更人数。可生成分享链接或读短篇正文，长篇章节列表用 get_directory。",
+    "description": "从分享链接解析书号，或用书号查详情、作者、相似书和催更人数。author 视图用纯数字查读者，作者传 2_<id>。可生成分享链接或读短篇正文，长篇章节列表用 get_directory。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -706,10 +713,10 @@
           "pattern": "^\\d{1,24}$"
         },
         "author_id": {
-          "description": "查作者作品时请提供作者编号，也可以提供 book_id 让系统查找作者。",
+          "description": "纯数字查读者，2_<id> 查作者，也可用 book_id 查作者。",
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "maxLength": 64,
+          "pattern": "^(?:2_)?\\d+$"
         },
         "post_id": {
           "description": "读短篇需提供短篇列表里的作品号。",
@@ -801,6 +808,29 @@
             "creation_status": {
               "description": "平台连载或完结状态",
               "type": "string"
+            },
+            "forum_id": { "description": "作品书圈编号", "type": "string" },
+            "first_chapter_item_id": {
+              "description": "首章编号",
+              "type": "string"
+            },
+            "first_chapter_title": {
+              "description": "首章标题",
+              "type": "string"
+            },
+            "finish_rate_10": {
+              "description": "平台完读率原值",
+              "type": "string"
+            },
+            "dianfeng_rank_label": {
+              "description": "巅峰榜标签",
+              "type": "object",
+              "properties": {
+                "main": { "type": "string", "description": "主标签" },
+                "sub": { "type": "string", "description": "副标签" }
+              },
+              "required": ["main", "sub"],
+              "additionalProperties": false
             },
             "read_count": {
               "description": "平台累计阅读量",
@@ -945,10 +975,124 @@
           "properties": {
             "author_id": {
               "type": "string",
-              "description": "作者账号编号，按字符串保留"
+              "description": "平台返回的用户编号"
             },
-            "name": { "type": "string", "description": "作者展示名" },
-            "bio": { "type": "string", "description": "作者个人简介" },
+            "name": { "type": "string", "description": "用户展示名" },
+            "bio": { "type": "string", "description": "作者简介或读者签名" },
+            "stats": {
+              "description": "个人主页公开统计与身份标志",
+              "type": "object",
+              "properties": {
+                "read_book_num": {
+                  "description": "阅读本数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "read_book_time": {
+                  "description": "累计阅读时长原值",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "recv_digg_num": {
+                  "description": "累计获赞数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "fans_num": {
+                  "description": "粉丝数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "follow_user_num": {
+                  "description": "关注人数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "ugc_read_book_count": {
+                  "description": "社区阅读书数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "ugc_savior_comment_count": {
+                  "description": "拯救书荒数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "has_medal": {
+                  "description": "是否持有勋章",
+                  "type": "boolean"
+                },
+                "is_vip": { "description": "是否为会员", "type": "boolean" },
+                "is_pub_vip": {
+                  "description": "是否为出版会员",
+                  "type": "boolean"
+                },
+                "is_story_vip": {
+                  "description": "是否为故事会员",
+                  "type": "boolean"
+                },
+                "is_ad_free_vip": {
+                  "description": "是否享有免广告会员权益",
+                  "type": "boolean"
+                },
+                "is_official_cert": {
+                  "description": "是否官方认证",
+                  "type": "boolean"
+                },
+                "is_cp": {
+                  "description": "是否为内容合作方",
+                  "type": "boolean"
+                },
+                "is_author": { "description": "是否为作者", "type": "boolean" },
+                "author_type": {
+                  "description": "作者类型码",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "user_avatar": {
+                  "description": "用户头像地址",
+                  "type": "string"
+                },
+                "expand_user_avatar": {
+                  "description": "大图头像地址",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "user_read_time_tag": {
+              "description": "个人档案听读摘要",
+              "type": "object",
+              "properties": {
+                "read_time_this_month": {
+                  "description": "本月听读时长原文",
+                  "type": "string"
+                },
+                "read_time_this_month_rank": {
+                  "description": "本月听读排名原文",
+                  "type": "string"
+                },
+                "schema": {
+                  "description": "平台档案链接，仅供展示",
+                  "type": "string"
+                },
+                "read_minute_total": {
+                  "description": "累计听读分钟数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
             "book_num": {
               "type": "integer",
               "minimum": -9007199254740991,
@@ -1077,6 +1221,116 @@
               "description": "短篇帖子编号，区别于书号"
             },
             "title": { "description": "短篇帖子标题", "type": "string" },
+            "digg_cnt": {
+              "description": "帖子获赞数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "reply_cnt": {
+              "description": "帖子评论数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "create_time": {
+              "description": "平台发布时间戳原值",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "post_type": {
+              "description": "帖子类型码",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "has_digg": {
+              "description": "当前通道是否点赞",
+              "type": "boolean"
+            },
+            "tags": {
+              "description": "帖子标签",
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "book_card": {
+              "description": "帖子关联书卡",
+              "type": "object",
+              "properties": {
+                "book_id": {
+                  "type": "string",
+                  "description": "书号可能超出安全整数精度，保留数字字符串。"
+                },
+                "title": { "type": "string", "description": "平台展示书名" },
+                "author": { "type": "string", "description": "作品署名" },
+                "author_id": {
+                  "description": "作者账号编号，按字符串保留",
+                  "type": "string"
+                },
+                "cover_url": {
+                  "type": "string",
+                  "description": "封面图片地址"
+                },
+                "abstract": { "type": "string", "description": "作品内容简介" },
+                "category": { "type": "string", "description": "平台归类名称" },
+                "score": { "description": "平台展示评分", "type": "number" },
+                "word_count": {
+                  "description": "作品累计字数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "chapter_count": {
+                  "description": "作品已发布章节数",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "tags": {
+                  "description": "平台题材标签",
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "latest_chapter_id": {
+                  "description": "最新章节号，保留数字字符串",
+                  "type": "string"
+                },
+                "latest_chapter_title": {
+                  "description": "最近发布的章节名",
+                  "type": "string"
+                },
+                "latest_chapter_at": {
+                  "description": "最近更新的毫秒时间戳",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "creation_status": {
+                  "description": "平台连载或完结状态",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "book_id",
+                "title",
+                "author",
+                "cover_url",
+                "abstract",
+                "category"
+              ],
+              "additionalProperties": false
+            },
+            "user_info": {
+              "description": "发帖人资料",
+              "type": "object",
+              "properties": {
+                "user_id": { "type": "string", "description": "发帖人编号" },
+                "user_name": { "type": "string", "description": "发帖人昵称" }
+              },
+              "required": ["user_id", "user_name"],
+              "additionalProperties": false
+            },
             "relate_book_id": {
               "description": "短篇关联的长篇书号",
               "type": "string"
@@ -1338,6 +1592,21 @@
               "summary": {
                 "description": "平台提供的章节摘要",
                 "type": "string"
+              },
+              "first_pass_time": {
+                "description": "章节首次发布时间戳原值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "need_unlock": { "description": "是否需解锁", "type": "boolean" },
+              "ad_for_free": {
+                "description": "是否可看广告免费读",
+                "type": "boolean"
+              },
+              "is_review": {
+                "description": "上游章节审核标记",
+                "type": "boolean"
               }
             },
             "required": [
@@ -1875,6 +2144,12 @@
           "minimum": 0,
           "maximum": 10000
         },
+        "service_id": {
+          "description": "仅 comment_detail 使用，传 list_messages 的业务码，默认 2 为书评，1 为段评",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
         "comment_id": {
           "description": "查看回复或查询单条评论详情时，填写对应评论编号。",
           "type": "string",
@@ -1960,6 +2235,55 @@
           "additionalProperties": false
         },
         "forum_id": { "description": "作品书圈定位编号", "type": "string" },
+        "forum": {
+          "description": "书圈规模、关联与状态",
+          "type": "object",
+          "properties": {
+            "title": { "description": "书圈名称", "type": "string" },
+            "cover": { "description": "书圈封面地址", "type": "string" },
+            "relative_id": { "description": "关联资源编号", "type": "string" },
+            "join_count": {
+              "description": "参与人数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "post_count": {
+              "description": "帖子数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "topic_count": {
+              "description": "话题数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "relative_type": {
+              "description": "关联资源类型码",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "item_related_count": {
+              "description": "章节关联内容数",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "deleted": { "description": "是否已删除", "type": "boolean" },
+            "not_allowed_add_book": {
+              "description": "是否禁止关联作品",
+              "type": "boolean"
+            },
+            "has_hot_comment": {
+              "description": "是否有热门评论",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
         "para_counts": {
           "description": "各段落的讨论量",
           "type": "array",
@@ -2392,6 +2716,18 @@
               },
               "reply_id": {
                 "description": "楼内回复编号，区别于原评论",
+                "type": "string"
+              },
+              "service_id": {
+                "description": "原评论业务码，可传给 list_community 的 comment_detail",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "group_id": { "description": "关联内容组编号", "type": "string" },
+              "post_id": { "description": "关联帖子编号", "type": "string" },
+              "relative_id": {
+                "description": "关联资源编号",
                 "type": "string"
               },
               "origin_content": {
@@ -3583,6 +3919,12 @@
                 "maximum": 9007199254740991,
                 "description": "云端书签条数"
               },
+              "remote_notes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "云端笔记条数"
+              },
               "local_notes": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -3601,6 +3943,7 @@
               "title",
               "remote_highlights",
               "remote_bookmarks",
+              "remote_notes",
               "local_notes",
               "local_bookmarks"
             ],
@@ -5029,6 +5372,12 @@
           "maximum": 9007199254740991,
           "description": "本次识别窗口长度，单位秒"
         },
+        "no_match_reason": {
+          "description": "无候选时上游提供的原因码",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
         "matches": {
           "type": "array",
           "items": {
@@ -5044,6 +5393,22 @@
                 "type": "array",
                 "items": { "type": "string", "description": "艺人署名" },
                 "description": "演唱或演奏者名单"
+              },
+              "album_id": {
+                "description": "专辑编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "artist_ids": {
+                "description": "按署名顺序返回有编号的歌手",
+                "type": "array",
+                "items": { "type": "string", "pattern": "^\\d{1,24}$" }
+              },
+              "duration_ms": {
+                "description": "原曲时长，毫秒",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
               },
               "album": {
                 "description": "所属专辑名称，未提供时为空",
@@ -5188,6 +5553,17 @@
           "description": "本次读取所用的身份通道"
         },
         "stale": { "type": "boolean", "description": "数据是否已超过有效期" },
+        "total_count": {
+          "description": "过滤后总条数，上游未给出且无法计算时为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
         "items": {
           "type": "array",
           "items": {
@@ -5297,6 +5673,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -5307,6 +5689,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -5716,6 +6108,12 @@
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
                       },
+                      "origin_cover_type": {
+                        "description": "上游原唱或翻唱类型码",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
                       "privileges": {
                         "description": "当前通道的版权与音质限制",
                         "type": "object",
@@ -5726,6 +6124,16 @@
                           },
                           "play_quality": {
                             "description": "当前通道最高播放音质",
+                            "type": "string"
+                          },
+                          "download_bitrate": {
+                            "description": "可下载码率，位每秒",
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "download_quality": {
+                            "description": "最高下载音质",
                             "type": "string"
                           },
                           "status": {
@@ -5998,7 +6406,7 @@
     "service": "netease-music",
     "name": "discover_music",
     "title": "榜单、精选与曲风",
-    "description": "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。歌单可按官方歌单标签白名单筛选，曲风歌曲需曲风编号。",
+    "description": "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。普通歌单可按标签和排序查找，新歌和新碟可选地区。查细分曲风歌曲先从 styles 的 children 取编号。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6115,9 +6523,44 @@
           ]
         },
         "style_id": {
-          "description": "曲风编号",
+          "description": "从 styles 父项或 children 取曲风编号",
           "type": "string",
           "pattern": "^\\d{1,24}$"
+        },
+        "area": {
+          "description": "新歌、新碟或歌手地区，依次为全部、华语、欧美、日本、韩国、其他，其他仅限歌手",
+          "type": "string",
+          "enum": ["ALL", "ZH", "EA", "JP", "KR", "OTHER"]
+        },
+        "type": {
+          "description": "歌手类别，默认全部",
+          "type": "string",
+          "enum": ["all", "male", "female", "group"]
+        },
+        "initial": {
+          "description": "歌手首字母，# 表示其他",
+          "type": "string",
+          "pattern": "^[a-zA-Z#]$"
+        },
+        "order": {
+          "description": "普通歌单按热门或最新排序，默认热门",
+          "type": "string",
+          "enum": ["hot", "new"]
+        },
+        "mv_area": {
+          "description": "MV 地区，默认全部",
+          "type": "string",
+          "enum": ["全部", "内地", "港台", "欧美", "日本", "韩国"]
+        },
+        "mv_type": {
+          "description": "MV 类型，默认全部",
+          "type": "string",
+          "enum": ["全部", "官方版", "原生", "现场版", "网易出品"]
+        },
+        "mv_order": {
+          "description": "MV 排序，默认上升最快",
+          "type": "string",
+          "enum": ["上升最快", "最热", "最新"]
         }
       },
       "required": ["mode"],
@@ -6161,6 +6604,17 @@
           "description": "本次读取所用的身份通道"
         },
         "stale": { "type": "boolean", "description": "数据是否已超过有效期" },
+        "total_count": {
+          "description": "过滤后总条数，上游未给出且无法计算时为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
         "items": {
           "type": "array",
           "items": {
@@ -6270,6 +6724,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -6280,6 +6740,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -6506,6 +6976,23 @@
               "signature": {
                 "description": "个人简介，最多一百六十字",
                 "type": "string"
+              },
+              "children": {
+                "description": "可直接按编号查歌的子曲风",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^\\d{1,24}$",
+                      "description": "平台资源编号，保留数字字符串"
+                    },
+                    "name": { "type": "string", "description": "资源展示名" }
+                  },
+                  "required": ["id", "name"],
+                  "additionalProperties": false
+                }
               }
             },
             "required": ["id", "name"],
@@ -6580,7 +7067,7 @@
           "pattern": "^\\d{1,24}$"
         },
         "include_yrc": {
-          "description": "歌词是否包含逐字时间轴",
+          "description": "是否加查逐字时间轴和对应译文、罗马音",
           "type": "boolean"
         },
         "quality": {
@@ -6749,6 +7236,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -6759,6 +7252,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -7138,6 +7641,9 @@
               "type": "string"
             },
             "yrc": { "description": "逐字时间轴歌词", "type": "string" },
+            "klyric": { "description": "卡拉 OK 逐字歌词", "type": "string" },
+            "ytlrc": { "description": "逐字版译文", "type": "string" },
+            "yromalrc": { "description": "逐字版罗马音", "type": "string" },
             "nolyric": {
               "description": "上游明确标为纯音乐",
               "type": "boolean"
@@ -7258,7 +7764,7 @@
           "maximum": 30
         },
         "query": {
-          "description": "按歌名、艺人或专辑筛选",
+          "description": "按歌名、别名、艺人或专辑筛选",
           "type": "string",
           "minLength": 1,
           "maxLength": 100
@@ -7317,6 +7823,17 @@
           "description": "本次读取所用的身份通道"
         },
         "stale": { "type": "boolean", "description": "数据是否已超过有效期" },
+        "total_count": {
+          "description": "过滤后总条数，上游未给出且无法计算时为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
         "items": {
           "type": "array",
           "items": {
@@ -7426,6 +7943,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -7436,6 +7959,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -7728,10 +8261,24 @@
           "pattern": "^\\d{1,24}$"
         },
         "link": {
-          "description": "网易云音乐分享链接",
+          "description": "网易云音乐官方链接或含链接的分享文案",
           "type": "string",
           "minLength": 1,
           "maxLength": 2048
+        },
+        "order": {
+          "description": "歌手歌曲按热度或时间排序，默认热度",
+          "type": "string",
+          "enum": ["hot", "time"]
+        },
+        "asc": {
+          "description": "播客节目是否从最早一期开始",
+          "type": "boolean"
+        },
+        "r": {
+          "description": "MV 播放清晰度，默认 1080 像素",
+          "type": "number",
+          "enum": [240, 480, 720, 1080]
         },
         "offset": {
           "description": "跳过的条数",
@@ -7787,6 +8334,17 @@
           "description": "本次读取所用的身份通道"
         },
         "stale": { "type": "boolean", "description": "数据是否已超过有效期" },
+        "total_count": {
+          "description": "过滤后总条数，上游未给出且无法计算时为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
         "items": {
           "type": "array",
           "items": {
@@ -7896,6 +8454,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -7906,6 +8470,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -8267,6 +8841,12 @@
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
+            "origin_cover_type": {
+              "description": "上游原唱或翻唱类型码",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
             "privileges": {
               "description": "当前通道的版权与音质限制",
               "type": "object",
@@ -8277,6 +8857,16 @@
                 },
                 "play_quality": {
                   "description": "当前通道最高播放音质",
+                  "type": "string"
+                },
+                "download_bitrate": {
+                  "description": "可下载码率，位每秒",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "download_quality": {
+                  "description": "最高下载音质",
                   "type": "string"
                 },
                 "status": {
@@ -8517,6 +9107,17 @@
             "url": {
               "description": "本人临时播放链接，不可用时为空",
               "type": ["string", "null"]
+            },
+            "code": {
+              "description": "上游播放状态码",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                { "type": "null" }
+              ]
             },
             "resolution": {
               "anyOf": [
@@ -8964,6 +9565,32 @@
             { "type": "null" }
           ]
         },
+        "svip_expires_at": {
+          "description": "黑胶 SVIP 到期毫秒时间戳",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
+        "music_package_expires_at": {
+          "description": "音乐包到期毫秒时间戳",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
+        "public_play_record": {
+          "description": "他人能否查看听歌记录",
+          "type": "boolean"
+        },
         "red_vip_level": {
           "description": "黑胶会员等级",
           "anyOf": [
@@ -8979,6 +9606,10 @@
           "description": "当前听歌数、登录天数与下一级门槛",
           "type": "object",
           "properties": {
+            "progress": {
+              "description": "升级进度，0 到 1",
+              "type": ["number", "null"]
+            },
             "plays": {
               "anyOf": [
                 {
@@ -9025,6 +9656,7 @@
             }
           },
           "required": [
+            "progress",
             "plays",
             "required_plays",
             "login_days",
@@ -9036,6 +9668,17 @@
           "description": "收藏歌手、播客、视频及节目数",
           "type": "object",
           "properties": {
+            "created_podcasts": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                { "type": "null" }
+              ],
+              "description": "自建播客数"
+            },
             "artists": {
               "anyOf": [
                 {
@@ -9081,7 +9724,13 @@
               "description": "已收藏单集数"
             }
           },
-          "required": ["artists", "podcasts", "mvs", "programs"],
+          "required": [
+            "created_podcasts",
+            "artists",
+            "podcasts",
+            "mvs",
+            "programs"
+          ],
           "additionalProperties": false
         },
         "vip_type": {
@@ -9229,7 +9878,7 @@
           "maximum": 30
         },
         "query": {
-          "description": "按歌名、艺人或专辑筛选",
+          "description": "按歌名、别名、艺人或专辑筛选",
           "type": "string",
           "minLength": 1,
           "maxLength": 100
@@ -9304,6 +9953,17 @@
           "description": "本次读取所用的身份通道"
         },
         "stale": { "type": "boolean", "description": "数据是否已超过有效期" },
+        "total_count": {
+          "description": "过滤后总条数，上游未给出且无法计算时为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
         "items": {
           "type": "array",
           "items": {
@@ -9413,6 +10073,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -9423,6 +10089,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -9688,17 +10364,6 @@
             },
             { "type": "null" }
           ]
-        },
-        "total_count": {
-          "description": "云盘歌曲总数",
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            { "type": "null" }
-          ]
         }
       },
       "required": ["freshness", "lane", "stale", "items", "next_offset"],
@@ -9882,6 +10547,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -9892,6 +10563,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -10213,6 +10894,17 @@
           "description": "本次读取所用的身份通道"
         },
         "stale": { "type": "boolean", "description": "数据是否已超过有效期" },
+        "total_count": {
+          "description": "过滤后总条数，上游未给出且无法计算时为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
         "items": {
           "type": "array",
           "items": {
@@ -10322,6 +11014,12 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "origin_cover_type": {
+                "description": "上游原唱或翻唱类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "privileges": {
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
@@ -10332,6 +11030,16 @@
                   },
                   "play_quality": {
                     "description": "当前通道最高播放音质",
+                    "type": "string"
+                  },
+                  "download_bitrate": {
+                    "description": "可下载码率，位每秒",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "download_quality": {
+                    "description": "最高下载音质",
                     "type": "string"
                   },
                   "status": {
@@ -10886,7 +11594,7 @@
     "service": "netease-music",
     "name": "manage_cloud",
     "title": "管理云盘歌曲",
-    "description": "确认后上传授权 MP3 或删除至多二十首歌曲，也可纠正或取消匹配。当前编号用 list_library 查云盘。",
+    "description": "确认后上传授权 MP3 或删除至多二十首歌曲，也可纠正或取消匹配。当前编号用 list_library 查云盘。上传可指定曲名、艺人和专辑，未填艺人或专辑时标为未知。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -10906,6 +11614,24 @@
           "description": "上传时提供储物柜文件编号，仅支持不超过 8 MiB 的 MP3",
           "type": "string",
           "pattern": "^f_[0-9a-z]{12}$"
+        },
+        "song": {
+          "description": "上传曲名，默认取文件名去掉扩展名",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "artist": {
+          "description": "上传歌曲的艺术家署名",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "album": {
+          "description": "上传歌曲所属专辑",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         },
         "confirm_upload": {
           "description": "用户明确同意将文件上传至网易云盘后设为真",
@@ -11318,6 +12044,23 @@
           "type": "string",
           "description": "本次曲目变更的撤回凭据，仅对应当前歌单。"
         },
+        "added_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "已确认新增的曲目数"
+        },
+        "removed_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "已确认移除的曲目数"
+        },
+        "skipped_ids": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^\\d{1,24}$" },
+          "description": "添加时已在歌单或移除时不存在的编号"
+        },
         "track_count": {
           "type": "integer",
           "minimum": -9007199254740991,
@@ -11331,6 +12074,9 @@
         "stale",
         "id",
         "snapshot_id",
+        "added_count",
+        "removed_count",
+        "skipped_ids",
         "track_count"
       ],
       "additionalProperties": false
@@ -11553,7 +12299,7 @@
           "description": "可公开访问的 HTTPS 文件地址。"
         },
         "name": {
-          "description": "保存的文件名，省略时使用中性名称。",
+          "description": "优先使用此名称，否则取响应头中安全的 UTF-8 filename* 或 filename，缺失或无效时用中性名称。",
           "type": "string",
           "minLength": 1
         },
@@ -11624,6 +12370,11 @@
               "maximum": 104857600,
               "description": "文件字节数。"
             },
+            "etag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "已入库对象的实体标签，不含引号"
+            },
             "created_at": {
               "type": "integer",
               "minimum": -9007199254740991,
@@ -11644,6 +12395,7 @@
             "kind",
             "source_service",
             "size_bytes",
+            "etag",
             "created_at",
             "expires_at"
           ],
@@ -11794,6 +12546,11 @@
               "maximum": 104857600,
               "description": "文件字节数。"
             },
+            "etag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "已入库对象的实体标签，不含引号"
+            },
             "created_at": {
               "type": "integer",
               "minimum": -9007199254740991,
@@ -11814,6 +12571,7 @@
             "kind",
             "source_service",
             "size_bytes",
+            "etag",
             "created_at",
             "expires_at"
           ],
@@ -12102,6 +12860,11 @@
               "maximum": 104857600,
               "description": "文件字节数。"
             },
+            "etag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "已入库对象的实体标签，不含引号"
+            },
             "created_at": {
               "type": "integer",
               "minimum": -9007199254740991,
@@ -12122,6 +12885,7 @@
             "kind",
             "source_service",
             "size_bytes",
+            "etag",
             "created_at",
             "expires_at"
           ],
@@ -12206,7 +12970,7 @@
     "service": "files",
     "name": "list_files",
     "title": "浏览储物柜文件",
-    "description": "按创建时间从新到旧分页列出已入库且未过期的文件，支持按类别、来源服务和文件名关键字筛选。",
+    "description": "按创建时间倒序查未过期文件或有效直传预留。用 pending 找回上传编号，放弃上传可用 delete_files，查看所有有效分享用 list_links。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -12217,6 +12981,12 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "state": {
+          "default": "ready",
+          "description": "默认已入库，pending 只查仍在直传窗口内的预留",
+          "type": "string",
+          "enum": ["ready", "pending"]
+        },
         "kind": {
           "description": "按文件类别筛选。JSON、XML、YAML 等结构化文本归入 text，SVG 归入 image，无法归类的文件归入 binary。",
           "type": "string",
@@ -12254,78 +13024,167 @@
         "items": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "file_id": {
-                "type": "string",
-                "pattern": "^f_[0-9a-z]{12}$",
-                "description": "储物柜内的稳定引用，区别于下载短链。"
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "description": "入库时保留的名称，不含路径。"
-              },
-              "mime_type": {
-                "type": "string",
-                "maxLength": 120,
-                "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
-                "description": "媒体类型。"
-              },
-              "kind": {
-                "type": "string",
-                "enum": ["image", "audio", "video", "text", "binary"],
-                "description": "决定可用预览方式的文件类别"
-              },
-              "source_service": {
-                "type": "string",
-                "enum": [
-                  "tomato-novel",
-                  "bilibili",
-                  "netease-music",
-                  "files",
-                  "ai"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "file_id": {
+                    "type": "string",
+                    "pattern": "^f_[0-9a-z]{12}$",
+                    "description": "储物柜内的稳定引用，区别于下载短链。"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "入库时保留的名称，不含路径。"
+                  },
+                  "mime_type": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                    "description": "媒体类型。"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": ["image", "audio", "video", "text", "binary"],
+                    "description": "决定可用预览方式的文件类别"
+                  },
+                  "source_service": {
+                    "type": "string",
+                    "enum": [
+                      "tomato-novel",
+                      "bilibili",
+                      "netease-music",
+                      "files",
+                      "ai"
+                    ],
+                    "description": "产出文件的服务标识。"
+                  },
+                  "content_index": {
+                    "description": "附带图片在响应内容中的位置，从一开始计数。",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 104857600,
+                    "description": "文件字节数。"
+                  },
+                  "etag": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "已入库对象的实体标签，不含引号"
+                  },
+                  "created_at": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "文件创建的毫秒时间戳"
+                  },
+                  "expires_at": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "文件失效的毫秒时间戳"
+                  }
+                },
+                "required": [
+                  "file_id",
+                  "name",
+                  "mime_type",
+                  "kind",
+                  "source_service",
+                  "size_bytes",
+                  "etag",
+                  "created_at",
+                  "expires_at"
                 ],
-                "description": "产出文件的服务标识。"
+                "additionalProperties": false
               },
-              "content_index": {
-                "description": "附带图片在响应内容中的位置，从一开始计数。",
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
-              },
-              "size_bytes": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 104857600,
-                "description": "文件字节数。"
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991,
-                "description": "文件创建的毫秒时间戳"
-              },
-              "expires_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991,
-                "description": "文件失效的毫秒时间戳"
+              {
+                "type": "object",
+                "properties": {
+                  "file_id": {
+                    "type": "string",
+                    "pattern": "^f_[0-9a-z]{12}$",
+                    "description": "储物柜内的稳定引用，区别于下载短链。"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "入库时保留的名称，不含路径。"
+                  },
+                  "mime_type": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                    "description": "媒体类型。"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": ["image", "audio", "video", "text", "binary"],
+                    "description": "决定可用预览方式的文件类别"
+                  },
+                  "source_service": {
+                    "type": "string",
+                    "enum": [
+                      "tomato-novel",
+                      "bilibili",
+                      "netease-music",
+                      "files",
+                      "ai"
+                    ],
+                    "description": "产出文件的服务标识。"
+                  },
+                  "created_at": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "文件创建的毫秒时间戳"
+                  },
+                  "expires_at": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "文件失效的毫秒时间戳"
+                  },
+                  "state": {
+                    "type": "string",
+                    "const": "pending",
+                    "description": "尚待完成的直传预留"
+                  },
+                  "max_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 104857600,
+                    "description": "已预留的字节数"
+                  },
+                  "upload_until": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "直传截止时间，毫秒时间戳"
+                  }
+                },
+                "required": [
+                  "file_id",
+                  "name",
+                  "mime_type",
+                  "kind",
+                  "source_service",
+                  "created_at",
+                  "expires_at",
+                  "state",
+                  "max_bytes",
+                  "upload_until"
+                ],
+                "additionalProperties": false
               }
-            },
-            "required": [
-              "file_id",
-              "name",
-              "mime_type",
-              "kind",
-              "source_service",
-              "size_bytes",
-              "created_at",
-              "expires_at"
-            ],
-            "additionalProperties": false
+            ]
           },
-          "description": "当前页已入库文件"
+          "description": "本页文件或直传预留"
         },
         "next_cursor": {
           "anyOf": [
@@ -12368,11 +13227,130 @@
     }
   },
   {
+    "id": "files.list_links",
+    "service": "files",
+    "name": "list_links",
+    "title": "查看有效分享",
+    "description": "按签发时间倒序分页核查所有文件仍有效的下载短链，仅返回摘要，不显示完整地址。查单个文件用 get_file，停止分享用 revoke_link。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "description": "上一页的 next_cursor，首页省略",
+          "type": "string",
+          "pattern": "^\\d{13}:l_[0-9a-z]{12}$"
+        },
+        "limit": {
+          "default": 20,
+          "description": "本页最多返回的短链数",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "link_id": {
+                "type": "string",
+                "pattern": "^l_[0-9a-z]{12}$",
+                "description": "撤销单条分享时使用的标识。"
+              },
+              "filename": {
+                "type": "string",
+                "minLength": 1,
+                "description": "下载文件名。"
+              },
+              "created_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "签发短链的毫秒时间戳"
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "短链失效的毫秒时间戳"
+              },
+              "file_id": {
+                "type": "string",
+                "pattern": "^f_[0-9a-z]{12}$",
+                "description": "分享源文件编号"
+              }
+            },
+            "required": [
+              "link_id",
+              "filename",
+              "created_at",
+              "expires_at",
+              "file_id"
+            ],
+            "additionalProperties": false
+          },
+          "description": "有效短链及对应文件编号"
+        },
+        "next_cursor": {
+          "anyOf": [
+            { "type": "string", "pattern": "^\\d{13}:l_[0-9a-z]{12}$" },
+            { "type": "null" }
+          ],
+          "description": "下一页游标，末页为空"
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean",
+              "description": "本次是否复用了缓存"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "距采集的秒数"
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "采集后可复用的秒数"
+            },
+            "fetched_at": {
+              "type": "string",
+              "description": "采集时刻，ISO格式"
+            }
+          },
+          "required": ["cached", "age_sec", "ttl_sec", "fetched_at"],
+          "additionalProperties": false,
+          "description": "数据采集时间与缓存有效期"
+        }
+      },
+      "required": ["items", "next_cursor", "freshness"],
+      "additionalProperties": false
+    }
+  },
+  {
     "id": "files.get_file",
     "service": "files",
     "name": "get_file",
     "title": "查看与预览文件",
-    "description": "查询文件详情和有效短链摘要，或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。签发新地址用 create_link。",
+    "description": "查询文件详情和有效短链摘要（直传预留仅限 meta），或直接预览文本与 2 MiB 内的常见光栅图片（含动图）。SVG 可按文本模式查看源码。签发新地址用 create_link。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -12417,77 +13395,166 @@
       "type": "object",
       "properties": {
         "file": {
-          "type": "object",
-          "properties": {
-            "file_id": {
-              "type": "string",
-              "pattern": "^f_[0-9a-z]{12}$",
-              "description": "储物柜内的稳定引用，区别于下载短链。"
-            },
-            "name": {
-              "type": "string",
-              "minLength": 1,
-              "description": "入库时保留的名称，不含路径。"
-            },
-            "mime_type": {
-              "type": "string",
-              "maxLength": 120,
-              "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
-              "description": "媒体类型。"
-            },
-            "kind": {
-              "type": "string",
-              "enum": ["image", "audio", "video", "text", "binary"],
-              "description": "决定可用预览方式的文件类别"
-            },
-            "source_service": {
-              "type": "string",
-              "enum": [
-                "tomato-novel",
-                "bilibili",
-                "netease-music",
-                "files",
-                "ai"
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "file_id": {
+                  "type": "string",
+                  "pattern": "^f_[0-9a-z]{12}$",
+                  "description": "储物柜内的稳定引用，区别于下载短链。"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "入库时保留的名称，不含路径。"
+                },
+                "mime_type": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                  "description": "媒体类型。"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["image", "audio", "video", "text", "binary"],
+                  "description": "决定可用预览方式的文件类别"
+                },
+                "source_service": {
+                  "type": "string",
+                  "enum": [
+                    "tomato-novel",
+                    "bilibili",
+                    "netease-music",
+                    "files",
+                    "ai"
+                  ],
+                  "description": "产出文件的服务标识。"
+                },
+                "content_index": {
+                  "description": "附带图片在响应内容中的位置，从一开始计数。",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "size_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 104857600,
+                  "description": "文件字节数。"
+                },
+                "etag": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "已入库对象的实体标签，不含引号"
+                },
+                "created_at": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "文件创建的毫秒时间戳"
+                },
+                "expires_at": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "文件失效的毫秒时间戳"
+                }
+              },
+              "required": [
+                "file_id",
+                "name",
+                "mime_type",
+                "kind",
+                "source_service",
+                "size_bytes",
+                "etag",
+                "created_at",
+                "expires_at"
               ],
-              "description": "产出文件的服务标识。"
+              "additionalProperties": false
             },
-            "content_index": {
-              "description": "附带图片在响应内容中的位置，从一开始计数。",
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            },
-            "size_bytes": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 104857600,
-              "description": "文件字节数。"
-            },
-            "created_at": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991,
-              "description": "文件创建的毫秒时间戳"
-            },
-            "expires_at": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991,
-              "description": "文件失效的毫秒时间戳"
+            {
+              "type": "object",
+              "properties": {
+                "file_id": {
+                  "type": "string",
+                  "pattern": "^f_[0-9a-z]{12}$",
+                  "description": "储物柜内的稳定引用，区别于下载短链。"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "入库时保留的名称，不含路径。"
+                },
+                "mime_type": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "pattern": "^[a-z0-9][a-z0-9.+_-]*\\/[a-z0-9][a-z0-9.+_-]*$",
+                  "description": "媒体类型。"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["image", "audio", "video", "text", "binary"],
+                  "description": "决定可用预览方式的文件类别"
+                },
+                "source_service": {
+                  "type": "string",
+                  "enum": [
+                    "tomato-novel",
+                    "bilibili",
+                    "netease-music",
+                    "files",
+                    "ai"
+                  ],
+                  "description": "产出文件的服务标识。"
+                },
+                "created_at": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "文件创建的毫秒时间戳"
+                },
+                "expires_at": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "文件失效的毫秒时间戳"
+                },
+                "state": {
+                  "type": "string",
+                  "const": "pending",
+                  "description": "尚待完成的直传预留"
+                },
+                "max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 104857600,
+                  "description": "已预留的字节数"
+                },
+                "upload_until": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "直传截止时间，毫秒时间戳"
+                }
+              },
+              "required": [
+                "file_id",
+                "name",
+                "mime_type",
+                "kind",
+                "source_service",
+                "created_at",
+                "expires_at",
+                "state",
+                "max_bytes",
+                "upload_until"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "file_id",
-            "name",
-            "mime_type",
-            "kind",
-            "source_service",
-            "size_bytes",
-            "created_at",
-            "expires_at"
           ],
-          "additionalProperties": false,
-          "description": "入库文件的元数据"
+          "description": "已入库文件或有效直传预留的元数据"
         },
         "links": {
           "type": "array",
@@ -12911,6 +13978,11 @@
               "maximum": 104857600,
               "description": "文件字节数。"
             },
+            "etag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "已入库对象的实体标签，不含引号"
+            },
             "created_at": {
               "type": "integer",
               "minimum": -9007199254740991,
@@ -12931,6 +14003,7 @@
             "kind",
             "source_service",
             "size_bytes",
+            "etag",
             "created_at",
             "expires_at"
           ],
@@ -12975,7 +14048,7 @@
     "service": "files",
     "name": "delete_files",
     "title": "删除储物柜文件",
-    "description": "确认范围后永久删除文件，关联短链全部失效，无法撤回。跳过已过期或不存在的编号。仅停止分享用 revoke_link。",
+    "description": "确认范围后永久删除文件或取消有效直传预留，关联短链失效，无法撤回。直传窗口关闭后释放预留占用。跳过已过期或不存在的编号。仅停止分享用 revoke_link。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,

@@ -28,6 +28,8 @@ import {
   parseAuthorData,
   parseCategories,
   parseComments,
+  optionalFlag,
+  optionalInt,
   parseHighlights,
   parseHotTerms,
   parseParaCounts,
@@ -216,6 +218,7 @@ export async function handleGetBook(
       authorId = String(asRecord(d.data).author_id || "");
       preTrace.push(...d.trace);
     }
+    if (/^\d+$/.test(authorId)) authorId = `2_${authorId}`;
   }
   if (view === "author" && !authorId)
     throw new TomatoError(
@@ -251,7 +254,7 @@ export async function handleGetBook(
         : {}),
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 3,
+      pv: 4,
     },
     tier: view === "urge" ? "F2" : view === "short_story" ? "F3" : "F1",
     windowSec: windowMap[view]!,
@@ -308,17 +311,33 @@ export async function handleGetBook(
         const html =
           typeof data?.html_content === "string" ? data.html_content : "";
         const parsed = html ? parseChapterHtml(html) : null;
-        const text = parsed
+        const text = parsed?.valid
           ? parsed.paragraphs.map((p) => p.text).join("\n")
-          : "";
+          : typeof data.content === "string" && !/^\s*[\[{]/.test(data.content)
+            ? cleanText(data.content, 20000)
+            : "";
+        const user = asRecord(data.user_info);
         value.short_story = {
+          digg_cnt: optionalInt(data.digg_cnt),
+          reply_cnt: optionalInt(data.reply_cnt),
+          has_digg: optionalFlag(data.has_digg),
+          create_time: optionalInt(data.create_time),
+          post_type: optionalInt(data.post_type),
+          tags: parseTags(data.tags),
+          book_card: bookCards(data.book_card)[0],
+          user_info: data.user_info
+            ? {
+                user_id: cleanText(user.user_id, 32),
+                user_name: cleanText(user.user_name, 100),
+              }
+            : undefined,
           post_id: String(args.post_id ?? ""),
           title: cleanText(data.title, 200) || undefined,
           relate_book_id: cleanText(data.relate_book_id, 24) || undefined,
           relate_item_id: cleanText(data.relate_item_id, 24) || undefined,
           text,
         };
-        meaningful = Boolean(parsed?.valid && text.trim());
+        meaningful = Boolean(text.trim());
       }
       return { value, meaningful, trace: [...preTrace, ...r.trace] };
     },
@@ -494,6 +513,10 @@ export async function handleGetDirectory(
         ...(item.chapter_word_number !== undefined
           ? { word_count: toInt(item.chapter_word_number) }
           : {}),
+        first_pass_time: optionalInt(item.first_pass_time),
+        need_unlock: optionalFlag(item.need_unlock),
+        ad_for_free: optionalFlag(item.ad_for_free),
+        is_review: optionalFlag(item.is_review),
         archived: Boolean(local?.active_r2_key),
       };
     });
@@ -566,6 +589,7 @@ export async function handleGetDirectory(
             version: cleanText(raw?.version, 80),
             archived: false,
           }),
+      is_review: optionalFlag(raw?.is_review),
       ...(summary ? { summary } : {}),
     };
   });
