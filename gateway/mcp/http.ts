@@ -234,6 +234,7 @@ export async function rpc(
               undefined,
               "INVALID_ARGUMENTS",
             );
+          const trace = root;
           const running: Promise<Response>[] = [];
           try {
             result = await run(
@@ -288,6 +289,15 @@ export async function rpc(
                 ).attachPreview(id);
                 return staged[0];
               },
+              access.allowed.has("files.get_file")
+                ? ({ bytes, ...input }, signal) =>
+                    createFilesPort(
+                      { ...env, trace },
+                      "files",
+                      [],
+                      signal,
+                    ).save({ ...input, body: bytes })
+                : undefined,
             );
           } finally {
             await Promise.allSettled(running);
@@ -322,6 +332,7 @@ export async function rpc(
                     ? err.retry_after_seconds
                     : undefined,
                 receipt: err instanceof MetaError ? err.receipt : undefined,
+                overflow: err instanceof MetaError ? err.overflow : undefined,
               }),
             },
           ],
@@ -333,7 +344,8 @@ export async function rpc(
           {
             headers: {
               ...(bypass ? { "X-MCP-Cache": "bypass" } : {}),
-              "X-MCP-Outcome": "isError" in result ? "tool_error" : "ok",
+              "X-MCP-Outcome":
+                "isError" in result && result.isError ? "tool_error" : "ok",
             },
           },
         ),

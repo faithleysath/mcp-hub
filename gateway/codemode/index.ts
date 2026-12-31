@@ -9,6 +9,12 @@ import {
 import { fileId, linkId } from "../../shared/files";
 import { keywords } from "../../shared/tool-keywords";
 import { MetaError, ToolError, type Call } from "./errors";
+import {
+  createSpill,
+  OVERFLOW_POLICY,
+  type SpillSink,
+  type OverflowInfo,
+} from "./overflow";
 import index from "../../catalog/tools.json";
 import { catalog, meta, type Entry } from "../../catalog";
 import { tools, searchArgs } from "../../shared/tools";
@@ -378,7 +384,7 @@ type ToolResult = {
   structuredContent?: unknown;
   isError?: boolean;
 };
-export function strip(result: ToolResult, raw = false) {
+function serializeToolResult(result: ToolResult, raw: boolean) {
   const blocks = result.content.filter((b) => b.type !== "image");
   let value = result.structuredContent;
   if (!raw && value === undefined) {
@@ -396,12 +402,27 @@ export function strip(result: ToolResult, raw = false) {
     } else value = blocks.length ? { content: blocks } : {};
   }
   const json = JSON.stringify(raw ? { ...result, content: blocks } : value);
-  if (encoder.encode(json).length <= 131072) return json;
-
-  throw new ToolError(
-    "RESULT_TOO_LARGE: 响应超过 128 KiB，请缩小查询范围或分页。",
+  return {
+    json,
+    bytes: encoder.encode(json),
+    text: !raw && typeof value === "string" ? value : undefined,
+  };
+}
+function oversizedTool(overflow?: OverflowInfo) {
+  return new ToolError(
+    "RESULT_TOO_LARGE: 响应超过 128 KiB，" +
+      (overflow
+        ? `原文已存入 ${overflow.file_id}，请用 files.get_file 分段读取。`
+        : "请缩小查询范围或分页。"),
     "RESULT_TOO_LARGE",
+    undefined,
+    overflow,
   );
+}
+export function strip(result: ToolResult, raw = false) {
+  const { json, bytes } = serializeToolResult(result, raw);
+  if (bytes.length > OVERFLOW_POLICY.toolInlineBytes) throw oversizedTool();
+  return json;
 }
 export function success(
   structuredContent: Record<string, unknown>,
@@ -481,6 +502,7 @@ export async function run(
     id: string,
     signal: AbortSignal,
   ) => Promise<StagedImage | undefined>,
+  sink?: SpillSink,
 ) {
   const calls: Call[] = [];
   const writes = new Set<Call>();
@@ -501,6 +523,10 @@ export async function run(
     if (!access.allowed.size) throw new MetaError("此入口暂无可用工具");
     if (typeof code !== "string") throw new MetaError("代码或配置无效");
     if (signal.aborted) throw new MetaError("调用超时");
+    const spill =
+      sink && access.allowed.has("files.get_file")
+        ? createSpill(sink, signal)
+        : undefined;
     const collector = new ImageExportCollector();
     const { quickjs } = await import("./quickjs");
     const output = await quickjs.run(
@@ -531,6 +557,25 @@ export async function run(
           status: "unconfirmed",
         };
         calls.push(call);
+        async function deliver(result: ToolResult) {
+          const { json, bytes, text } = serializeToolResult(result, raw);
+          if (bytes.length <= OVERFLOW_POLICY.toolInlineBytes) return json;
+          if (!spill || e.slug === "files") throw oversizedTool();
+          const writing = writes.has(call);
+          if (writing) call.status = "unconfirmed";
+          const overflow =
+            text === undefined
+              ? await spill(bytes, "application/json", call.tool)
+              : await spill(encoder.encode(text), "text/plain", call.tool);
+          if (overflow) {
+            call.overflow_file_id = overflow.file_id;
+            if (writing) {
+              call.status = "succeeded";
+              call.code = "RESULT_TOO_LARGE";
+            }
+          }
+          throw oversizedTool(overflow);
+        }
         let response: ToolResponse | undefined;
         try {
           signal.throwIfAborted();
@@ -593,7 +638,7 @@ export async function run(
             for (const image of images) collector.add(image);
             // HTTP waits on child responses until the run finishes. Release evicted bytes.
             delete response.inline;
-            return strip({ structuredContent, content }, raw);
+            return await deliver({ structuredContent, content });
           }
           const msg = await response
             .json<{
@@ -628,7 +673,7 @@ export async function run(
               "INVALID_RESPONSE",
             );
           call.status = "succeeded";
-          return strip(msg.result, raw);
+          return await deliver(msg.result);
         } catch (err) {
           const known =
             err instanceof MetaError || err instanceof ToolError
@@ -637,6 +682,19 @@ export async function run(
           if (writes.has(call)) {
             call.code =
               known?.code ?? (signal.aborted ? "TIMEOUT" : "TOOL_UNAVAILABLE");
+            if (
+              call.overflow_file_id &&
+              err instanceof ToolError &&
+              err.overflow
+            )
+              throw new MetaError(
+                err.message,
+                undefined,
+                err.code,
+                undefined,
+                false,
+                err.overflow,
+              );
             call.status = "unconfirmed";
             throw new MetaError(
               known?.message ?? "写入响应异常",
@@ -654,22 +712,48 @@ export async function run(
       signal,
       access.map,
       (input) => discover(input, access),
+      spill ? OVERFLOW_POLICY.maxSpillBytes : OVERFLOW_POLICY.finalInlineBytes,
     );
     const failed_calls = calls
       .filter((c) => c.status === "failed")
       .map(({ seq, tool, code }) => ({ seq, tool, code }));
     const result = failed_calls.length ? { ...output, failed_calls } : output;
-    const images = await collector.export(
-      output.value,
-      reload ? (id) => reload(id, signal) : undefined,
-    );
-    if (encoder.encode(JSON.stringify(result)).length > 32768)
+    // Export mutates image references. Keep the original JSON for standalone files.
+    const rawBytes = encoder.encode(JSON.stringify(result));
+    if (rawBytes.length <= OVERFLOW_POLICY.finalInlineBytes) {
+      const images = await collector.export(
+        output.value,
+        reload ? (id) => reload(id, signal) : undefined,
+      );
+      if (
+        !images.length ||
+        encoder.encode(JSON.stringify(result)).length <=
+          OVERFLOW_POLICY.finalInlineBytes
+      )
+        return success(result, images);
+    }
+    const filesOnly =
+      calls.length > 0 && calls.every((c) => c.tool.startsWith("files."));
+    const overflow =
+      !filesOnly && (await spill?.(rawBytes, "application/json"));
+    if (!overflow)
       throw new MetaError(
-        "输出超过 32 KiB，请减少返回字段或日志",
+        filesOnly && spill
+          ? "输出超过 32 KiB，请缩小 max_chars 或在脚本内筛选后返回"
+          : "输出超过 32 KiB，请减少返回字段或日志",
         undefined,
         "RESULT_TOO_LARGE",
       );
-    return success(result, images);
+    return {
+      ...success({
+        value: null,
+        logs: [],
+        ...(failed_calls.length ? { failed_calls } : {}),
+        truncated: true,
+        overflow,
+      }),
+      isError: false,
+    };
   } catch (err) {
     const known =
       err instanceof MetaError || err instanceof ToolError ? err : undefined;
@@ -699,6 +783,7 @@ export async function run(
       signal.aborted ? "TIMEOUT" : (known?.code ?? "TOOL_UNAVAILABLE"),
       signal.aborted || !replaySafe ? undefined : known?.retry_after_seconds,
       replaySafe,
+      known?.overflow,
     );
   } finally {
     stop.abort();

@@ -157,6 +157,55 @@ export const tools = [
           type: "array",
           items: { type: "string" },
         },
+        truncated: {
+          description:
+            "输出超过 32 KiB 并已转存时为真，此时返回值为空且日志列表为空",
+          type: "boolean",
+        },
+        overflow: {
+          description: "超限时保存的完整返回值、日志与失败记录的文件信息及预览",
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "file_id",
+            "mime_type",
+            "total_bytes",
+            "expires_at",
+            "preview",
+            "preview_bytes",
+            "hint",
+          ],
+          properties: {
+            file_id: {
+              description: "原文在临时储物柜中的文件编号",
+              type: "string",
+            },
+            mime_type: {
+              description: "转存文件的媒体类型",
+              type: "string",
+              enum: ["application/json", "text/plain"],
+            },
+            total_bytes: {
+              description: "完整原文的 UTF-8 字节数",
+              type: "integer",
+              minimum: 1,
+            },
+            expires_at: {
+              description: "文件失效的毫秒时间戳",
+              type: "integer",
+            },
+            preview: {
+              description: "按字符边界截取的原文开头",
+              type: "string",
+            },
+            preview_bytes: {
+              description: "预览的 UTF-8 字节数",
+              type: "integer",
+              minimum: 0,
+            },
+            hint: { description: "读取并筛选完整原文的方法", type: "string" },
+          },
+        },
         failed_calls: {
           description: "包括被代码捕获的子调用失败",
           type: "array",

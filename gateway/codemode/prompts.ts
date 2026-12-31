@@ -19,7 +19,7 @@ export const SEARCH_PARAM_DESCRIPTIONS: Record<string, string> = {
 };
 
 export const RUN_CODE_CODE_DESCRIPTION =
-  "异步 JS 函数体。返回值、日志和失败记录合计 32 KiB。返回本次图片文件对象可附图，最多 8 张、共 2 MiB。";
+  "异步 JS 函数体。输出限 32 KiB，超限时可自动转存并返回 overflow。返回本次图片文件对象可附图，最多 8 张、共 2 MiB。";
 
 export const RUN_CODE_VALUE_DESCRIPTION =
   "脚本返回的结果。没有返回值或结果为 undefined 时为 null。";

@@ -9,6 +9,7 @@ import {
   type QuickJSHandle,
 } from "quickjs-emscripten-core";
 import wasmModule from "./wasm";
+import { OVERFLOW_POLICY } from "./overflow";
 import { codeMode } from "../../shared/policy";
 
 type Dispatch = (
@@ -24,11 +25,15 @@ export interface CodeSandbox {
     signal: AbortSignal,
     allowedMap: Record<string, string[]>,
     local?: (input: unknown) => unknown,
+    maxOutputBytes?: number,
   ): Promise<{ value: unknown; logs: string[] }>;
 }
 let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
-const setup = (allowedMap: Record<string, string[]>) => `
+const setup = (
+  allowedMap: Record<string, string[]>,
+  maxOutputBytes: number,
+) => `
 ((bridge,log,deny,local)=>{
  delete globalThis.local
  delete globalThis.bridge;delete globalThis.log;delete globalThis.deny
@@ -58,7 +63,12 @@ const setup = (allowedMap: Record<string, string[]>) => `
    return guard(hub)
  }
  Object.defineProperty(globalThis,"hub",{value:bindings(false)})
- globalThis.print=(...a)=>log(a.map(x=>{try{return typeof x==="string"?x:encode(x)??"undefined"}catch{return "[Unserializable]"}}).join(" "))
+ globalThis.print=(...a)=>{
+   const s=a.map(x=>{try{return typeof x==="string"?x:encode(x)??"undefined"}catch{return "[Unserializable]"}}).join(" ")
+   if(typeof s!=="string" || s.length > ${maxOutputBytes}) return log(null)
+   const json=encode(s)
+   log(json.length > ${maxOutputBytes} ? null : json)
+ }
  globalThis.console={log:print,info:print,warn:print,error:print}
 })(bridge,log,deny,local)
 `;
@@ -188,7 +198,20 @@ function diagnostic(code: string, raw: string, compile: boolean) {
   );
 }
 export const quickjs: CodeSandbox = {
-  async run(code, call, signal, allowedMap, local) {
+  async run(
+    code,
+    call,
+    signal,
+    allowedMap,
+    local,
+    maxOutputBytes = OVERFLOW_POLICY.finalInlineBytes,
+  ) {
+    const tooLarge = () =>
+      new MetaError(
+        "输出超过 32 KiB，请减少返回字段或日志",
+        undefined,
+        "RESULT_TOO_LARGE",
+      );
     if (bytes(code) > 32768)
       throw new MetaError(
         "代码超过 32 KiB，请缩短脚本",
@@ -222,15 +245,10 @@ export const quickjs: CodeSandbox = {
       if (signal.aborted) throw new MetaError("调用超时");
       if (fatal) throw fatal;
     }
-    function append(s: string) {
-      size += bytes(JSON.stringify(s)) + 1;
-      if (size > 32768)
-        fatal ??= new MetaError(
-          "输出超过 32 KiB，请减少返回字段或日志",
-          undefined,
-          "RESULT_TOO_LARGE",
-        );
-      else logs.push(s);
+    function append(json: string) {
+      size += bytes(json) + (logs.length ? 1 : 0);
+      if (size > maxOutputBytes) fatal ??= tooLarge();
+      else logs.push(JSON.parse(json));
     }
     const timeout = new Promise<never>((_, reject) =>
       signal.addEventListener(
@@ -252,7 +270,11 @@ export const quickjs: CodeSandbox = {
         return !!fatal;
       });
       c.newFunction("log", (h) => {
-        if (fatal || !h || c.typeof(h) !== "string") return;
+        if (fatal) return;
+        if (!h || c.typeof(h) !== "string") {
+          fatal = tooLarge();
+          return;
+        }
         append(c.getString(h));
       }).consume((h) => c.setProp(c.global, "log", h));
       c.newFunction("deny", (s, k) => {
@@ -327,10 +349,10 @@ export const quickjs: CodeSandbox = {
               (value) => ({ d, value }),
               (err) => {
                 if (err instanceof ToolError) {
-                  const value = (s + "." + t + ": " + err.message).slice(
-                    0,
-                    200,
-                  );
+                  const label = s + "." + t;
+                  const value = err.overflow
+                    ? label.slice(0, 120) + ": " + err.message
+                    : (label + ": " + err.message).slice(0, 200);
                   return { d, value, reject: err };
                 }
                 fatal ??=
@@ -345,7 +367,7 @@ export const quickjs: CodeSandbox = {
         else queue.push({ d, start });
         return d.handle.dup();
       }).consume((h) => c.setProp(c.global, "bridge", h));
-      c.unwrapResult(c.evalCode(setup(allowedMap))).dispose();
+      c.unwrapResult(c.evalCode(setup(allowedMap, maxOutputBytes))).dispose();
       check();
       // Capture intrinsics before user code and bound all guest-controlled fields in the VM.
       const inspect = c.unwrapResult(
@@ -362,6 +384,12 @@ const line=own(e,"lineNumber")?.value;
 return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeof line==="number"?line:"");
 }catch{return ""}
 }
+})()`),
+      );
+      const attachOverflow = c.unwrapResult(
+        c.evalCode(`(()=>{
+const define=Object.defineProperty,freeze=Object.freeze,parse=JSON.parse;
+return (error,json)=>define(error,"overflow",{__proto__:null,value:freeze(parse(json)),enumerable:true})
 })()`),
       );
       function describe(h: QuickJSHandle, compile = false) {
@@ -384,7 +412,7 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
         const wrapped =
           prefix +
           code +
-          '\n})();\ntry{return encode(value)??"null"}catch{return null}\n})()';
+          `\n})();\ntry{const s=encode(value)??"null";return s.length > ${maxOutputBytes} ? 1 : s}catch{return null}\n})()`;
         const result = c.evalCode(wrapped, "script.js");
         if (result.error) {
           try {
@@ -436,11 +464,29 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
                 const error = c.newError({ name: "ToolError", message: value });
                 diagnostics.set(
                   error,
-                  new ToolError(value, reject.code, reject.retry_after_seconds),
+                  new ToolError(
+                    value,
+                    reject.code,
+                    reject.retry_after_seconds,
+                    reject.overflow,
+                  ),
                 );
                 c.newString(reject.code).consume((h) =>
                   c.setProp(error, "code", h),
                 );
+                if (reject.overflow)
+                  c.newString(JSON.stringify(reject.overflow)).consume((json) =>
+                    c
+                      .unwrapResult(
+                        c.callFunction(
+                          attachOverflow,
+                          c.undefined,
+                          error,
+                          json,
+                        ),
+                      )
+                      .dispose(),
+                  );
                 d.reject(error);
               } else c.newString(value).consume((h) => d.resolve(h));
               pending.delete(d);
@@ -453,9 +499,11 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
                 undefined,
                 "INVALID_ARGUMENTS",
               );
-            const json = state.value.consume((h) =>
-              c.typeof(h) === "string" ? c.getString(h) : undefined,
-            );
+            const json = state.value.consume((h) => {
+              if (c.typeof(h) === "number") return null;
+              return c.typeof(h) === "string" ? c.getString(h) : undefined;
+            });
+            if (json === null) throw tooLarge();
             if (json === undefined)
               throw new MetaError(
                 "TypeError: 返回值无法序列化为 JSON（循环引用或 BigInt）",
@@ -463,12 +511,7 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
                 "INVALID_ARGUMENTS",
               );
             check();
-            if (size + bytes(json) + 20 > 32768)
-              throw new MetaError(
-                "输出超过 32 KiB，请减少返回字段或日志",
-                undefined,
-                "RESULT_TOO_LARGE",
-              );
+            if (size + bytes(json) + 20 > maxOutputBytes) throw tooLarge();
             return { value: JSON.parse(json), logs };
           }
           throw new MetaError("执行已中断", undefined, "INTERRUPTED");
@@ -476,6 +519,7 @@ return name+"\\x1f"+read("message",100)+"\\x1f"+read("stack",512)+"\\x1f"+(typeo
           p.dispose();
         }
       } finally {
+        attachOverflow.dispose();
         inspect.dispose();
       }
     } finally {

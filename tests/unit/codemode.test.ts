@@ -22,6 +22,8 @@ import {
 } from "../../gateway/codemode";
 import { valid } from "../../gateway/upstreams/schema";
 import { scope } from "../../gateway/mcp/scope";
+import type { SpillSink } from "../../gateway/codemode/overflow";
+import { LocalRejection } from "../../shared/failure";
 import { quickjs } from "../../gateway/codemode/quickjs";
 import { catalog, meta, toolCount } from "../../catalog";
 
@@ -1176,6 +1178,341 @@ it("preserves structured errors across QuickJS without trusting guest messages",
     ),
   ).rejects.toThrow("脚本主动抛错");
 });
+function locker() {
+  const spill = vi.fn<SpillSink>(async () => ({
+    file_id: "f_123456789012",
+    expires_at: 123456,
+  }));
+  return {
+    spill,
+    read: () => new TextDecoder().decode(spill.mock.calls[0]![0].bytes),
+  };
+}
+const oversized = { body: "大".repeat(50000) };
+function withSpill(
+  code: string,
+  spill?: SpillSink,
+  data: unknown = oversized,
+  access = scope(),
+) {
+  return execute(
+    code,
+    async () =>
+      Response.json({
+        result:
+          typeof data === "string"
+            ? { content: [{ type: "text", text: data }] }
+            : { content: [], structuredContent: data },
+      }),
+    access,
+    undefined,
+    undefined,
+    spill,
+  );
+}
+it("spills the complete output envelope and preserves failed calls and Unicode boundaries", async () => {
+  const { spill, read } = locker();
+  const value = "x".repeat(4082) + "中😀".repeat(6000);
+  const out = await execute(
+    "try{await hub.ai.echo({})}catch{};return 'x'.repeat(4082)+'中😀'.repeat(6000)",
+    async () => new Response("", { status: 400 }),
+    undefined,
+    undefined,
+    undefined,
+    spill,
+  );
+  const expected = {
+    value,
+    logs: [],
+    failed_calls: [{ seq: 1, tool: "ai.echo", code: "INVALID_ARGUMENTS" }],
+  };
+  expect(JSON.parse(read())).toEqual(expected);
+  expect(out).toMatchObject({
+    isError: false,
+    structuredContent: {
+      value: null,
+      logs: [],
+      truncated: true,
+      failed_calls: expected.failed_calls,
+      overflow: {
+        file_id: "f_123456789012",
+        expires_at: 123456,
+        mime_type: "application/json",
+        total_bytes: Buffer.byteLength(read()),
+        preview: '{"value":"' + "x".repeat(4082) + "中",
+        preview_bytes: 4095,
+        hint: expect.stringMatching(/files.get_file.*8000/),
+      },
+    },
+  });
+  expect(
+    new Ajv().compile(hubTools(scope()).tools[1]!.outputSchema)(
+      out.structuredContent,
+    ),
+  ).toBe(true);
+});
+it.each([0, 40000])(
+  "preserves NUL at offset %i and the complete log tail",
+  async (offset) => {
+    const { spill, read } = locker();
+    const log = "a".repeat(offset) + "\0" + "b".repeat(40000 - offset) + "tail";
+    const out = await withSpill(
+      "print('a'.repeat(" +
+        offset +
+        ")+'\\0'+'b'.repeat(" +
+        (40000 - offset) +
+        ")+'tail')",
+      spill,
+    );
+    expect(out).toMatchObject({
+      isError: false,
+      structuredContent: { truncated: true },
+    });
+    expect(JSON.parse(read()).logs[0] === log).toBe(true);
+  },
+);
+it.each([32768, 2097152])(
+  "counts encoded NUL logs and value exactly at %i bytes",
+  async (limit) => {
+    const { spill, read } = locker();
+    const base = { value: "", logs: ["\0tail", "中"] };
+    const n = limit - Buffer.byteLength(JSON.stringify(base));
+    const code = (extra: number) =>
+      "print('\\0tail');print('中');return 'x'.repeat(" + (n + extra) + ")";
+    const out = await withSpill(code(0), spill);
+    const saved = limit === 32768 ? out.structuredContent : JSON.parse(read());
+    expect(saved.logs).toEqual(base.logs);
+    expect(saved.value.length).toBe(n);
+    if (limit === 32768) {
+      expect(spill).not.toHaveBeenCalled();
+      await expect(withSpill(code(1), spill)).resolves.toMatchObject({
+        structuredContent: { truncated: true },
+      });
+    } else {
+      await expect(withSpill(code(1), spill)).rejects.toMatchObject({
+        code: "RESULT_TOO_LARGE",
+      });
+    }
+    expect(spill).toHaveBeenCalledTimes(1);
+  },
+);
+it("spills logs, leaving inline responses unchanged through 32 KiB", async () => {
+  const { spill, read } = locker();
+  const inline = await withSpill("return 'x'.repeat(32746)", spill);
+  expect(inline.structuredContent).toEqual({
+    value: "x".repeat(32746),
+    logs: [],
+  });
+  expect(spill).not.toHaveBeenCalled();
+  expect(
+    await withSpill("print('😀'.repeat(10000));return 1", spill),
+  ).toMatchObject({
+    isError: false,
+    structuredContent: { truncated: true, logs: [], value: null },
+  });
+  expect(JSON.parse(read())).toEqual({ value: 1, logs: ["😀".repeat(10000)] });
+});
+it.each([oversized, "😀".repeat(511) + "xx" + "中".repeat(50000)])(
+  "exposes frozen overflow to a tool catch %#",
+  async (data) => {
+    const { spill, read } = locker();
+    const out = await withSpill(
+      `try{await hub.ai.echo({})}catch(e){
+    return [e.code,e.message,Object.isFrozen(e.overflow),Reflect.set(e,"overflow",{}),e.overflow]
+  }`,
+      spill,
+      data,
+    );
+    const plain = typeof data === "string";
+    expect(read()).toBe(plain ? data : JSON.stringify(data));
+    expect(out.structuredContent.value).toMatchObject([
+      "RESULT_TOO_LARGE",
+      expect.stringContaining("f_123456789012"),
+      true,
+      false,
+      {
+        file_id: "f_123456789012",
+        mime_type: plain ? "text/plain" : "application/json",
+        total_bytes: Buffer.byteLength(read()),
+        ...(plain
+          ? { preview: "😀".repeat(511) + "xx", preview_bytes: 2046 }
+          : {}),
+      },
+    ]);
+  },
+);
+it("trusts only the original escaping ToolError handle", async () => {
+  const { spill } = locker();
+  const start = "Object.freeze=x=>x;try{await hub.ai.echo({})}catch(e){";
+  await expect(
+    withSpill(
+      start +
+        'try{e.overflow.file_id="fake"}catch{};try{e.overflow={}}catch{};throw e}',
+      spill,
+    ),
+  ).rejects.toMatchObject({
+    code: "RESULT_TOO_LARGE",
+    overflow: { file_id: "f_123456789012" },
+    receipt: {
+      calls: [{ status: "succeeded", overflow_file_id: "f_123456789012" }],
+    },
+  });
+  await expect(
+    withSpill(
+      start + "throw {name:e.name,code:e.code,overflow:e.overflow}}",
+      spill,
+    ),
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS", overflow: undefined });
+});
+it.each(["INTERRUPTED", "TIMEOUT"])(
+  "keeps a pending write spill unconfirmed on %s",
+  async (code) => {
+    const parent = new AbortController();
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    const spill = vi.fn<SpillSink>(
+      (_, signal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+          notifyStarted();
+        }),
+    );
+    const result = execute(
+      "await Promise.all([hub.tomato_novel.post_community({}),hub.ai.echo({})])",
+      async (_, tool) => {
+        if (tool === "post_community")
+          return Response.json({
+            result: { content: [], structuredContent: oversized },
+          });
+        await started;
+        if (code === "TIMEOUT") parent.abort();
+        return new Response("", { status: 400 });
+      },
+      undefined,
+      parent.signal,
+      undefined,
+      spill,
+    );
+    const error = await result.catch((e) => e);
+    expect(error).toMatchObject({
+      code: code === "TIMEOUT" ? code : "INVALID_ARGUMENTS",
+      replaySafe: false,
+      message: expect.stringContaining("写入结果未确认"),
+      receipt: { succeeded: 0 },
+    });
+    expect(error.receipt.calls[0]).toEqual({
+      seq: 1,
+      tool: "tomato-novel.post_community",
+      status: "unconfirmed",
+      code,
+    });
+    expect(spill.mock.calls[0]![1].aborted).toBe(true);
+  },
+);
+it("stops a confirmed write with its saved receipt and keeps fallback unconfirmed", async () => {
+  const { spill } = locker();
+  const code = "try{await hub.tomato_novel.post_community({})}catch{};return 1";
+  await expect(withSpill(code, spill)).rejects.toMatchObject({
+    code: "RESULT_TOO_LARGE",
+    replaySafe: false,
+    message: expect.stringContaining("写入已成功，后续处理失败。不自动重发。"),
+    overflow: { file_id: "f_123456789012" },
+    receipt: {
+      succeeded: 1,
+      unconfirmed: 0,
+      calls: [
+        {
+          status: "succeeded",
+          code: "RESULT_TOO_LARGE",
+          overflow_file_id: "f_123456789012",
+        },
+      ],
+    },
+  });
+  spill.mockRejectedValueOnce(new Error("storage"));
+  await expect(withSpill(code, spill)).rejects.toMatchObject({
+    code: "RESULT_TOO_LARGE",
+    replaySafe: false,
+    overflow: undefined,
+    receipt: { unconfirmed: 1 },
+  });
+});
+it("bounds guest output and avoids inaccessible, oversized or recursive spills", async () => {
+  const { spill } = locker();
+  const failure = { code: "RESULT_TOO_LARGE", overflow: undefined };
+  const big = "return 'x'.repeat(40000)";
+  const disabled = scope({ files: { enabled: false } });
+  await expect(withSpill(big)).rejects.toMatchObject(failure);
+  for (const code of [big, "await hub.ai.echo({})"])
+    await expect(
+      withSpill(code, spill, oversized, disabled),
+    ).rejects.toMatchObject(failure);
+  for (const code of [
+    "return 'a'.repeat(2097153)",
+    "print('a'.repeat(2097153))",
+    "return '中'.repeat(700000)",
+    "return await hub.files.get_file({})",
+    "await hub.files.get_file({});" + big,
+  ])
+    await expect(
+      withSpill(code, spill, code.includes(";") ? {} : oversized),
+    ).rejects.toMatchObject(failure);
+  await expect(
+    withSpill("await hub.ai.echo({})", spill, "a".repeat(2097153)),
+  ).rejects.toMatchObject(failure);
+  expect(spill).not.toHaveBeenCalled();
+  for (const code of [big, "await hub.ai.echo({})"]) {
+    for (const error of [
+      new LocalRejection("LIMIT_EXCEEDED"),
+      new Error("private storage"),
+    ]) {
+      spill.mockRejectedValueOnce(error);
+      await expect(withSpill(code, spill)).rejects.toMatchObject({
+        ...failure,
+        message: expect.not.stringMatching(/private storage|LIMIT_EXCEEDED/),
+      });
+    }
+  }
+  expect(spill).toHaveBeenCalledTimes(4);
+});
+it("shares spill reservations across concurrent calls and final output, refunding failures", async () => {
+  const batch = `const batch=async n=>Promise.all(Array.from({length:n},async()=>{
+    try{await hub.ai.echo({})}catch(e){return e.overflow?.file_id?1:0}
+  }));`;
+  const { spill } = locker();
+  spill.mockRejectedValueOnce(new Error());
+  const out = await withSpill(
+    batch + "await batch(1);return await batch(6)",
+    spill,
+  );
+  expect(out.structuredContent.value).toEqual([1, 1, 1, 1, 0, 0]);
+  expect(spill).toHaveBeenCalledTimes(5);
+  const full = locker();
+  full.spill.mockRejectedValueOnce(new Error());
+  const huge = "x".repeat(2097152);
+  await expect(
+    withSpill(
+      batch + "await batch(1);await batch(3);return 'x'.repeat(40000)",
+      full.spill,
+      huge,
+    ),
+  ).rejects.toMatchObject({
+    code: "RESULT_TOO_LARGE",
+    receipt: {
+      calls: [
+        {},
+        { overflow_file_id: "f_123456789012" },
+        { overflow_file_id: "f_123456789012" },
+        {},
+      ],
+    },
+  });
+  expect(full.spill).toHaveBeenCalledTimes(3);
+});
 it("exports eligible files in first-use order and omits excess images", async () => {
   const files = Array.from({ length: 9 }, (_, i) => ({
     file_id: "f_" + String(i).padStart(12, "0"),
@@ -1193,11 +1530,17 @@ it("exports eligible files in first-use order and omits excess images", async ()
     mime: "image/png",
     bytes: new Uint8Array([i]),
   }));
-  const script = (code: string) =>
-    execute("const {files:i}=await hub.ai.echo({});" + code, async () =>
-      Object.assign(new Response(null), {
-        inline: { structuredContent: { files }, images },
-      }),
+  const script = (code: string, spill?: SpillSink) =>
+    execute(
+      "const {files:i}=await hub.ai.echo({});" + code,
+      async () =>
+        Object.assign(new Response(null), {
+          inline: { structuredContent: { files }, images },
+        }),
+      undefined,
+      undefined,
+      undefined,
+      spill,
     );
   expect((await script("return i[0].file_id")).content).toHaveLength(1);
   const out = await script("return [i[2],i[0],i[2]]");
@@ -1220,6 +1563,20 @@ it("exports eligible files in first-use order and omits excess images", async ()
     code: "RESULT_TOO_LARGE",
     receipt: { succeeded: 1 },
   });
+  for (const extra of [0, 1]) {
+    const { spill, read } = locker();
+    const saved = await script(
+      "return [i[0],'x'.repeat(" + (budget + extra) + ")]",
+      spill,
+    );
+    expect(saved).toMatchObject({
+      isError: false,
+      structuredContent: { value: null, logs: [], truncated: true },
+    });
+    expect(saved.content).toHaveLength(1);
+    expect(Buffer.byteLength(read())).toBe(32768 + extra);
+    expect(JSON.parse(read()).value[0]).toEqual(files[0]);
+  }
 });
 it.each(["try{await f()}catch{}", "await Promise.allSettled([f()])"])(
   "reports sanitized policy failures despite %s",

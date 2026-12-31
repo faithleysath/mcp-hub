@@ -37,9 +37,18 @@ async function fixture(
     headers: { has(name: string): boolean; get(name: string): string | null };
     arrayBuffer(): Promise<ArrayBuffer>;
   }) => Promise<Response>,
+  disableFiles = false,
 ) {
   const bundle = await build({
-    entryPoints: ["gateway/worker.ts"],
+    ...(disableFiles
+      ? {
+          stdin: {
+            resolveDir: process.cwd(),
+            contents:
+              'import {policy} from "./shared/policy"; policy.services.files={enabled:false}; export {default, TomatoRuntimeDO} from "./gateway/worker";',
+          },
+        }
+      : { entryPoints: ["gateway/worker.ts"] }),
     platform: "node",
     external: ["cloudflare:*"],
     plugins: [
@@ -1467,6 +1476,64 @@ it.each(routes)(
     }
   },
 );
+it("workerd: stores oversized output privately for one hour and restores the envelope", async () => {
+  const { mf, rpc } = await fixture();
+  try {
+    const call = async (name: string, args: object) =>
+      ((await (await rpc("/mcp/files", {}, name, args)).json()) as any).result
+        .structuredContent;
+    const out = (
+      (await (
+        await rpc("/mcp", {}, "run_code", {
+          code: "print('日志');return '中😀'.repeat(8000)",
+        })
+      ).json()) as any
+    ).result;
+    expect(out).toMatchObject({
+      isError: false,
+      structuredContent: { value: null, logs: [], truncated: true },
+    });
+    const { overflow } = out.structuredContent;
+    const { file, text, next_offset } = await call("get_file", {
+      file_id: overflow.file_id,
+      mode: "text",
+    });
+    expect(next_offset).toBeNull();
+    expect(JSON.parse(text)).toEqual({
+      value: "中😀".repeat(8000),
+      logs: ["日志"],
+    });
+    expect(file).toMatchObject({
+      source_service: "files",
+      expires_at: overflow.expires_at,
+      size_bytes: overflow.total_bytes,
+      mime_type: "application/json",
+    });
+    expect(file.expires_at - file.created_at).toBe(3600000);
+    expect((await call("list_links", {})).items).toEqual([]);
+  } finally {
+    await mf.dispose();
+  }
+});
+it("workerd: disabled files leaves no overflow capability", async () => {
+  const { mf, rpc } = await fixture(undefined, true);
+  try {
+    for (const code of [
+      "return 'a'.repeat(40000)",
+      "await hub.tomato_novel.search_books({query:'BIG',limit:50})",
+    ]) {
+      const out = (
+        (await (await rpc("/mcp", {}, "run_code", { code })).json()) as any
+      ).result;
+      expect(out.isError).toBe(true);
+      const error = JSON.parse(out.content[0].text);
+      expect(error.code).toBe("RESULT_TOO_LARGE");
+      expect(error).not.toHaveProperty("overflow");
+    }
+  } finally {
+    await mf.dispose();
+  }
+});
 it("workerd: QuickJS attachment, size and execution limits", async () => {
   const { mf, rpc } = await fixture();
   try {
@@ -1540,12 +1607,45 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     const escaped = await run("return 1;//".padEnd(32768, '"'));
     expect(escaped.structuredContent.value).toBe(1);
     const big = await run(
-      "try{await hub.tomato_novel.search_books({query:'BIG',limit:50})}catch(e){return [e.name,e.message]}",
+      "try{await hub.tomato_novel.search_books({query:'BIG',limit:50})}catch(e){return [e.name,e.message,e.overflow]}",
     );
     expect(big.structuredContent.value).toEqual([
       "ToolError",
       expect.stringMatching(/search_books.*RESULT_TOO_LARGE.*128 KiB/),
+      expect.objectContaining({
+        file_id: expect.stringMatching(/^f_/),
+        mime_type: "application/json",
+      }),
     ]);
+    const { file_id, total_bytes } = big.structuredContent.value[2];
+    let offset: number | null = 0,
+      text = "";
+    do {
+      const part: any = (
+        (await (
+          await rpc("/mcp/files", {}, "get_file", {
+            file_id,
+            mode: "text",
+            offset,
+          })
+        ).json()) as any
+      ).result.structuredContent;
+      text += part.text;
+      offset = part.next_offset;
+    } while (offset !== null);
+    expect(Buffer.byteLength(text)).toBe(total_bytes);
+    expect(JSON.stringify(JSON.parse(text))).toContain("测试书49");
+    const uncaught = await run(
+      "await hub.tomato_novel.search_books({query:'BIG',limit:50})",
+    );
+    expect(uncaught.isError).toBe(true);
+    const error = JSON.parse(uncaught.content[0].text);
+    expect(error).toMatchObject({
+      code: "RESULT_TOO_LARGE",
+      overflow: { file_id: expect.stringMatching(/^f_/) },
+      receipt: { calls: [{ overflow_file_id: error.overflow.file_id }] },
+    });
+
     const queued = await run(
       "const f=hub.ai.echo;return (await Promise.all([f({message:'ping'}),f({message:'ping'}),f({message:'ping'}),f({message:'ping'})])).length",
     );
