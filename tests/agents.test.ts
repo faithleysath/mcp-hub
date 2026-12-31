@@ -92,6 +92,52 @@ it("distinguishes repository references from routes, placeholders, field pairs a
   ).toEqual([]);
 });
 
+const readmeBindings = (text: string) =>
+  lintReadmes(
+    { "README.md": "| https://mcp.isok.dev/mcp | [入口](#start) |\n" + text },
+    [],
+    [],
+    new Set(["AI", "DB", "FILES", "CREDENTIAL_ENC_KEY"]),
+  );
+
+it.each([
+  "让 AI 读番茄小说",
+  "兼容主流 AI 客户端。",
+  "Workers AI 自动审核",
+  "Claude、Cursor、Codex 等 AI 客户端直接接入。",
+  "用 `Claude` 接入 AI 客户端。",
+  "使用 AI 整理歌单，绑定个人账号。",
+])("accepts product prose: %s", (text) => {
+  expect(readmeBindings(text)).toEqual([]);
+});
+
+it.each([
+  "env.AI",
+  "env?.AI",
+  'env["AI"]',
+  "AI.run",
+  'AI?.["run"]()',
+  '"binding": "AI"',
+  "binding = 'AI'",
+  "绑定名为 AI",
+  "将 AI 作为环境变量名",
+  "环境变量：AI",
+  "配置 AI 绑定",
+  "AI=enabled",
+  "使用 `AI` 处理请求",
+  "<code>AI</code>",
+  "```ts\nconst model = AI\n```",
+  "Workers AI 自动审核，调用 env.AI.run()",
+  "请将绑定配置为 AI。",
+  "将绑定设置为 AI。",
+  "绑定：**AI**",
+  "| 绑定 | AI |",
+  "AI 客户端使用 DB 和 FILES",
+  "AI 客户端使用 CREDENTIAL_ENC_KEY",
+])("rejects internal binding references: %s", (text) => {
+  expect(readmeBindings(text).join()).toContain(" binding →");
+});
+
 it("checks service tables, capabilities, local references and volatile counts with synthetic README fixtures", () => {
   const registry = [{ slug: "alpha" }, { slug: "beta" }];
   const syntheticTools = [{ service: "alpha", name: "list_items" }];

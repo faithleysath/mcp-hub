@@ -28,6 +28,32 @@ export function readDocs() {
   }
   return docs;
 }
+function aiBinding(line: string, index: number) {
+  const left = line.slice(0, index);
+  const right = line.slice(index + 2);
+  if (
+    /[.`'"$=\[{]\s*$/.test(left) ||
+    /^\s*(?:\??\.\s*[\w$\[]|\[|[=`'"(]|:\s*["'{])/.test(right) ||
+    /^\s*AI\s*$/.test(line) ||
+    /(?:^|\s)(?:const|let|var|export|env)\s+$/.test(left) ||
+    /`[^`]*$/.test(left.replace(/`[^`]*`/g, "")) ||
+    /<(?:code|pre)\b[^>]*>[^<]*$/i.test(left)
+  )
+    return true;
+  const before = left
+    .split(/[，。；,;!?！？]/)
+    .pop()!
+    .replace(/\*/g, "");
+  const after = right.split(/[，。；,;!?！？]/)[0]!;
+  return (
+    /绑定名|环境变量|变量名|\bbindings?\b|\benv(?:ironment)?\s+var/i.test(
+      before + "AI" + after,
+    ) ||
+    /绑定\s*(?:配置|设置|设)?\s*(?:为|是|[:：=|])?\s*$/.test(before) ||
+    /^\s*(?:作为|用作|是|为|的)?\s*绑定/.test(after)
+  );
+}
+
 export function lintReadmes(
   docs: Record<string, string>,
   registry: readonly { slug: string }[],
@@ -52,6 +78,7 @@ export function lintReadmes(
       continue;
     }
     let direct = false;
+    let fence: string | undefined;
     const owner = path.split("/")[1];
     for (const [i, line] of body.split("\n").entries()) {
       const fail = (rule: string, fix: string) =>
@@ -62,8 +89,21 @@ export function lintReadmes(
         )
       )
         fail("local-path", "移除本机路径");
-      for (const token of line.match(/\b[A-Z][A-Z0-9_]+\b/g) ?? [])
-        if (bindings.has(token)) fail("binding", "移除内部变量名");
+      const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+      if (marker && !fence) fence = marker;
+      else if (
+        marker &&
+        fence &&
+        marker.startsWith(fence) &&
+        line.trim() === marker
+      )
+        fence = undefined;
+      for (const match of line.matchAll(/\b[A-Z][A-Z0-9_]+\b/g)) {
+        const token = match[0];
+        if (!bindings.has(token)) continue;
+        if (token === "AI" && !fence && !aiBinding(line, match.index)) continue;
+        fail("binding", "移除内部变量名");
+      }
       if (
         /\d+\s*(?:个|项)?\s*(?:精简|可用|业务|只读|写入|MCP\s*)?工具|\d+\s*只读\s*[+、和]\s*\d+\s*写/.test(
           line.replace(/[*_\x60]/g, ""),
