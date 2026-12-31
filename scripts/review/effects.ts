@@ -5,7 +5,7 @@ import { appendFileSync } from "node:fs";
 const measured = Symbol("measured");
 type Hints = ToolDef["annotations"];
 type Wire = { name: string; annotations: Hints };
-const contradictions = {
+export const contradictions = {
   externalEntity: ["openWorldHint", false],
   businessMutation: ["readOnlyHint", true],
   destructiveChange: ["destructiveHint", false],
@@ -18,9 +18,7 @@ export type Conflict = {
   caseId: string;
 };
 function missing(id: string): never {
-  throw Error(
-    "review/evidence-missing evidence_missing " + id + " 请复跑对应行为用例",
-  );
+  throw Error("review/evidence-missing " + id + " 请复跑对应行为用例");
 }
 
 // Only measure user-visible state at a business boundary, never internal audit/cache traffic.
@@ -37,13 +35,18 @@ export async function observe<T>(
   )
     missing(def.id);
   let sampled = false;
+  const covered = new Set<keyof Hints>();
   const kinds = new Set<keyof typeof contradictions>();
   return {
     async entity(owner: string, subject: (result: T) => string | undefined) {
       const value = subject(await run(wire.name));
       if (!owner || !value) missing(def.id);
       sampled = true;
-      if (value !== owner) kinds.add("externalEntity");
+      // A self-only sample never exercises the cross-account boundary.
+      if (value !== owner) {
+        covered.add("openWorldHint");
+        kinds.add("externalEntity");
+      }
     },
     async repeat(read: () => Promise<unknown>) {
       const before = structuredClone(await read());
@@ -53,7 +56,13 @@ export async function observe<T>(
       const second = await read();
       if (first === undefined || second === undefined) missing(def.id);
       sampled = true;
-      if (!isDeepStrictEqual(before, first)) kinds.add("businessMutation");
+      covered.add("readOnlyHint");
+      covered.add("idempotentHint");
+      if (
+        !isDeepStrictEqual(before, first) ||
+        !isDeepStrictEqual(first, second)
+      )
+        kinds.add("businessMutation");
       if (!isDeepStrictEqual(first, second)) kinds.add("repeatAddsEffect");
     },
     async replace(read: () => Promise<string>) {
@@ -62,6 +71,8 @@ export async function observe<T>(
       const after = await read();
       if (!before || !after) missing(def.id);
       sampled = true;
+      covered.add("readOnlyHint");
+      covered.add("destructiveHint");
       if (before !== after) {
         kinds.add("businessMutation");
         kinds.add("destructiveChange");
@@ -69,6 +80,7 @@ export async function observe<T>(
     },
     evidence() {
       return {
+        covered: [...covered],
         [measured]: {
           id: def.id,
           caseId,
@@ -115,7 +127,12 @@ export function checkEffect(
   if (path && isDeepStrictEqual(observed.annotations, wire.annotations))
     appendFileSync(
       path,
-      JSON.stringify({ id, caseId: observed.caseId, conflicts }) + "\n",
+      JSON.stringify({
+        id,
+        caseId: observed.caseId,
+        covered: evidence.covered,
+        conflicts,
+      }) + "\n",
     );
   return conflicts;
 }

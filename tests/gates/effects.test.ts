@@ -102,7 +102,8 @@ it("Wave 2 restricts recent history to self and observes an external profile at 
     return input.uid;
   });
   expect(own.check()).toEqual([]);
-  expect(() => recent.check()).toThrow(/evidence_missing/);
+  expect(own.obs.evidence().covered).not.toContain("openWorldHint");
+  expect(() => recent.check()).toThrow(/review\/evidence-missing/);
   const other = await scenario({
     view: "profile",
     uid: "4",
@@ -113,6 +114,7 @@ it("Wave 2 restricts recent history to self and observes an external profile at 
     return input.uid;
   });
   expect(other.check()).toEqual([]);
+  expect(other.obs.evidence().covered).toContain("openWorldHint");
   expect(other.check({ openWorldHint: false })).toEqual(["openWorldHint"]);
   request.mockRejectedValueOnce(Error("platform denied"));
   await expect(other.obs.entity("3", () => undefined)).rejects.toThrow(
@@ -189,6 +191,8 @@ it("update_file replaces metadata and appends a → ab → abb", async () => {
     return text;
   });
   expect(values).toEqual(["a", "ab", "abb"]);
+  expect(append.check()).toEqual([]);
+  expect(append.obs.evidence().covered).toContain("idempotentHint");
   expect(append.check({ openWorldHint: true })).toEqual([]);
   expect(append.check({ idempotentHint: true })).toEqual(["idempotentHint"]);
   db.close();
@@ -233,6 +237,32 @@ it.each(["put_progress", "update_shelf"] as const)(
     expect(scenario.check({ idempotentHint: true })).toEqual([
       "idempotentHint",
     ]);
+    if (name === "update_shelf") {
+      expect(scenario.obs.evidence().covered).not.toContain("destructiveHint");
+      const remove = await bind(
+        "tomato-novel",
+        name,
+        "remove",
+        (n, args) => executeTomatoTool(n as typeof name, args, ctx),
+        { action: "remove", book_ids: [book_id] },
+      );
+      const membership: string[] = [];
+      await remove.obs.replace(async () => {
+        const value = await DB.prepare(
+          "SELECT in_shelf FROM tomato_shelf WHERE book_id=?",
+        )
+          .bind(book_id)
+          .first("in_shelf");
+        membership.push(String(value));
+        return String(value);
+      });
+      expect(membership).toEqual(["1", "0"]);
+      expect(remove.obs.evidence().covered).toContain("destructiveHint");
+      expect(remove.check()).toEqual([]);
+      expect(remove.check({ destructiveHint: false })).toEqual([
+        "destructiveHint",
+      ]);
+    }
     db.close();
   },
 );

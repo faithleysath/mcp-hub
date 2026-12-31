@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { execute } from "./review/core";
 import { plan, type Snapshot } from "./review/plan";
-import { contractDiff } from "./review/contracts";
+import { contradictions, type Conflict } from "./review/effects";
 
 type Tree =
   { kind: "index" } | { kind: "commit"; sha: string } | { kind: "worktree" };
@@ -149,24 +149,46 @@ function snapshot(dir: string, flags: Gate[], base = false): Snapshot {
     );
   return JSON.parse(result.stdout);
 }
+type ObservationRow = {
+  id: string;
+  covered: Conflict["hint"][];
+  conflicts: Conflict[];
+};
 export function requireEvidence(
-  before: Snapshot,
+  before: Snapshot | undefined,
   now: Snapshot,
-  observed: Set<string>,
+  rows: ObservationRow[],
 ) {
-  for (const c of contractDiff(
-    before.prompts?.contracts ?? [],
-    now.prompts?.contracts ?? [],
-  ))
-    if (
-      (c.action === "added" || c.fields.includes("annotations")) &&
-      !observed.has(c.tool)
-    )
-      throw Error(
-        "review/evidence-missing evidence_missing " +
-          c.tool +
-          " 请补充离线观测与独立复核",
-      );
+  const conflicts = rows.flatMap((r) => r.conflicts);
+  if (conflicts.length)
+    throw Error(JSON.stringify(conflicts) + " 请修复效果声明或行为");
+  if (!before) return;
+  const old = new Map(
+    before.prompts?.contracts.map((t) => [t.id, t.annotations]),
+  );
+  for (const { id, annotations } of now.prompts?.contracts ?? []) {
+    const prior = old.get(id);
+    const covered = new Set(
+      rows.filter((r) => r.id === id).flatMap((r) => r.covered),
+    );
+    if (!prior && !covered.size)
+      throw Error("review/evidence-missing " + id + " 新工具需补充离线观测");
+    if (prior)
+      for (const [hint, narrow] of Object.values(contradictions)) {
+        if (
+          prior[hint] !== narrow &&
+          annotations[hint] === narrow &&
+          !covered.has(hint)
+        )
+          throw Error(
+            "review/evidence-missing " +
+              id +
+              "." +
+              hint +
+              " 请补充对应离线观测与独立复核",
+          );
+      }
+  }
 }
 function behavior(
   dir: string,
@@ -204,11 +226,9 @@ function behavior(
     ? readFileSync(evidence, "utf8")
         .trim()
         .split("\n")
-        .map((s) => JSON.parse(s) as { id: string; conflicts: unknown[] })
+        .map((s) => JSON.parse(s) as ObservationRow)
     : [];
-  const conflicts = rows.flatMap((r) => r.conflicts);
-  if (conflicts.length)
-    throw Error(JSON.stringify(conflicts) + " 请修复效果声明或行为");
+  requireEvidence(previous, now, rows);
   const report =
     result.status === 0 &&
     existsSync(output) &&
@@ -226,7 +246,6 @@ function behavior(
     throw Error(
       "review/evidence-missing 请复跑 npm test -- " + suite.join(" "),
     );
-  if (previous) requireEvidence(previous, now, new Set(rows.map((r) => r.id)));
 }
 export async function run(tree: Tree, only?: Gate, lintOnly = false) {
   const all = tree.kind === "worktree";

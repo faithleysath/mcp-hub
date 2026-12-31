@@ -53,12 +53,76 @@ it("rejects missing scores, invented locations and model adjudication", () => {
     grades: [{ total: 4.05, grade: "A" }],
   });
 });
+it("keeps both frozen search_music replies passing and retains the clarity fix", () => {
+  const id = "netease-music.search_music";
+  const inputSchema = { properties: { mode: { description: "查询模式" } } };
+  const frozen = {
+    targets: [id],
+    group: { tools: [project({ name: "search_music", inputSchema }, id)] },
+  };
+  const finding = {
+    id,
+    dimension: "A",
+    kind: "clarity",
+    path: "inputSchema.properties.mode.description",
+    quote: "查询模式",
+    reason:
+      "13 个枚举值大多未说明适用对象及配套参数，调用方难以判断 query 与 queries 分别对应哪些模式，以及 hot、hot_detail、suggest、suggest_entities 等模式是否需要关键词。",
+    fix: "在 description 中按模式列出用途和必填输入，明确 tracks 等单次搜索用 query、batch_tracks 用 queries、hot 与 hot_detail 等无需关键词，并解释 suggest_entities 的结果类型。",
+  };
+  expect(
+    decide(
+      { scores: [{ id, P: 5, U: 4, B: 3, A: 3, C: 4, K: 4 }], findings: [] },
+      frozen,
+    ),
+  ).toMatchObject({ ok: true, grades: [{ total: 3.9 }] });
+  expect(
+    decide(
+      {
+        scores: [{ id, P: 5, U: 4, B: 4, A: 2, C: 4, K: 5 }],
+        findings: [finding],
+      },
+      frozen,
+    ),
+  ).toMatchObject({
+    ok: true,
+    blocks: [],
+    review: { findings: [finding] },
+    grades: [{ total: 4.05, nit: true }],
+  });
+});
+it("blocks independent hard errors at high scores and unscored instruction clarity", () => {
+  const data = {
+    ...task,
+    ownsInstructions: true,
+    group: {
+      instructions: "说明",
+      tools: [project({ name: "a", description: "说明允许。说明禁止。" }, "a")],
+    },
+  };
+  for (const finding of [
+    { ...issue, kind: "misleading" },
+    { ...issue, kind: "injection" },
+    { ...issue, kind: "duplication" },
+    {
+      ...issue,
+      kind: "contradiction",
+      quote: "允许",
+      otherPath: "description",
+      otherQuote: "禁止",
+    },
+    { ...issue, kind: "clarity", id: "instructions", path: "instructions" },
+  ])
+    expect(
+      decide({ scores: [score("a")], findings: [finding] }, data),
+    ).toMatchObject({ ok: false, blocks: [finding] });
+});
 it("enforces TDQS-2 independently of model preferences", () => {
   const check = (patch: object, dimension = "C") =>
     decide(
       {
         scores: [{ id: "a", P: 3, U: 3, B: 3, A: 3, C: 3, K: 3, ...patch }],
-        findings: [{ ...issue, dimension }],
+        findings: [{ ...issue, dimension, kind: "clarity" }],
       },
       task,
     );
@@ -129,12 +193,58 @@ it("covers modern tools once, excludes implementation hints and keeps complete s
 it("requires fresh evidence on contract changes even when the copy is unchanged", async () => {
   const tree = await projectTree(["copy"], true);
   const prior = structuredClone(tree);
-  const target = tree.prompts!.contracts[0]!;
-  target.annotations.readOnlyHint = !target.annotations.readOnlyHint;
+  const target = tree.prompts!.contracts.find(
+    (t) => t.id === "tomato-novel.update_shelf",
+  )!;
+  const id = target.id;
+  target.annotations.destructiveHint = false;
   expect(plan(tree, prior)).toEqual([]);
-  expect(() => requireEvidence(prior, tree, new Set())).toThrow(
-    /evidence-missing/,
+  const refresh = {
+    id,
+    covered: ["readOnlyHint", "idempotentHint"] as (
+      "readOnlyHint" | "idempotentHint"
+    )[],
+    conflicts: [],
+  };
+  expect(() =>
+    requireEvidence(prior, tree, [
+      refresh,
+      { id: "other", covered: ["destructiveHint"], conflicts: [] },
+    ]),
+  ).toThrow(/review\/evidence-missing .*destructiveHint/);
+  requireEvidence(prior, tree, [
+    refresh,
+    { id, covered: ["destructiveHint"], conflicts: [] },
+  ]);
+  expect(() =>
+    requireEvidence(prior, tree, [
+      refresh,
+      {
+        id,
+        covered: ["destructiveHint"],
+        conflicts: [
+          {
+            id,
+            hint: "destructiveHint",
+            rule: "annotation_contradiction",
+            caseId: "remove",
+          },
+        ],
+      },
+      refresh,
+    ]),
+  ).toThrow(/annotation_contradiction/);
+  requireEvidence(tree, prior, []);
+  target.annotations.openWorldHint = false;
+  expect(() =>
+    requireEvidence(prior, tree, [
+      { id, covered: ["destructiveHint"], conflicts: [] },
+    ]),
+  ).toThrow(/openWorldHint/);
+  prior.prompts!.contracts = prior.prompts!.contracts.filter(
+    (t) => t.id !== id,
   );
-  requireEvidence(prior, tree, new Set([target.id]));
+  expect(() => requireEvidence(prior, tree, [])).toThrow(/evidence-missing/);
+  requireEvidence(prior, tree, [refresh]);
   expect(reviews(["servers/sample/handlers.ts"], [], []).prompts).toBe(true);
 });
