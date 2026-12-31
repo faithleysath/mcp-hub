@@ -83,7 +83,7 @@ export function coverage(data = inventory()) {
   }
   const { slugs, providers } = data;
   compare("servers", slugs, data.directories);
-  compare("scripts/catalog.ts", slugs, Object.keys(data.registry));
+  compare("service-manifests.ts", slugs, Object.keys(data.registry));
   compare("gateway/adapters/index.ts", slugs, data.adapters);
   compare("catalog/meta.json", slugs, data.meta);
   const accountPath = "gateway/adapters/app-accounts.ts";

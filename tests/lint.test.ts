@@ -354,6 +354,7 @@ it.each([
   "web/content/x.ts",
   "catalog/index.ts",
   "scripts/catalog.ts",
+  "service-manifests.ts",
 ])("no-mcp-sdk: %s", (path) => {
   for (const code of [
     'import "@modelcontextprotocol/sdk"',

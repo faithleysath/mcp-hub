@@ -728,7 +728,8 @@ export function lint(
   function dependency(id: string, runtime = true) {
     if (
       (["servers", "gateway", "shared", "catalog", "web"].includes(layer) ||
-        path === "scripts/catalog.ts") &&
+        path === "scripts/catalog.ts" ||
+        path === "service-manifests.ts") &&
       /^@modelcontextprotocol\/sdk(?:\/|$)/.test(id)
     )
       errors.add("no-mcp-sdk");
@@ -1090,10 +1091,11 @@ if (import.meta.main) {
     }
     for (const service of services)
       check("servers/" + service.slug, serverContract(service));
-    const catalogPath = "scripts/catalog.ts";
-    const catalogSrc = readFileSync(catalogPath, "utf8");
-    scriptSources[catalogPath] = catalogSrc;
-    lint(api, catalogPath, catalogSrc, undefined, report, markExemption);
+    for (const path of ["scripts/catalog.ts", "service-manifests.ts"]) {
+      const src = readFileSync(path, "utf8");
+      if (path.startsWith("scripts/")) scriptSources[path] = src;
+      lint(api, path, src, undefined, report, markExemption);
+    }
     const buildPath = "scripts/build.ts";
     const source = readFileSync(buildPath, "utf8");
     scriptSources[buildPath] = source;

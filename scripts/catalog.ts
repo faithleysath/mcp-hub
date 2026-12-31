@@ -4,19 +4,15 @@ import { readFile, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { services, type ServiceSlug } from "../shared/services";
 import { toToolSchema, type ServiceManifest } from "../shared/mcp";
-import { manifest as tomato } from "../servers/tomato-novel/manifest";
-import { manifest as bilibili } from "../servers/bilibili/manifest";
-import { manifest as music } from "../servers/netease-music/manifest";
+import { registerServices } from "../service-manifests";
 
-import { manifest as files } from "../servers/files/manifest";
-import { manifest as ai } from "../servers/ai/manifest";
-export const manifests: { [S in ServiceSlug]: ServiceManifest<S> } = {
-  "tomato-novel": tomato,
-  bilibili,
-  files,
-  ai,
-  "netease-music": music,
-};
+export const manifests: { [S in ServiceSlug]: ServiceManifest<S> } =
+  registerServices();
+assert.deepEqual(
+  Object.keys(manifests).sort(),
+  services.map(({ slug }) => slug).sort(),
+  "catalog-schema: service-manifests.ts 与服务清单不一致",
+);
 
 export function buildCatalog(registry = manifests) {
   const names = new Set<string>();
