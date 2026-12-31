@@ -4173,7 +4173,7 @@
     "service": "tomato-novel",
     "name": "get_library_status",
     "title": "账号与书库状态",
-    "description": "查看账号连接、同步和备份时间、索引占用与归档进度。若账号需要重新连接，请将 account.connect_url 发给用户。",
+    "description": "查看账号连接、同步和备份时间、索引占用与归档进度。尚未连接或授权过期时，将 account.connect_url 发给用户以便重连。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -4927,6 +4927,157 @@
         }
       },
       "required": ["echo", "service", "freshness"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "netease-music.recognize_track",
+    "service": "netease-music",
+    "name": "recognize_track",
+    "title": "原声听歌识曲",
+    "description": "仅支持原声/翻唱录音片段。原版含纯音乐可按指纹定位，翻唱、清唱和现场版可凭唱词找多个版本。无需连接音乐账号，向网易云发送指纹或音频片段。不支持纯旋律哼唱、MIDI、乐谱或纯单音合成旋律。按歌名或歌词查找用 search_music。",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "file_id": {
+          "type": "string",
+          "pattern": "^f_[0-9a-z]{12}$",
+          "description": "储物柜音频编号，支持不超过 8 MiB 的 PCM WAV、MP3、M4A 或 AAC"
+        },
+        "engine": {
+          "description": "默认 WAV、MP3 用 fingerprint 匹配原版及纯伴奏，不跨版本。M4A、AAC 仅用 unifymatch，其他格式也可手选此引擎识别人声唱词，不识别纯音乐",
+          "type": "string",
+          "enum": ["auto", "fingerprint", "unifymatch"]
+        },
+        "offset_sec": {
+          "description": "截取起点，单位秒，默认从头开始",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "duration_sec": {
+          "description": "截取秒数，默认 6，剩余音频不足时请缩短窗口",
+          "type": "number",
+          "enum": [2, 3, 4, 6, 9, 12, 15]
+        }
+      },
+      "required": ["file_id"],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "cached": {
+              "type": "boolean",
+              "description": "本次是否复用了缓存"
+            },
+            "age_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "距采集的秒数"
+            },
+            "ttl_sec": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "采集后可复用的秒数"
+            },
+            "fetched_at": {
+              "type": "string",
+              "description": "采集时刻，ISO格式"
+            }
+          },
+          "required": ["cached", "age_sec", "ttl_sec", "fetched_at"],
+          "additionalProperties": false,
+          "description": "数据采集时间与缓存有效期"
+        },
+        "lane": {
+          "type": "string",
+          "enum": ["anon", "user", "local"],
+          "description": "本次读取所用的身份通道"
+        },
+        "stale": { "type": "boolean", "description": "数据是否已超过有效期" },
+        "engine": {
+          "type": "string",
+          "enum": ["fingerprint", "unifymatch"],
+          "description": "实际使用的识曲引擎"
+        },
+        "format": {
+          "type": "string",
+          "enum": ["wav", "mp3", "m4a", "aac"],
+          "description": "根据文件内容识别的音频格式"
+        },
+        "offset_sec": {
+          "type": "number",
+          "description": "请求片段距文件开头的秒数"
+        },
+        "duration_sec": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "本次识别窗口长度，单位秒"
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{1,24}$",
+                "description": "曲库歌曲编号，可用于 get_track"
+              },
+              "name": { "type": "string", "description": "候选歌曲名称" },
+              "artists": {
+                "type": "array",
+                "items": { "type": "string", "description": "艺人署名" },
+                "description": "演唱或演奏者名单"
+              },
+              "album": {
+                "description": "所属专辑名称，未提供时为空",
+                "type": ["string", "null"]
+              },
+              "start_time_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  { "type": "null" }
+                ],
+                "description": "片段起点相对原曲开头的毫秒偏移，可为负，未定位时为空"
+              }
+            },
+            "required": ["id", "name", "artists", "album", "start_time_ms"],
+            "additionalProperties": false,
+            "description": "上游返回的候选曲目"
+          },
+          "description": "按上游顺序列出前十首匹配歌曲，无匹配时为空数组"
+        }
+      },
+      "required": [
+        "freshness",
+        "lane",
+        "stale",
+        "engine",
+        "format",
+        "offset_sec",
+        "duration_sec",
+        "matches"
+      ],
       "additionalProperties": false
     }
   },
@@ -8625,7 +8776,7 @@
     "service": "netease-music",
     "name": "get_account_status",
     "title": "账号状态与撤回快照",
-    "description": "查看本人绑定状态、会员、歌单统计和可撤回的曲目变更。未连接时返回连接页面。查他人主页用 get_catalog_entity。",
+    "description": "查看本人绑定状态、会员、歌单统计和可撤回的曲目变更。尚未连接或授权已过期时，请将 connect_url 发给用户以重新连接。查他人主页用 get_catalog_entity。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,

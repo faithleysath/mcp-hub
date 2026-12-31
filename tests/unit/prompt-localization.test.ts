@@ -69,6 +69,7 @@ it("recalls files tools for common Chinese and English queries", () => {
 
 it("ranks music and near-neighbor intents by full id", () => {
   const cases = {
+    recognize_track: "网易云 听歌识曲|wyy fingerprint|录音 识曲",
     search_music: "网易云 搜歌|wyy search|wyy song",
     discover_music: "网易云 排行榜|wyy discover",
     get_track: "网易云 歌词|歌曲 试听|wyy lyrics",

@@ -29,6 +29,18 @@ export const maintenance = {
 };
 const hints = new Map([
   [
+    "BAD_AUDIO",
+    "请提供有效的单声道或双声道 PCM WAV、MP3 或 AAC 音频（M4A 或 ADTS），文件不超过 8 MiB。",
+  ],
+  [
+    "SHORT_AUDIO",
+    "所选片段不足，请减小 offset_sec 或改用更短的 duration_sec，最短 2 秒。",
+  ],
+  [
+    "AUDIO_ENGINE",
+    "M4A 或 AAC 请选 unifymatch 识别唱词，识别原曲指纹请先转为 WAV 或 MP3。",
+  ],
+  [
     "INVALID_MEDIA",
     "请核对文件类型、内容和大小，图片仅支持 JPEG 或 PNG，音频仅支持 MP3。",
   ],
@@ -192,7 +204,10 @@ export async function netease(call: Call): Promise<ToolResponse> {
     const headers = {
       "X-MCP-Outcome": "ok",
       "X-MCP-Cache":
-        playback || tool === "list_messages" || !def.annotations.readOnlyHint
+        playback ||
+        tool === "recognize_track" ||
+        tool === "list_messages" ||
+        !def.annotations.readOnlyHint
           ? "bypass"
           : structuredContent.freshness.cached
             ? "hit"
@@ -236,11 +251,15 @@ export async function netease(call: Call): Promise<ToolResponse> {
       ? "TOOL_NOT_ALLOWED"
       : name === "PLAYBACK_DISABLED"
         ? "TOOL_UNAVAILABLE"
-        : failureCode(name);
+        : ["SHORT_AUDIO", "BAD_AUDIO", "AUDIO_ENGINE"].includes(name)
+          ? "INVALID_ARGUMENTS"
+          : failureCode(name);
     const hint = sent
       ? undefined
       : (accountHint("netease-music", reason) ??
-        (hints.get(name) ?? reasons[code]) + status);
+        (tool === "recognize_track" && name === "LIMIT_EXCEEDED"
+          ? "请先将音频裁剪到 8 MiB 以内。"
+          : (hints.get(name) ?? reasons[code])) + status);
     const response: ToolResponse = Response.json(
       {
         jsonrpc: "2.0",

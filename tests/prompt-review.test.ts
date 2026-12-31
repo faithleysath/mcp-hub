@@ -20,6 +20,7 @@ import {
 import tools from "../catalog/tools.json";
 import meta from "../catalog/meta.json";
 import { catalog } from "../catalog";
+import { services } from "../shared/services";
 import { companionNames } from "../gateway/mcp/protocol";
 import { promptInputs } from "../scripts/review-inputs";
 
@@ -108,7 +109,21 @@ const primaryTool = makeTool(primaryPlain.slug, "ping");
 const extraFilesTools = Array.from({ length: 5 }, (_, i) =>
   makeTool("files", `extra_${i}`),
 );
+const accountServices = new Set<string>(
+  services.filter((s) => "account" in s).map((s) => s.slug),
+);
 const syntheticTools = [
+  ...Array.from(accountServices, (slug) => {
+    const status = makeTool(
+      slug,
+      "get_status",
+      "查询连接状态。未连接或凭证失效时，请把 connect_url 发给用户重新授权。",
+    );
+    Object.assign(status.outputSchema!.properties!, {
+      connect_url: { type: "string", description: "账号连接地址" },
+    });
+    return status;
+  }),
   ...companionIds.map((id) => {
     const live = tools.find((t) => t.id === id)!;
     return makeTool(
@@ -140,7 +155,11 @@ for (const t of syntheticTools) {
 const syntheticMeta = Object.fromEntries(
   catalog.map((e) => [
     e.slug,
-    { instructions: "本服务用于测试。调用时保持参数准确。" },
+    {
+      instructions: accountServices.has(e.slug)
+        ? "未绑定或授权过期时，向用户提供 connect_url 以便重连。"
+        : "本服务用于测试。调用时保持参数准确。",
+    },
   ]),
 );
 const snapshot = {

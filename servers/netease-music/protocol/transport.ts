@@ -1,4 +1,5 @@
 import { MusicError } from "../errors";
+import { gzipSync } from "node:zlib";
 import { Buffer } from "node:buffer";
 import { bodyLimit, decode } from "./crypto-eapi";
 import { channels, classify } from "../constants";
@@ -29,16 +30,33 @@ export class DirectFetchTransport implements HttpTransport {
           : "Mozilla/5.0",
       "Accept-Encoding": "identity",
     });
-    if (cookie) headers.set("Cookie", cookie);
-    if (channel === "weapi") headers.set("Referer", channels.weapi + "/");
+    const audio = endpoint === "fingerprint" || endpoint === "unifymatch";
+    if (cookie && !audio) headers.set("Cookie", cookie);
+    if (audio) {
+      headers.delete("User-Agent");
+      if (endpoint === "unifymatch") {
+        headers.set("x-aeapi", "true");
+        headers.set("Content-Encoding", "gzip");
+        headers.set("x-mg-zip", "gzip");
+      }
+    } else if (channel === "weapi")
+      headers.set("Referer", channels.weapi + "/");
     else headers.set("x-aeapi", "true");
     const linked = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
     const response = await fetch(
-      channels[android ? "android" : channel] + "/" + channel + "/" + path,
+      endpoint === "fingerprint"
+        ? channels.android + "/api/" + path
+        : endpoint === "unifymatch"
+          ? "https://interface3.music.163.com/eapi/" + path
+          : channels[android ? "android" : channel] +
+            "/" +
+            channel +
+            "/" +
+            path,
       {
         method: "POST",
         headers,
-        body,
+        body: endpoint === "unifymatch" ? gzipSync(body) : body,
         signal: linked,
         redirect: "manual",
         cache: "no-store",

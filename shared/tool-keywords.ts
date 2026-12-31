@@ -54,6 +54,8 @@ export const keywords: Record<string, string> = {
     "创建短链 分享链接 下载链接 签发短链 share download link url",
   "files.revoke_link": "撤销分享 撤销短链 吊销链接 撤销链接 revoke link",
   "bilibili.echo": "哔哩哔哩 B站 占位 回显 连通性 测试 ping",
+  "netease-music.recognize_track":
+    "听歌识曲 录音 原声 指纹 音频 identify fingerprint",
   "netease-music.search_music": "搜歌 热搜 歌词 批量 联想 song",
   "netease-music.discover_music": "排行榜 新歌 精选 曲风 标签",
   "netease-music.get_track": "播放 试听 歌词 百科 翻唱 音质 lyrics",

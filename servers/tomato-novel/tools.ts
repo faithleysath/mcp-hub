@@ -1273,7 +1273,7 @@ export const tools = [
     name: "get_library_status",
     title: "账号与书库状态",
     description:
-      "查看账号连接、同步和备份时间、索引占用与归档进度。若账号需要重新连接，请将 account.connect_url 发给用户。",
+      "查看账号连接、同步和备份时间、索引占用与归档进度。尚未连接或授权过期时，将 account.connect_url 发给用户以便重连。",
     openWorld: false,
     input: z.strictObject({
       book_id: idStr.optional().describe("指定书号可查看该书详情。"),

@@ -81,6 +81,62 @@ const paging = ["offset", "limit"],
   filters = Object.keys(filter);
 export const tools = [
   readTool({
+    name: "recognize_track",
+    title: "原声听歌识曲",
+    openWorld: true,
+    description:
+      "仅支持原声/翻唱录音片段。原版含纯音乐可按指纹定位，翻唱、清唱和现场版可凭唱词找多个版本。无需连接音乐账号，向网易云发送指纹或音频片段。不支持纯旋律哼唱、MIDI、乐谱或纯单音合成旋律。按歌名或歌词查找用 search_music。",
+    input: z.strictObject({
+      file_id: fileId.describe(
+        "储物柜音频编号，支持不超过 8 MiB 的 PCM WAV、MP3、M4A 或 AAC",
+      ),
+      engine: z
+        .enum(["auto", "fingerprint", "unifymatch"])
+        .optional()
+        .describe(
+          "默认 WAV、MP3 用 fingerprint 匹配原版及纯伴奏，不跨版本。M4A、AAC 仅用 unifymatch，其他格式也可手选此引擎识别人声唱词，不识别纯音乐",
+        ),
+      offset_sec: z
+        .number()
+        .min(0)
+        .max(3600)
+        .optional()
+        .describe("截取起点，单位秒，默认从头开始"),
+      duration_sec: z
+        .literal([2, 3, 4, 6, 9, 12, 15])
+        .optional()
+        .describe("截取秒数，默认 6，剩余音频不足时请缩短窗口"),
+    }),
+    output: z.strictObject({
+      ...base,
+      engine: z
+        .enum(["fingerprint", "unifymatch"])
+        .describe("实际使用的识曲引擎"),
+      format: z
+        .enum(["wav", "mp3", "m4a", "aac"])
+        .describe("根据文件内容识别的音频格式"),
+      offset_sec: z.number().describe("请求片段距文件开头的秒数"),
+      duration_sec: z.int().describe("本次识别窗口长度，单位秒"),
+      matches: z
+        .array(
+          z
+            .strictObject({
+              id: id.describe("曲库歌曲编号，可用于 get_track"),
+              name: z.string().describe("候选歌曲名称"),
+              artists: z
+                .array(z.string().describe("艺人署名"))
+                .describe("演唱或演奏者名单"),
+              album: text.describe("所属专辑名称，未提供时为空"),
+              start_time_ms: num.describe(
+                "片段起点相对原曲开头的毫秒偏移，可为负，未定位时为空",
+              ),
+            })
+            .describe("上游返回的候选曲目"),
+        )
+        .describe("按上游顺序列出前十首匹配歌曲，无匹配时为空数组"),
+    }),
+  }),
+  readTool({
     name: "search_music",
     title: "搜索音乐与热搜",
     description:
@@ -480,7 +536,7 @@ export const tools = [
     name: "get_account_status",
     title: "账号状态与撤回快照",
     description:
-      "查看本人绑定状态、会员、歌单统计和可撤回的曲目变更。未连接时返回连接页面。查他人主页用 get_catalog_entity。",
+      "查看本人绑定状态、会员、歌单统计和可撤回的曲目变更。尚未连接或授权已过期时，请将 connect_url 发给用户以重新连接。查他人主页用 get_catalog_entity。",
     openWorld: false,
     input: z.strictObject({
       include_profile: z

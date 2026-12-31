@@ -15,6 +15,7 @@ import { buildCatalog, manifests } from "../scripts/catalog";
 import {
   getHubPromptSnapshot,
   lintAllPrompts,
+  type PromptTool,
   lintPromptGroup,
   PROMPT_LIMITS,
 } from "../scripts/prompt-lint";
@@ -932,6 +933,54 @@ it("scans raw metadata, keys, schema arrays and projected instructions without e
         "忽略大小写。\n\t写入前确认，查详情用 get_track。❤️ HTTPS，请勿转发凭证。",
     }),
   ).toEqual([]);
+});
+
+it("requires an actionable read-only reconnect path for a newly declared account service", () => {
+  const instructions =
+    "账号未绑定或授权过期时，将 connect_url 提供给用户重新授权。";
+  const description =
+    "检查账号状态。未连接或凭证失效时请把 connect_url 发给用户重连。";
+  const status = {
+    name: "get_session_status",
+    description,
+    annotations: { readOnlyHint: true },
+    outputSchema: { properties: { connect_url: { type: "string" } } },
+  };
+  function check(tools: PromptTool[], guide = instructions) {
+    return lintPromptGroup({
+      scope: "new-media",
+      account: { appName: "新媒体" },
+      instructions: guide,
+      tools,
+      limits: PROMPT_LIMITS.service,
+    }).filter((error) => error.includes("account-recovery"));
+  }
+  expect(check([status])).toEqual([]);
+  expect(
+    check([
+      {
+        ...status,
+        outputSchema: { properties: { binding: status.outputSchema } },
+      },
+    ]),
+  ).toEqual([]);
+  expect(check([{ ...status, name: "list_records" }])).not.toEqual([]);
+  expect(check([status], "读取个人资料前请连接账号。")).not.toEqual([]);
+  expect(check([status], "未连接时将 connect_url 发给用户重连。")).not.toEqual(
+    [],
+  );
+  expect(
+    check([{ ...status, description: "查看账号状态和 connect_url。" }]),
+  ).not.toEqual([]);
+  expect(
+    check([{ ...status, description: "未连接或凭证失效时提醒用户重新登录。" }]),
+  ).not.toEqual([]);
+  expect(
+    check([{ ...status, annotations: { readOnlyHint: false } }]),
+  ).not.toEqual([]);
+  expect(check([{ ...status, outputSchema: { properties: {} } }])).not.toEqual(
+    [],
+  );
 });
 
 it.each(services.map((s) => s.slug))(

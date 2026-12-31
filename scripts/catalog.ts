@@ -77,7 +77,7 @@ export function buildCatalog(registry = manifests) {
       }
       assert.ok(
         (fetchFile ||
-          /^(echo|get|list|search|discover|put|create|complete|extend|delete|revoke|post|update|manage)(_[a-z0-9]+)*$/.test(
+          /^(echo|get|list|search|discover|recognize|put|create|complete|extend|delete|revoke|post|update|manage)(_[a-z0-9]+)*$/.test(
             t.name,
           )) &&
           !names.has(slug + "." + t.name),

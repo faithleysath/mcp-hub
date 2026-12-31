@@ -108,6 +108,8 @@ const extensions: Record<string, string> = {
   ndjson: "application/ndjson",
   txt: "text/plain",
   pdf: "application/pdf",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
   mp3: "audio/mpeg",
   aac: "audio/aac",
   flac: "audio/flac",

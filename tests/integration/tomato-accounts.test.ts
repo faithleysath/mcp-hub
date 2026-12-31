@@ -69,7 +69,11 @@ export default {
       {
         name: "quickjs",
         setup(b) {
-          b.onResolve({ filter: /\.wasm$/ }, () => ({
+          b.onResolve({ filter: /decoder\.opt\.wasm$/ }, () => ({
+            path: "./mp3.wasm",
+            external: true,
+          }));
+          b.onResolve({ filter: /emscripten-module\.wasm$/ }, () => ({
             path: "./quickjs.wasm",
             external: true,
           }));
@@ -88,6 +92,13 @@ export default {
           type: "ESModule",
           path: "worker.mjs",
           contents: bundle.outputFiles[0]!.text,
+        },
+        {
+          type: "CompiledWasm",
+          path: "mp3.wasm",
+          contents: readFileSync(
+            "node_modules/minimp3-wasm/dist/decoder.opt.wasm",
+          ),
         },
         {
           type: "CompiledWasm",

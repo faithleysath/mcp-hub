@@ -76,6 +76,7 @@ export function createProtocol(transport: HttpTransport, device: Device) {
     if (spec.path.includes(":id") && !/^\d{1,24}$/.test(id))
       throw new MusicError("INVALID_ID");
     const path = "/api/" + spec.path.replace(":id", id);
+    const recognition = endpoint === "fingerprint" || endpoint === "unifymatch";
     const info = profile(device, spec.android);
     const parts = spec.channel === "eapi" ? { ...info, ...session } : session;
     const cookie = Object.entries(parts)
@@ -84,8 +85,13 @@ export function createProtocol(transport: HttpTransport, device: Device) {
       .join("; ");
     const body: Record<string, Input[string]> = { ...args, csrf_token: csrf };
     if (endpoint === "msgComments") delete body.id;
-    const payload =
-      spec.channel === "eapi"
+    const payload = recognition
+      ? endpoint === "unifymatch"
+        ? eapi(path, args)
+        : Object.fromEntries(
+            Object.entries(args).map(([k, v]) => [k, String(v)]),
+          )
+      : spec.channel === "eapi"
         ? eapi(path, {
             ...args,
             e_r: true,
@@ -94,7 +100,12 @@ export function createProtocol(transport: HttpTransport, device: Device) {
         : weapi(body);
     signal.throwIfAborted();
     const reply = await transport.send(
-      { endpoint, id, body: new URLSearchParams(payload).toString(), cookie },
+      {
+        endpoint,
+        id,
+        body: new URLSearchParams(payload).toString(),
+        cookie: recognition ? "" : cookie,
+      },
       signal,
     );
     const parsed = (
@@ -123,6 +134,8 @@ export function createProtocol(transport: HttpTransport, device: Device) {
     async request(endpoint, input, signal) {
       if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
       signal.throwIfAborted();
+      if (endpoint === "fingerprint" || endpoint === "unifymatch")
+        return (await send(endpoint, input, {}, signal)).data;
       if (
         !guest ||
         guest.deviceId !== device.deviceId ||

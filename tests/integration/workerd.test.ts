@@ -8,7 +8,15 @@ import { it, expect } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
-import { randomBytes, createHash, createCipheriv } from "node:crypto";
+import { gunzipSync, inflateSync } from "node:zlib";
+import { clipAac } from "../../servers/netease-music/audio/aac";
+import { BufferSource, Input, MP4 } from "mediabunny";
+import {
+  randomBytes,
+  createHash,
+  createCipheriv,
+  createDecipheriv,
+} from "node:crypto";
 const REGKEY_B64 = (() => {
   const iv = Buffer.alloc(16, 7);
   const key = Buffer.from("0123456789abcdef", "utf8");
@@ -26,7 +34,7 @@ const fixtureKey = Buffer.from(
 async function fixture(
   music?: (r: {
     url: string;
-    headers: { has(name: string): boolean };
+    headers: { has(name: string): boolean; get(name: string): string | null };
     arrayBuffer(): Promise<ArrayBuffer>;
   }) => Promise<Response>,
 ) {
@@ -38,7 +46,11 @@ async function fixture(
       {
         name: "quickjs",
         setup(b) {
-          b.onResolve({ filter: /\.wasm$/ }, () => ({
+          b.onResolve({ filter: /decoder\.opt\.wasm$/ }, () => ({
+            path: "./mp3.wasm",
+            external: true,
+          }));
+          b.onResolve({ filter: /emscripten-module\.wasm$/ }, () => ({
             path: "./quickjs.wasm",
             external: true,
           }));
@@ -58,6 +70,13 @@ async function fixture(
           type: "ESModule",
           path: "worker.mjs",
           contents: worker.text,
+        },
+        {
+          type: "CompiledWasm",
+          path: "mp3.wasm",
+          contents: readFileSync(
+            "node_modules/minimp3-wasm/dist/decoder.opt.wasm",
+          ),
         },
         {
           type: "CompiledWasm",
@@ -324,6 +343,204 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
     );
 });
 import { catalog, meta, toolCount } from "../../catalog";
+it("workerd: netease-music recognition sends only the chosen window without cookies", async () => {
+  const path = "/mcp/netease-music";
+  const sent: {
+    url: string;
+    cookie: boolean;
+    zip: (string | null)[];
+    body: Buffer;
+  }[] = [];
+  const { mf, rpc, oauth, db } = await fixture(async (r) => {
+    sent.push({
+      url: r.url,
+      cookie: r.headers.has("cookie"),
+      zip: ["content-encoding", "x-mg-zip", "x-aeapi"].map((k) =>
+        r.headers.get(k),
+      ),
+      body: Buffer.from(await r.arrayBuffer()),
+    });
+    return Response.json({
+      code: 200,
+      data: {
+        result: [
+          {
+            song: {
+              id: 123,
+              name: "录音",
+              artists: [{ name: "甲" }],
+              album: { name: "专辑" },
+              private: "opaque",
+            },
+            startTime: 3123,
+          },
+        ],
+      },
+    });
+  });
+  const call = async (name: string, args: object) =>
+    JSON.parse(await (await rpc(path, {}, name, args)).text()).result;
+  const put = async (name: string, bytes: Buffer) =>
+    (
+      await call("put_file", {
+        name,
+        content: bytes.toString("base64"),
+        encoding: "base64",
+      })
+    ).structuredContent.file.file_id;
+  const recognize = (file_id: string, engine = "auto") =>
+    call("recognize_track", {
+      file_id,
+      engine,
+      duration_sec: 2,
+      offset_sec: 1,
+    });
+  const decrypt = (bytes: Buffer, key: string) => {
+    const cipher = createDecipheriv("aes-128-ecb", Buffer.from(key), null);
+    return Buffer.concat([cipher.update(bytes), cipher.final()]);
+  };
+  try {
+    // Two alternating 625 Hz MPEG-2 Layer III frames, 16 kHz mono, 24 kb/s, reservoir disabled.
+    const frame = Buffer.alloc(108);
+    frame.write(
+      "fff338c4000992c60400b80f04f6ff5ff81f30aa25ffab5ff6ff33fccff1fff1a7fffccff4ff5ff2bfebfe2aff1eff08bd7fe5531053514d0b8c40",
+      "hex",
+    );
+    const second = Buffer.alloc(108);
+    second.write(
+      "fff338c4000992c60400b80f04f7ff57f81f308a257faf4ff7ff3ffcfff1cff1bffffcfff5ff4ff29fe9fe29ff1dff087d5fe5931053514d0b8c40",
+      "hex",
+    );
+    const tag = Buffer.from("4944330400000000000400000000", "hex");
+    const audio = await put(
+      "tone.mp3",
+      Buffer.concat([tag, ...Array(50).fill(Buffer.concat([frame, second]))]),
+    );
+    expect(
+      (
+        await rpc(path, oauth("/mcp/files"), "recognize_track", {
+          file_id: audio,
+        })
+      ).status,
+    ).toBe(401);
+
+    expect(await recognize(audio)).toMatchObject({
+      structuredContent: {
+        engine: "fingerprint",
+        format: "mp3",
+        lane: "anon",
+        matches: [{ id: "123", artists: ["甲"], start_time_ms: 3123 }],
+      },
+    });
+    const fp = sent.shift()!;
+    expect(fp.cookie).toBe(false);
+    expect(fp.url).toBe(
+      "https://interface.music.163.com/api/music/audio/match",
+    );
+    const form = new URLSearchParams(fp.body.toString());
+    expect(Object.fromEntries(form)).toMatchObject({
+      duration: "2",
+      times: "1",
+      decrypt: "1",
+      algorithmCode: "shazam_v2",
+    });
+    const decoded = inflateSync(
+      decrypt(Buffer.from(form.get("rawdata")!, "base64"), "4B97221F27F02907"),
+    );
+    expect(decoded.readFloatLE(35)).toBe(2);
+    const bins = Array.from({ length: decoded.readUInt32LE(75) }, (_, i) =>
+      decoded.readInt32LE(79 + 12 * i),
+    );
+    expect(bins).toContain(160);
+    // AAC-LC silent ADTS frames at 16 kHz.
+    const adts = Buffer.from("fff16040017ffc00002007".repeat(80), "hex");
+    const m4a = await put("clip.m4a", await clipAac(adts, 0, 4));
+    const aac = await put("tagged.aac", Buffer.concat([tag, tag, adts]));
+    for (const id of [m4a, aac]) {
+      const incompatible = await recognize(id, "fingerprint");
+      expect(incompatible.isError).toBe(true);
+      expect(JSON.parse(incompatible.content[0].text)).toMatchObject({
+        code: "INVALID_ARGUMENTS",
+        message: expect.stringContaining("unifymatch"),
+      });
+    }
+    const queries = new Set<string>();
+    for (const [id, format, engine] of [
+      [m4a, "m4a", "auto"],
+      [aac, "aac", "auto"],
+      [aac, "aac", "unifymatch"],
+      [audio, "mp3", "unifymatch"],
+    ] as const) {
+      expect((await recognize(id, engine)).structuredContent).toMatchObject({
+        format,
+        lane: "anon",
+        engine: "unifymatch",
+        matches: [{ album: "专辑" }],
+      });
+      const req = sent.shift()!;
+      expect(req.cookie).toBe(false);
+      expect(req.url).toBe(
+        "https://interface3.music.163.com/eapi/music/hum/audio/unifymatch",
+      );
+      expect(req.zip).toEqual(["gzip", "gzip", "true"]);
+      const encrypted = new URLSearchParams(
+        gunzipSync(req.body).toString(),
+      ).get("params")!;
+      const [signed, json, digest] = decrypt(
+        Buffer.from(encrypted, "hex"),
+        "e82ckenh8dichen8",
+      )
+        .toString()
+        .split("-36cd479b6b5-");
+      expect(signed).toBe("/api/music/hum/audio/unifymatch");
+      expect(digest).toBe(
+        createHash("md5")
+          .update("nobody" + signed + "use" + json + "md5forencrypt")
+          .digest("hex"),
+      );
+      const payload = JSON.parse(json!);
+      expect(payload).toMatchObject({
+        recordAudioFormat: format === "mp3" ? "WAV" : "AAC",
+        recordType: 10,
+        algorithmCode: "ASR",
+        algorithmVer: "1.0.0",
+        identifyTab: "0",
+        sceneParams: '{"code":2}',
+        duration: 2,
+      });
+      expect(payload).not.toHaveProperty("audioSceneInformation");
+      expect(queries.has(payload.queryId)).toBe(false);
+      queries.add(payload.queryId);
+      const clip = Buffer.from(payload.recordAudio, "base64");
+      if (format === "mp3") {
+        expect(clip.toString("ascii", 8, 12)).toBe("WAVE");
+        expect(clip.readUInt32LE(40) / clip.readUInt32LE(28)).toBe(2);
+        continue;
+      }
+      const input = new Input({
+        formats: [MP4],
+        source: new BufferSource(clip),
+      });
+      try {
+        expect(await input.computeDuration()).toBeCloseTo(2, 0);
+      } finally {
+        input.dispose();
+      }
+    }
+    await db
+      .prepare(
+        "UPDATE files SET size_bytes=8388609,max_bytes=8388609 WHERE id=?",
+      )
+      .bind(audio)
+      .run();
+    const large = await recognize(audio);
+    expect(JSON.parse(large.content[0].text).code).toBe("LIMIT_EXCEEDED");
+    expect(sent).toHaveLength(0);
+  } finally {
+    await mf.dispose();
+  }
+});
+
 it("workerd: netease-music companion files share storage, quota and resource boundaries", async () => {
   const { mf, rpc, oauth, db } = await fixture();
   const path = "/mcp/netease-music";

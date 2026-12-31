@@ -18,7 +18,9 @@ import {
   update_library,
   post_feedback,
 } from "./mutations";
+import { recognize_track } from "./recognize";
 export const handlers = {
+  recognize_track,
   search_music,
   discover_music,
   get_track,

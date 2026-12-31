@@ -35,13 +35,14 @@
 **MCP Hub** 把日常高频的阅读、音乐和文件服务整合成符合 [Model Context Protocol](https://modelcontextprotocol.io/) 标准的在线工具集。只需接入一个地址，就能让 Claude、Cursor、Codex 等 AI 客户端直接：
 
 - [番茄小说](servers/tomato-novel/README.md) 检索和阅读小说，管理书架和阅读进度
-- [网易云音乐](servers/netease-music/README.md) 搜歌、查歌词，管理歌单、收藏和云盘
+- [网易云音乐](servers/netease-music/README.md) 听歌识曲、搜歌、查歌词，管理歌单、收藏和云盘
 - [临时储物柜](servers/files/README.md) 暂存私人文件、生成可撤销的下载短链，预览文本和图片
 
 ### 核心特点
 
 - **单点聚合**：一个地址接入全部服务与工具，按需检索和组合调用，不撑爆客户端工具列表。
 - **单人使用**：仅部署时指定的 GitHub 数字 ID 可登录。公开页面用于查阅目录，不提供匿名调用。
+- **听歌识曲**：暂存不超过 8 MiB 的录音后，将 `file_id` 交给 `recognize_track`。无需连接音乐账号。WAV、MP3 默认向网易云发送原曲指纹，可定位原版、纯音乐或纯伴奏，不能跨版本。翻唱、清唱和现场版可手选 `unifymatch` 发送片段，按人声唱词找多个版本。M4A、AAC 仅走唱词识别，不适用于纯音乐。两种引擎均不支持纯旋律哼唱、MIDI、乐谱或纯单音合成旋律。
 - **权限**：聚合入口包含文件写入、删除和分享权限。只连接可信应用；只需某项服务时使用单服务地址。网易云音乐直连也可暂存、预览文件和按需签发短链，读音乐无需签链。列出或删除文件、撤销短链请接入储物柜。
 - **标准兼容**：支持 Streamable HTTP（新版 `2026-07-28` 及 `2025-11-25` 至 `2024-10-07`）与 OAuth 2.0 授权接入。
 
@@ -54,7 +55,7 @@
 | **聚合入口（Code Mode）** | 按需搜索并串联调用全部服务（提供 `search_tools`、`run_code`） | `https://mcp.isok.dev/mcp` | [快速接入](#快速接入) |
 | **番茄阅读** | 搜书找榜、正文阅读、书架进度同步、个人互动与本地永久书库 | `https://mcp.isok.dev/mcp/tomato-novel` | [详情文档](servers/tomato-novel/README.md) |
 | **哔哩哔哩** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | `https://mcp.isok.dev/mcp/bilibili` | [详情文档](servers/bilibili/README.md) |
-| **网易云音乐** | 搜歌、查歌词、听歌画像、查看消息与动态、管理歌单、收藏与云盘 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
+| **网易云音乐** | 听歌识曲、搜歌、查歌词、听歌画像、查看消息与动态、管理歌单、收藏与云盘 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
 | **临时储物柜** | 抓取公开 HTTPS 文件、暂存、预览、追加文本、续期与分享 | `https://mcp.isok.dev/mcp/files` | [详情文档](servers/files/README.md) |
 | **模型与算法** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | `https://mcp.isok.dev/mcp/ai` | [详情文档](servers/ai/README.md) |
 

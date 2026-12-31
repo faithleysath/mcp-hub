@@ -42,6 +42,8 @@ export const endpoints = {
   qrPoll: auth("anon", "login/qrcode/client/login"),
   verify: auth("user", "w/nuser/account/get"),
   refresh: auth("user", "login/token/refresh"),
+  fingerprint: guest("music/audio/match"),
+  unifymatch: guest("music/hum/audio/unifymatch", "eapi"),
   search: guest("cloudsearch/pc"),
   suggest: guest("search/suggest/keyword"),
   hot: guest("search/hot"),

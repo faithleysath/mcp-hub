@@ -30,6 +30,7 @@ export const toolTitles: Record<string, string> = {
   "files.revoke_link": "撤销下载短链",
 
   "bilibili.echo": "测试连通性",
+  "netease-music.recognize_track": "原声听歌识曲",
   "netease-music.search_music": "搜索音乐与热搜",
   "netease-music.discover_music": "榜单、精选与曲风",
   "netease-music.get_track": "歌曲详情、歌词与百科",

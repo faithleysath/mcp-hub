@@ -291,7 +291,30 @@ function checkContract(label: string, tool: PromptTool, errors: string[]) {
   }
 }
 
+function returnsConnectUrl(schema: SchemaNode | undefined): boolean {
+  if (!schema) return false;
+  return (
+    Object.hasOwn(schema.properties ?? {}, "connect_url") ||
+    Object.values(schema.properties ?? {}).some(returnsConnectUrl) ||
+    [
+      ...(schema.anyOf ?? []),
+      ...(schema.oneOf ?? []),
+      ...(schema.allOf ?? []),
+    ].some(returnsConnectUrl)
+  );
+}
+
+function recoveryGuide(text: string) {
+  return (
+    /\bconnect_url\b/.test(text) &&
+    /未连接|未绑定|未授权|未登录|尚未关联|断开/.test(text) &&
+    /过期|失效|无效|到期/.test(text) &&
+    /重连|重新(?:连接|授权|绑定|登录)/.test(text)
+  );
+}
+
 export function lintPromptGroup(options: {
+  account?: { appName: string } | undefined;
   scope: string;
   instructions: string;
   tools: PromptTool[];
@@ -302,6 +325,25 @@ export function lintPromptGroup(options: {
   const { scope, instructions, tools, limits } = options;
   const errors: string[] = [];
 
+  if (options.account) {
+    const fix = "说明账号未连接或凭证失效时，将 connect_url 提供给用户重连";
+    if (!recoveryGuide(instructions))
+      errors.push(scope + ".instructions: account-recovery 请" + fix);
+    if (
+      !tools.some(
+        (t) =>
+          t.annotations?.readOnlyHint === true &&
+          /(?:^|_)status(?:_|$)/.test(t.name) &&
+          returnsConnectUrl(t.outputSchema) &&
+          recoveryGuide(t.description ?? ""),
+      )
+    )
+      errors.push(
+        scope +
+          ": account-recovery 请在只读状态工具（名称含 status）输出顶层或嵌套 connect_url，并在其描述中" +
+          fix,
+      );
+  }
   const budget = limits.instructions;
   const warnings = options.warnings ?? [];
   const strict = {
@@ -533,6 +575,7 @@ export function lintAllPrompts(options: {
   }
 
   for (const slug of targetServices) {
+    const service = services.find((s) => s.slug === slug);
     const svcTools = options.catalogTools.filter((t) => t.service === slug);
     const instructions = options.meta[slug]?.instructions ?? "";
     const chinese = (label: string, value?: string) => {
@@ -547,6 +590,7 @@ export function lintAllPrompts(options: {
     errors.push(
       ...lintPromptGroup({
         scope: slug,
+        account: service && "account" in service ? service.account : undefined,
         instructions,
         tools: svcTools,
         limits: PROMPT_LIMITS.service,
