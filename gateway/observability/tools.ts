@@ -1,0 +1,186 @@
+import { inspectArgs, reportArgs } from "../../shared/platform-tools";
+import { MetaError } from "../codemode/errors";
+import { flags } from "./telemetry";
+import { redact } from "./redact";
+import {
+  AnchorUnavailable,
+  callDetails,
+  createReport,
+  listCalls,
+  listReports,
+  readReport,
+  readSegment,
+} from "./store";
+
+type Row = Record<string, unknown>;
+function reportSummary(r: Row) {
+  const {
+    id: andon_id,
+    title,
+    status,
+    outcome,
+    occurrence_count,
+    updated_at,
+  } = r;
+  return { andon_id, title, status, outcome, occurrence_count, updated_at };
+}
+function summary(r: Row) {
+  const {
+    id: call_id,
+    trace_id,
+    seq,
+    endpoint,
+    service,
+    tool,
+    status,
+    duration_ms,
+    created_at,
+    error_code,
+    error_fingerprint,
+    regression_of,
+  } = r;
+  return {
+    call_id,
+    trace_id,
+    seq,
+    endpoint,
+    service,
+    tool,
+    status,
+    duration_ms,
+    created_at,
+    error_code,
+    error_fingerprint,
+    regression_of,
+    execution_status: r.execution_status ?? "unknown",
+    delivery_status: r.delivery_status ?? "unknown",
+    write_effect: r.write_effect ?? "unknown",
+    flags: Object.entries(flags)
+      .filter(([, bit]) => Number(r.flags) & bit)
+      .map(([name]) => name),
+  };
+}
+function missing(message: string): never {
+  throw new MetaError(message, undefined, "NOT_FOUND");
+}
+function invalid(message: string): never {
+  throw new MetaError(message, undefined, "INVALID_ARGUMENTS");
+}
+export async function inspect(
+  db: D1Database,
+  ctx: { scopeEndpoint: string | null },
+  args: unknown,
+) {
+  const parsed = inspectArgs.safeParse(args);
+  if (!parsed.success) invalid("请核对查询参数与分段名称");
+  const q = parsed.data;
+  if (q.section) {
+    if (!q.call_id) invalid("读取原文需要调用编号");
+    const segment = await readSegment(db, ctx, {
+      ...q,
+      call_id: q.call_id,
+      field: q.section,
+    });
+    if (!segment) missing("未找到该原文分段，请核对调用编号与分段名");
+    return { segment };
+  }
+  if (q.andon_id) {
+    const bundle = await readReport(db, ctx, q.andon_id);
+    if (!bundle) missing("未找到安灯，请核对编号和入口");
+    const ids = (items: typeof bundle.failure) => items.map((c) => c.id);
+    return {
+      andon: {
+        ...reportSummary(bundle.report),
+        regression_call_ids: bundle.regressions,
+        overflow_file_ids: JSON.parse(
+          String(bundle.report.overflow_files_json),
+        ),
+        report_json: JSON.stringify(bundle.report),
+        evidence: bundle.evidence.map(
+          ({ call, events, spans, overflow, sizes }) => ({
+            call: { ...summary(call), parent_id: call.parent_id },
+            overflow_file_ids: overflow,
+            log_json: JSON.stringify(call),
+            events_json: JSON.stringify(events),
+            spans,
+            sizes_json: JSON.stringify(sizes),
+          }),
+        ),
+        failure: ids(bundle.failure),
+        workaround: ids(bundle.workaround),
+        only_failure: ids(bundle.only_failure),
+        only_workaround: ids(bundle.only_workaround),
+      },
+    };
+  }
+  if (q.resource === "andon")
+    return { reports: (await listReports(db, ctx)).map(reportSummary) };
+  if (q.call_id) {
+    const row = await callDetails(db, ctx, q.call_id);
+    if (!row) missing("未找到调用，请核对编号和入口");
+    const { spans_json, overflow_files_json, ...metadata } = row;
+    const discovery = await readSegment(db, ctx, {
+      call_id: q.call_id,
+      field: "discovery",
+      limit: 32768,
+    });
+    return {
+      call: {
+        ...summary(row),
+        parent_id: row.parent_id,
+        CF_VERSION: row.build_version,
+        worker_colo: row.worker_colo,
+        isolate_cold_start: !!row.isolate_cold_start,
+        approved_hash: row.upstream_hash,
+        d1_rows_read: row.d1_rows_read,
+        d1_rows_written: row.d1_rows_written,
+        occurrences_24h: row.occurrences_24h,
+        spans: JSON.parse(String(spans_json ?? "[]")),
+        overflow_file_ids: JSON.parse(String(overflow_files_json ?? "[]")),
+        metadata_json: JSON.stringify(metadata),
+        discovery:
+          discovery &&
+          discovery.next_offset === null &&
+          !JSON.parse(String(row.sizes_json ?? "{}")).discovery?.excerpt
+            ? JSON.parse(discovery.text)
+            : undefined,
+        failure_stage: row.failure_stage,
+        upstream_status: row.upstream_status,
+        upstream_code: row.upstream_code,
+        mcp_version: row.mcp_version,
+        has_payload: !!row.has_payload,
+      },
+    };
+  }
+  return { calls: (await listCalls(db, ctx, q)).map(summary) };
+}
+export async function executePlatformTool(
+  db: D1Database,
+  ctx: Parameters<typeof createReport>[1],
+  name: string,
+  args: unknown,
+  issued: ReadonlySet<string>,
+) {
+  if (name === "inspect_calls") return inspect(db, ctx, args);
+  const parsed = reportArgs.safeParse(args);
+  if (name !== "report_andon" || !parsed.success)
+    invalid("请核对标题、后果、摘要与关联编号");
+  const input = JSON.parse(
+    JSON.stringify(parsed.data, (_, v) =>
+      typeof v === "string" ? redact(v, issued) : v,
+    ),
+  );
+  const report = await createReport(db, ctx, input).catch((err) => {
+    if (err instanceof AnchorUnavailable)
+      invalid("关联调用不可用或安灯已满，请核对入口、编号和未结记录");
+    throw err;
+  });
+  const matches = report.error_fingerprint
+    ? await listReports(db, ctx, String(report.error_fingerprint))
+    : [];
+  return {
+    ...reportSummary(report),
+    error_fingerprint: report.error_fingerprint,
+    open_matches: matches.filter((r) => r.id !== report.id).map(reportSummary),
+  };
+}

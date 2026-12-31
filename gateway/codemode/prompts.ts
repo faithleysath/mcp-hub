@@ -1,5 +1,5 @@
 export const HUB_INSTRUCTIONS =
-  "这里可以查找不同服务的工具，并把它们组合起来完成任务。先用 search_tools 核对用法，再用 run_code 执行。搜索人名或作品名时，请沿用用户的原文，以免翻译后找不到。翻页时保持筛选条件不变，写入前先向用户确认操作及其影响。";
+  "先用 search_tools 核对用法，再用 run_code 执行。搜索人名或作品名时，请沿用用户的原文，以免翻译后找不到。翻页时保持筛选条件不变，写入前先向用户确认操作及其影响。用 call_meta 中的编号查阅 inspect_calls，遇到阻碍可用 report_andon 记录。脚本中可用 hub.calls()、hub.trace_id 和 hub.inspect_calls()、hub.report_andon()。";
 
 export const SEARCH_TOOLS_DESCRIPTION =
   "用中英文关键词查找工具，或按服务浏览目录。结果会附上本页涉及的服务说明。";

@@ -338,6 +338,7 @@ async function mcpCall(
   name: string,
   args: Record<string, unknown>,
   hub = false,
+  modern = false,
 ) {
   const r = await mf.dispatchFetch(
     origin + (hub ? "/mcp" : "/mcp/tomato-novel"),
@@ -346,13 +347,23 @@ async function mcpCall(
       headers: {
         ...(hub ? oauthHeader : tomatoOAuth),
         "Content-Type": "application/json",
-        "MCP-Protocol-Version": "2025-11-25",
+        "MCP-Protocol-Version": modern ? "2026-07-28" : "2025-11-25",
+        ...(modern ? { "Mcp-Method": "tools/call", "Mcp-Name": name } : {}),
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 7,
         method: "tools/call",
-        params: { name, arguments: args },
+        params: {
+          name,
+          arguments: args,
+          _meta: modern
+            ? {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+              }
+            : undefined,
+        },
       }),
     },
   );
@@ -648,7 +659,7 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   expect(state.logoutCalls).toBe(1);
 }, 45_000);
 
-it("serves 18 MCP tools with _meta, immutable R2 caching, FTS search and Code Mode bridge", async () => {
+it("serves MCP tools with versioned _meta, immutable R2 caching, FTS search and Code Mode bridge", async () => {
   const toolsList = await mf.dispatchFetch(origin + "/mcp/tomato-novel", {
     method: "POST",
     headers: {
@@ -659,7 +670,10 @@ it("serves 18 MCP tools with _meta, immutable R2 caching, FTS search and Code Mo
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   });
   const tl = (await toolsList.json()) as any;
-  expect(tl.result.tools).toHaveLength(manifest.tools.length);
+  expect(
+    tl.result.tools.slice(-2).map((t: { name: string }) => t.name),
+  ).toEqual(["inspect_calls", "report_andon"]);
+  expect(tl.result.tools.slice(0, -2)).toHaveLength(manifest.tools.length);
 
   // Archive a small whole book via manage_library step_archive (DO slice runner).
   const abid = "7422707296066604094";
@@ -708,17 +722,26 @@ it("serves 18 MCP tools with _meta, immutable R2 caching, FTS search and Code Mo
   expect(g1.json.result.structuredContent.paragraphs[0].text).toContain(
     CHAPTER_SENTENCE,
   );
-  expect(g1.json.result._meta?.["dev.isok/tomato"]).toBeTruthy();
+  expect(g1.json.result).not.toHaveProperty("_meta");
   expect(g1.json.result.structuredContent.source).toBeTruthy();
   expect(g1.json.result.structuredContent.freshness.ttl_sec).toBeGreaterThan(0);
 
   const callsAfterFirst = state.chapter104Calls;
-  const g2 = await mcpCall("get_chapter", {
-    book_id: abid,
-    item_id: itemId,
-    offset: 0,
-    limit: 10,
-  });
+  const g2 = await mcpCall(
+    "get_chapter",
+    {
+      book_id: abid,
+      item_id: itemId,
+      offset: 0,
+      limit: 10,
+    },
+    false,
+    true,
+  );
+  expect(g2.json.result._meta["dev.isok/tomato"]).toBeTruthy();
+  expect(g2.json.result._meta["dev.isok/call"]).toEqual(
+    g2.json.result.structuredContent.call_meta,
+  );
   expect(g2.json.result.structuredContent.freshness.cached).toBe(true);
   expect(g2.json.result.structuredContent.paragraphs[0].text).toContain(
     CHAPTER_SENTENCE,

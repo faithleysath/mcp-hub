@@ -203,6 +203,18 @@ it("validates nested JSON input with local references, unions and bounded recurs
 it("preflights hostile or oversized snapshots without AI and applies conservative hints", async () => {
   const { env, ctx, run, seed, row } = setup();
   seed();
+  for (const name of [
+    "hub",
+    "inspect_calls",
+    "report_andon",
+    "inspect-calls",
+    "report-andon",
+  ]) {
+    expect(
+      preflight({ ...data, tools: [{ ...data.tools[0], name }] }).rejected,
+    ).toBe(true);
+    expect(slugSchema.safeParse(name).success).toBe(false);
+  }
   expect(snapshot.parse(data).tools[0]?.annotations).toEqual({
     readOnlyHint: false,
     idempotentHint: false,
@@ -631,9 +643,86 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   expect(await called.text()).toContain("success");
   expect((await rpc("/mcp/demo", auth, "lookup", {})).status).toBe(401);
   expect((await rpc("/mcp/demo", direct, "lookup", {})).status).toBe(400);
+  const external = await rpc("/mcp/demo", direct, "lookup", { key: "x" });
+  const call_id = external.headers.get("X-Call-Id");
+  const wire = JSON.parse(await external.text()).result;
+  expect(wire.content).toEqual([
+    { type: "text", text: "success" },
+    {
+      type: "text",
+      text: expect.stringMatching(/^\[call\] id=c_\w+ trace=t_\w+ ms=\d+$/),
+    },
+  ]);
+  expect(wire).not.toHaveProperty("_meta");
+  const listed = await send("/mcp/demo", {
+    method: "POST",
+    headers: { ...direct, "MCP-Protocol-Version": "2025-11-25" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  const definitions = JSON.parse(await listed.text()).result.tools;
+  expect(definitions.slice(-2).map((t: any) => t.name)).toEqual([
+    "inspect_calls",
+    "report_andon",
+  ]);
+  expect(definitions[0]).not.toHaveProperty("outputSchema");
+  await drain();
+  const inspected = await rpc("/mcp/demo", direct, "inspect_calls", {
+    call_id,
+  });
   expect(
-    await (await rpc("/mcp/demo", direct, "lookup", { key: "x" })).text(),
-  ).toContain("success");
+    JSON.parse(await inspected.text()).result.structuredContent.call
+      .approved_hash,
+  ).toBe(current.approved_hash);
+  const cross = await rpc("/mcp/demo", direct, "inspect_calls", {
+    call_id: called.headers.get("X-Call-Id"),
+  });
+  expect(JSON.parse(await cross.text()).result.isError).toBe(true);
+  const createReport = await rpc("/mcp/demo", direct, "report_andon", {
+    title: "建议",
+    summary: "示例",
+    outcome: "suggestion",
+    call_ids: [call_id],
+  });
+  const { andon_id } = JSON.parse(await createReport.text()).result
+    .structuredContent;
+  const reportPath = "/api/me/andon/" + andon_id;
+  for (const route of [
+    "/api/me/logs",
+    "/api/me/logs/" + call_id,
+    "/api/me/andon",
+    reportPath,
+  ]) {
+    expect((await send(route)).status).toBe(401);
+    expect((await send(route, { headers: direct })).status).toBe(401);
+    expect((await send(route, { headers })).status).toBe(200);
+  }
+  const patch = (h: typeof headers, status: string) =>
+    send(reportPath, {
+      method: "PATCH",
+      headers: h,
+      body: JSON.stringify({ status }),
+    });
+  for (const h of [
+    { ...headers, Origin: issuer },
+    { ...headers, "X-CSRF-Token": "wrong" },
+  ])
+    expect((await patch(h, "resolved")).status).toBe(403);
+  for (const status of ["investigating", "resolved", "open", "closed"])
+    expect(JSON.parse(await (await patch(headers, status)).text()).status).toBe(
+      status,
+    );
+  expect(
+    JSON.parse(
+      await (
+        await rpc("/mcp/demo", direct, "report_andon", {
+          status: "closed",
+          title: "建议",
+          summary: "示例",
+          outcome: "suggestion",
+        })
+      ).text(),
+    ).result.isError,
+  ).toBe(true);
   expect(
     await (
       await rpc("/mcp", auth, "run_code", {

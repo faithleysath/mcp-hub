@@ -1,3 +1,6 @@
+import { inspect } from "../observability/tools";
+import { updateReport } from "../observability/store";
+import { MetaError } from "../codemode/errors";
 import { authError } from "../oauth/error";
 import { z } from "zod";
 import type { Env } from "../env";
@@ -25,9 +28,11 @@ async function route(r: Request, env: Env, ctx?: ExecutionContext) {
   if (p === "/auth/github/callback" && method === "GET") return github(r, env);
   const upstream =
     p === "/auth/upstreams/callback" || /^\/api\/me\/upstreams(?:\/|$)/.test(p);
+  const observation = /^\/api\/me\/(logs|andon)(?:\/([\w-]+))?$/.exec(p);
   const resource = /^\/api\/me\/(clients|grants)(?:\/([\w-]+))?$/.exec(p);
   if (
     !upstream &&
+    !observation &&
     !resource &&
     !isAppAccountsPath(p) &&
     !["/api/me", "/api/me/pairing", "/auth/logout"].includes(p)
@@ -57,6 +62,50 @@ async function route(r: Request, env: Env, ctx?: ExecutionContext) {
     }
   }
 
+  if (observation) {
+    const [, kind, id] = observation;
+    if (method === "GET") {
+      const query = Object.fromEntries(url.searchParams);
+      const args = {
+        ...query,
+        resource: kind === "andon" ? "andon" : "calls",
+        ...(id ? (kind === "andon" ? { andon_id: id } : { call_id: id }) : {}),
+      };
+      for (const key of ["offset", "before", "limit"] as const)
+        if (query[key] !== undefined)
+          Object.assign(args, { [key]: Number(query[key]) });
+      try {
+        return Response.json(await inspect(db, { scopeEndpoint: null }, args));
+      } catch (err) {
+        if (err instanceof MetaError)
+          return deny(err.code === "NOT_FOUND" ? 404 : 400);
+        throw err;
+      }
+    }
+    if (method !== "PATCH" || kind !== "andon" || !id) return deny(405);
+    const patch = z
+      .strictObject({
+        status: z.enum([
+          "open",
+          "investigating",
+          "resolved",
+          "closed",
+          "duplicate",
+        ]),
+        resolution_note: z.string().optional(),
+        fix_commit: z.string().optional(),
+        duplicate_of: z.string().min(1).optional(),
+      })
+      .safeParse(await body());
+    if (!patch.success || patch.data.duplicate_of === id) return deny(400);
+    const report = await updateReport(
+      db,
+      id,
+      patch.data,
+      env.CF_VERSION?.id ?? null,
+    );
+    return report ? Response.json(report) : deny(404);
+  }
   if (upstream && ctx) return upstreamRoute(r, env, ctx, user.hash, body);
   if (isAppAccountsPath(p)) {
     if (

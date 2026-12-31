@@ -7,7 +7,9 @@ vi.mock("../../gateway/codemode/wasm", () => ({
   ]),
 }));
 import { it, expect, vi } from "vitest";
-import { fixture, auth } from "./db";
+import { fixture, auth, oauth } from "./db";
+import { sha256Hex } from "../../shared/crypto";
+import { randomBytes } from "node:crypto";
 import gateway, { type Env } from "../../gateway/router";
 import { recorder, prune } from "../../gateway/logs";
 import { rotate, limits } from "../../gateway/observability/quota";
@@ -224,7 +226,13 @@ it("pins whole trees once, extends overflow, separates effects and delivery, sco
   expect(
     await listReports(DB, owner, String(row.error_fingerprint)),
   ).toHaveLength(1);
-  await updateReport(DB, id, { status: "resolved", fix_commit: "fix" }, "v1");
+  await updateReport(
+    DB,
+    id,
+    { status: "resolved", fix_commit: "fix" },
+    "v1",
+    Date.now() - 1,
+  );
   env.CF_VERSION!.id = "v2";
   const retry = log().begin("files", "put_file", {}, principal);
   retry.telemetry.deliveryFailed = true;
@@ -234,6 +242,9 @@ it("pins whole trees once, extends overflow, separates effects and delivery, sco
     regression_of: id,
     flags: flags.retry,
   });
+  expect((await readReport(DB, owner, id))?.regressions).toEqual([
+    retry.call_id,
+  ]);
   db.exec("DELETE FROM call_logs");
   expect(quota()).toMatchObject({
     log_rows: 0,
@@ -256,6 +267,127 @@ it("pins whole trees once, extends overflow, separates effects and delivery, sco
     evidence_bytes: 0,
     report_rows: 0,
   });
+});
+it("links a root report to the original direct failure across builds without disclosing it to direct clients", async () => {
+  const { db, DB, ctx, env, flush } = setup();
+  const origin = "https://mcp.isok.dev",
+    ai = "/mcp/ai",
+    root = "/mcp";
+  async function rpc(path: string, name: string, args: object) {
+    const response = await gateway.fetch(
+      new Request(origin + path, {
+        method: "POST",
+        headers: { ...oauth(path), "MCP-Protocol-Version": "2025-11-25" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }),
+      env,
+      ctx,
+    );
+    await flush();
+    const { result } = await response.json<any>();
+    return JSON.parse(result.content[0].text);
+  }
+  const fail = async () => (await rpc(ai, "echo", {})).call_id as string;
+  const original = await fail();
+  const { andon_id } = await rpc(root, "report_andon", {
+    ...report,
+    call_ids: [original],
+  });
+  expect(andon_id).toMatch(/^a_/);
+  db.prepare("DELETE FROM call_logs WHERE id=?").run(original);
+  const sid = randomBytes(32).toString("hex");
+  db.prepare("INSERT INTO web_sessions VALUES(?,'tester',?)").run(
+    await sha256Hex(sid),
+    Date.now() + 60000,
+  );
+  const headers = {
+    Cookie: "__Host-hub=" + sid,
+    Origin: origin,
+    "X-CSRF-Token": await sha256Hex("csrf:" + sid),
+  };
+  async function api(path: string, method = "GET") {
+    const response = await gateway.fetch(
+      new Request(origin + "/api/me/" + path, {
+        method,
+        headers,
+        ...(method === "PATCH"
+          ? { body: JSON.stringify({ status: "resolved" }) }
+          : {}),
+      }),
+      env,
+      ctx,
+    );
+    expect(response.status).toBe(200);
+    return response.json<any>();
+  }
+  const path = "andon/" + andon_id;
+  const resolved = await api(path, "PATCH");
+  expect(resolved.resolved_version).toBe("v1");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(resolved.resolved_at + 1);
+  try {
+    expect((await api("logs/" + (await fail()))).call.regression_of).toBeNull();
+    env.CF_VERSION!.id = "v2";
+    clock.mockReturnValue(resolved.resolved_at);
+    expect((await api("logs/" + (await fail()))).call.regression_of).toBeNull();
+    clock.mockReturnValue(resolved.resolved_at + 2);
+    const other = recorder(env, ctx, "/mcp/files", traceId()).begin(
+      "ai",
+      "echo",
+      {},
+      principal,
+    );
+    other.telemetry.stage = "execute";
+    other.commit(new Response(), 1, 1, "INVALID_ARGUMENTS", true);
+    await flush();
+    const unrelated = (await api("logs/" + other.call_id)).call;
+    expect(unrelated.error_fingerprint).toBe(resolved.error_fingerprint);
+    expect(unrelated.regression_of).toBeNull();
+    const sandbox = await rpc(root, "run_code", {
+      code: "try { await hub.ai.echo({}) } catch (err) { return err.call_id }",
+    });
+    const sibling = (await api("logs/" + sandbox.value)).call;
+    expect(sibling.error_fingerprint).toBe(resolved.error_fingerprint);
+    expect(sibling.regression_of).toBeNull();
+    const call_id = await fail();
+    expect((await api("logs/" + call_id)).call.regression_of).toBe(andon_id);
+    expect(
+      (await rpc(root, "inspect_calls", { call_id })).call.regression_of,
+    ).toBe(andon_id);
+    expect((await api(path)).andon.regression_call_ids).toEqual([call_id]);
+    expect(
+      (await rpc(root, "inspect_calls", { andon_id })).andon
+        .regression_call_ids,
+    ).toEqual([call_id]);
+    const local = await rpc(ai, "report_andon", {
+      ...report,
+      call_ids: [call_id],
+    });
+    expect(local.andon_id).toMatch(/^a_/);
+    for (const query of [
+      { call_id },
+      { error_fingerprint: resolved.error_fingerprint },
+      { andon_id: local.andon_id },
+      { resource: "andon" },
+    ]) {
+      const view = await rpc(ai, "inspect_calls", query);
+      expect(view.code).toBeUndefined();
+      expect(JSON.stringify(view)).not.toContain(andon_id);
+    }
+    expect((await rpc(ai, "inspect_calls", { andon_id })).code).toBe(
+      "NOT_FOUND",
+    );
+    expect(
+      (await listCalls(DB, { scopeEndpoint: ai }, { id: call_id }))[0]
+        ?.regression_of,
+    ).toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
 });
 it("evicts only closed reports at capacity and admits distinct reports without cooldown", async () => {
   const { DB, quota } = setup();

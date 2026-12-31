@@ -139,7 +139,12 @@ it("keeps hub tools bound to scoped examples and service enums", () => {
     );
     const rootTools = hubTools(access).tools;
     if (!rootTools[0] || !rootTools[1]) throw Error("Missing root tools");
-    expect(rootTools.map((t) => t.name)).toEqual(["search_tools", "run_code"]);
+    expect(rootTools.map((t) => t.name)).toEqual([
+      "search_tools",
+      "run_code",
+      "inspect_calls",
+      "report_andon",
+    ]);
     const scopedName = slug.replace("-", "_");
     const entry = catalog.find((e) => e.slug === slug)!;
     const example = rootTools[1].description.match(

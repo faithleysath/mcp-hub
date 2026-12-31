@@ -2,6 +2,8 @@ import { createFilesPort } from "../policy/files";
 import type { StagedImage } from "../../shared/files-port";
 import { traceId } from "../observability/ids";
 import { traced } from "../observability/telemetry";
+import type { Call } from "../codemode/errors";
+import { executePlatformTool } from "../observability/tools";
 import { recorder } from "../logs";
 import { runtimeCatalog, invokeExternal, type RuntimeEntry } from "./runtime";
 import { catalog } from "../../catalog";
@@ -51,7 +53,7 @@ export async function rpc(
     cors.set("Access-Control-Allow-Origin", origin);
     cors.set(
       "Access-Control-Expose-Headers",
-      "Allow, Retry-After, MCP-Session-Id, X-Trace-Id, WWW-Authenticate",
+      "Allow, Retry-After, MCP-Session-Id, X-Trace-Id, X-Call-Id, WWW-Authenticate",
     );
   }
   if (r.method === "OPTIONS") {
@@ -113,6 +115,7 @@ export async function rpc(
       null,
       r.headers.get("MCP-Protocol-Version") ?? undefined,
     );
+    cors.set("X-Call-Id", root.call_id);
     root.telemetry.span("oauth", authStart);
     root.telemetry.stage = "upstream_gate";
     if (e.kind === "upstream") root.telemetry.upstreamHash = e.hash;
@@ -238,6 +241,58 @@ export async function rpc(
       );
     root.telemetry.stage = "execute";
     const parent = root.call_id;
+    const traceRoot = root;
+    const children: Call[] = [];
+    const project = (value: Record<string, unknown>) => {
+      const receipt = traceRoot.receipt();
+      if (tool !== "run_code" || e.kind !== "hub")
+        return wire.call(value, receipt, target?.owner.kind === "upstream");
+      const slow = new Set(
+        [...children].sort((a, b) => b.duration_ms - a.duration_ms).slice(0, 3),
+      );
+      const sub_calls = children
+        .filter(
+          (c) =>
+            children.length <= 6 ||
+            c.status !== "succeeded" ||
+            c.code ||
+            c.overflow_file_id ||
+            slow.has(c),
+        )
+        .map(({ created_file_id, created_link_id, ...c }) => c);
+      return wire.call(value, {
+        ...receipt,
+        sub_calls,
+        folded: children.length - sub_calls.length,
+      });
+    };
+    const platform = async (
+      call: typeof traceRoot,
+      name: string,
+      args: unknown,
+    ) => {
+      const t = call.telemetry;
+      t.write = name === "report_andon";
+      const data = await executePlatformTool(
+        traced(env, call).DB,
+        {
+          scopeEndpoint: e.kind === "hub" ? null : url.pathname,
+          endpoint: url.pathname,
+          credential_id: auth.id,
+          auth_label: call.label,
+          build_version: env.CF_VERSION?.id ?? null,
+          mcp_version: version,
+        },
+        name,
+        args,
+        t.issued,
+      ).catch((err) => {
+        if (err instanceof MetaError) t.noWrite = true;
+        throw err;
+      });
+      t.executed = true;
+      return success(data);
+    };
     const trusted = {
       env,
       ctx,
@@ -249,13 +304,15 @@ export async function rpc(
       }),
       id,
     };
-    if (e.kind === "hub") {
+    if (e.kind === "hub" || target?.owner.kind === "hub") {
       const { arguments: args = {} } = data.params ?? {};
       const began = Date.now();
       let result;
       let bypass = false;
       try {
-        if (tool === "search_tools")
+        if (tool === "inspect_calls" || tool === "report_andon")
+          result = await platform(root, tool, args);
+        else if (tool === "search_tools")
           result = success(search(args, access, undefined, root.telemetry));
         else if (tool === "run_code") {
           const parsed = runArgs.safeParse(args);
@@ -270,7 +327,7 @@ export async function rpc(
           try {
             result = await run(
               parsed.data.code,
-              (entry, name, input, signal, raw) => {
+              (entry, name, input, signal, raw, childId) => {
                 if (entry.kind !== "upstream") write ??= writeTool(entry, name);
                 const sub = log.begin(
                   entry.slug,
@@ -279,6 +336,7 @@ export async function rpc(
                   auth,
                   parent,
                   version,
+                  childId,
                 );
                 sub.telemetry.stage = "execute";
                 const childEnv = traced(env, sub);
@@ -353,6 +411,50 @@ export async function rpc(
                   }
                 : undefined,
               trace.telemetry,
+              {
+                trace_id: trace.trace_id,
+                calls: children,
+                platform(name, input, childId) {
+                  const sub = log.begin(
+                    "hub",
+                    name,
+                    input,
+                    auth,
+                    parent,
+                    version,
+                    childId,
+                  );
+                  const child = log
+                    .flush(
+                      children.flatMap((c) =>
+                        c.status !== "unconfirmed" ? [c.call_id] : [],
+                      ),
+                    )
+                    .then(() => platform(sub, name, input))
+                    .then((result) =>
+                      log.annotate(
+                        Response.json({ jsonrpc: "2.0", id: childId, result }),
+                        sub,
+                        new TextEncoder().encode(JSON.stringify(input)).length,
+                      ),
+                    )
+                    .catch((err) => {
+                      sub.commit(
+                        new Response(null, {
+                          status: err instanceof MetaError ? 400 : 503,
+                        }),
+                        0,
+                        0,
+                        err instanceof MetaError
+                          ? err.code
+                          : "TOOL_UNAVAILABLE",
+                      );
+                      throw err;
+                    });
+                  running.push(child);
+                  return child;
+                },
+              },
             );
           } finally {
             await Promise.allSettled(running);
@@ -396,7 +498,7 @@ export async function rpc(
       root.telemetry.span(tool, began);
       return await finish(
         Response.json(
-          { jsonrpc: "2.0", id, result: wire.call(result) },
+          { jsonrpc: "2.0", id, result: project(result) },
           {
             headers: {
               ...(bypass ? { "X-MCP-Cache": "bypass" } : {}),
@@ -420,7 +522,7 @@ export async function rpc(
           data.params?.arguments ?? {},
           r.signal,
           id,
-          wire.call,
+          project,
         ),
       );
     write = writeTool(target.owner, tool);
@@ -429,7 +531,7 @@ export async function rpc(
         {
           ...trusted,
           env: traced(env, root),
-          direct: wire.call,
+          direct: project,
         },
         { e: target.owner, tool, args: data.params?.arguments },
       ),

@@ -1,4 +1,9 @@
 import { migrate, bindings } from "../migrations";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { hub } from "../../shared/tools";
+import { protocol } from "../../gateway/mcp/protocol";
+import { scope } from "../../gateway/mcp/scope";
+import { platformTools } from "../../shared/platform-tools";
 import { companionNames } from "../../gateway/mcp/protocol";
 import { measureSearchPage } from "../../shared/search-budget";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -315,6 +320,166 @@ it("workerd: logging and compressed payload counters survive D1 triggers and cas
     await mf.dispose();
   }
 });
+it("workerd: andon receipts, isolated snapshots and sandbox history", async () => {
+  const { mf, rpc, db } = await fixture();
+  try {
+    const ajv = new Ajv2020({ strict: false });
+    const definitions = (
+      protocol(hub, "2026-07-28").control("tools/list", scope()) as any
+    ).tools;
+    const call = async (path: string, name: string, args: object = {}) => {
+      const response = await rpc(path, {}, name, args);
+      const result = JSON.parse(await response.text()).result;
+      const data = JSON.parse(result.content[0].text);
+      expect(data.call_meta.call_id).toBe(response.headers.get("X-Call-Id"));
+      expect(data.call_meta.trace_id).toBe(response.headers.get("X-Trace-Id"));
+      if (result.isError) expect(data.call_id).toBe(data.call_meta.call_id);
+      else {
+        expect(result.structuredContent).toEqual(data);
+        const def = definitions.find((t: any) => t.name === name);
+        if (def) {
+          const check = ajv.compile(def.outputSchema);
+          expect(check(data), JSON.stringify(check.errors)).toBe(true);
+        }
+      }
+      return data;
+    };
+    const ai = "/mcp/ai",
+      root = "/mcp";
+    const bad = await call(ai, "echo", {});
+    const good = await call(ai, "echo", {
+      message: "业务原文 https://example.org/token?value=示例",
+    });
+    const search = await call(root, "search_tools", { query: "echo" });
+    const call_id = good.call_meta.call_id;
+    await expect
+      .poll(() =>
+        db
+          .prepare(
+            "SELECT count(*) n FROM call_payloads WHERE call_id IN (?,?,?)",
+          )
+          .bind(bad.call_id, call_id, search.call_meta.call_id)
+          .first("n"),
+      )
+      .toBe(3);
+    const inspect = (args: object, path = root) =>
+      call(path, "inspect_calls", args);
+    const detail = await inspect({ call_id: search.call_meta.call_id });
+    expect(detail.call.discovery).toMatchObject({
+      stage: "full",
+      candidates: expect.any(Array),
+    });
+    expect(detail.call.spans).toEqual(
+      expect.arrayContaining([expect.objectContaining({ stage: "oauth" })]),
+    );
+    expect(
+      (await inspect({ call_id: bad.call_id }, ai)).call.occurrences_24h,
+    ).toBeGreaterThan(0);
+    const report = {
+      title: "回显",
+      outcome: "worked_around",
+      summary: "更正参数",
+      call_ids: [bad.call_id],
+      workaround_call_ids: [call_id],
+    };
+    const { andon_id } = await call(ai, "report_andon", report);
+    expect(andon_id).toMatch(/^a_\d{6}_.{4}$/);
+    expect(await call(ai, "report_andon", report)).toMatchObject({
+      andon_id,
+      occurrence_count: 2,
+    });
+    const related = await call(ai, "report_andon", {
+      ...report,
+      workaround_call_ids: [],
+    });
+    expect(related.open_matches).toMatchObject([{ andon_id }]);
+    expect((await inspect({ resource: "andon" }, ai)).reports).toHaveLength(2);
+    expect(
+      (await inspect({ resource: "andon" }, "/mcp/files")).reports,
+    ).toEqual([]);
+    expect(
+      (await inspect({ trace_id: good.call_meta.trace_id }, ai)).calls,
+    ).toMatchObject([{ call_id }]);
+    for (const query of [
+      { call_id },
+      { andon_id },
+      { call_id, section: "args" },
+      { call_id, andon_id, section: "args" },
+    ])
+      expect((await inspect(query, "/mcp/files")).code).toBe("NOT_FOUND");
+    expect((await call("/mcp/files", "report_andon", report)).code).toBe(
+      "INVALID_ARGUMENTS",
+    );
+    expect((await inspect({ andon_id })).andon).toMatchObject({
+      evidence: expect.arrayContaining([
+        expect.objectContaining({ call: expect.objectContaining({ call_id }) }),
+      ]),
+      failure: [bad.call_id],
+      workaround: [call_id],
+      only_failure: [bad.call_id],
+      only_workaround: [call_id],
+    });
+    const run = await call(root, "run_code", {
+      code: `
+ const data=await hub.ai.echo({message:'ok'});
+ let caught;try{await hub.ai.echo({})}catch(err){caught=[err.call_id,Reflect.set(err,'call_id','x')]}
+ const info=await hub.inspect_calls({call_id:caught[0]});
+ const report=await hub.report_andon({title:'测试',summary:'建议',outcome:'suggestion',call_ids:[caught[0]],workaround_call_ids:[hub.calls()[0].call_id]});
+ return [hub.trace_id,hub.calls(),caught,Object.isFrozen(hub.calls()),'call_meta' in data,info.call.call_id,report.andon_id]`,
+    });
+    const sub = run.call_meta.sub_calls;
+    expect(run.value).toEqual([
+      run.call_meta.trace_id,
+      sub,
+      [sub[1].call_id, false],
+      true,
+      false,
+      sub[1].call_id,
+      expect.stringMatching(/^a_/),
+    ]);
+    expect(sub.map((c: any) => c.tool)).toEqual([
+      "ai.echo",
+      "ai.echo",
+      "hub.inspect_calls",
+      "hub.report_andon",
+    ]);
+    const snapshot = (await inspect({ andon_id: run.value[6] })).andon;
+    expect(snapshot.evidence.map((e: any) => e.call.call_id).sort()).toEqual(
+      sub
+        .slice(0, 3)
+        .map((c: any) => c.call_id)
+        .sort(),
+    );
+    expect(snapshot.only_failure).toEqual([sub[1].call_id]);
+    expect(snapshot.only_workaround).toEqual([sub[0].call_id]);
+    const exact = await call(root, "run_code", {
+      code: "return 'x'.repeat(32746)",
+    });
+    expect(exact.value.length).toBe(32746);
+    expect(exact).not.toHaveProperty("overflow");
+    const many = await call(root, "run_code", {
+      code: "for(let i=0;i<8;i++){try{await hub.ai.echo(i?{message:'ok'}:{})}catch{}} return hub.calls()",
+    });
+    expect(many.call_meta.folded + many.call_meta.sub_calls.length).toBe(8);
+    expect(many.call_meta.sub_calls).toContainEqual(many.value[0]);
+    const slowest = [...many.value]
+      .sort((a, b) => b.duration_ms - a.duration_ms)
+      .slice(0, 3);
+    expect(many.call_meta.sub_calls).toEqual(expect.arrayContaining(slowest));
+    await db.prepare("DELETE FROM call_logs WHERE id=?").bind(call_id).run();
+    const frozen = await inspect({ andon_id, call_id, section: "args" });
+    expect(JSON.parse(frozen.segment.text)).toEqual({ message: good.echo });
+    expect(
+      await db
+        .prepare(
+          "SELECT count(*) n FROM call_payloads JOIN call_logs ON id=call_id WHERE tool IN ('inspect_calls','report_andon')",
+        )
+        .first("n"),
+    ).toBe(0);
+  } finally {
+    await mf.dispose();
+  }
+});
 it("workerd: discovery-execution via 2025-11-25", async () => {
   const { mf, rpc, oauth, db } = await fixture();
   const pages = [];
@@ -335,9 +500,11 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
       });
       expect(response.status).toBe(200);
       const tools = JSON.parse(await response.text()).result.tools;
-      expect(tools.map((t: { name: string }) => t.name)).toEqual(
-        path === "/mcp" ? ["search_tools", "run_code"] : ["echo"],
-      );
+      expect(tools.map((t: { name: string }) => t.name)).toEqual([
+        ...(path === "/mcp" ? ["search_tools", "run_code"] : ["echo"]),
+        "inspect_calls",
+        "report_andon",
+      ]);
     }
     const mismatch = await rpc("/mcp/ai", oauth("/mcp"), "echo", {
       message: "ping",
@@ -388,8 +555,10 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
       expect(new Date(value.freshness.fetched_at).toISOString()).toBe(
         value.freshness.fetched_at,
       );
+    const { call_meta, ...business } = result;
+    expect(call_meta.call_id).toBe(direct.headers.get("X-Call-Id"));
     expect(viaRoot).toEqual({
-      ...result,
+      ...business,
       freshness: {
         ...result.freshness,
         fetched_at: viaRoot.freshness.fetched_at,
@@ -1132,6 +1301,9 @@ it.each(placeholders)(
       for (const message of ["", " 你好 🌿\n"]) {
         const result = await call({ message });
         expect(result.structuredContent).toEqual({
+          call_meta: expect.objectContaining({
+            call_id: expect.stringMatching(/^c_/),
+          }),
           echo: message,
           service,
           freshness: expect.objectContaining({ cached: false }),
@@ -1190,8 +1362,9 @@ it.each(routes)(
     const entry = catalog.find((e) => e.slug === path.slice(5));
     const count =
       path === "/mcp"
-        ? 2
+        ? 2 + platformTools.length
         : entry!.tools.length +
+          platformTools.length +
           ("fileIO" in entry! && entry!.fileIO ? companionNames.size : 0);
     const { mf, oauth } = await fixture();
     const auth = oauth(path);
@@ -1338,6 +1511,18 @@ it.each(routes)(
         const result = await call("tools/call", { name, arguments: args });
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const value = JSON.parse(result.content[0].text);
+        expect(value.call_meta).toMatchObject({
+          call_id: expect.stringMatching(/^c_.{12}$/),
+          trace_id: expect.stringMatching(/^t_.{12}$/),
+          duration_ms: expect.any(Number),
+        });
+        if (current)
+          expect(result._meta["dev.isok/call"]).toEqual(value.call_meta);
+        else expect(result).not.toHaveProperty("_meta");
+        if (structured)
+          expect(
+            tools.every((t: any) => t.outputSchema.properties.call_meta),
+          ).toBe(true);
         if (path === "/mcp") {
           expect(value.total).toBe(toolCount);
           expect(value.service_instructions["tomato-novel"]).toContain(
@@ -1383,6 +1568,7 @@ it.each(routes)(
             },
           });
           expect(JSON.parse(script.content[0].text)).toEqual({
+            call_meta: expect.objectContaining({ sub_calls: [] }),
             value: value.total,
             logs: ["42"],
           });
@@ -1556,6 +1742,28 @@ it("workerd: stores oversized output privately for one hour and restores the env
       mime_type: "application/json",
     });
     expect(file.expires_at - file.created_at).toBe(3600000);
+    const db = await mf.getD1Database("DB");
+    const id = out.structuredContent.call_meta.call_id;
+    await expect
+      .poll(() =>
+        db
+          .prepare("SELECT has_payload FROM call_logs WHERE id=?")
+          .bind(id)
+          .first("has_payload"),
+      )
+      .toBe(1);
+    const pin = await rpc("/mcp", {}, "report_andon", {
+      title: "超限",
+      summary: "转存",
+      outcome: "degraded",
+      call_ids: [id],
+    });
+    expect(
+      JSON.parse(await pin.text()).result.structuredContent.andon_id,
+    ).toMatch(/^a_/);
+    expect(
+      (await call("get_file", { file_id: overflow.file_id })).file.expires_at,
+    ).toBe(file.expires_at + 14 * 86400000);
     expect((await call("list_links", {})).items).toEqual([]);
   } finally {
     await mf.dispose();
@@ -1623,6 +1831,8 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     );
     expect(detail.receipt.calls).toEqual([
       {
+        call_id: expect.stringMatching(/^c_/),
+        duration_ms: expect.any(Number),
         seq: 1,
         tool: "files.put_file",
         code: "INVALID_ARGUMENTS",

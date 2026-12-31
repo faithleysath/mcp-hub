@@ -12,6 +12,11 @@ import wasmModule from "./wasm";
 import { OVERFLOW_POLICY } from "./overflow";
 import { codeMode } from "../../shared/policy";
 
+type RunInfo = {
+  trace_id: string;
+  calls: import("./errors").Call[];
+  platform: string[];
+};
 type Dispatch = (
   service: string,
   tool: string,
@@ -27,6 +32,7 @@ export interface CodeSandbox {
     local?: (input: unknown) => unknown,
     maxOutputBytes?: number,
     telemetry?: import("../observability/telemetry").Telemetry,
+    info?: RunInfo,
   ): Promise<{ value: unknown; logs: string[] }>;
 }
 let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
@@ -34,8 +40,11 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 const setup = (
   allowedMap: Record<string, string[]>,
   maxOutputBytes: number,
+  info?: RunInfo,
 ) => `
-((bridge,log,deny,local)=>{
+((bridge,log,deny,local,history)=>{
+ delete globalThis.history
+ const freeze=Object.freeze, map=Array.prototype.map.call.bind(Array.prototype.map);
  delete globalThis.local
  delete globalThis.bridge;delete globalThis.log;delete globalThis.deny
  for(const f of [function(){},async function(){},function*(){},async function*(){}])
@@ -59,6 +68,9 @@ const setup = (
    }
    if(!raw){
      hub.raw=bindings(true)
+     hub.trace_id=${JSON.stringify(info?.trace_id)}
+     hub.calls=()=>freeze(map(decode(history()),entry=>freeze(entry)))
+     for(const name of ${JSON.stringify(info?.platform ?? [])})hub[name]=args=>call("hub",name,args)
      hub.api=input=>decode(local(encode(input)))
    }
    return guard(hub)
@@ -71,7 +83,7 @@ const setup = (
    log(json.length > ${maxOutputBytes} ? null : json)
  }
  globalThis.console={log:print,info:print,warn:print,error:print}
-})(bridge,log,deny,local)
+})(bridge,log,deny,local,history)
 `;
 function nearest(tool: string, names: string[]) {
   if (!tool || tool.length > 80) return "";
@@ -207,6 +219,7 @@ export const quickjs: CodeSandbox = {
     local,
     maxOutputBytes = OVERFLOW_POLICY.finalInlineBytes,
     telemetry,
+    info,
   ) {
     const tooLarge = () =>
       new MetaError(
@@ -240,6 +253,7 @@ export const quickjs: CodeSandbox = {
         names.map((name) => (slug + "." + name).replaceAll("-", "_")),
       ),
     );
+    for (const name of info?.platform ?? []) allowed.add("hub." + name);
     const pending = new Map<
       QuickJSDeferredPromise,
       Promise<{ d: QuickJSDeferredPromise; value: string; reject?: ToolError }>
@@ -381,7 +395,12 @@ export const quickjs: CodeSandbox = {
         }
         return d.handle.dup();
       }).consume((h) => c.setProp(c.global, "bridge", h));
-      c.unwrapResult(c.evalCode(setup(allowedMap, maxOutputBytes))).dispose();
+      c.newFunction("history", () =>
+        c.newString(JSON.stringify(info?.calls ?? [])),
+      ).consume((h) => c.setProp(c.global, "history", h));
+      c.unwrapResult(
+        c.evalCode(setup(allowedMap, maxOutputBytes, info)),
+      ).dispose();
       check();
       // Capture intrinsics before user code and bound all guest-controlled fields in the VM.
       const inspect = c.unwrapResult(
@@ -488,6 +507,14 @@ return (error,json)=>define(error,"overflow",{__proto__:null,value:freeze(parse(
                 c.newString(reject.code).consume((h) =>
                   c.setProp(error, "code", h),
                 );
+                if (reject.call_id)
+                  c.newString(reject.call_id).consume((h) =>
+                    c.defineProp(error, "call_id", {
+                      value: h,
+                      enumerable: true,
+                      configurable: false,
+                    }),
+                  );
                 if (reject.overflow)
                   c.newString(JSON.stringify(reject.overflow)).consume((json) =>
                     c

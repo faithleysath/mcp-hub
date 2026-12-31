@@ -1,3 +1,4 @@
+import { platformTools } from "./platform-tools";
 import { codeMode } from "./policy";
 import { failureCodes } from "./failure";
 import { z } from "zod";
@@ -234,5 +235,6 @@ export const tools = [
       },
     },
   },
+  ...platformTools,
 ];
 export const hub = { slug: "hub", kind: "hub", tools } as const;

@@ -16,6 +16,8 @@
 
 从旧主库升级后检查用量及授权记录，交叉使用根与网易云单挂令牌应拒绝，撤销后原授权不可用。
 
+用本人会话读取日志与安灯，验证结单和重开要求同源与 CSRF。核对外部单挂重名拒绝、末尾回执和端点隔离。对应夹具为 `tests/integration/oauth-upstreams.test.ts`，覆盖 `/api/me/logs`、`/api/me/andon` 及各自的详情路径。
+
 ## Gotchas
 
 workerd 预置授权不能证明真实换码。保留 oauth 集成测试。

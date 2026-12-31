@@ -4,6 +4,7 @@ import { andonId, fingerprint } from "./ids";
 import { limits } from "./quota";
 import { unpack } from "./gzip";
 
+export class AnchorUnavailable extends Error {}
 type Scope = { scopeEndpoint: string | null };
 type Context = Scope & {
   endpoint: string;
@@ -101,7 +102,10 @@ export async function createReport(
   const report = await sql`SELECT * FROM andon_reports WHERE ${recent}`
     .prepare(db)
     .first();
-  if (!report) throw Error("Anchor unavailable or no closed report to evict");
+  if (!report)
+    throw new AnchorUnavailable(
+      "Anchor unavailable or no closed report to evict",
+    );
   return report;
 }
 
@@ -110,9 +114,9 @@ export function updateReport(
   id: string,
   patch: {
     status: "open" | "investigating" | "resolved" | "closed" | "duplicate";
-    resolution_note?: string;
-    fix_commit?: string;
-    duplicate_of?: string;
+    resolution_note?: string | undefined;
+    fix_commit?: string | undefined;
+    duplicate_of?: string | undefined;
   },
   version: string | null,
   now = Date.now(),
@@ -136,20 +140,39 @@ export async function listReports(
       .all()
   ).results;
 }
+function visibleRegression(ctx: Scope, ref: ReturnType<typeof sql>) {
+  return ctx.scopeEndpoint === null
+    ? ref
+    : sql`(SELECT id FROM andon_reports WHERE ${scope(ctx)} AND id=${ref})`;
+}
+function callColumns(ctx: Scope) {
+  if (ctx.scopeEndpoint === null) return sql`l.*`;
+  return sql`l.id,l.trace_id,l.parent_id,l.service,l.tool,l.endpoint,l.auth_kind,l.credential_id,l.auth_label,
+    l.status,l.http_status,l.error_code,l.error_message,l.cache_status,l.duration_ms,l.req_bytes,l.res_bytes,
+    l.args_preview,l.meta_json,l.created_at,l.seq,l.entry_mode,l.mcp_version,l.build_version,l.upstream_hash,
+    l.worker_colo,l.isolate_cold_start,l.failure_stage,l.upstream_status,l.upstream_code,l.error_fingerprint,
+    l.overflow_state,l.execution_status,l.delivery_status,l.write_effect,l.flags,l.has_payload,
+    ${visibleRegression(ctx, sql`l.regression_of`)} AS regression_of,l.d1_rows_read,l.d1_rows_written`;
+}
+export async function callDetails(db: D1Database, ctx: Scope, id: string) {
+  return sql`SELECT ${callColumns(ctx)},p.spans_json,p.overflow_files_json,p.sizes_json,(SELECT count(*) FROM call_logs WHERE ${scope(ctx)} AND error_fingerprint=l.error_fingerprint AND created_at>=${Date.now() - 86400000}) AS occurrences_24h FROM call_logs l LEFT JOIN call_payloads p ON p.call_id=l.id WHERE ${scope(ctx)} AND l.id=${id}`
+    .prepare(db)
+    .first();
+}
 export async function listCalls(
   db: D1Database,
   ctx: Scope,
   query: {
     id?: string;
-    trace_id?: string;
-    before?: number;
-    error_fingerprint?: string;
-    limit?: number;
+    trace_id?: string | undefined;
+    before?: number | undefined;
+    error_fingerprint?: string | undefined;
+    limit?: number | undefined;
   } = {},
 ) {
   const filter = sql`${query.id ? sql`AND id=${query.id}` : sql``} ${query.trace_id ? sql`AND trace_id=${query.trace_id}` : sql``} ${query.error_fingerprint ? sql`AND error_fingerprint=${query.error_fingerprint}` : sql``}`;
   return (
-    await sql`SELECT * FROM call_logs WHERE ${scope(ctx)} ${filter} AND seq<${query.before ?? Number.MAX_SAFE_INTEGER} ORDER BY seq DESC LIMIT ${Math.min(100, Math.max(1, query.limit ?? 20))}`
+    await sql`SELECT ${callColumns(ctx)} FROM call_logs l WHERE ${scope(ctx)} ${filter} AND seq<${query.before ?? Number.MAX_SAFE_INTEGER} ORDER BY seq DESC LIMIT ${Math.min(100, Math.max(1, query.limit ?? 20))}`
       .prepare(db)
       .all()
   ).results;
@@ -160,8 +183,18 @@ export async function readReport(db: D1Database, ctx: Scope, id: string) {
       .prepare(db)
       .first();
   if (!report) return null;
+  if (ctx.scopeEndpoint !== null) delete report.duplicate_of;
+  const regressions = (
+    await sql`SELECT id FROM call_logs WHERE ${scope(ctx)} AND regression_of=${id} ORDER BY seq DESC`
+      .prepare(db)
+      .all<{ id: string }>()
+  ).results.map((r) => r.id);
+  const log =
+    ctx.scopeEndpoint === null
+      ? sql`log_json`
+      : sql`json_set(log_json,'$.regression_of',${visibleRegression(ctx, sql`json_extract(e.log_json,'$.regression_of')`)})`;
   const rows = (
-    await sql`SELECT log_json,events_json,spans_json,overflow_files_json,sizes_json FROM andon_evidence WHERE ${scope(ctx)} AND andon_id=${id}`
+    await sql`SELECT ${log} AS log_json,events_json,spans_json,overflow_files_json,sizes_json FROM andon_evidence e WHERE ${scope(ctx)} AND andon_id=${id}`
       .prepare(db)
       .all<Record<string, string>>()
   ).results;
@@ -172,15 +205,22 @@ export async function readReport(db: D1Database, ctx: Scope, id: string) {
     overflow: JSON.parse(row.overflow_files_json ?? "[]"),
     sizes: JSON.parse(row.sizes_json ?? "{}"),
   }));
-  function chain(field: string) {
-    const ids = new Set<string>(JSON.parse(String(report?.[field])));
+  const failures = new Set<string>(JSON.parse(String(report.call_ids_json)));
+  const workarounds = new Set<string>(
+    JSON.parse(String(report.workaround_call_ids_json)),
+  );
+  function chain(ids: Set<string>, other: Set<string>) {
     const traces = new Set(
       evidence
         .filter((e) => ids.has(String(e.call.id)))
         .map((e) => e.call.trace_id),
     );
     return evidence
-      .filter((e) => traces.has(e.call.trace_id))
+      .filter(
+        ({ call }) =>
+          traces.has(call.trace_id) &&
+          (!other.has(String(call.id)) || ids.has(String(call.id))),
+      )
       .map(({ call: c }) => ({
         id: c.id,
         service: c.service,
@@ -193,8 +233,8 @@ export async function readReport(db: D1Database, ctx: Scope, id: string) {
         delivery_status: c.delivery_status,
       }));
   }
-  const failure = chain("call_ids_json"),
-    workaround = chain("workaround_call_ids_json");
+  const failure = chain(failures, workarounds),
+    workaround = chain(workarounds, failures);
   const difference = (a: typeof failure, b: typeof failure) =>
     a.filter(
       (c) =>
@@ -204,11 +244,14 @@ export async function readReport(db: D1Database, ctx: Scope, id: string) {
             c.service === d.service &&
             c.status === d.status &&
             c.code === d.code &&
+            c.stage === d.stage &&
+            c.write_effect === d.write_effect &&
             c.delivery_status === d.delivery_status,
         ),
     );
   return {
     report,
+    regressions,
     evidence,
     failure,
     workaround,
@@ -221,10 +264,10 @@ export async function readSegment(
   ctx: Scope,
   query: {
     call_id: string;
-    andon_id?: string;
+    andon_id?: string | undefined;
     field: "args" | "code" | "result" | "logs" | "error_detail" | "discovery";
-    offset?: number;
-    limit?: number;
+    offset?: number | undefined;
+    limit?: number | undefined;
   },
 ) {
   const field = sql.identifier(query.field + "_gz");

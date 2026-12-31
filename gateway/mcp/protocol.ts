@@ -1,7 +1,11 @@
 import { catalog, meta } from "../../catalog";
 import index from "../../catalog/tools.json";
 import { hub } from "../../shared/tools";
-import { hubTools } from "../codemode";
+import {
+  platformTools,
+  reservedPlatformName,
+} from "../../shared/platform-tools";
+import { hubTools, withReceipt } from "../codemode";
 import { HUB_INSTRUCTIONS } from "../codemode/prompts";
 import type { Scope } from "./scope";
 
@@ -27,7 +31,18 @@ export const companionNames = new Set([
 ]);
 const files = catalog.find((e) => e.slug === "files")!;
 export function directTools(e: RuntimeEntry, access: Scope) {
-  if (e.kind === "upstream") return e.tools.map((def) => ({ def, owner: e }));
+  const companions = platformTools.map((t) => ({
+    def: withReceipt({ ...t, id: "hub." + t.name, service: hub.slug }),
+    owner: hub,
+  }));
+  if (e.kind === "upstream") {
+    if (
+      reservedPlatformName(e.slug) ||
+      e.tools.some((t) => reservedPlatformName(t.name))
+    )
+      throw Error("平台工具名冲突");
+    return [...e.tools.map((def) => ({ def, owner: e })), ...companions];
+  }
   const own = index
     .filter((t) => t.service === e.slug)
     .map((def) => ({ def, owner: e }));
@@ -41,7 +56,10 @@ export function directTools(e: RuntimeEntry, access: Scope) {
         own.push({ def, owner: files });
     }
   }
-  return own;
+  return [
+    ...own.map(({ def, owner }) => ({ def: withReceipt(def), owner })),
+    ...companions,
+  ];
 }
 type Rpc = { method: string; params?: Record<string, unknown> };
 
@@ -231,10 +249,62 @@ export function protocol(e: Endpoint, version: string) {
       }
     }
   }
-  function call(value: Record<string, unknown>) {
+  function call(
+    value: Record<string, unknown>,
+    receipt?: {
+      call_id: string;
+      trace_id: string;
+      duration_ms: number;
+      sub_calls?: object[];
+      folded?: number;
+    },
+    external = false,
+  ) {
+    if (receipt) {
+      const content = Array.isArray(value.content) ? [...value.content] : [];
+      if (external)
+        content.push({
+          type: "text",
+          text: `[call] id=${receipt.call_id} trace=${receipt.trace_id} ms=${receipt.duration_ms}`,
+        });
+      else if (value.isError) {
+        const detail = JSON.parse(content[0].text);
+        content[0] = {
+          type: "text",
+          text: JSON.stringify({
+            ...detail,
+            call_id: receipt.call_id,
+            trace_id: receipt.trace_id,
+            call_meta: receipt,
+          }),
+        };
+      } else if (object(value.structuredContent)) {
+        const data = { ...value.structuredContent, call_meta: receipt };
+        value = { ...value, structuredContent: data };
+        content[0] = { type: "text", text: JSON.stringify(data) };
+      }
+      value = {
+        ...value,
+        content,
+        ...(current
+          ? {
+              _meta: {
+                ...(object(value._meta) ? value._meta : {}),
+                "dev.isok/call": receipt,
+              },
+            }
+          : {}),
+      };
+    }
+    if (!current) {
+      const { _meta, ...legacyResult } = value;
+      value = legacyResult;
+    }
     const { resultType, ttlMs, cacheScope, structuredContent, ...rest } = value;
     return result(
-      structured && !value.isError && structuredContent !== undefined
+      structured &&
+        (external || !value.isError) &&
+        structuredContent !== undefined
         ? { ...rest, structuredContent }
         : rest,
     );

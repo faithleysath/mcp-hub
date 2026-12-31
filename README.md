@@ -52,7 +52,7 @@
 
 | 服务 | 能力定位 | 接入地址 | 文档 |
 | :--- | :--- | :--- | :---: |
-| **聚合入口（Code Mode）** | 按需搜索并串联调用全部服务（提供 `search_tools`、`run_code`） | `https://mcp.isok.dev/mcp` | [快速接入](#快速接入) |
+| **聚合入口（Code Mode）** | 按需搜索并串联调用全部服务（提供 `search_tools`、`run_code`、`inspect_calls`、`report_andon`） | `https://mcp.isok.dev/mcp` | [快速接入](#快速接入) |
 | **番茄阅读** | 搜书找榜、正文阅读、书架进度同步、个人互动与本地永久书库 | `https://mcp.isok.dev/mcp/tomato-novel` | [详情文档](servers/tomato-novel/README.md) |
 | **哔哩哔哩** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | `https://mcp.isok.dev/mcp/bilibili` | [详情文档](servers/bilibili/README.md) |
 | **网易云音乐** | 听歌识曲、搜歌、查歌词、听歌画像、查看消息与动态、管理歌单、关注、收藏与云盘 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
@@ -109,6 +109,10 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 
 - **`search_tools`**：按关键词或服务查找可用工具与参数签名，支持分页和完整定义查询。
 - **`run_code`**：在受限的异步脚本环境中串联多次调用（例如 `return await hub.bilibili.echo({ message: "ping" })`），并可通过 `hub.api()` 查阅工具目录、在返回值中保留需要预览的图片文件对象。单次最多调用 32 次、并发 4 次、运行 120 秒。用 `file_id` 跨工具引用文件。本次生成或显式预览的图片按编号去重，最多附带 8 张、共 2 MiB。
+- **`inspect_calls`** 可查近期调用、按 `call_id` 查看耗时与交付结果，或用 `section` 和 `offset` 分段读原文。传 `resource: "andon"` 浏览安灯，传 `andon_id` 读取冻结证据。
+- **`report_andon`** 用 `title`、`summary` 和 `outcome`（`blocked`、`degraded`、`worked_around` 或 `suggestion`）记录问题或建议。可用 `call_ids` 和 `workaround_call_ids` 对照异常与成功绕路。五分钟内同锚点合并计数，关联的转存文件续期十四天。
+
+两个平台工具也可在各单挂入口使用，范围限当前入口。内置结果的 `call_meta`、外部工具末尾的 `[call]` 文本和响应头 `X-Call-Id`、`X-Trace-Id` 提供查询编号。脚本可用 `hub.calls()`、`hub.trace_id` 和 `ToolError.call_id` 查编号，通过 `hub.inspect_calls()`、`hub.report_andon()` 查询或上报。
 
 ---
 
@@ -116,7 +120,7 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 
 - 公开服务中的作品与媒体版权归原作者及源平台所有，请遵守相应服务条款。
 - 网关在后台按 UTC 汇总实际用量和参考估算，不提供查账接口。
-- 调用明细保留 30 天，按日汇总保留 365 天。
+- 调用明细按容量轮转，按日汇总保留 365 天。参数、脚本、日志和结果保留业务原文，仅剔除本次签发的预签上传网址和下载短链令牌。过大字段保留摘录和可用的转存指针。安灯关联的调用链独立冻结。
 
 ---
 

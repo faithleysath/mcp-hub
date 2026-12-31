@@ -35,7 +35,30 @@ it("omits companion files when storage service is disabled", () => {
   const entry = catalog.find((e) => e.slug === "netease-music")!;
   const access = scope({ files: { enabled: false } });
   const result = protocol(entry, "2025-11-25").control("tools/list", access);
-  expect(result).toMatchObject({ tools: entry.tools });
+  expect(result).toMatchObject({
+    tools: [
+      ...entry.tools,
+      { name: "inspect_calls" },
+      { name: "report_andon" },
+    ],
+  });
+});
+it("preserves third-party content and appends the receipt after images", () => {
+  const value = {
+    structuredContent: { vendor: true },
+    content: [{ type: "image", data: "abc", mimeType: "image/png" }],
+  };
+  const receipt = { call_id: "c_test", trace_id: "t_test", duration_ms: 4 };
+  const result = protocol(hub, "2026-07-28").call(value, receipt, true);
+  expect(result).toMatchObject({
+    structuredContent: value.structuredContent,
+    _meta: { "dev.isok/call": receipt },
+    content: [
+      ...value.content,
+      { type: "text", text: "[call] id=c_test trace=t_test ms=4" },
+    ],
+  });
+  expect(value.content).toHaveLength(1);
 });
 const versions = [
   "2024-10-07",
@@ -117,6 +140,7 @@ it.each(versions)(
       expect(list.tools.map((t: any) => t.name)).toEqual([
         ...e.tools.map((t) => t.name),
         ...companion,
+        ...(e.kind === "hub" ? [] : ["inspect_calls", "report_andon"]),
       ]);
       for (const t of list.tools) {
         expect(!!t.annotations).toBe(version >= "2025-03-26");

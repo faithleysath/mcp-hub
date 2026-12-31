@@ -3,6 +3,8 @@ import type { OverflowInfo } from "./overflow";
 // Only fixed diagnostics may reach MCP clients. Never wrap a guest or upstream message.
 export type Call = {
   seq: number;
+  call_id: string;
+  duration_ms: number;
   created_file_id?: string;
   created_link_id?: string;
   overflow_file_id?: string;
@@ -29,6 +31,7 @@ export class MetaError extends Error {
   }
 }
 export class ToolError extends Error {
+  call_id?: string;
   constructor(
     message: string,
     readonly code: FailureCode = "REQUEST_FAILED",

@@ -7,10 +7,13 @@ import { valid } from "../upstreams/schema";
 import { error, unavailable } from "./invoke";
 
 export function external(row: Row) {
-  const status = blocked(row);
-  const data = status
+  let status = blocked(row);
+  const parsed = status
     ? null
-    : snapshot.parse(JSON.parse(row.approved_snapshot_json!));
+    : snapshot.safeParse(JSON.parse(row.approved_snapshot_json!));
+  if (parsed && (!parsed.success || !slugSchema.safeParse(row.slug).success))
+    status = "REVIEW_REQUIRED";
+  const data = !status && parsed?.success ? parsed.data : null;
   return {
     kind: "upstream" as const,
     id: row.id,

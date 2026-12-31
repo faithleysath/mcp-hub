@@ -6,6 +6,8 @@
       "gateway/codemode/",
       "gateway/mcp/",
       "shared/tools.ts",
+      "shared/platform-tools.ts",
+      "gateway/logs.ts",
       "shared/services.ts",
       "shared/mcp.ts",
       "shared/tool-keywords.ts",
@@ -24,8 +26,8 @@
       "tests/integration/workerd.test.ts"
     ],
     "entry": "/mcp",
-    "drive": "列工具，逐页 search_tools，用 run_code 调 ai.echo，与 /mcp/ai 短名对照。在网易云单挂逐一调用伴随的六个文件工具，验证同一配额、跨资源拒绝、番茄隔离和根目录无重复。在 workerd 中按网易云音乐筛选紧凑页，遍历详情页并逐项查详情。核对听歌识曲、文字搜歌、消息与云盘工具的发现结果、关键词、读写注解、单挂解析链接、结构化页和完整响应字节数。通过根入口与单挂读取模拟私信，确认摘要脱敏且绕过缓存",
-    "expect": "根只列 search_tools 和 run_code，翻至末页无重漏，回显相同，停用项不可见",
+    "drive": "列工具，逐页 search_tools，用 run_code 调 ai.echo，与 /mcp/ai 短名对照。在网易云单挂逐一调用伴随的六个文件工具，验证同一配额、跨资源拒绝、番茄隔离和根目录无重复。在 workerd 中按网易云音乐筛选紧凑页，遍历详情页并逐项查详情。核对听歌识曲、文字搜歌、消息与云盘工具的发现结果、关键词、读写注解、单挂解析链接、结构化页和完整响应字节数。通过根入口与单挂读取模拟私信，确认摘要脱敏且绕过缓存。核对六档协议的调用编号、响应头、现代元数据与图片顺序。用沙箱读取调用历史，关联异常及绕路编号上报，跨入口读取应被拒绝，普通日志轮转后仍可分段查看冻结原文",
+    "expect": "根依次列出 search_tools、run_code、inspect_calls、report_andon，单挂末尾有两个平台工具，翻至末页无重漏，回显业务字段相同，停用项不可见",
     "checks": [
       "discovery",
       "worker"
@@ -47,7 +49,7 @@
       "web/client/connect.ts"
     ],
     "entry": "/authorize → /account",
-    "drive": "模拟 GitHub 登录并同意目标资源，分别调用同资源与异资源，再在账号页撤销。从旧主库升级后检查用量及授权记录，交叉使用根与网易云单挂令牌应拒绝，撤销后原授权不可用",
+    "drive": "模拟 GitHub 登录并同意目标资源，分别调用同资源与异资源，再在账号页撤销。从旧主库升级后检查用量及授权记录，交叉使用根与网易云单挂令牌应拒绝，撤销后原授权不可用。用本人会话读取日志与安灯，验证结单和重开要求同源与 CSRF。核对外部单挂重名拒绝、末尾回执和端点隔离",
     "expect": "同资源成功，异资源及撤销后均拒绝",
     "checks": [
       "auth",

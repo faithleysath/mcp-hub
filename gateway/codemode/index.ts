@@ -19,6 +19,8 @@ import {
 } from "./overflow";
 import index from "../../catalog/tools.json";
 import { catalog, meta, type Entry } from "../../catalog";
+import { callId, traceId } from "../observability/ids";
+import { callMetaSchema, platformTools } from "../../shared/platform-tools";
 import { tools, searchArgs } from "../../shared/tools";
 import type { RuntimeEntry, External } from "../mcp/runtime";
 import { scope, type Scope } from "../mcp/scope";
@@ -101,12 +103,28 @@ function describeParams(
     ),
   };
 }
+export function withReceipt<
+  T extends { outputSchema: { properties?: object } },
+>(tool: T) {
+  return {
+    ...tool,
+    outputSchema: {
+      ...tool.outputSchema,
+      properties: {
+        ...tool.outputSchema.properties,
+        call_meta: callMetaSchema,
+      },
+    },
+  };
+}
 export function hubTools(access: Scope) {
   const services = Object.keys(access.map);
   const summary = serviceList(access);
   const service = services.length ? { enum: services } : { not: {} };
   return {
-    tools: tools.map((tool) => {
+    tools: tools.map((base) => {
+      const tool = withReceipt(base);
+      if ("description" in tool) return tool;
       if (tool.name === "run_code") {
         const available = index.filter((t) => access.allowed.has(t.id));
         const simple = available.find(
@@ -524,6 +542,7 @@ export async function run(
     args: object,
     signal: AbortSignal,
     raw?: boolean,
+    id?: string,
   ) => Promise<Response>,
   access: Scope = all,
   parent?: AbortSignal,
@@ -533,8 +552,13 @@ export async function run(
   ) => Promise<StagedImage | undefined>,
   sink?: SpillSink,
   telemetry?: Telemetry,
+  context?: {
+    trace_id: string;
+    calls: Call[];
+    platform: (name: string, args: object, id: string) => Promise<Response>;
+  },
 ) {
-  const calls: Call[] = [];
+  const calls: Call[] = context?.calls ?? [];
   const writes = new Set<Call>();
   function writeOutcome() {
     if (!telemetry) return;
@@ -561,7 +585,8 @@ export async function run(
         undefined,
         "LIMIT_EXCEEDED",
       );
-    if (!access.allowed.size) throw new MetaError("此入口暂无可用工具");
+    if (!access.allowed.size && !context)
+      throw new MetaError("此入口暂无可用工具");
     if (typeof code !== "string") throw new MetaError("代码或配置无效");
     if (signal.aborted) throw new MetaError("调用超时");
     const spill =
@@ -574,26 +599,40 @@ export async function run(
     const output = await quickjs.run(
       code,
       async (s, t, args, raw) => {
-        const e = resolve<RuntimeEntry>(
-          [...(access.entries ?? catalog)],
-          s,
-          (x) => x.slug,
-        );
-        const target = resolve<DiscoveryTool>(
-          e.kind === "upstream"
-            ? e.tools
-            : index.filter((x) => x.service === e.slug),
-          t,
-          (x) => x.name,
-        );
-        if (!access.allowed.has(target.id))
+        const e =
+          s === "hub" && context
+            ? { kind: "hub" as const, slug: "hub" as const }
+            : resolve<RuntimeEntry>(
+                [...(access.entries ?? catalog)],
+                s,
+                (x) => x.slug,
+              );
+        const target =
+          e.kind === "hub"
+            ? resolve(
+                platformTools.map((p) => ({ ...p, id: "hub." + p.name })),
+                t,
+                (p) => p.name,
+              )
+            : resolve<DiscoveryTool>(
+                e.kind === "upstream"
+                  ? e.tools
+                  : index.filter((x) => x.service === e.slug),
+                t,
+                (x) => x.name,
+              );
+        if (e.kind !== "hub" && !access.allowed.has(target.id))
           throw new MetaError(
             "TOOL_NOT_ALLOWED: 请核对入口授权或账号连接",
             undefined,
             "TOOL_NOT_ALLOWED",
           );
 
+        const began = Date.now(),
+          id = callId();
         const call: Call = {
+          call_id: id,
+          duration_ms: 0,
           seq: calls.length + 1,
           tool: target.id,
           status: "unconfirmed",
@@ -612,8 +651,9 @@ export async function run(
             telemetry.deliveryFailed = true;
             telemetry.executed = true;
           }
-          if (!spill || e.slug === "files") throw oversizedTool();
           const writing = writes.has(call);
+          if (!writing) call.code = "RESULT_TOO_LARGE";
+          if (!spill || e.slug === "files") throw oversizedTool();
           if (writing) call.status = "unconfirmed";
           const overflow =
             text === undefined
@@ -623,8 +663,8 @@ export async function run(
             call.overflow_file_id = overflow.file_id;
             telemetry?.overflow.push(overflow.file_id);
             if (writing) {
-              call.status = "succeeded";
               call.code = "RESULT_TOO_LARGE";
+              call.status = "succeeded";
             }
           }
           throw oversizedTool(overflow);
@@ -638,7 +678,10 @@ export async function run(
             readOnly = false;
             writes.add(call);
           }
-          response = await invoke(e, target.name, args, signal, raw);
+          response =
+            e.kind === "hub"
+              ? await context!.platform(target.name, args, id)
+              : await invoke(e, target.name, args, signal, raw, id);
           if (response.inlineError?.noWrite) writes.delete(call);
           if (
             response.inlineError?.reason ||
@@ -650,7 +693,7 @@ export async function run(
               "",
               response.inlineError,
               response.inlineError.hint ??
-                (e.kind === "upstream"
+                (e.kind === "upstream" || e.kind === "hub"
                   ? undefined
                   : accountHint(e.slug, response.inlineError.reason)),
             );
@@ -732,6 +775,7 @@ export async function run(
             err instanceof MetaError || err instanceof ToolError
               ? err
               : undefined;
+          if (err instanceof ToolError) err.call_id = id;
           if (writes.has(call)) {
             call.code =
               known?.code ?? (signal.aborted ? "TIMEOUT" : "TOOL_UNAVAILABLE");
@@ -760,6 +804,8 @@ export async function run(
             call.code = known?.code ?? "TOOL_UNAVAILABLE";
           }
           throw err;
+        } finally {
+          call.duration_ms = Date.now() - began;
         }
       },
       signal,
@@ -767,6 +813,11 @@ export async function run(
       (input) => discover(input, access, telemetry),
       spill ? OVERFLOW_POLICY.maxSpillBytes : OVERFLOW_POLICY.finalInlineBytes,
       telemetry,
+      {
+        trace_id: context?.trace_id ?? traceId(),
+        calls,
+        platform: context ? platformTools.map((t) => t.name) : [],
+      },
     );
     const failed_calls = calls
       .filter((c) => c.status === "failed")

@@ -1,3 +1,4 @@
+import { reservedPlatformName } from "../../shared/platform-tools";
 import { z } from "zod";
 import { services } from "../../shared/services";
 import { sql } from "../../shared/d1";
@@ -7,6 +8,8 @@ const reserved = new Set<string>([
   ...services.map((s) => s.slug),
   "oauth",
   "hub",
+  "calls",
+  "trace-id",
   "new",
   "probe",
   "call",
@@ -25,7 +28,7 @@ const reserved = new Set<string>([
 export const slugSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
-  .refine((s) => !reserved.has(s));
+  .refine((s) => !reserved.has(s) && !reservedPlatformName(s));
 export const headers = z.record(z.string(), z.string());
 export const secrets = z.strictObject({
   bearer: z.string().optional(),
@@ -112,6 +115,7 @@ export const snapshot = z
           .regex(/^[A-Za-z0-9_.-]{1,128}$/)
           .refine(
             (s) =>
+              !reservedPlatformName(s) &&
               !["__proto__", "constructor", "prototype", "then"].includes(s),
           ),
         title: z.string().optional(),

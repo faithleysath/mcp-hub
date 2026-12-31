@@ -917,10 +917,10 @@ it("SDK handshake, echoes and notification", async () => {
     expect(t.inputSchema.additionalProperties).toBe(false);
     expect(t.outputSchema?.type).toBe("object");
     expect(t.annotations).toEqual({
-      readOnlyHint: t.name === "search_tools",
+      readOnlyHint: ["search_tools", "inspect_calls"].includes(t.name),
       destructiveHint: t.name === "run_code",
-      idempotentHint: t.name === "search_tools",
-      openWorldHint: t.name !== "search_tools",
+      idempotentHint: ["search_tools", "inspect_calls"].includes(t.name),
+      openWorldHint: t.name === "run_code",
     });
     const bad = await client.callTool({
       name: t.name,
@@ -970,7 +970,12 @@ it("SDK handshake, echoes and notification", async () => {
     ],
   });
   expect(search({ query: "tomato-novel get_video" }).items).toEqual([]);
-  expect(listed.map((t) => t.name)).toEqual(["search_tools", "run_code"]);
+  expect(listed.map((t) => t.name)).toEqual([
+    "search_tools",
+    "run_code",
+    "inspect_calls",
+    "report_andon",
+  ]);
   expect(listed[1].description).toContain("ToolError");
   expect(listed[1].description).toContain("err.code");
   const invoke = (code: string) =>
@@ -1405,6 +1410,8 @@ it.each(["INTERRUPTED", "TIMEOUT"])(
       receipt: { succeeded: 0 },
     });
     expect(error.receipt.calls[0]).toEqual({
+      call_id: expect.stringMatching(/^c_/),
+      duration_ms: expect.any(Number),
       seq: 1,
       tool: "tomato-novel.post_community",
       status: "unconfirmed",
@@ -1820,6 +1827,7 @@ it("dispatches every registered business tool through the same callback", async 
         {},
         expect.any(AbortSignal),
         false,
+        expect.stringMatching(/^c_/),
       );
     }
 });

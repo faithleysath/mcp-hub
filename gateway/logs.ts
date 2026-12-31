@@ -40,12 +40,23 @@ export function recorder(
     started = Date.now(),
     first = cold;
   cold = false;
-  const rows: (() => Promise<D1PreparedStatement[]>)[] = [];
-  async function flush() {
-    try {
-      for (let i = 0; i < rows.length; i += 4) {
+  const rows = new Map<string, () => Promise<D1PreparedStatement[]>>();
+  let pending = Promise.resolve(),
+    count = 0;
+  // A script can inspect or pin completed children before its parent returns.
+  function flush(ids?: string[]) {
+    const work: Array<() => Promise<D1PreparedStatement[]>> = [];
+    for (const id of ids ?? rows.keys()) {
+      const row = rows.get(id);
+      if (row) {
+        work.push(row);
+        rows.delete(id);
+      }
+    }
+    pending = pending.then(async () => {
+      for (let i = 0; i < work.length; i += 4) {
         const batch = await Promise.allSettled(
-          rows.slice(i, i + 4).map((fn) => fn()),
+          work.slice(i, i + 4).map((fn) => fn()),
         );
         for (const item of batch)
           if (item.status === "rejected")
@@ -58,9 +69,8 @@ export function recorder(
             .batch(ready)
             .catch(() => console.error("Call log batch failed"));
       }
-    } finally {
-      await rotate(db);
-    }
+    });
+    return pending;
   }
   function begin(
     service: string,
@@ -69,9 +79,9 @@ export function recorder(
     auth: { id: string; kind: string; label: string },
     parent: string | null = null,
     version?: string,
+    id = callId(),
   ) {
-    const id = callId(),
-      t = new Telemetry(issued, parent ? Date.now() : started),
+    const t = new Telemetry(issued, parent ? Date.now() : started),
       time = t.started;
     let committed = false;
     return {
@@ -80,6 +90,14 @@ export function recorder(
       telemetry: t,
       service,
       tool,
+      label:
+        /^[\p{L}\p{N} ._-]{1,64}$/u.test(auth.label) &&
+        !/(?:mcp_|bearer|cookie|token|[\w-]{32})/i.test(auth.label)
+          ? auth.label
+          : "—",
+      receipt() {
+        return { call_id: id, trace_id: trace, duration_ms: Date.now() - time };
+      },
       args,
       version,
       commit(
@@ -107,14 +125,11 @@ export function recorder(
                   ? "error"
                   : "ok";
         const cache = res.headers.get("X-MCP-Cache");
-        const label =
-          /^[\p{L}\p{N} ._-]{1,64}$/u.test(auth.label) &&
-          !/(?:mcp_|bearer|cookie|token|[\w-]{32})/i.test(auth.label)
-            ? auth.label
-            : "—";
+        const label = this.label;
         const duration = Date.now() - time;
         t.span("request", time);
-        rows.push(async () => {
+        count++;
+        rows.set(id, async () => {
           const failed = !!error || t.deliveryFailed;
           const stage = failed
             ? t.deliveryFailed
@@ -125,7 +140,7 @@ export function recorder(
             ? await fingerprint(service, tool, stage, reason, t.status, t.code)
             : null;
           const outcome = t.outcome(!!error);
-          if (duration >= 108000 || (!parent && rows.length >= 30))
+          if (duration >= 108000 || (!parent && count >= 30))
             t.flags |= flags.limit;
           const mode = parent
             ? "sandbox"
@@ -138,7 +153,14 @@ export function recorder(
             sql`INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at,entry_mode,mcp_version,build_version,upstream_hash,worker_colo,isolate_cold_start,failure_stage,upstream_status,upstream_code,error_fingerprint,overflow_state,execution_status,delivery_status,write_effect,flags,regression_of,d1_rows_read,d1_rows_written,meta_json)
  VALUES(${id},${trace},${parent},${service},${tool},${endpoint},${auth.kind},${auth.id},${label},${status},${res.status},${reason},${reason?.toLowerCase().replaceAll("_", " ") ?? null},${cache === "hit" || cache === "miss" ? cache : "bypass"},${duration},${req},${size},${preview(args)},${time},${mode},${version ?? null},${build},${t.upstreamHash ?? null},${colo ?? null},${Number(first && !parent)},${stage},${t.status ?? null},${t.code ?? null},${fp},${t.overflow.length ? "saved" : "none"},${outcome.execution_status},${outcome.delivery_status},${outcome.write_effect},
  ${t.flags} | coalesce((SELECT CASE WHEN status!='ok' OR delivery_status='failed' THEN ${flags.retry} ELSE 0 END FROM call_logs WHERE credential_id=${auth.id} AND service=${service} AND tool=${tool} AND endpoint=${endpoint} AND created_at BETWEEN ${time - 30000} AND ${time} ORDER BY created_at DESC,seq DESC LIMIT 1),0),
- (SELECT id FROM andon_reports WHERE error_fingerprint=${fp} AND status='resolved' AND resolved_version<>${build} AND endpoint=${endpoint} AND resolved_at<=${time} ORDER BY resolved_at DESC LIMIT 1),${t.read},${t.written},${JSON.stringify(t.details)})`.prepare(
+ (SELECT r.id FROM andon_reports r WHERE r.error_fingerprint=${fp} AND r.status='resolved'
+ AND r.resolved_version<>${build} AND r.resolved_at<${time}
+ AND ((r.endpoint<>'/mcp' AND r.endpoint=${endpoint}) OR (r.endpoint='/mcp' AND ${endpoint}=(
+   SELECT e.endpoint FROM andon_evidence e WHERE e.andon_id=r.id
+   AND json_extract(e.log_json,'$.error_fingerprint')=r.error_fingerprint
+   ORDER BY e.call_id IN (SELECT value FROM json_each(r.call_ids_json)) DESC,
+            json_extract(e.log_json,'$.seq') DESC LIMIT 1
+ ))) ORDER BY r.resolved_at DESC LIMIT 1),${t.read},${t.written},${JSON.stringify(t.details)})`.prepare(
               db,
             );
           if (["inspect_calls", "report_andon"].includes(tool)) return [stmt];
@@ -163,7 +185,9 @@ export function recorder(
         });
         if (!parent)
           ctx.waitUntil(
-            flush().catch(() => console.error("Call log flush failed")),
+            flush()
+              .finally(() => rotate(db))
+              .catch(() => console.error("Call log flush failed")),
           );
       },
     };
@@ -217,10 +241,7 @@ export function recorder(
               code?: string;
               [key: string]: unknown;
             };
-            if (f?.code) {
-              code = f.code;
-              part.text = JSON.stringify({ ...f, trace_id: trace });
-            }
+            if (f?.code) code = f.code;
           } catch {}
         }
       }
@@ -261,7 +282,7 @@ export function recorder(
       }
     }
   }
-  return { begin, annotate };
+  return { begin, annotate, flush };
 }
 export async function prune(db: D1Database) {
   const now = Date.now();
