@@ -22,18 +22,65 @@ function list(entry: Parameters<typeof protocol>[0]) {
     }
   ).tools;
 }
-it("requires both root contracts in modern wire", () => {
-  const tools = list(hub);
-  checkRoot(tools);
+it("checks both live root surfaces", () => {
+  checkRoot(list(hub));
   checkRoot(hub.tools);
-  for (const index of [0, 1])
-    for (const key of Object.keys(
-      tools[index]!.annotations,
-    ) as (keyof ToolDef["annotations"])[]) {
-      const bad = structuredClone(tools);
-      bad[index]!.annotations[key] = !bad[index]!.annotations[key];
-      expect(() => checkRoot(bad)).toThrow(/input-mismatch/);
+});
+
+it("accepts only the ordered two- and four-tool root contracts", () => {
+  const read = {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  };
+  const root = [
+    { name: "search_tools", annotations: read },
+    {
+      name: "run_code",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
+    { name: "inspect_calls", annotations: { ...read } },
+    {
+      name: "report_andon",
+      annotations: {
+        ...read,
+        readOnlyHint: false,
+        idempotentHint: false,
+      },
+    },
+  ];
+  const reject = (tools: Parameters<typeof checkRoot>[0]) =>
+    expect(() => checkRoot(tools)).toThrow(/input-mismatch/);
+  reject([]);
+  for (const tools of [root.slice(0, 2), root]) {
+    checkRoot(tools);
+    reject([...tools, { ...root[0]!, name: "extra" }]);
+    for (const [i, tool] of tools.entries()) {
+      reject(tools.toSpliced(i, 1));
+      const replace = (annotations: unknown) =>
+        reject([
+          ...tools.slice(0, i),
+          { ...tool, annotations },
+          ...tools.slice(i + 1),
+        ]);
+      replace(undefined);
+      replace({ ...tool.annotations, extra: false });
+      for (const [key, value] of Object.entries(tool.annotations)) {
+        replace({ ...tool.annotations, [key]: !value });
+        const missing = { ...tool.annotations };
+        Reflect.deleteProperty(missing, key);
+        replace(missing);
+      }
+      for (let j = i + 1; j < tools.length; j++)
+        reject(tools.with(i, tools[j]!).with(j, tool));
     }
+  }
 });
 async function bind<T>(
   slug: keyof typeof manifests,

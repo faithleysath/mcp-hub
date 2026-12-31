@@ -127,6 +127,37 @@ it.each([
     ).toEqual([]);
   }
 });
+it.each([
+  ["hub", true],
+  ["inspect_calls", true],
+  ["inspect-calls", true],
+  ["report_andon", true],
+  ["report-andon", true],
+  ["hubspot", false],
+  ["inspect_calls_today", false],
+  ["report-andon-summary", false],
+] as const)(
+  "checks platform names in both namespaces: %s",
+  (name, reserved) => {
+    const data = inventory();
+    const files = data.registry.files!;
+    const tool = { ...files.tools[0]!, name };
+    for (const input of [
+      { ...data, slugs: [...data.slugs, name] },
+      {
+        ...data,
+        registry: {
+          ...data.registry,
+          files: { ...files, tools: [...files.tools, tool] },
+        },
+      },
+    ])
+      expect(
+        coverage(input).some((d) => d.rule === "catalog/reserved-name"),
+      ).toBe(reserved);
+  },
+);
+
 it("checks both registration directions, reserved names and placeholder leftovers", () => {
   const actual = inventory();
   expect(

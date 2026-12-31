@@ -139,20 +139,28 @@ export function checkEffect(
 export function checkRoot(
   tools: readonly { name: string; annotations?: unknown }[],
 ) {
-  const expected = ["search_tools", "run_code"].map((name, i) => ({
-    name,
-    annotations: {
-      readOnlyHint: i === 0,
-      destructiveHint: i === 1,
-      idempotentHint: i === 0,
-      openWorldHint: i === 1,
-    },
-  }));
+  const expected = [
+    "search_tools",
+    "run_code",
+    "inspect_calls",
+    "report_andon",
+  ].map((name) => {
+    const read = name === "search_tools" || name === "inspect_calls";
+    return {
+      name,
+      annotations: {
+        readOnlyHint: read,
+        destructiveHint: name === "run_code",
+        idempotentHint: read,
+        openWorldHint: name === "run_code",
+      },
+    };
+  });
   if (
     !isDeepStrictEqual(
       tools.map(({ name, annotations }) => ({ name, annotations })),
-      expected,
+      tools.length === 2 ? expected.slice(0, 2) : expected,
     )
   )
-    throw Error("review/input-mismatch search_tools/run_code annotations");
+    throw Error("review/input-mismatch root tool order or annotations");
 }

@@ -104,7 +104,8 @@ export function coverage(data = inventory()) {
         t.id,
         "工具 ID 与所属服务或短名不一致",
       );
-  const seen = new Set(["oauth", "call", "raw", "api"]);
+  const platform = ["hub", "inspect_calls", "report_andon"];
+  const seen = new Set(["oauth", "call", "raw", "api", ...platform]);
   const ids: string[] = [];
   for (const slug of slugs) {
     const normalized = slug.replaceAll("-", "_");
@@ -135,7 +136,7 @@ export function coverage(data = inventory()) {
         slug,
         "占位适配器与服务工具不匹配",
       );
-    const names = new Set<string>();
+    const names = new Set(platform);
     for (const t of m.tools) {
       const id = slug + "." + t.name;
       ids.push(id);
