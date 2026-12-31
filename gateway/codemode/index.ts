@@ -68,17 +68,13 @@ export function formatServices(
     .join("；");
 }
 
-type SchemaNode = {
-  type?: string | string[];
-  description?: string;
-  const?: unknown;
-  enum?: unknown[];
-  anyOf?: SchemaNode[];
-  properties?: Record<string, SchemaNode>;
-  required?: string[];
-  items?: SchemaNode;
-  additionalProperties?: boolean | SchemaNode;
-};
+import {
+  renderTools,
+  fitExternal,
+  type DiscoveryTool,
+  type Stage,
+} from "./schema-render";
+export { signature } from "./schema-render";
 function describeParams(
   schema: (typeof tools)[number]["inputSchema" | "outputSchema"],
   descriptions: Record<string, string>,
@@ -166,43 +162,6 @@ function resolve<T>(items: T[], name: string, key: (item: T) => string) {
     );
   return matches[0];
 }
-export function signature(p: SchemaNode, path = "", depth = 8): string {
-  if (depth < 0) return "unknown";
-  if (p.const !== undefined) return JSON.stringify(p.const);
-  if (p.enum) return p.enum.map((v: unknown) => JSON.stringify(v)).join("|");
-  if (p.anyOf) {
-    const branches = (x: SchemaNode): string[] =>
-      x.anyOf ? x.anyOf.flatMap(branches) : [signature(x, path, depth)];
-    return [...new Set(branches(p))].join("|");
-  }
-  if (Array.isArray(p.type)) {
-    const types = p.type.map((type: string) =>
-      signature({ ...p, type }, path, depth),
-    );
-    return [...new Set(types)].join("|");
-  }
-  if (p.type === "array") {
-    return "Array<" + signature(p.items ?? {}, path + "[]", depth - 1) + ">";
-  }
-  if (p.type === "object") {
-    if (p.additionalProperties && !Object.keys(p.properties ?? {}).length)
-      return `Record<string, ${signature(p.additionalProperties === true ? {} : p.additionalProperties, path + ".*", depth - 1)}>`;
-    return (
-      "{" +
-      Object.entries(p.properties ?? {})
-        .map(
-          ([k, v]) =>
-            k +
-            (p.required?.includes(k) ? "" : "?") +
-            ":" +
-            signature(v, path + "." + k, depth - 1),
-        )
-        .join(", ") +
-      "}"
-    );
-  }
-  return p.type === "integer" ? "number" : (p.type ?? "unknown");
-}
 const aliases: Record<string, string> = {
   files: "临时储物柜 文件暂存 file storage",
   "tomato-novel": "番茄小说 fanqie novel",
@@ -221,115 +180,6 @@ export const searchServices = new Map<
     },
   ]),
 );
-function detailSchema(t: object) {
-  return JSON.parse(
-    JSON.stringify(t, (key, value) => {
-      if (
-        key === "$schema" ||
-        (key === "minimum" && value === Number.MIN_SAFE_INTEGER) ||
-        (key === "maximum" && value === Number.MAX_SAFE_INTEGER)
-      )
-        return undefined;
-      return value;
-    }),
-  );
-}
-type DiscoveryTool = (typeof index)[number] | External["tools"][number];
-
-function compactType(schema: SchemaNode) {
-  return signature(schema).replace(/"(?:\\.|[^"\\])*"|, /g, (token) =>
-    token === ", " ? "," : token,
-  );
-}
-
-function compactSharedPlan(tools: DiscoveryTool[]) {
-  const occurrences = new Map<string, number[]>();
-  const nested = new Set<string>();
-  function visit(node: unknown) {
-    if (!node || typeof node !== "object") return;
-    if ("type" in node && node.type === "object" && "properties" in node)
-      nested.add(compactType(node as SchemaNode));
-    for (const child of Object.values(node)) visit(child);
-  }
-  const rows = tools.map((tool, i) => {
-    const schema: SchemaNode = tool.outputSchema ?? {};
-    return Object.entries(schema.properties ?? {}).map(([key, prop]) => {
-      visit(prop);
-      const field =
-        key + (schema.required?.includes(key) ? ":" : "?:") + compactType(prop);
-      const ids = occurrences.get(field) ?? [];
-      ids.push(i);
-      occurrences.set(field, ids);
-      return field;
-    });
-  });
-  const groups = new Map<string, string[]>();
-  for (const [field, ids] of occurrences) {
-    if (ids.length < 2) continue;
-    const key = ids.join(",");
-    const fields = groups.get(key) ?? [];
-    fields.push(field);
-    groups.set(key, fields);
-  }
-  const shapes = [...nested].sort((a, b) => b.length - a.length);
-  const object = (fields: string[]) => "{" + fields.join(",") + "}";
-  function render(mixins: string[][]) {
-    const removed = new Set(mixins.flat());
-    const bodies = rows.map((fields) =>
-      object(fields.filter((f) => !removed.has(f))),
-    );
-    const values = [...bodies, ...mixins.map(object)];
-    const firstType = values.length;
-    // Fold parents first so a child shared only inside one definition stays inline.
-    for (const shape of shapes) {
-      const count = values.reduce((n, v) => n + v.split(shape).length - 1, 0);
-      if (count < 2) continue;
-      const name = "T" + (values.length - firstType + 1);
-      if (
-        count * (jsonBytes(shape) - jsonBytes(name)) <=
-        jsonBytes("\nshared " + name + "=" + shape) - 2
-      )
-        continue;
-      for (const [i, value] of values.entries())
-        values[i] = value.replaceAll(shape, name);
-      values.push(shape);
-    }
-    const types = [
-      ...values.slice(firstType),
-      ...values.slice(rows.length, firstType),
-    ];
-    const outputs = rows.map((fields, i) => {
-      const parts = [values[i]];
-      mixins.forEach(([field], j) => {
-        if (field !== undefined && fields.includes(field))
-          parts.push("T" + (values.length - firstType + j + 1));
-      });
-      return parts.join("&");
-    });
-    const guide = types
-      .map((shape, i) => "\nshared T" + (i + 1) + "=" + shape)
-      .join("");
-    // All other response bytes are invariant between plans, including string delimiters.
-    return { outputs, guide, bytes: jsonBytes([outputs, guide]) };
-  }
-  const accepted: string[][] = [];
-  let best = render(accepted);
-  for (const fields of groups.values()) {
-    if (
-      fields.length === 1 &&
-      fields[0] !== undefined &&
-      encoder.encode(fields[0].slice(fields[0].indexOf(":") + 1)).length < 32
-    )
-      continue;
-    const trial = render([...accepted, fields]);
-    if (best.bytes - trial.bytes >= 24) {
-      accepted.push(fields);
-      best = trial;
-    }
-  }
-  return best;
-}
-
 function serviceGuide(slug: Entry["slug"]) {
   const base = [...(meta[slug].instructions ?? "")];
   const suffix = "…（指令已截断）";
@@ -437,72 +287,58 @@ export function search(
     .filter(Boolean)
     .join(" ");
   const limit = a.limit ?? 20;
-  const compact = !a.detail && !a.tool;
   const candidates = found.slice(offset, offset + limit).map(({ t }) => t);
-  function renderPage(count: number) {
+  const external = new Map(
+    (access.entries ?? []).flatMap((e) =>
+      e.kind === "upstream"
+        ? [[e.slug, e.instructions.slice(0, 500)] as const]
+        : [],
+    ),
+  );
+  function renderPage(count: number, stage?: Stage, width?: number) {
     const selected = candidates.slice(0, count);
-    const service_instructions: Record<string, string> = {};
-    const outputs = new Map<string, string>();
-    for (const slug of new Set(
-      selected.map((t) => t.service as Entry["slug"]),
-    )) {
-      const tools = selected.filter((t) => t.service === slug);
-      const entry = access.entries?.find((e) => e.slug === slug);
-      const plan =
-        compact && entry?.kind !== "upstream"
-          ? compactSharedPlan(tools)
-          : undefined;
-      service_instructions[slug] =
-        (entry?.kind === "upstream"
-          ? entry.instructions.slice(0, 500)
-          : serviceGuide(slug)) + (plan?.guide ?? "");
-      tools.forEach((t, i) =>
-        outputs.set(
-          t.id,
-          plan?.outputs[i] ??
-            (t.outputSchema ? compactType(t.outputSchema) : "unknown"),
-        ),
-      );
-    }
-    const items = selected.map((t) => ({
-      id: t.id,
-      signature:
-        "hub." +
-        normalize(t.service) +
-        "." +
-        normalize(t.name) +
-        "(args: " +
-        compactType(t.inputSchema) +
-        "): Promise<" +
-        outputs.get(t.id) +
-        ">",
-      title: t.title,
-      ...(a.detail ? detailSchema(t) : {}),
-    }));
+    const service_instructions = Object.fromEntries(
+      [...new Set(selected.map((t) => t.service))].map((slug) => [
+        slug,
+        external.get(slug) ?? serviceGuide(slug as Entry["slug"]),
+      ]),
+    );
+    const { notice: warning, ...content } = renderTools(
+      selected,
+      !!a.detail,
+      external,
+      stage,
+      width,
+    );
+    const message = [notice, warning].filter(Boolean).join(" ");
     const next = offset + count;
     return {
       total,
       service_instructions,
       limit,
       cursor: a.cursor ?? null,
-      ...(notice ? { notice } : {}),
-      items,
+      ...(message ? { notice: message } : {}),
+      ...content,
       returned: count,
       next_cursor: next < total ? String(next) : null,
     };
   }
   let page = renderPage(candidates.length);
   if (jsonBytes(page) <= budget) return page;
-  // Rebuild the guide for the selected prefix so later tools leave no unused types.
   let low = 2,
     high = candidates.length - 1;
-  page = renderPage(Math.min(1, candidates.length));
-  if (jsonBytes(page) > budget)
+  if (candidates.length > 1) page = renderPage(1);
+  if (jsonBytes(page) > budget) {
+    if (candidates[0] && external.has(candidates[0].service))
+      return fitExternal(!!a.detail, (stage, width) =>
+        renderPage(1, stage, width),
+      );
     throw new MetaError(
       "发现页超过 24 KiB，请精简工具定义或用 detail=false 浏览。",
       undefined,
       "RESULT_TOO_LARGE",
     );
+  }
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
     const trial = renderPage(mid);
@@ -524,7 +360,12 @@ function discover(input: unknown, access: Scope) {
       "INVALID_ARGUMENTS",
     );
   const page = search({ service, tool, detail: !!tool, limit: 50 }, access);
-  if (tool) return page.items[0] ?? null;
+  if (tool) {
+    const item = page.items[0];
+    return item && page.shared_types
+      ? { ...item, shared_types: page.shared_types }
+      : (item ?? null);
+  }
   return page;
 }
 import { ImageExportCollector, type Image, type ToolResponse } from "./images";

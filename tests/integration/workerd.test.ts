@@ -190,7 +190,7 @@ async function fixture(
     throw err;
   }
 }
-it.each(["tomato-novel", "files"])("workerd: %s discovery detail pages stay within the structured budget", async (service) => {
+it.each(["tomato-novel", "files", "ai", "bilibili", "netease-music"])("workerd: %s discovery detail pages stay within the structured budget", async (service) => {
   const { mf, rpc } = await fixture();
   try {
     const expected = catalog
@@ -204,6 +204,21 @@ it.each(["tomato-novel", "files"])("workerd: %s discovery detail pages stay with
         .structuredContent;
       const measurement = measureSearchPage(page, wire);
       expect(measurement.pageBytes).toBeLessThan(24576);
+      if ("detail" in args) {
+        expect(page.notice).toBeUndefined();
+        for (const item of page.items) {
+          expect(item).toMatchObject({
+            call: expect.stringMatching(/^hub\./),
+            inputSchema: { type: "object" },
+            output: expect.any(String),
+          });
+          for (const k of ["signature", "outputSchema", "input"])
+            expect(item).not.toHaveProperty(k);
+        }
+      } else {
+        for (const item of page.items)
+          expect(Object.keys(item).sort()).toEqual(["id", "signature", "title"]);
+      }
       return {
         ids: page.items.map((i: { id: string }) => i.id) as string[],
         next: page.next_cursor as string | null,
@@ -235,7 +250,9 @@ it.each(["tomato-novel", "files"])("workerd: %s discovery detail pages stay with
     expect(seen.toSorted()).toEqual(expected.toSorted());
     const capture = service === "files"
       ? process.env.FILES_DISCOVERY_CAPTURE
-      : process.env.TOMATO_DISCOVERY_CAPTURE;
+      : service === "tomato-novel"
+        ? process.env.TOMATO_DISCOVERY_CAPTURE
+        : undefined;
     if (capture)
       writeFileSync(
         capture,

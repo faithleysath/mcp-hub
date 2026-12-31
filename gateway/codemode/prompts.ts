@@ -14,7 +14,8 @@ export const SEARCH_PARAM_DESCRIPTIONS: Record<string, string> = {
   tool: "已知工具名时，填写完整的“服务.工具”或工具短名。",
   limit: "每页显示的工具数。",
   cursor: "翻页时填写上一页返回的 next_cursor。",
-  detail: "开启后，除签名外还会返回工具说明、输入输出结构和读写等行为提示。",
+  detail:
+    "默认浏览调用签名。开启后查看调用路径、工具说明、参数约束、返回类型和读写提示。",
 };
 
 export const RUN_CODE_CODE_DESCRIPTION =

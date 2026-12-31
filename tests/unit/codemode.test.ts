@@ -17,8 +17,10 @@ import {
   hubTools,
   run as execute,
   search,
+  signature,
   strip,
 } from "../../gateway/codemode";
+import { valid } from "../../gateway/upstreams/schema";
 import { scope } from "../../gateway/mcp/scope";
 import { quickjs } from "../../gateway/codemode/quickjs";
 import { catalog, meta, toolCount } from "../../catalog";
@@ -149,7 +151,9 @@ it.each<[string, string]>([
   ["目录 get_directory", "get_directory"],
 ])("discovers %s", (query, name) => {
   expect(
-    search({ query }).items.some((t) => t.signature.includes("." + name + "(")),
+    search({ query }).items.some((t) =>
+      t.signature?.includes("." + name + "("),
+    ),
   ).toBe(true);
 });
 it("measures exact UTF-8 boundaries, advances across 50 and refuses an oversized singleton", () => {
@@ -192,7 +196,7 @@ it("measures exact UTF-8 boundaries, advances across 50 and refuses an oversized
 
 it("ranks exact names and titles first, paging stable ties by count and UTF-8 bytes", () => {
   expect(
-    search({ query: "SEARCH-BOOKS", detail: true, limit: 1 }).items[0].name,
+    search({ query: "SEARCH-BOOKS", detail: true, limit: 1 }).items[0]?.name,
   ).toBe("search_books");
   const page = search({
     service: "tomato-novel",
@@ -246,77 +250,464 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
   expect(
     search({ service: "files", query: "file storage" }).items.map((t) => t.id),
   ).toEqual(["files.list_files"]);
-  expect(search({ service: "files", query: "撤销短链" }).items[0].id).toBe(
+  expect(search({ service: "files", query: "撤销短链" }).items[0]?.id).toBe(
     "files.revoke_link",
   );
 });
 
-it("expands each page's live, consecutive shared types to the full tool fields", () => {
-  function fields(type: string) {
-    let depth = 0,
-      start = 1;
-    const result: string[] = [];
-    for (let i = 1; i < type.length; i++) {
-      const ch = type[i];
-      if (!depth && (ch === "," || ch === "}")) {
-        if (i > start) result.push(type.slice(start, i));
-        start = i + 1;
-      } else if (ch === "{" || ch === "<") depth++;
-      else if (ch === "}" || ch === ">") depth--;
-    }
-    return result;
+// Parse type expressions independently of the renderer. Resolve aliases and
+// merge intersections before comparing field order, presence and annotations.
+function expand(text: string, defs: Record<string, string> = {}): string {
+  const tokens = text.match(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|\w+|./g) ?? [];
+  let pos = 0;
+  function take(token: string) {
+    if (tokens[pos] !== token)
+      throw Error(
+        "Expected " + token + " near " + tokens.slice(pos, pos + 4).join(""),
+      );
+    pos++;
   }
-  for (const service of catalog
-    .filter((e) => e.tools.length > 1)
-    .map((e) => e.slug)) {
-    for (const limit of [50, 5, 1]) {
-      let cursor: string | undefined;
-      do {
-        const page = search({ service, limit, cursor });
-        const guide = page.service_instructions[service];
-        if (!guide) throw Error("Missing guide");
-        const defs = new Map<string, string>();
-        for (const [, name = "", shape = ""] of guide.matchAll(
-          /^shared (T\d+)=(.+)$/gm,
-        )) {
-          expect(name).toBe("T" + (defs.size + 1));
-          defs.set(name, shape);
-        }
-        const uses =
-          [...page.items.map((t) => t.signature), ...defs.values()]
-            .join("\n")
-            .match(/\bT\d+\b/g) ?? [];
-        for (const name of defs.keys())
-          expect(uses.filter((x) => x === name).length).toBeGreaterThan(1);
-        const expand = (type: string): string =>
-          type.replace(/\bT\d+\b/g, (name) => expand(defs.get(name)!));
-        for (const item of page.items) {
-          const full = search({ tool: item.id }).items[0].signature.replaceAll(
-            ", ",
-            ",",
-          );
-          const [input, output] = item.signature
-            .slice(0, -1)
-            .split("): Promise<");
-          const [args, expected] = full.slice(0, -1).split("): Promise<");
-          expect(input).toBe(args);
-          const [base, ...mixins] = output.split("&");
-          for (const mixin of mixins) {
-            const parts = fields(expand(defs.get(mixin)!));
-            if (parts.length === 1)
-              expect(
-                Buffer.byteLength(parts[0]?.split(/:(.*)/)[1] ?? ""),
-              ).toBeGreaterThanOrEqual(32);
+  function type(): string {
+    const parts: string[] = [];
+    do {
+      if (parts.length) take("|");
+      let atom = "";
+      if (tokens[pos] === "{") {
+        const fields: string[] = [];
+        do {
+          if (fields.length) take("&");
+          take("{");
+          while (tokens[pos] !== "}") {
+            const k = tokens[pos++]!;
+            const optional = tokens[pos] === "?";
+            if (optional) pos++;
+            take(":");
+            fields.push(k + (optional ? "?" : "") + ":" + type());
+            if (tokens[pos] === ",") pos++;
           }
-          expect(
-            [base, ...mixins].flatMap((x) => fields(expand(x))).sort(),
-            item.id,
-          ).toEqual(fields(expected).sort());
-        }
-        cursor = page.next_cursor ?? undefined;
-      } while (cursor);
-    }
+          take("}");
+        } while (tokens[pos] === "&");
+        atom = "{" + fields.sort().join(",") + "}";
+      } else if (tokens[pos] === "Array") {
+        pos++;
+        take("<");
+        atom = "Array<" + type() + ">";
+        take(">");
+      } else atom = tokens[pos++]!;
+      while (tokens[pos]?.startsWith("/*")) atom += tokens[pos++];
+      parts.push(atom);
+    } while (tokens[pos] === "|");
+    return parts.join("|");
   }
+  let expansions = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const k = tokens[i]!;
+    if (!/^T\d+$/.test(k)) continue;
+    if (!defs[k] || ++expansions > 1000) throw Error("Invalid alias " + k);
+    tokens.splice(
+      i,
+      1,
+      ...(defs[k].match(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|\w+|./g) ?? []),
+    );
+    i--;
+  }
+  const result = type();
+  expect(pos).toBe(tokens.length);
+  return result;
+}
+function expectedType(schema: any, detail: boolean): string {
+  const {
+    type,
+    properties,
+    required,
+    items,
+    anyOf,
+    enum: values,
+    const: literal,
+    description,
+    additionalProperties,
+    $schema,
+    ...constraints
+  } = schema;
+  let value: string;
+  if (properties)
+    value =
+      "{" +
+      Object.entries(properties)
+        .map(
+          ([k, v]) =>
+            k +
+            (required?.includes(k) ? "" : "?") +
+            ":" +
+            expectedType(v, detail),
+        )
+        .sort()
+        .join(",") +
+      "}";
+  else if (items) value = "Array<" + expectedType(items, detail) + ">";
+  else if (anyOf)
+    value = anyOf.map((x: unknown) => expectedType(x, detail)).join("|");
+  else if (values)
+    value = values.map((x: unknown) => JSON.stringify(x)).join("|");
+  else if (literal !== undefined) value = JSON.stringify(literal);
+  else
+    value = [type]
+      .flat()
+      .map((t) => (t === "integer" ? (detail ? "int" : "number") : t))
+      .join("|");
+  if (!detail) return value;
+  if (constraints.minimum === Number.MIN_SAFE_INTEGER)
+    delete constraints.minimum;
+  if (constraints.maximum === Number.MAX_SAFE_INTEGER)
+    delete constraints.maximum;
+  if (Object.keys(constraints).length)
+    value += "/*" + JSON.stringify(constraints) + "*/";
+  return value + (description ? "/*" + description + "*/" : "");
+}
+
+it("expands consecutive shared types to every original field, constraint and description", () => {
+  expect(definitions).toHaveLength(50);
+  for (const detail of [false, true])
+    for (const service of [...catalog.map((e) => e.slug), undefined])
+      for (const limit of [1, 5, 50]) {
+        let cursor: string | undefined;
+        do {
+          const page = search({ detail, service, limit, cursor });
+          const defs = page.shared_types ?? {};
+          const uses =
+            JSON.stringify([page.items, Object.values(defs)]).match(
+              /\bT\d+\b/g,
+            ) ?? [];
+          Object.keys(defs).forEach((k, i) => {
+            expect(k).toBe("T" + (i + 1));
+            expect(uses.filter((x) => x === k).length).toBeGreaterThan(1);
+          });
+          for (const item of page.items) {
+            const t = definitions.find((t) => t.id === item.id)!;
+            if (detail) {
+              expect(item).not.toHaveProperty("signature");
+              expect(item).not.toHaveProperty("outputSchema");
+              expect(item).not.toHaveProperty("input");
+              expect(item.inputSchema).toBeDefined();
+              expect(item.call).toBe("hub." + t.id.replaceAll("-", "_"));
+              expect(expand(item.output!, defs), item.id).toBe(
+                expectedType(t.outputSchema, true),
+              );
+            } else {
+              expect(Object.keys(item).sort()).toEqual([
+                "id",
+                "signature",
+                "title",
+              ]);
+              const [args, result] = item
+                .signature!.slice(0, -1)
+                .split("):Promise<");
+              expect(expand(args!.split("(args:")[1]!, defs), item.id).toBe(
+                expectedType(t.inputSchema, false),
+              );
+              expect(expand(result!, defs), item.id).toBe(
+                expectedType(t.outputSchema, false),
+              );
+            }
+          }
+          cursor = page.next_cursor ?? undefined;
+        } while (cursor);
+      }
+});
+
+it("keeps business description fields and returns self-contained hub.api details", async () => {
+  const id = "netease-music.get_catalog_entity";
+  const page = search({ tool: id, detail: true });
+  expect(page.items[0]?.output).toMatch(/T1&\{/);
+  expect(page.shared_types?.T1).toContain("description?");
+  const result = await execute(
+    'return hub.api("netease-music.get_catalog_entity")',
+    vi.fn(),
+  );
+  expect(result.structuredContent.value).toEqual({
+    ...page.items[0],
+    shared_types: page.shared_types,
+  });
+});
+
+function externalPage(
+  inputSchema: Record<string, unknown>,
+  detail = true,
+  extra: Record<string, unknown> = {},
+) {
+  const tool = {
+    id: "demo.find",
+    name: "find",
+    title: "查找",
+    description: "查找页面",
+    service: "demo",
+    inputSchema,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: true,
+      idempotentHint: true,
+    },
+    ...extra,
+  };
+  const access = scope({}, [
+    {
+      kind: "upstream",
+      slug: "demo",
+      name: "Demo",
+      summary: "",
+      id: "test",
+      status: null,
+      hash: "demo",
+      instructions: "说明",
+      serverInfo: undefined,
+      tools: [tool],
+    },
+  ]);
+  const page = search({ service: "demo", detail }, access);
+  expect(measureSearchPage(page).pageBytes).toBeLessThanOrEqual(
+    searchPageBudget,
+  );
+  return page;
+}
+
+it("projects external metadata and annotations into the closed root contract", () => {
+  const schema = {
+    type: "object",
+    properties: { description: { type: "string", default: "文字" } },
+    additionalProperties: false,
+  };
+  const page = externalPage(schema, true, {
+    _meta: { secret: "hidden" },
+    icons: [],
+    more: 1,
+    annotations: {
+      readOnlyHint: true,
+      openWorldHint: "yes",
+      idempotentHint: 1,
+      destructiveHint: false,
+      extra: true,
+    },
+    outputSchema: schema,
+  });
+  const validate = new Ajv().compile(hubTools(scope()).tools[0]!.outputSchema);
+  expect(validate(page), JSON.stringify(validate.errors)).toBe(true);
+  expect(page.items[0]).toEqual({
+    id: "demo.find",
+    service: "demo",
+    name: "find",
+    call: "hub.demo.find",
+    title: "查找",
+    description: "查找页面",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    inputSchema: schema,
+    output: expect.stringContaining("description?:string"),
+  });
+  expect(validate({ ...page, items: [{ ...page.items[0], icons: [] }] })).toBe(
+    false,
+  );
+});
+
+it.each([
+  [800, 0, "输入约束已转"],
+  [150, 230, "长说明"],
+  [400, 230, "仅展示调用结构"],
+  [3000, 0, "仅展示部分顶层"],
+] as const)(
+  "fits a large external schema with %i fields and %i characters per note",
+  (n, len, notice) => {
+    const properties = Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [
+        "field" + i,
+        { type: "string", description: "x".repeat(len) },
+      ]),
+    );
+    const last = "field" + (n - 1);
+    const schema = {
+      type: "object",
+      required: [last],
+      additionalProperties: false,
+      properties: {
+        ...properties,
+        option: {
+          type: "string",
+          pattern: "^[ab]$",
+          default: "a",
+          description: "完整说明",
+          minLength: 1,
+        },
+        num: { type: "integer", minimum: 2, maximum: 10 },
+        choice: { enum: Array.from({ length: 30 }, (_, i) => i) },
+      },
+    };
+    expect(Buffer.byteLength(JSON.stringify(schema))).toBeGreaterThan(35000);
+    const page = externalPage(schema);
+    expect(page.notice).toContain(notice);
+    const item = page.items[0]!;
+    expect(item).not.toHaveProperty("inputSchema");
+    expect(item.input).toContain(last + ":string");
+    if (n === 800)
+      for (const token of [
+        "完整说明",
+        "pattern",
+        "^[ab]$",
+        "default",
+        "minLength",
+        "minimum",
+        "maximum",
+        "additionalProperties",
+        "field0?:string",
+      ])
+        expect(item.input).toContain(token);
+    if (n === 150) expect(item.input).toContain("/*+14*/");
+    if (n === 400) expect(item.input).not.toContain("完整说明");
+    if (n === 3000) {
+      expect(item.input).toContain("/*+2923*/");
+      const compact = externalPage(schema, false);
+      expect(compact.notice).toContain("顶层");
+      expect(compact.items[0]?.signature).toContain(last + ":string");
+    }
+  },
+);
+
+it.each([
+  [400, "仅展示调用结构"],
+  [3000, "仅展示部分顶层"],
+] as const)(
+  "keeps unconditional allOf keys required across %i fields",
+  (count, notice) => {
+    const schema = {
+      type: "object",
+      properties: {
+        ...Object.fromEntries(
+          Array.from({ length: count - 1 }, (_, i) => [
+            "field" + i,
+            { type: "string", description: "x".repeat(100) },
+          ]),
+        ),
+        key: { type: "string" },
+      },
+      allOf: [{ required: ["key"] }],
+    };
+    expect(valid(schema, {})).toBe(false);
+    expect(valid(schema, { key: "ok" })).toBe(true);
+    const page = externalPage(schema);
+    expect(page.notice).toContain(notice);
+    expect(page.items[0]?.input).toContain("key:string");
+    expect(page.items[0]?.input).not.toMatch(/key\?:|unknown/);
+  },
+);
+
+it.each(["oneOf", "anyOf"])(
+  "keeps %s requirements local inside unconditional allOf",
+  (choice) => {
+    const schema = {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        key: { type: "string" },
+        a: { type: "string" },
+        b: { type: "string" },
+      },
+      required: ["id"],
+      allOf: [
+        { allOf: [{ required: ["key"] }] },
+        { [choice]: [{ required: ["a"] }, { required: ["b"] }] },
+      ],
+    };
+    expect(valid(schema, { id: "x", a: "x" })).toBe(false);
+    for (const option of ["a", "b"])
+      expect(valid(schema, { id: "x", key: "ok", [option]: "x" })).toBe(true);
+    expect(externalPage(schema, false).items[0]?.signature).toContain(
+      "{id:string,key:string,a?:string,b?:string}",
+    );
+  },
+);
+
+it("shares repeated external shapes without rewriting quoted literals or comment content", () => {
+  const properties = {
+    description: { type: "string", description: "原文 */ 保留" },
+    another_long_field_name: { type: "integer" },
+    last_field_name: { type: "boolean" },
+  };
+  const base = { type: "object", properties };
+  const schema = {
+    type: "object",
+    properties: {
+      a: base,
+      b: base,
+      c: {
+        const:
+          "{description?:string,another_long_field_name?:number,last_field_name?:boolean}",
+      },
+    },
+  };
+  const compact = externalPage(schema, false);
+  expect(compact.shared_types?.T1).toContain("description?:string");
+  expect(compact.items[0]?.signature).toContain('c?:"{description?:string');
+  const detail = externalPage({}, true, { outputSchema: schema });
+  expect(detail.shared_types?.T1).toContain("原文 *\\/ 保留");
+});
+
+it("bounds external compact enums, titles, field names and literal text", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      "weird-key": {
+        enum: Array.from({ length: 6000 }, (_, i) => "value" + i),
+      },
+    },
+  };
+  const compact = externalPage(schema, false);
+  expect(compact.items[0]?.signature).toContain('"weird-key"?:"value0"');
+  expect(compact.items[0]?.signature).toContain("/*+5984*/");
+  for (const detail of [true, false])
+    externalPage(
+      {
+        type: "object",
+        properties: { ["长".repeat(30000)]: { const: "巨".repeat(50000) } },
+      },
+      detail,
+      { title: "👋".repeat(50000) },
+    );
+});
+
+it("resolves local pointers, nested and mutual cycles, tuples and alternatives", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      a: { $ref: "#/$defs/A" },
+      b: { $ref: "#/definitions/B" },
+      c: { oneOf: [{ type: "boolean" }, { type: "null" }] },
+      d: { allOf: [{ type: "number" }, { type: "integer" }] },
+      e: {
+        type: "array",
+        prefixItems: [{ type: "string" }, { type: "boolean" }],
+        items: false,
+      },
+    },
+    $defs: {
+      A: { $ref: "#/$defs/A" },
+      inner: {
+        definitions: {
+          node: {
+            type: "object",
+            properties: { next: { $ref: "#/definitions/B" } },
+          },
+        },
+      },
+    },
+    definitions: { B: { $ref: "#/$defs/inner/definitions/node" } },
+  };
+  const page = externalPage(schema, false);
+  expect(page.shared_types).toEqual({ T1: "T1", T2: "T3", T3: "{next?:T2}" });
+  expect(page.items[0]?.signature).toContain(
+    "a?:T1,b?:T2,c?:boolean|null,d?:number&number,e?:[string,boolean]",
+  );
+  expect(signature(schema)).toContain("next?:unknown");
+  expect(
+    externalPage(schema, true, { outputSchema: schema }).items[0]?.output,
+  ).toContain("oneOf<boolean,null>");
 });
 
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
@@ -347,7 +738,7 @@ it("keeps shared definitions within the real discovery byte budget and preserves
   expect(second.next_cursor).toBe("10");
 
   const detail = search({ service: "tomato-novel", tool: "search_book_text" });
-  expect(detail.items[0].signature).not.toMatch(/&T\d+/);
+  expect(detail.items[0]?.signature).not.toMatch(/&T\d+/);
   expect(detail.service_instructions["tomato-novel"]).toBe(
     meta["tomato-novel"].instructions,
   );
@@ -367,19 +758,10 @@ it("attaches guides only for services on the returned page and includes short gu
         meta[slug].instructions,
       );
     const files = search({ service: "files", limit: 2, detail });
-    if (detail) {
-      expect(files.service_instructions).toEqual({
-        files: meta.files.instructions,
-      });
-    } else {
-      expect(files.service_instructions.files).toContain(
-        meta.files.instructions,
-      );
-      expect(files.service_instructions.files!.length).toBeGreaterThan(
-        meta.files.instructions!.length,
-      );
-    }
-    expect("annotations" in files.items[0]).toBe(detail);
+    expect(files.service_instructions).toEqual({
+      files: meta.files.instructions,
+    });
+    expect("annotations" in files.items[0]!).toBe(detail);
   }
   expect(
     search({ service: "netease-music" }).service_instructions["netease-music"],
@@ -432,15 +814,15 @@ it("keeps direct matches narrow and combines recovery with access notices", () =
   expect(search({ query: "zzzz_missing" }, access).notice).toContain(
     access.notice + " 未找到工具",
   );
-  expect(search({ tool: "get_book" }).items[0].signature).toContain(
+  expect(search({ tool: "get_book" }).items[0]?.signature).toContain(
     "book_id?:string",
   );
-  expect(search({ tool: "ai.echo" }).items[0].signature).toContain("message:");
+  expect(search({ tool: "ai.echo" }).items[0]?.signature).toContain("message:");
 });
 it("renders nullable JSON Schema type arrays as unions", () => {
-  const rank = search({ tool: "get_directory" }).items[0].signature;
+  const rank = search({ tool: "get_directory" }).items[0]?.signature;
   expect(rank).toContain("next_offset:number|null");
-  expect(search({ tool: "list_community" }).items[0].signature).toContain(
+  expect(search({ tool: "list_community" }).items[0]?.signature).toContain(
     "next_cursor:string|null",
   );
 });
@@ -448,7 +830,10 @@ it("discovers compact definitions and limits attachments", () => {
   for (const t of definitions) {
     const page = search({ detail: true, tool: t.id });
     expect(page.items.map((item) => item.id)).toEqual([t.id]);
-    expect(measureSearchPage(page).remainingBytes).toBeGreaterThanOrEqual(0);
+    expect(measureSearchPage(page).remainingBytes).toBeGreaterThan(0);
+    expect(page.notice).toBeUndefined();
+    expect(page.items[0]?.inputSchema).toBeDefined();
+    expect(page.items[0]).not.toHaveProperty("input");
   }
   const found = [];
   let cursor: string | undefined;
@@ -470,13 +855,13 @@ it("discovers compact definitions and limits attachments", () => {
   ]);
   for (const t of found) {
     expect(t.description?.trim()).toBeTruthy();
-    expect(t.outputSchema?.type).toBe("object");
-    expect(t.signature).not.toContain("Promise<unknown>");
+    expect(t.output).toBeTruthy();
+    expect(t).not.toHaveProperty("signature");
   }
   expect(JSON.stringify(found)).not.toMatch(
     /\$schema|9007199254740991|string\|string/,
   );
-  expect(search({ tool: "ai.echo" }).items[0].signature).toContain(
+  expect(search({ tool: "ai.echo" }).items[0]?.signature).toContain(
     "message:string",
   );
   expect(search({ query: "zzzz_missing" }).notice).toContain("service 枚举");
@@ -567,8 +952,8 @@ it("SDK handshake, echoes and notification", async () => {
     items: [
       {
         annotations: { readOnlyHint: true },
-        signature: expect.stringMatching(/Promise<.*echo/),
-        outputSchema: { type: "object" },
+        call: "hub.ai.echo",
+        output: expect.stringContaining("echo:string"),
       },
     ],
   });
@@ -724,7 +1109,11 @@ it("discovers only scoped tools synchronously without spending business calls", 
       .items[0],
     search({ limit: 1 }, access),
     search({ service: "bilibili", limit: 50 }, access),
-    search({ tool: "tomato-novel.get_book", detail: true }, access).items[0],
+    {
+      ...search({ tool: "tomato-novel.get_book", detail: true }, access)
+        .items[0],
+      shared_types: expect.objectContaining({ T1: expect.any(String) }),
+    },
     search({ service: "netease-music", limit: 50 }, access),
   ]);
   expect(invoke).not.toHaveBeenCalled();

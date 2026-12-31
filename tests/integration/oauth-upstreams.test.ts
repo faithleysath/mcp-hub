@@ -436,7 +436,27 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     if (!id) return new Response(null, { status: 202 });
     const result =
       method === "tools/list"
-        ? { tools: data.tools }
+        ? {
+            tools: [
+              ...data.tools,
+              {
+                name: "large",
+                title: "大工具",
+                _meta: { extension: "private" },
+                icons: [],
+                inputSchema: {
+                  type: "object",
+                  required: ["key"],
+                  properties: {
+                    key: { type: "string" },
+                    option: {
+                      enum: Array.from({ length: 6000 }, (_, i) => "value" + i),
+                    },
+                  },
+                },
+              },
+            ],
+          }
         : { content: [{ type: "text", text: "success" }] };
     return new Response(
       "data: " + JSON.stringify({ jsonrpc: "2.0", id, result }) + "\r\n\r\n",
@@ -477,7 +497,7 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   const rpc = (resource: string, h: typeof auth, name: string, args: object) =>
     send(resource, {
       method: "POST",
-      headers: h,
+      headers: { ...h, "MCP-Protocol-Version": "2025-11-25" },
       body: JSON.stringify({
         jsonrpc: "2.0",
         method: "tools/call",
@@ -485,6 +505,24 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
         params: { name, arguments: args },
       }),
     });
+  for (const detail of [false, true]) {
+    const response = await rpc("/mcp", auth, "search_tools", {
+      service: "demo",
+      tool: "large",
+      detail,
+    });
+    const page = JSON.parse(await response.text()).result.structuredContent;
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(24576);
+    expect(page.notice).toContain("枚举");
+    expect(page.items[0][detail ? "input" : "signature"]).toContain(
+      "key:string",
+    );
+    expect(page.items[0]).not.toHaveProperty("_meta");
+  }
+  const called = await rpc("/mcp", auth, "run_code", {
+    code: "return await hub.demo.large({key:'x',option:'value5999'})",
+  });
+  expect(await called.text()).toContain("success");
   expect((await rpc("/mcp/demo", auth, "lookup", {})).status).toBe(401);
   expect((await rpc("/mcp/demo", direct, "lookup", {})).status).toBe(400);
   expect(

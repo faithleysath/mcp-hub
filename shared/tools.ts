@@ -61,6 +61,11 @@ export const tools = [
           type: ["string", "null"],
         },
         notice: { description: "当前可见范围的补充说明", type: "string" },
+        shared_types: {
+          description: "本页签名与类型中引用的公共定义",
+          type: "object",
+          additionalProperties: { type: "string" },
+        },
         service_instructions: {
           description: "按服务标识索引的调用约定",
           type: "object",
@@ -72,10 +77,11 @@ export const tools = [
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["id", "signature", "title"],
+            required: ["id", "title"],
             properties: {
+              call: { description: "详情中的沙箱调用路径", type: "string" },
               signature: {
-                description: "代码沙箱内的调用路径和参数、返回类型",
+                description: "简略模式的沙箱调用路径、参数和返回类型",
                 type: "string",
               },
               title: { description: "面向用户的工具短名", type: "string" },
@@ -93,7 +99,6 @@ export const tools = [
                 description: "工具的读写与外部访问提示",
                 type: "object",
                 additionalProperties: false,
-                required: Object.keys(readOnly),
                 properties: {
                   readOnlyHint: {
                     type: "boolean",
@@ -117,9 +122,13 @@ export const tools = [
                 description: "详情模式的参数约束",
                 type: "object",
               },
-              outputSchema: {
-                description: "详情模式的结构化结果约束",
-                type: "object",
+              input: {
+                description: "超大工具的紧凑参数类型，省略范围见本页提示",
+                type: "string",
+              },
+              output: {
+                description: "结构化返回值的类型和字段含义",
+                type: "string",
               },
             },
           },
