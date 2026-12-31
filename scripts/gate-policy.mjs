@@ -10,7 +10,6 @@ const documents = new Set([
 const protectedPaths = new Set([
   "shared/mcp.ts",
   "shared/tool-contract.ts",
-  "service-manifests.ts",
   "package.json",
   "package-lock.json",
   "tsconfig.json",

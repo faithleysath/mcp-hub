@@ -61,6 +61,21 @@ it("separates documents, tooling and ordinary business journeys", () => {
   ])
     expect(classify(path)).toBe("B");
 });
+it("keeps registration with business changes and protects catalog assertions", () => {
+  const registration = "service-manifests.ts";
+  expect(
+    category([
+      registration,
+      "servers/new/manifest.ts",
+      "shared/services.ts",
+      "catalog/tools.json",
+    ]),
+  ).toBe("B");
+  expect(() => category([registration, "scripts/catalog.ts"])).toThrow(
+    "gate/mixed",
+  );
+  expect(classify("scripts/coverage.ts")).toBe("G");
+});
 it("checks staged modes, mixed commits, hidden reversions and ancestry", () => {
   const cwd = mkdtempSync(tmpdir() + "/gate-");
   const git = (...args: string[]) =>
@@ -119,7 +134,7 @@ it("checks staged modes, mixed commits, hidden reversions and ancestry", () => {
     git("reset", "--hard", "-q");
     git("rm", "-q", g);
     expect(staged().stderr).toContain("gate/integrity");
-    mkdirSync(cwd+"/scripts",{recursive:true});
+    mkdirSync(cwd + "/scripts", { recursive: true });
     symlinkSync("../AGENTS.md", cwd + "/" + g);
     git("add", g);
     expect(staged().stderr).toContain("gate/integrity");
