@@ -3,6 +3,7 @@ import { it, expect } from "vitest";
 import { checkAssets, checkDocument, loadBuiltSite } from "../../scripts/build";
 import { headers } from "../../shared/security";
 import { catalog } from "../../catalog";
+import { portalContracts } from "../../web/content/portal-contracts";
 
 let loaded: ReturnType<typeof loadBuiltSite> | undefined;
 const built = () => (loaded ??= loadBuiltSite());
@@ -78,6 +79,18 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
     expect(cacheRules(path)).toEqual([
       "Cache-Control: public, no-transform, max-age=0, must-revalidate",
     ]);
+});
+
+it("projects exactly the published service JSON assets byte for byte", async () => {
+  const { build } = await built();
+  const assets = portalContracts(build.discovery);
+  expect(assets.map((a) => a.name).sort()).toEqual(
+    catalog.map((e) => e.slug + ".json").sort(),
+  );
+  for (const { name, data } of assets) {
+    const bytes = build.files.get(build.url("/" + name));
+    expect(new TextDecoder().decode(bytes)).toBe(JSON.stringify(data));
+  }
 });
 
 it("serves only the current service contracts and keeps browser bundles client-only", async () => {

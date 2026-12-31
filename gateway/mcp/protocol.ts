@@ -1,12 +1,12 @@
 import { catalog, meta } from "../../catalog";
 import index from "../../catalog/tools.json";
-import { hub } from "../../shared/tools";
+import { hub, wireInputs } from "../../shared/tools";
 import {
-  makePlatformTools,
-  reservedPlatformName,
-} from "../../shared/platform-tools";
-import { hubTools, withReceipt } from "../codemode";
-import { HUB_INSTRUCTIONS } from "../codemode/prompts";
+  HUB_INSTRUCTIONS,
+  projectDirect,
+  wireTool,
+} from "../../shared/wire-catalog";
+import { hubTools } from "../codemode";
 import type { Scope } from "./scope";
 
 export const modern = "2026-07-28";
@@ -21,46 +21,10 @@ const supported = [modern, ...legacy];
 const prefix = "io.modelcontextprotocol/";
 import type { RuntimeEntry } from "./runtime";
 type Endpoint = RuntimeEntry | typeof hub;
-export const companionNames = new Set([
-  "put_file",
-  "fetch_file",
-  "create_upload",
-  "complete_upload",
-  "get_file",
-  "create_link",
-]);
-const platformCompanions = makePlatformTools(false);
+export { companionNames } from "../../shared/wire-catalog";
 const files = catalog.find((e) => e.slug === "files")!;
 export function directTools(e: RuntimeEntry, access: Scope) {
-  const companions = platformCompanions.map((t) => ({
-    def: withReceipt({ ...t, id: "hub." + t.name, service: hub.slug }),
-    owner: hub,
-  }));
-  if (e.kind === "upstream") {
-    if (
-      reservedPlatformName(e.slug) ||
-      e.tools.some((t) => reservedPlatformName(t.name))
-    )
-      throw Error("平台工具名冲突");
-    return [...e.tools.map((def) => ({ def, owner: e })), ...companions];
-  }
-  const own = index
-    .filter((t) => t.service === e.slug)
-    .map((def) => ({ def, owner: e }));
-  if (e.fileIO) {
-    for (const def of index) {
-      if (
-        def.service === "files" &&
-        companionNames.has(def.name) &&
-        access.allowed.has(def.id)
-      )
-        own.push({ def, owner: files });
-    }
-  }
-  return [
-    ...own.map(({ def, owner }) => ({ def: withReceipt(def), owner })),
-    ...companions,
-  ];
+  return projectDirect(wireInputs, index, files, e, access);
 }
 type Rpc = { method: string; params?: Record<string, unknown> };
 
@@ -229,9 +193,7 @@ export function protocol(e: Endpoint, version: string) {
         const tools =
           e.kind === "hub"
             ? hubTools(access).tools
-            : directTools(e, access).map(
-                ({ def: { service: _, id: _id, ...tool } }) => tool,
-              );
+            : directTools(e, access).map(({ def }) => wireTool(def));
         return result(
           {
             tools: structured

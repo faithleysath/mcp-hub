@@ -1,4 +1,9 @@
-import { platformTools } from "./platform-tools";
+import {
+  callMetaSchema,
+  makePlatformTools,
+  platformTools,
+  reservedPlatformName,
+} from "./platform-tools";
 export const codeMode = { calls: 32, parallel: 4, timeoutMs: 120000 };
 import { failureCodes } from "./failure";
 import { z } from "zod";
@@ -239,3 +244,9 @@ export const tools = [
   ...platformTools,
 ];
 export const hub = { slug: "hub", kind: "hub", tools } as const;
+export const wireInputs = {
+  hub,
+  callMetaSchema,
+  platformCompanions: makePlatformTools(false),
+  reservedPlatformName,
+};

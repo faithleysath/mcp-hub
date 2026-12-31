@@ -20,65 +20,25 @@ import {
 import index from "../../catalog/tools.json";
 import { catalog, meta, type Entry } from "../../catalog";
 import { callId, traceId } from "../observability/ids";
-import { callMetaSchema, platformTools } from "../../shared/platform-tools";
-import { tools, searchArgs } from "../../shared/tools";
+import { platformTools } from "../../shared/platform-tools";
+import { wireInputs, searchArgs } from "../../shared/tools";
 import type { RuntimeEntry, External } from "../mcp/runtime";
 import { scope, type Scope } from "../mcp/scope";
 import {
-  RUN_CODE_CODE_DESCRIPTION,
-  RUN_CODE_DESCRIPTION,
-  RUN_CODE_VALUE_DESCRIPTION,
-  SEARCH_PARAM_DESCRIPTIONS,
-  SEARCH_TOOLS_DESCRIPTION,
-} from "./prompts";
-export { HUB_INSTRUCTIONS } from "./prompts";
+  formatServices,
+  normalize,
+  overview,
+  projectHub,
+} from "../../shared/wire-catalog";
+export { formatServices } from "../../shared/wire-catalog";
 const all = scope();
 export { hub } from "../../shared/tools";
-function overview(access: Scope) {
-  return (access.entries ?? catalog)
-    .filter((e) => access.map[e.slug])
-    .map((e) => ({
-      service: e.slug,
-      name: e.name,
-      summary: e.summary,
-      count: access.map[e.slug]?.length ?? 0,
-    }));
-}
 function serviceList(access: Scope) {
-  return formatServices(overview(access));
+  return formatServices(overview(access.entries ?? catalog, access));
 }
-
-export function formatServices(
-  entries: { service: string; count: number; summary: string }[],
-) {
-  if (!entries.length) return "无";
-  const labels = entries.map((e) => e.service + "(" + e.count + ")");
-  const fixed =
-    SEARCH_TOOLS_DESCRIPTION + " 当前可用服务：。" + labels.join("；");
-  const parts = entries.map((e) => [...e.summary.replace(/。+$/, "")]);
-  const sizes = parts.map((p) => p.length);
-  let excess =
-    [...fixed].length +
-    sizes.reduce((n, size) => n + (size ? size + 1 : 0), 0) -
-    240;
-  while (excess > 0) {
-    const longest = Math.max(...sizes);
-    if (!longest) break;
-    sizes[sizes.indexOf(longest)] = longest - 1;
-    excess -= longest === 1 ? 2 : 1;
-  }
-  return parts
-    .map((part, i) => {
-      const size = sizes[i]!;
-      const role =
-        size === part.length
-          ? part.join("")
-          : part.slice(0, size - 1).join("") + "…";
-      return labels[i] + (size ? " " + role : "");
-    })
-    .join("；");
+export function hubTools(access: Scope) {
+  return projectHub(wireInputs, index, access.entries ?? catalog, access);
 }
-
 import {
   renderTools,
   fitExternal,
@@ -86,99 +46,6 @@ import {
   type Stage,
 } from "./schema-render";
 export { signature } from "./schema-render";
-function describeParams(
-  schema: (typeof tools)[number]["inputSchema" | "outputSchema"],
-  descriptions: Record<string, string>,
-) {
-  return {
-    ...schema,
-    properties: Object.fromEntries(
-      Object.entries(schema.properties ?? {}).map(([key, p]) => [
-        key,
-        {
-          ...(typeof p === "object" ? p : {}),
-          ...(descriptions[key] ? { description: descriptions[key] } : {}),
-        },
-      ]),
-    ),
-  };
-}
-export function withReceipt<
-  T extends { outputSchema: { properties?: object } },
->(tool: T) {
-  return {
-    ...tool,
-    outputSchema: {
-      ...tool.outputSchema,
-      properties: {
-        ...tool.outputSchema.properties,
-        call_meta: callMetaSchema,
-      },
-    },
-  };
-}
-export function hubTools(access: Scope) {
-  const services = Object.keys(access.map);
-  const summary = serviceList(access);
-  const service = services.length ? { enum: services } : { not: {} };
-  return {
-    tools: tools.map((base) => {
-      const tool = withReceipt(base);
-      if ("description" in tool) return tool;
-      if (tool.name === "run_code") {
-        const available = index.filter((t) => access.allowed.has(t.id));
-        const simple = available.find(
-          (t) =>
-            !("required" in t.inputSchema && t.inputSchema.required?.length),
-        );
-        const example = simple ?? available[0];
-        const args =
-          example?.name === "echo"
-            ? '{ message: "ping" }'
-            : example?.id === "tomato-novel.search_books"
-              ? '{mode:"hot"}'
-              : simple
-                ? "{}"
-                : "args";
-        const suffix = example
-          ? ` 示例：return await hub.${normalize(example.service)}.${normalize(example.name)}(${args})。`
-          : "";
-        return {
-          ...tool,
-          title: "运行代码",
-          description: RUN_CODE_DESCRIPTION + suffix,
-          inputSchema: describeParams(tool.inputSchema, {
-            code: RUN_CODE_CODE_DESCRIPTION,
-          }),
-          outputSchema: describeParams(tool.outputSchema, {
-            value: RUN_CODE_VALUE_DESCRIPTION,
-          }),
-        };
-      }
-      const described = describeParams(
-        tool.inputSchema,
-        SEARCH_PARAM_DESCRIPTIONS,
-      );
-      return {
-        ...tool,
-        title: "查找工具",
-        description: `${SEARCH_TOOLS_DESCRIPTION} 当前可用服务：${summary}。`,
-        inputSchema: {
-          ...described,
-          properties: {
-            ...described.properties,
-            service: {
-              type: "string",
-              ...service,
-              description: SEARCH_PARAM_DESCRIPTIONS.service,
-            },
-          },
-        },
-      };
-    }),
-  };
-}
-const normalize = (s: string) => s.replaceAll("-", "_");
 function resolve<T>(items: T[], name: string, key: (item: T) => string) {
   const matches = items.filter((x) => normalize(key(x)) === normalize(name));
   if (matches.length !== 1 || matches[0] === undefined)
@@ -428,7 +295,7 @@ export function search(
   return recorded(page, "reduced");
 }
 function discover(input: unknown, access: Scope, telemetry?: Telemetry) {
-  if (input === undefined) return overview(access);
+  if (input === undefined) return overview(access.entries ?? catalog, access);
   if (typeof input !== "string")
     return search(input, access, undefined, telemetry);
   const dot = input.indexOf(".");

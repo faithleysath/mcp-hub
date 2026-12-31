@@ -1,6 +1,8 @@
 import { it, expect } from "vitest";
 import { catalog } from "../../catalog";
 import { hub } from "../../shared/tools";
+import { makePlatformTools } from "../../shared/platform-tools";
+import type { External } from "../../gateway/mcp/runtime";
 import { scope } from "../../gateway/mcp/scope";
 import {
   companionNames,
@@ -33,7 +35,7 @@ it("compiles modern wire schemas and matches the structured legacy projection", 
 import { Ajv2020 } from "ajv/dist/2020.js";
 it("omits companion files when storage service is disabled", () => {
   const entry = catalog.find((e) => e.slug === "netease-music")!;
-  const access = scope(catalog.filter(e=>e.slug!=="files"));
+  const access = scope(catalog.filter((e) => e.slug !== "files"));
   const result = protocol(entry, "2025-11-25").control("tools/list", access);
   expect(result).toMatchObject({
     tools: [
@@ -59,6 +61,77 @@ it("preserves third-party content and appends the receipt after images", () => {
     ],
   });
   expect(value.content).toHaveLength(1);
+});
+it("keeps endpoint scope, file order and external output contracts on tools/list", () => {
+  const service = catalog.find((e) => e.fileIO)!;
+  const vendorSchema = {
+    type: "object",
+    properties: { value: { type: "string" } },
+  };
+  const vendor = {
+    id: "vendor.lookup",
+    service: "vendor",
+    name: "lookup",
+    title: "Lookup",
+    description: "Lookup",
+    inputSchema: { type: "object" },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  };
+  const external: External = {
+    kind: "upstream",
+    slug: "vendor",
+    name: "Vendor",
+    id: "vendor",
+    summary: "",
+    hash: "fixture",
+    status: null,
+    serverInfo: undefined,
+    instructions: "",
+    tools: [
+      { ...vendor, outputSchema: vendorSchema },
+      { ...vendor, name: "ping", id: "vendor.ping" },
+    ],
+  };
+  const access = scope([...catalog, external]);
+  function list(entry: Parameters<typeof protocol>[0]) {
+    return (
+      protocol(entry, "2025-11-25").control("tools/list", access) as {
+        tools: { name: string; description: string; outputSchema?: object }[];
+      }
+    ).tools;
+  }
+  const root = list(hub),
+    direct = list(service),
+    upstream = list(external);
+  const platform = makePlatformTools(false);
+  expect(direct.slice(service.tools.length).map((t) => t.name)).toEqual([
+    "fetch_file",
+    "put_file",
+    "create_upload",
+    "complete_upload",
+    "get_file",
+    "create_link",
+    ...platform.map((t) => t.name),
+  ]);
+  expect(upstream.slice(2)).toEqual(direct.slice(-platform.length));
+  expect(upstream[0]?.outputSchema).toEqual(vendorSchema);
+  expect(upstream[1]).not.toHaveProperty("outputSchema");
+  for (const tool of [...root, ...direct]) {
+    expect(tool.outputSchema).toHaveProperty("properties.call_meta");
+  }
+  for (const { name, description } of platform) {
+    const rootDescription = root.find((t) => t.name === name)?.description;
+    expect(rootDescription).toBe(
+      makePlatformTools(true).find((t) => t.name === name)?.description,
+    );
+    expect(rootDescription).not.toBe(description);
+    expect(direct.find((t) => t.name === name)?.description).toBe(description);
+  }
 });
 const versions = [
   "2024-10-07",
