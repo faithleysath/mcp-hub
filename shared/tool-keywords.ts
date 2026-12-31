@@ -11,6 +11,8 @@ export const keywords: Record<string, string> = {
     "章节正文 段落 插图 阅读正文 读正文 看小说 章节内容 正文阅读 chapter content read text paragraphs",
   "tomato-novel.search_book_text":
     "书内搜索 全文检索 关键词 单书搜索 搜正文 找片段 search book text chapter fulltext keyword",
+  "tomato-novel.list_user_profile":
+    "读者主页 作者主页 用户主页 获赞最多 推书 作者有话说 个人讨论 user profile",
   "tomato-novel.list_community":
     "评论 书评 章评 段评 本章说 章节评论 书友圈 duanping 弹幕 回复 划线 摘录 书圈 评论详情 book club comment review chapter paragraph replies highlights bullet forum detail",
   "tomato-novel.list_messages":
@@ -18,11 +20,11 @@ export const keywords: Record<string, string> = {
   "tomato-novel.post_community":
     "发评论 评论 发书评 写书评 发段评 段评 回复评论 回复 点赞 点踩 互动 删除评论 删回复 delete comment review paragraph reply like react",
   "tomato-novel.list_shelf":
-    "书架 我的书架 在读 历史记录 分组 阅读历史 追更列表 shelf bookshelf history chase",
+    "书架 我的书架 在读 历史记录 分组 文件夹 云端书单 阅读历史 追更列表 shelf bookshelf history chase",
   "tomato-novel.update_shelf":
     "加书架 移出书架 收藏 删书 移动分组 整理书架 书架分组 加入追更 取消追更 shelf add remove update bookshelf chase",
   "tomato-novel.get_progress":
-    "阅读进度 已读章节 续读 读到哪 进度同步 已读列表 progress reading position",
+    "阅读进度 阅读统计 批量进度 已读章节 续读 读到哪 进度同步 已读列表 progress reading position",
   "tomato-novel.put_progress":
     "同步进度 更新段落进度 上传进度 保存进度 同步手机 sync progress update upload",
   "tomato-novel.list_marks":
@@ -70,7 +72,7 @@ export const keywords: Record<string, string> = {
   "netease-music.get_recommendations": "私人漫游 每日推荐 日推",
   "netease-music.get_listening_history": "听歌历史 最近播放 周榜 画像 听歌记录",
   "netease-music.list_messages":
-    "消息 私信 会话 通知 评论回复 @我 好友动态 private messages",
+    "消息 私信 会话 通知 评论回复 @我 好友动态 未读 历史评论 高赞评论 private messages",
   "netease-music.manage_cloud":
     "云盘 歌曲 上传 MP3 匹配 纠正 取消匹配 删除 upload",
   "netease-music.manage_playlist":

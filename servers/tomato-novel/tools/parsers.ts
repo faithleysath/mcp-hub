@@ -194,17 +194,27 @@ export function parseCategories(json: unknown) {
       for (const x of n) visitNode(x, depth + 1);
       return;
     }
+    const link = Object.values(node).find(
+      (v) =>
+        typeof v === "string" && v.startsWith("dragon1967://categorySearch?"),
+    );
+    if (typeof link === "string") {
+      const q = new URLSearchParams(link.slice(link.indexOf("?") + 1));
+      add(
+        q.get("categoryId"),
+        node.category_name ?? node.name ?? node.title ?? q.get("categoryName"),
+        q.get("category_type"),
+        {
+          genre_type: q.get("genreType") ?? undefined,
+          query_gender: q.get("gender") ?? undefined,
+          selected_items: q.get("selected_items") ?? undefined,
+        },
+      );
+    }
     const cid = node.category_id ?? node.categoryId ?? node.id;
     const nm = node.category_name ?? node.name ?? node.title;
     if (cid !== undefined && nm) add(cid, nm, node.category_type ?? node.type);
-    for (const key of [
-      "category_list",
-      "sub_category_list",
-      "sub_list",
-      "list",
-      "data",
-    ])
-      if (node[key]) visitNode(node[key], depth + 1);
+    for (const child of Object.values(node)) visitNode(child, depth + 1);
   };
   if (Array.isArray(tabData)) visitNode(tabData, 0);
   else if (tabData && typeof tabData === "object")
@@ -235,7 +245,7 @@ export function parseMallChannels(json: unknown) {
   const tabs = data.tab_item ?? data.channels ?? [];
   if (!Array.isArray(tabs)) return { channels: [], rank_cards: [] };
   const channels: { tab_type: number; title: string }[] = [];
-  const rank_cards: { cell_id: string; title: string }[] = [];
+  const rank_cards = [];
   const seenRank = new Set<string>();
   for (const t of asArray(tabs).map(asRecord)) {
     const title = cleanText(t.title ?? t.tab_name, 60);
@@ -246,8 +256,9 @@ export function parseMallChannels(json: unknown) {
       const cid = cell.cell_id_str ?? cell.cell_id;
       const ct = cleanText(cell.title ?? cell.cell_name, 60);
       const isRank =
-        !/猜你喜欢|推荐/.test(ct) &&
-        (/排行榜|榜单/.test(ct) || Boolean(cell.rank_with_category_data));
+        !/猜你喜欢/.test(ct) &&
+        (Boolean(cell.rank_with_category_data) ||
+          (!/推荐/.test(ct) && /排行榜|榜单/.test(ct)));
       if (
         isRank &&
         cid &&
@@ -256,7 +267,34 @@ export function parseMallChannels(json: unknown) {
         rank_cards.length < 20
       ) {
         seenRank.add(String(cid));
-        rank_cards.push({ cell_id: String(cid), title: ct });
+        const rank = asRecord(cell.rank_with_category_data);
+        const rank_algo_list = asArray(rank.rank_algo_list)
+          .map(asRecord)
+          .flatMap((x) => {
+            const algo_type = optionalInt(x.algo_type);
+            return algo_type
+              ? [{ algo_type, name: cleanText(x.algo_name ?? x.name, 32) }]
+              : [];
+          });
+        const sub_info_list = [
+          ...asArray(rank.sub_info_list),
+          ...asArray(rank.category_list).flatMap((x) =>
+            asArray(asRecord(x).sub_info_list),
+          ),
+        ]
+          .map(asRecord)
+          .flatMap((x) => {
+            const info_id = optionalInt(x.info_id);
+            return info_id === undefined
+              ? []
+              : [{ info_id, name: cleanText(x.info_name ?? x.name, 32) }];
+          });
+        rank_cards.push({
+          cell_id: String(cid),
+          title: ct,
+          ...(rank_algo_list.length ? { rank_algo_list } : {}),
+          ...(sub_info_list.length ? { sub_info_list } : {}),
+        });
       }
     }
   }
@@ -475,6 +513,8 @@ export function parseComments(
         listen_duration: optionalInt(stat.listen_duration ?? c.listen_duration),
         forwarded_count: optionalInt(stat.forwarded_count ?? c.forwarded_count),
         show_pv: optionalInt(stat.show_pv ?? c.show_pv),
+        disagree_count: optionalInt(c.disagree_count),
+        has_author_digg: optionalFlag(c.has_author_digg),
         read_item_count: optionalInt(
           asRecord(expand.extra).novelapp_read_item_cnt,
         ),

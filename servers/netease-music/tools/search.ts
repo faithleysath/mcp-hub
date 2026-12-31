@@ -101,7 +101,12 @@ export const search_music: MusicHandlers["search_music"] = async (a, c) => {
     r = await search(need(a.query), offset, limit);
   return {
     ...base,
-    ...page(r, r[key] ?? [], a, r[key.slice(0, -1) + "Count"]),
+    ...page(
+      r,
+      r[key] ?? [],
+      a,
+      mode === "podcasts" ? r.djRadiosCount : r[key.slice(0, -1) + "Count"],
+    ),
   };
 };
 export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
@@ -160,16 +165,33 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
       : {}),
   };
   const base = meta("anon");
+  if (mode === "podcasts" && a.category_id) {
+    const d = obj(
+      await c.anon.request(
+        "categoryPodcasts",
+        { cateId: a.category_id, limit, offset },
+        c.signal,
+      ),
+    );
+    return { ...base, ...page(d, d.djRadios, a, d.count) };
+  }
   if (mode === "style_songs") {
     const d = obj(
       await c.anon.request(
         "styleSongs",
-        { tagId: need(a.style_id), size: limit, cursor: offset, sort: 0 },
+        {
+          tagId: need(a.style_id),
+          size: limit,
+          cursor: a.sort === 2 ? 0 : offset,
+          sort: a.sort ?? 0,
+        },
         c.signal,
       ),
     );
     const data = obj(d.data),
       pagination = obj(data.page);
+    if (a.sort === 2)
+      return { ...base, ...slice(arr(data.songs).slice(0, 30).map(card), a) };
     return { ...base, ...page(pagination, data.songs, a, pagination.total) };
   }
   if (mode === "highquality_playlists") {

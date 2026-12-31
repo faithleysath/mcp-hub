@@ -10,7 +10,7 @@ import {
   type BookCardRow,
 } from "../../storage/library-store";
 import type { TomatoToolContext } from "../../ports";
-import { cleanText, toInt } from "../parsers";
+import { cleanText, toInt, optionalInt } from "../parsers";
 import { bindingStart, accountScope, localMeta, pickBase } from "../shared";
 import type { ToolInput } from "../../tools";
 import { asArray, asRecord, dig, type JsonRecord } from "../../protocol/json";
@@ -157,6 +157,60 @@ export async function handleListShelf(
   const view = args.view ?? "shelf";
   const offset = args.offset ?? 0;
   const limit = args.limit ?? 30;
+  if ((view === "folder_detail") !== (args.folder_id !== undefined))
+    throw new TomatoInputError("仅 folder_detail 需要 folder_id");
+  if (view === "folders" || view === "folder_detail") {
+    bindingStart(ctx);
+    if (args.group_name)
+      throw new TomatoInputError("云端文件夹与书架分组分开查询");
+    const { data, trace } = await ctx.api.usr.shelfFolders(
+      offset,
+      args.folder_id,
+    );
+    const folders = view === "folders",
+      raw = folders ? data.folder_list : data.book_list,
+      total = optionalInt(folders ? data.folder_count : data.book_count);
+    if (!Array.isArray(raw) && total !== 0)
+      throw new TomatoError("REQUEST_FAILED", "无法确认云端文件夹内容", {
+        trace,
+      });
+    const rows = asArray(raw).slice(0, Math.min(50, limit)).map(asRecord);
+    const idKey = folders ? "folder_id" : "book_id";
+    if (rows.some((x) => !/^\d{1,24}$/.test(String(x[idKey]))))
+      throw new TomatoError("REQUEST_FAILED", "文件夹或书目缺少编号", {
+        trace,
+      });
+    const next = offset + rows.length,
+      has_more =
+        rows.length > 0 &&
+        (asArray(raw).length > rows.length ||
+          data.has_more === true ||
+          (total !== undefined && next < total));
+    return {
+      view,
+      items: [],
+      ...(folders
+        ? {
+            folders: rows.map((x) => ({
+              folder_id: String(x.folder_id),
+              name: cleanText(x.folder_name, 80) || undefined,
+              book_count: optionalInt(x.book_count),
+            })),
+          }
+        : {
+            folder_books: rows.map((x) => ({
+              book_id: String(x.book_id),
+              title: cleanText(x.book_name, 100) || undefined,
+            })),
+          }),
+      total: total ?? null,
+      returned: rows.length,
+      has_more,
+      next_offset: has_more ? next : null,
+      ...writeMeta(ctx),
+      _trace: trace,
+    };
+  }
   if (view === "chase") {
     const snap = await readWithSnapshot({
       db: ctx.db,

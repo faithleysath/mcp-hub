@@ -182,7 +182,7 @@ export async function handleListCommunity(
       offset: effectiveOffset,
       limit,
       item_version: itemVersion,
-      pv: 6,
+      pv: kind === "chapter_comments" ? 7 : 6,
     },
     tier: "F3",
     windowSec: windowClean,

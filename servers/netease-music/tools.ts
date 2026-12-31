@@ -55,6 +55,13 @@ const imageFile = fileId
   .optional()
   .describe("储物柜图片编号，仅支持不超过 2 MiB 的 JPEG 或 PNG");
 
+const podcastStatus = {
+  category_id: id.optional().describe("播客分类编号"),
+  last_program_name: text.optional().describe("最近一期标题"),
+  last_program_at: num.optional().describe("最近一期发布时间戳，毫秒"),
+  new_program_count: num.optional().describe("新节目数"),
+  finished: z.boolean().optional().describe("是否完结"),
+};
 const playback = z.strictObject({
   id: id.describe("平台资源编号，保留数字字符串"),
   url: text.describe("临时播放地址，不可用时为空"),
@@ -64,6 +71,15 @@ const playback = z.strictObject({
   is_trial: z.boolean().describe("是否仅提供试听片段"),
   trial_start_ms: num.describe("试听起点，距曲首毫秒数"),
   trial_end_ms: num.describe("试听终点，距曲首毫秒数"),
+  sr: num.describe("采样率，赫兹"),
+  gain: z.number().nullable().describe("响度增益，分贝"),
+  peak: z.number().nullable().describe("响度峰值"),
+  code: num.describe("单曲状态码"),
+  payed: num.describe("付费状态码"),
+  encode_type: text.describe("编码格式"),
+  url_source: num.or(z.string()).describe("播放来源码"),
+  listen_type: num.describe("试听类型码"),
+  play_reason: text.or(z.int()).describe("播放原因或原因码"),
   actual_quality: text.describe("实际提供的音质，可能与请求不同。"),
   br: num.describe("实际码率，位每秒"),
   type: text.describe("实际音频格式"),
@@ -84,6 +100,23 @@ function fields(args: object, required: string[], optional: string[] = []) {
 }
 const paging = ["offset", "limit"],
   filters = Object.keys(filter);
+const historyComment = z.strictObject({
+  id: id.describe("评论编号"),
+  text: z.string().describe("评论摘要，按页截短"),
+  time_ms: num.describe("发表时间戳，毫秒"),
+  liked_count: num.describe("获赞数"),
+  status: num.describe("平台状态码，非零不代表公开"),
+  thread_id: text.describe("评论线程号"),
+  parent_comment_id: id.nullable().describe("父评论编号"),
+  resource: z
+    .strictObject({
+      id: id.nullable().describe("所属资源编号"),
+      type: text.describe("资源分类"),
+      name: text.describe("资源名称"),
+      artist: text.describe("首位艺人"),
+    })
+    .describe("所属资源摘要"),
+});
 export const tools = [
   readTool({
     name: "recognize_track",
@@ -252,6 +285,11 @@ export const tools = [
         tag: playlistTagSchema
           .optional()
           .describe("官方歌单标签白名单中的标签"),
+        sort: z
+          .literal([0, 1, 2])
+          .optional()
+          .describe("仅曲风歌曲，0 综合，1 最新，2 精选前三十首"),
+        category_id: id.optional().describe("仅热门播客，取播客详情的分类编号"),
         style_id: id
           .optional()
           .describe("从 styles 父项或 children 取曲风编号"),
@@ -296,6 +334,8 @@ export const tools = [
                 ...paging,
                 ...((
                   {
+                    style_songs: ["sort"],
+                    podcasts: ["category_id"],
                     playlists: ["tag", "order"],
                     highquality_playlists: ["tag"],
                     new_songs: ["area"],
@@ -326,7 +366,7 @@ export const tools = [
     name: "get_track",
     title: "歌曲详情、歌词与百科",
     description:
-      "详情与播放传歌曲编号列表，其他视图传单个编号。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+      "detail 与播放传歌曲编号列表，quality_specs 查单曲音质规格，其他单曲视图也传 track_id。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
     openWorld: true,
     input: z
       .strictObject({
@@ -334,6 +374,7 @@ export const tools = [
           .enum([
             "detail",
             "lyrics",
+            "quality_specs",
             "wiki",
             "relations",
             "similar",
@@ -347,6 +388,22 @@ export const tools = [
           .boolean()
           .optional()
           .describe("是否加查逐字时间轴和对应译文、罗马音"),
+        immerse_type: z
+          .enum([
+            "aac",
+            "aac2",
+            "ste",
+            "ste2",
+            "ste3",
+            "c513",
+            "c51",
+            "c512",
+            "vi",
+            "vi2",
+            "bi2",
+          ])
+          .optional()
+          .describe("仅 sky 或 vivid 播放，取 quality_specs 中对应的 it 变体"),
         quality: z
           .enum([
             "standard",
@@ -357,14 +414,22 @@ export const tools = [
             "jyeffect",
             "sky",
             "jymaster",
+            "dolby",
+            "vivid",
           ])
           .optional()
-          .describe("播放请求音质"),
+          .describe(
+            "请求档位，sky 为空间音频，dolby 为杜比，vivid 为臻音全景声",
+          ),
       })
       .refine(
         (a) =>
           a.view === "playback_url"
-            ? fields(a, ["track_ids"], ["quality"]) &&
+            ? fields(a, ["track_ids"], ["quality", "immerse_type"]) &&
+              (!a.immerse_type ||
+                (/^(vi|vi2|bi2)$/.test(a.immerse_type)
+                  ? a.quality === "vivid"
+                  : a.quality === "sky")) &&
               (a.track_ids?.length ?? 0) <= 5
             : a.view === "detail"
               ? fields(a, ["track_ids"])
@@ -378,6 +443,23 @@ export const tools = [
     output: z.strictObject({
       ...base,
       items: z.array(card).optional().describe("本页资源卡片"),
+      specs: z
+        .array(
+          z.strictObject({
+            level: z.string().describe("上游档位，sks 和 vis 的每个变体各一行"),
+            br: num.describe("码率，位每秒"),
+            fid: z
+              .union([z.int(), id])
+              .nullable()
+              .describe("文件标识，可能为零"),
+            size: num.describe("文件字节数"),
+            vd: z.number().nullable().describe("音量差"),
+            sr: num.describe("采样率，赫兹"),
+            it: text.describe("空间音频变体"),
+          }),
+        )
+        .optional()
+        .describe("quality_specs 返回单曲非空音质规格，不代表本人有播放权限"),
       playback: z
         .array(playback)
         .optional()
@@ -539,7 +621,18 @@ export const tools = [
           "分享链接中的类型。song 对应歌曲，program 对应单集，djradio 对应播客。",
         ),
       id: id.optional().describe("平台资源编号，保留数字字符串"),
-      entity: card.optional().describe("目标资源的详情卡片"),
+      entity: card
+        .extend({
+          ...podcastStatus,
+          podcast_id: id.optional().describe("单集所属播客编号"),
+          podcast_name: text.optional().describe("所属播客名"),
+          sub_type: text.optional().describe("专辑版本类型"),
+          paid: z.boolean().optional().describe("平台标记的专辑付费状态"),
+          certification: text.optional().describe("歌手认证头衔"),
+          artist_uid: id.optional().describe("歌手入驻账号编号"),
+        })
+        .optional()
+        .describe("目标资源的详情卡片"),
       playback: z
         .strictObject({
           id: id.describe("平台资源编号，保留数字字符串"),
@@ -561,10 +654,14 @@ export const tools = [
     input: z
       .strictObject({
         view: z.enum(["comments", "replies"]).describe("查看内容"),
-        resource_type: kind.describe(
-          "评论所属资源类型，歌曲选 track，节目单集选 episode。",
-        ),
-        id: target,
+        resource_type: kind
+          .or(z.literal("event"))
+          .describe("歌曲用 track，单集用 episode，动态用 event"),
+        id: target
+          .or(z.string().regex(/^A_EV_2_\d{1,24}_\d{1,24}$/))
+          .describe(
+            "动态须传 list_messages 返回的完整 thread_id，其他类型传资源编号",
+          ),
         sort: z
           .enum(["recommended", "hot", "latest"])
           .optional()
@@ -582,6 +679,7 @@ export const tools = [
       })
       .refine(
         (a) =>
+          (a.resource_type === "event") === a.id.startsWith("A_EV_2_") &&
           (a.view === "replies") === (a.parent_id !== undefined) &&
           (a.view === "comments" || !a.sort),
         "请核对所选分支的参数与确认条件",
@@ -708,11 +806,17 @@ export const tools = [
             "podcasts",
             "follows",
             "followers",
+            "mvs",
             "cloud",
           ])
           .describe("查看内容"),
         ...page,
         ...filter,
+        query: query
+          .optional()
+          .describe(
+            "红心按关键词筛选，云盘只筛当前页，空页仍按 next_offset 续查",
+          ),
         uid: id
           .optional()
           .describe("仅 playlists 可传，匿名查指定用户公开歌单"),
@@ -730,12 +834,20 @@ export const tools = [
                   ? [...paging, ...filters]
                   : a.view === "playlists"
                     ? [...paging, "uid"]
-                    : paging,
+                    : a.view === "cloud"
+                      ? [...paging, "query"]
+                      : paging,
               )),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
       ...list,
+      podcast_updates: z
+        .array(
+          z.strictObject({ id: id.describe("播客编号"), ...podcastStatus }),
+        )
+        .optional()
+        .describe("订阅播客本页更新情况"),
       used_bytes: num.optional().describe("云盘已用字节数"),
       max_bytes: num.optional().describe("云盘容量，字节"),
     }),
@@ -769,8 +881,8 @@ export const tools = [
     name: "get_listening_history",
     title: "听歌排行、记录与画像",
     description:
-      "查询近期播放、周榜、累计排行。画像按累计排行样本的播放次数统计艺人，合唱各计全额，不代表完整历史。",
-    openWorld: false,
+      "近期播放仅限本人，排行与画像可查平台允许公开的指定用户。画像按排行样本统计，合唱艺人各计全额，缺发行时间的歌曲不计年代。",
+    openWorld: true,
     input: z
       .strictObject({
         view: z
@@ -784,27 +896,61 @@ export const tools = [
             "profile",
           ])
           .describe("查看内容"),
+        uid: id.optional().describe("仅排行或画像，省略查本人"),
+        scope: z
+          .enum(["top_week", "top_all"])
+          .optional()
+          .describe("仅画像，选本周或累计排行，默认累计"),
         ...page,
       })
       .refine(
-        (a) => a.view !== "profile" || fields(a, []),
+        (a) =>
+          a.view === "profile"
+            ? fields(a, [], ["uid", "scope"])
+            : fields(
+                a,
+                [],
+                a.view.startsWith("top_") ? [...paging, "uid"] : paging,
+              ),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
       ...list,
-      scope: z.literal("top_all").optional().describe("累计排行样本"),
+      scope: z
+        .enum(["top_week", "top_all"])
+        .optional()
+        .describe("实际排行样本"),
+      top_albums: z
+        .array(
+          z.strictObject({
+            id: id.describe("专辑编号"),
+            name: z.string().describe("专辑名"),
+            plays: z.int().describe("播放次数"),
+          }),
+        )
+        .optional()
+        .describe("播放最多的五张专辑"),
+      decades: z
+        .array(
+          z.strictObject({
+            decade: z.int().describe("年代起始年份"),
+            plays: z.int().describe("播放次数"),
+          }),
+        )
+        .optional()
+        .describe("按发行年代汇总"),
       total_plays: z.int().optional().describe("样本播放总次数，合唱只计一次"),
       top_tracks: z
         .array(
           z.strictObject({
             id: id.describe("平台资源编号，保留数字字符串"),
             name: z.string().describe("资源展示名"),
-            play_count: z.int().describe("本人在统计样本中的播放次数"),
+            play_count: z.int().describe("样本用户播放次数"),
           }),
         )
         .optional()
         .describe("样本中播放次数最高的五首"),
-      sample_size: z.int().optional().describe("本次累计排行样本的曲目数。"),
+      sample_size: z.int().optional().describe("本次排行样本的曲目数。"),
       artists: z
         .array(
           z.strictObject({
@@ -824,20 +970,24 @@ export const tools = [
     name: "list_messages",
     title: "消息中心与动态",
     description:
-      "只读查看收到的评论回复、@我、通知、私信会话与历史或好友动态。摘要最多四百字，不缓存。查私信历史时用会话中的 peer_uid，翻页沿用原视图和用户。",
+      "查未读、本人发表的历史评论与首页高赞、互动消息、私信和动态，摘要不缓存。查私信历史时用会话中的 peer_uid，翻页沿用原视图和用户。",
     openWorld: true,
     input: z
       .strictObject({
         view: z
           .enum([
             "comments",
+            "unread",
+            "comment_history",
             "forwards",
             "notices",
             "private_users",
             "private_history",
             "events",
           ])
-          .describe("依次为评论回复、@我、通知、私信会话、私信历史、好友动态"),
+          .describe(
+            "comments 查收到的回复，comment_history 查本人发表的评论，forwards 查 @我，unread 查未读汇总且不分页",
+          ),
         uid: id.optional().describe("仅私信历史必填，对方用户编号"),
         cursor: z
           .string()
@@ -845,15 +995,17 @@ export const tools = [
           .max(1024)
           .optional()
           .describe("上一页返回的 next_cursor"),
-        limit: limit.describe("每页条数，默认二十条"),
+        limit: limit.describe("历史评论每页至多十五条，其余列表默认二十条"),
       })
       .refine(
         (a) =>
-          fields(a, a.view === "private_history" ? ["uid"] : [], [
-            "cursor",
-            "limit",
-          ]),
-        "仅查询私信历史时须提供对方用户编号",
+          a.view === "unread"
+            ? fields(a, [])
+            : fields(a, a.view === "private_history" ? ["uid"] : [], [
+                "cursor",
+                "limit",
+              ]),
+        "未读汇总不分页，仅私信历史须提供对方编号",
       ),
     output: z.strictObject({
       ...base,
@@ -874,6 +1026,12 @@ export const tools = [
               })
               .optional()
               .describe("关联或分享资源，仅保留编号、名称和类型或上游类型码"),
+            thread_id: text.optional().describe("动态评论线程号"),
+            pic_count: num.optional().describe("动态图片数"),
+            liked: z.boolean().optional().describe("本人是否点赞动态"),
+            be_replied_content: text.optional().describe("被回复内容摘要"),
+            parent_comment_id: id.nullable().optional().describe("父评论编号"),
+            resource_type: text.optional().describe("被评论的资源类型"),
             liked_count: num.optional().describe("动态点赞数"),
             comment_count: num.optional().describe("动态评论数"),
             share_count: num.optional().describe("动态分享数"),
@@ -884,7 +1042,27 @@ export const tools = [
             unread: num.optional().describe("会话未读消息数"),
           }),
         )
-        .describe("当前页消息或动态摘要"),
+        .describe(
+          "当前页消息或动态摘要，历史评论看 history，未读汇总看 unread",
+        ),
+      history: z
+        .array(historyComment)
+        .optional()
+        .describe("本人历史评论，按时间续页"),
+      hot_comments: z
+        .array(historyComment)
+        .optional()
+        .describe("首页平台精选高赞，最多十五条，不保证覆盖全部历史"),
+      comment_count: num.optional().describe("上游报告的历史评论条数"),
+      unread: z
+        .strictObject({
+          comments: num.describe("评论未读数"),
+          mentions: num.describe("提及未读数"),
+          notices: num.describe("通知未读数"),
+          private_messages: num.describe("私信未读数"),
+        })
+        .optional()
+        .describe("未读汇总，缺失时为空"),
       new_count: num.optional().describe("当前视图的新消息数"),
       next_cursor: text.describe("仅在同视图、同一用户下续页。"),
     }),
@@ -1102,7 +1280,7 @@ export const tools = [
     name: "update_library",
     title: "红心、收藏与头像管理",
     description:
-      "设置歌曲红心或歌单、歌手、专辑、播客的收藏状态。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
+      "设置歌曲红心或歌单、歌手、专辑、播客、MV 的收藏状态，先确认目标与操作。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -1122,6 +1300,8 @@ export const tools = [
             "unsubscribe_album",
             "subscribe_podcast",
             "unsubscribe_podcast",
+            "subscribe_mv",
+            "unsubscribe_mv",
           ])
           .describe("设置收藏状态或更换头像"),
         id: target.optional().describe("红心或收藏操作的目标资源编号"),

@@ -280,6 +280,8 @@ export const update_library: MusicHandlers["update_library"] = async (a, c) => {
       unsubscribe_album: "unsubscribeAlbum",
       subscribe_playlist: "subscribePlaylist",
       unsubscribe_playlist: "unsubscribePlaylist",
+      subscribe_mv: "subscribeMv",
+      unsubscribe_mv: "unsubscribeMv",
       subscribe_podcast: "subscribePodcast",
       unsubscribe_podcast: "unsubscribePodcast",
     } as const
@@ -287,11 +289,13 @@ export const update_library: MusicHandlers["update_library"] = async (a, c) => {
   try {
     await u.api.request(
       endpoint,
-      action.endsWith("_artist")
-        ? { artistId: id, artistIds: JSON.stringify([id]) }
-        : action.endsWith("_podcast")
-          ? { rid: id }
-          : { id },
+      action.endsWith("_mv")
+        ? { mvId: id, mvIds: JSON.stringify([id]) }
+        : action.endsWith("_artist")
+          ? { artistId: id, artistIds: JSON.stringify([id]) }
+          : action.endsWith("_podcast")
+            ? { rid: id }
+            : { id },
       c.signal,
     );
   } finally {

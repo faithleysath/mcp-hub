@@ -17,6 +17,7 @@ import {
   handleGetDirectory,
   handleSearchBookText,
 } from "./public/book-chapter";
+import { handleUserProfile } from "./profile";
 import { handleListCommunity } from "./public/community-read";
 import { handleGetProgress, handlePutProgress } from "./user/progress";
 import { handleListMarks, handleListMessages } from "./user/marks-messages";
@@ -59,6 +60,9 @@ export async function executeTomatoTool<N extends ToolName>(
         args as ToolArgs<"search_book_text">,
         ctx,
       );
+      break;
+    case "list_user_profile":
+      raw = await handleUserProfile(args as ToolArgs<"list_user_profile">, ctx);
       break;
     case "list_community":
       raw = await handleListCommunity(args as ToolArgs<"list_community">, ctx);

@@ -176,6 +176,28 @@ export async function handleDiscoverCatalog(
     );
   if (mode === "category_books" && !args.selection?.category_id)
     throw new TomatoInputError("selection.category_id 不能为空");
+  const {
+    query_gender,
+    book_status,
+    sort_by,
+    cell_gender,
+    list_gender,
+    genre_tab,
+    algo_type,
+    rank_sub_info_id,
+  } = args;
+  const category = { query_gender, book_status, sort_by },
+    rank = { cell_gender, list_gender, genre_tab, algo_type, rank_sub_info_id };
+  if (mode !== "rank" && Object.values(rank).some((v) => v !== undefined))
+    throw new TomatoInputError("子榜参数仅用于 rank");
+  if (
+    mode !== "category_books" &&
+    Object.values(category).some((v) => v !== undefined)
+  )
+    throw new TomatoInputError("分类筛选仅用于 category_books");
+  const filters = Object.fromEntries(
+    Object.entries({ ...category, ...rank }).filter(([, v]) => v !== undefined),
+  );
   const isCat = mode === "categories";
   const isUser = mode === "mall" && Boolean(args.personalized);
   const windowSec = isCat ? FRESHNESS_SECONDS.day : FRESHNESS_SECONDS.fiveMin;
@@ -204,9 +226,10 @@ export async function handleDiscoverCatalog(
       personalized: Boolean(args.personalized),
       tab_type: args.tab_type,
       cell_id: args.cell_id ?? "",
+      ...filters,
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 3,
+      pv: 4,
     },
     tier: isCat ? "F1" : "F4",
     windowSec,
@@ -221,13 +244,15 @@ export async function handleDiscoverCatalog(
         personalized: Boolean(args.personalized),
         ...(args.tab_type !== undefined ? { tab_type: args.tab_type } : {}),
         ...(args.cell_id ? { cell_id: args.cell_id } : {}),
+        ...filters,
         offset: args.offset ?? 0,
         limit: args.limit ?? 15,
       });
       const payload: Record<string, unknown> = {};
       const j = asRecord(r.json);
       let count = 0;
-      let meaningful = false;
+      let meaningful = false,
+        moreCards = false;
       if (isCat) {
         payload.categories = parseCategories(j);
         count = (payload.categories as unknown[]).length;
@@ -237,7 +262,9 @@ export async function handleDiscoverCatalog(
         mode === "mall" ||
         mode === "rank"
       ) {
-        const cards = bookCards(j).slice(0, args.limit ?? 15);
+        const allCards = bookCards(j);
+        const cards = allCards.slice(0, args.limit ?? 15);
+        moreCards = allCards.length > cards.length;
         if (cards.length) {
           if (signal.aborted)
             throw new TomatoError("INTERRUPTED", "Request cancelled");
@@ -250,6 +277,7 @@ export async function handleDiscoverCatalog(
           const { channels, rank_cards } = parseMallChannels(j);
           payload.channels = channels;
           payload.rank_cards = rank_cards;
+          meaningful ||= rank_cards.length > 0 || channels.length > 0;
         }
       } else {
         const raw =
@@ -277,7 +305,18 @@ export async function handleDiscoverCatalog(
         count = (payload.short_stories as unknown[]).length;
         meaningful = count > 0;
       }
-      const hasMore = count >= (args.limit ?? 15) && mode !== "categories";
+      const upstreamMore =
+        mode === "category_books"
+          ? dig(j, "data", "has_more")
+          : mode === "rank"
+            ? dig(j, "data", "cell_view", "has_more")
+            : undefined;
+      const hasMore =
+        count > 0 &&
+        mode !== "categories" &&
+        (typeof upstreamMore === "boolean"
+          ? upstreamMore || moreCards
+          : count >= (args.limit ?? 15));
       return {
         value: {
           ...payload,

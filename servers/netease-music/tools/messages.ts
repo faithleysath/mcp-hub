@@ -8,6 +8,7 @@ import { MusicError } from "../errors";
 import type { MusicHandlers } from "../tools";
 import {
   arr,
+  array,
   int,
   trimSummaries,
   meta,
@@ -36,13 +37,64 @@ function plain(value: unknown) {
     return "";
   return str(value, 400).replace(/[\uD800-\uDBFF]$/, "");
 }
+function resourceType(v: unknown) {
+  return (
+    (
+      {
+        0: "playlist",
+        1: "episode",
+        2: "event",
+        3: "album",
+        4: "track",
+        5: "mv",
+        14: "podcast",
+        62: "video",
+      } as Record<number, string>
+    )[int(v) ?? -1] ?? null
+  );
+}
+function threadId(v: unknown) {
+  return typeof v === "string" &&
+    /^[AR]_[A-Z]{2}_\d{1,3}_\d{1,24}(_\d{1,24})?$/.test(v)
+    ? v
+    : null;
+}
+function historyComment(raw: unknown) {
+  const x = obj(raw),
+    info = summary(x.resourceInfo),
+    thread_id = threadId(x.threadId);
+  return {
+    id: rid(x.commentId),
+    text: plain(x.content),
+    time_ms: int(x.time),
+    liked_count: int(x.likedCount),
+    status: int(x.status),
+    parent_comment_id: optionalId(x.parentCommentId),
+    thread_id,
+    resource: {
+      type: resourceType(x.resourceType),
+      id: optionalId(info.id ?? thread_id?.split("_")[3]),
+      name: str(plain(info.name), 48) || null,
+      artist: str(plain(obj(array(info.artists)[0]).name), 32) || null,
+    },
+  };
+}
 function resourceSummary(view: string, x: Row, body: Row, nested: Row) {
   const source = view === "forwards" ? nested : body;
-  for (const type of ["song", "playlist", "album"]) {
+  for (const type of [
+    "song",
+    "playlist",
+    "album",
+    "mv",
+    "program",
+    "djRadio",
+    "event",
+    "video",
+  ]) {
     const item = obj(source[type]),
-      id = optionalId(item.id);
-    if (id && plain(item.name))
-      return { type, id, name: str(plain(item.name), 80) };
+      id = optionalId(item.id ?? item.vid);
+    if (id || (type === "video" && plain(item.title)))
+      return { type, id, name: str(plain(item.name) || plain(item.title), 80) };
   }
   const resource =
     view === "forwards" ? obj(nested.resource) : view === "comments" ? x : null;
@@ -96,8 +148,18 @@ function item(view: string, x: Row, self: string) {
     author: str(author.nickname) || null,
     author_id,
     ...(resource ? { resource } : {}),
+    ...(view === "comments"
+      ? {
+          be_replied_content: str(plain(x.beRepliedContent), 64) || null,
+          parent_comment_id: optionalId(x.parentCommentId),
+          resource_type: resourceType(x.resourceType ?? body.resourceType),
+        }
+      : {}),
     ...(view === "events"
       ? {
+          thread_id: threadId(info.threadId ?? x.threadId),
+          pic_count: Array.isArray(x.pics) ? x.pics.length : null,
+          liked: typeof info.liked === "boolean" ? info.liked : undefined,
           liked_count: int(info.likedCount),
           comment_count: int(info.commentCount),
           share_count: int(info.shareCount),
@@ -120,7 +182,7 @@ function item(view: string, x: Row, self: string) {
 export const list_messages: MusicHandlers["list_messages"] = async (a, c) => {
   const u = user(c),
     { view, limit = 20 } = a;
-  const scope = [view, a.uid].join(":"),
+  const scope = [view, view === "comment_history" ? u.id : a.uid].join(":"),
     byOffset = view === "forwards" || view === "private_users";
   let cursor: number | undefined;
   if (a.cursor) {
@@ -134,6 +196,59 @@ export const list_messages: MusicHandlers["list_messages"] = async (a, c) => {
     }
   }
   const offset = cursor ?? 0;
+  if (view === "unread") {
+    const d = obj(await u.api.request("unread", {}, c.signal));
+    return {
+      ...meta("user"),
+      items: [],
+      next_cursor: null,
+      unread: {
+        comments: int(d.comment),
+        mentions: int(d.forward),
+        notices: int(d.notice),
+        private_messages: int(d.msg),
+      },
+    };
+  }
+  if (view === "comment_history") {
+    const size = Math.min(limit, 15);
+    const d = obj(
+      obj(
+        await u.api.request(
+          "commentHistory",
+          {
+            user_id: u.id,
+            time: cursor ?? 0,
+            limit: size,
+            compose_hot_comment: "true",
+            compose_reminder: "true",
+          },
+          c.signal,
+        ),
+      ).data,
+    );
+    if (!Array.isArray(d.comments) && !Array.isArray(d.hotComments))
+      throw new MusicError("INVALID_RESPONSE");
+    const rows = array(d.comments),
+      history = rows.slice(0, size).map(historyComment),
+      hot = cursor ? [] : array(d.hotComments).slice(0, 15).map(historyComment);
+    trimSummaries([...history, ...hot], "text");
+    const value = history.at(-1)?.time_ms;
+    return {
+      ...meta("user"),
+      items: [],
+      history,
+      ...(!cursor ? { hot_comments: hot } : {}),
+      comment_count: int(d.commentCount),
+      next_cursor:
+        (d.hasMore || rows.length > size) &&
+        value &&
+        value > 0 &&
+        (!cursor || value < cursor)
+          ? encodeCursor({ scope, value })
+          : null,
+    };
+  }
   const request = () => {
     switch (view) {
       case "comments":

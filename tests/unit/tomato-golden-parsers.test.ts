@@ -12,6 +12,8 @@ import {
   parseHighlights,
   parseHotTerms,
   parseMallChannels,
+  parseCategories,
+  bookCards,
   parseSearchBooks,
   parseTopics,
 } from "../../servers/tomato-novel/tools/parsers";
@@ -221,6 +223,80 @@ describe("tomato golden fixtures from live upstream shapes", () => {
     expect(t[0]!.title.length).toBeGreaterThan(0);
   });
 
+  it("reads dynamic rank choices, both rank containers, category links and flat chapter metrics", () => {
+    const config = {
+      rank_algo_list: [{ algo_type: 104, algo_name: "口碑" }],
+      category_list: [{ sub_info_list: [{ info_id: 37, info_name: "穿越" }] }],
+    };
+    const data = {
+      tab_item: [
+        {
+          cell_data: [
+            {
+              cell_id_str: "7098235271900037133",
+              title: "排行榜",
+              rank_with_category_data: config,
+            },
+          ],
+        },
+      ],
+    };
+    expect(parseMallChannels({ data }).rank_cards[0]).toMatchObject({
+      cell_id: "7098235271900037133",
+      rank_algo_list: [{ algo_type: 104 }],
+      sub_info_list: [{ info_id: 37 }],
+    });
+    for (const key of ["cell_data", "book_data"])
+      expect(
+        bookCards({
+          data: {
+            cell_view: {
+              [key]: [{ book_id: "7072222222222222222", book_name: "示例" }],
+            },
+          },
+        })[0]?.book_id,
+      ).toBe("7072222222222222222");
+    expect(
+      parseCategories({
+        data: {
+          category_tab_data: {
+            male: {
+              list: [
+                {
+                  name: "都市",
+                  schema:
+                    "dragon1967://categorySearch?categoryId=1&gender=2&selected_items=10",
+                },
+              ],
+            },
+          },
+        },
+      })[0]?.selection,
+    ).toMatchObject({
+      category_id: "1",
+      query_gender: "2",
+      selected_items: "10",
+    });
+    expect(
+      parseComments({
+        data: {
+          comment: [
+            {
+              comment_id: "123",
+              text: "test",
+              has_author_digg: false,
+              service_id: 4,
+              disagree_count: 0,
+            },
+          ],
+        },
+      }).comments[0],
+    ).toMatchObject({
+      has_author_digg: false,
+      service_id: 4,
+      disagree_count: 0,
+    });
+  });
   it("parses mall rank cards excluding recommendation cards and hot search_tag_data", () => {
     const mc = parseMallChannels({
       data: {

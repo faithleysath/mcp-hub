@@ -125,6 +125,99 @@ afterAll(async () => {
   await mf?.dispose();
 });
 
+it("pages overlong profile responses, sorts across pages and reports incomplete rankings", async () => {
+  const profile = vi.fn(
+    async ({ tab, cursor }: { tab?: number; cursor: string }) => ({
+      tabs: [{ name: "讨论", tab_type: 17, sub_tabs: [] }],
+      trace: [],
+      items: !tab
+        ? []
+        : (cursor ? [9] : [1, 3]).map((n) => ({
+            id: String(n),
+            data_type: 4,
+            text: "",
+            digg_count: n,
+          })),
+      scanned: cursor ? 1 : 2,
+      more: !cursor,
+      cursor: "next",
+    }),
+  );
+  const ctx = makeCtx({ pub: { userProfile: profile } });
+  const def = tomatoTools.find((t) => t.name === "list_user_profile")!;
+  const call = async (args: object) =>
+    def.output.parse(
+      (
+        await executeTomatoTool(
+          "list_user_profile",
+          def.inputSchemaObj.parse({ user_id: "88", limit: 1, ...args }),
+          ctx,
+        )
+      ).data,
+    );
+  expect(await call({ view: "most_liked", max_pages: 1 })).toMatchObject({
+    complete: false,
+    items: [{ digg_count: 3 }],
+  });
+  expect(await call({ view: "most_liked" })).toMatchObject({
+    complete: true,
+    items: [{ digg_count: 9 }],
+    scanned: 3,
+  });
+  const a = { view: "items", tab_type: 17 };
+  const page = await call(a);
+  expect(await call({ ...a, cursor: page.next_cursor })).toMatchObject({
+    items: [{ id: "3" }],
+  });
+  await expect(
+    call({ ...a, tab_type: 18, cursor: page.next_cursor }),
+  ).rejects.toThrow();
+});
+it("returns real-time progress units, single book statistics and folder pages", async () => {
+  const ctx = makeCtx({
+    usr: {
+      progressList: async () => ({
+        list: [
+          {
+            book_id: "1",
+            item_id: "2",
+            progress_rate: "0.3",
+            item_progress_rate: "88.5",
+          },
+        ],
+        trace: [],
+      }),
+      readStatDetail: async () => ({
+        data: { read_day: 4, word_num: 123 },
+        trace: [],
+      }),
+      shelfFolders: async (_: number, id?: string) => ({
+        data: id ? { book_list: [{ book_id: "1" }] } : { folder_count: 0 },
+        trace: [],
+      }),
+    },
+  });
+  const batch = await handleGetProgress({ book_ids: ["1", "3"] }, ctx);
+  await checkOutput("get_progress", batch);
+  expect(batch).toMatchObject({
+    items: [{ progress_rate: 0.3, item_progress_rate: 88.5 }],
+  });
+  const stat = await handleGetProgress(
+    { view: "read_stat_detail", book_id: "1" },
+    ctx,
+  );
+  await checkOutput("get_progress", stat);
+  expect(stat).toMatchObject({ read_stat_detail: { read_day: 4 } });
+  const folders = await handleListShelf({ view: "folders" }, ctx);
+  await checkOutput("list_shelf", folders);
+  expect(folders).toMatchObject({ folders: [], total: 0 });
+  const detail = await handleListShelf(
+    { view: "folder_detail", folder_id: "4" },
+    ctx,
+  );
+  await checkOutput("list_shelf", detail);
+  expect(detail).toMatchObject({ folder_books: [{ book_id: "1" }] });
+});
 it("get_progress(view=book) backfills via progressList('books') and maps paragraph vs chapter precision", async () => {
   const bookId = nextBookId();
   const itemId = nextItemId();

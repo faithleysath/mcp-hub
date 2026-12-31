@@ -43,6 +43,258 @@ const range = (size: number) =>
   Array.from({ length: size }, (_, i) => String(i + 1));
 const schema = (name: string) =>
   tools.find((t) => t.name === name)!.inputSchemaObj;
+it("projects history, unread and shared events without leaking private metadata", async () => {
+  const { ctx, db } = setup();
+  const row = {
+    commentId: 5,
+    time: 99,
+    likedCount: 42,
+    content: "hello",
+    resourceType: 4,
+    threadId: "R_SO_4_77",
+    resourceInfo: JSON.stringify({
+      name: "song",
+      artists: [{ name: "artist" }],
+      avatarUrl: "private-marker",
+    }),
+    ipLocation: "private-marker",
+  };
+  const request = vi.fn(async (key: string, args: Input) => {
+    if (key === "unread") return { comment: 0, msg: 2 };
+    if (key === "events")
+      return {
+        event: [
+          {
+            id: 2,
+            pics: [{}],
+            info: { threadId: "A_EV_2_2_3", liked: true },
+            json: JSON.stringify({ program: { id: 3, name: "test" } }),
+          },
+        ],
+      };
+    if (key === "msgComments")
+      return {
+        comments: [{ ...row, parentCommentId: 8, beRepliedContent: "parent" }],
+      };
+    return {
+      data: args.time
+        ? { comments: null, hotComments: null }
+        : { hasMore: true, comments: [row], hotComments: Array(15).fill(row) },
+    };
+  });
+  ctx.user!.api = { request };
+  try {
+    const call = async (args: Parameters<typeof handlers.list_messages>[0]) => {
+      const value = await handlers.list_messages(args, ctx);
+      tools.find((t) => t.name === "list_messages")!.output.parse(value);
+      expect(JSON.stringify(value)).not.toContain("private-marker");
+      return value;
+    };
+    const first = await call({ view: "comment_history" });
+    expect(first.hot_comments).toHaveLength(15);
+    expect(first.history?.[0]).toMatchObject({
+      liked_count: 42,
+      resource: { type: "track", id: "77", artist: "artist" },
+    });
+    expect(request.mock.calls[0]).toMatchObject([
+      "commentHistory",
+      expect.objectContaining({
+        user_id: "3",
+        time: 0,
+        compose_hot_comment: "true",
+        compose_reminder: "true",
+      }),
+      expect.anything(),
+    ]);
+    await expect(
+      call({ view: "comment_history", cursor: first.next_cursor! }),
+    ).rejects.toThrow("INVALID_RESPONSE");
+    expect(request.mock.calls.at(-1)?.[1].time).toBe(99);
+    expect((await call({ view: "unread" })).unread).toMatchObject({
+      comments: 0,
+      private_messages: 2,
+      notices: null,
+    });
+    expect((await call({ view: "comments" })).items[0]).toMatchObject({
+      parent_comment_id: "8",
+      be_replied_content: "parent",
+      resource_type: "track",
+    });
+    expect((await call({ view: "events" })).items[0]).toMatchObject({
+      resource: { type: "program" },
+      thread_id: "A_EV_2_2_3",
+      pic_count: 1,
+      liked: true,
+    });
+  } finally {
+    db.close();
+  }
+});
+it("keeps music specifications separate, respects selected pages and uses only mocked MV writes", async () => {
+  const { ctx, db } = setup();
+  const songs = range(30).map((id) => ({ id, name: "song" + id }));
+  const data: Record<string, unknown> = {
+    styleSongs: { data: { songs, page: { more: true } } },
+    categoryPodcasts: { djRadios: songs.slice(0, 14), count: 1000 },
+    search: { result: { djRadios: songs.slice(0, 10), djRadiosCount: 10 } },
+    qualitySpecs: {
+      data: {
+        songId: "1",
+        l: { br: 128001, fid: 0, vd: -4.3, sr: 44100, bitDepth: 99 },
+        sks: [{ it: "ste" }],
+        vis: [{ it: "vi" }],
+      },
+    },
+    playback_url: {
+      data: [
+        {
+          id: 1,
+          code: 403,
+          sr: 48000,
+          peak: 0.6,
+          gain: -2.5,
+          freeTrialPrivilege: { listenType: 1 },
+        },
+      ],
+    },
+    savedMvs: { data: [{ id: 7, name: "mv" }] },
+    subscribeMv: {},
+    unsubscribeMv: {},
+    cloud: {
+      data: songs.slice(0, 2),
+      size: "120",
+      maxSize: "9007199254740993",
+      hasMore: true,
+    },
+    history: {
+      weekData: [
+        {
+          playCount: 5,
+          song: {
+            id: 2,
+            al: { id: 6, name: "sample" },
+            publishTime: Date.UTC(2018, 0, 1),
+          },
+        },
+      ],
+    },
+    episode: { program: { id: 3, name: "ep", radio: { id: 6, name: "show" } } },
+    artist: {
+      artist: { id: 3, name: "a" },
+      identify: { imageDesc: "singer" },
+      user: { userId: 8 },
+    },
+    album: { album: { id: 3, subType: "live", paid: false }, songs: [] },
+    comments: { data: { comments: [], hasMore: false } },
+  };
+  const request = vi.fn(async (key: string, _args: Input) => data[key]);
+  ctx.anon = { request };
+  ctx.user!.api = { request };
+  const call = async (name: keyof typeof handlers, args: object) => {
+    const def = tools.find((t) => t.name === name)!;
+    return def.output.parse(
+      await handlers[name](def.inputSchemaObj.parse(args) as never, ctx),
+    );
+  };
+  try {
+    expect(
+      await call("discover_music", {
+        mode: "style_songs",
+        style_id: "1",
+        offset: 29,
+        limit: 5,
+        sort: 2,
+      }),
+    ).toMatchObject({
+      items: [{ id: "30" }],
+      next_offset: null,
+      total_count: 30,
+    });
+    expect(
+      await call("discover_music", {
+        mode: "podcasts",
+        category_id: "6",
+        limit: 10,
+      }),
+    ).toMatchObject({
+      total_count: 1000,
+      next_offset: 10,
+      items: expect.any(Array),
+    });
+    expect(request.mock.calls.at(-1)?.[1]).toMatchObject({ cateId: "6" });
+    expect(
+      await call("search_music", { mode: "podcasts", query: "show", limit: 2 }),
+    ).toMatchObject({ total_count: 10 });
+    const specs = await call("get_track", {
+      view: "quality_specs",
+      track_id: "1",
+    });
+    expect(specs).toMatchObject({
+      specs: [{ fid: 0, vd: -4.3 }, { it: "ste" }, { it: "vi" }],
+    });
+    expect(JSON.stringify(specs)).not.toContain("bitDepth");
+    expect(
+      await call("get_track", {
+        view: "playback_url",
+        track_ids: ["1"],
+        quality: "vivid",
+        immerse_type: "vi",
+      }),
+    ).toMatchObject({
+      playback: [{ url: null, code: 403, sr: 48000, listen_type: 1 }],
+    });
+    expect(request.mock.calls.at(-1)?.[1]).toMatchObject({
+      encodeType: "mp3",
+      immerseType: "vi",
+    });
+    expect(
+      await call("list_library", { view: "cloud", query: "song2" }),
+    ).toMatchObject({
+      items: [{ id: "2" }],
+      used_bytes: 120,
+      max_bytes: null,
+      next_offset: 20,
+    });
+    expect(await call("list_library", { view: "mvs" })).toMatchObject({
+      items: [{ id: "7" }],
+    });
+    for (const action of ["subscribe", "unsubscribe"]) {
+      await call("update_library", { action: action + "_mv", id: "7" });
+      expect(request.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+        action + "Mv",
+        { mvId: "7", mvIds: '["7"]' },
+      ]);
+    }
+    expect(
+      await call("get_listening_history", {
+        view: "profile",
+        uid: "4",
+        scope: "top_week",
+      }),
+    ).toMatchObject({
+      scope: "top_week",
+      top_albums: [{ id: "6", plays: 5 }],
+      decades: [{ decade: 2010, plays: 5 }],
+    });
+    expect(request.mock.calls.at(-1)?.[1]).toEqual({ uid: "4", type: 1 });
+    for (const [view, entity] of Object.entries({
+      artist: { artist_uid: "8", certification: "singer" },
+      podcast_episode: { podcast_id: "6", podcast_name: "show" },
+      album: { sub_type: "live", paid: false },
+    }))
+      expect(await call("get_catalog_entity", { view, id: "3" })).toMatchObject(
+        { entity },
+      );
+    await call("list_comments", {
+      view: "comments",
+      resource_type: "event",
+      id: "A_EV_2_2_3",
+    });
+    expect(request.mock.calls.at(-1)?.[1].threadId).toBe("A_EV_2_2_3");
+  } finally {
+    db.close();
+  }
+});
 it("matches handler annotations, rejects branch mismatches, preserves large ids", () => {
   expect(Object.keys(handlers).sort()).toEqual(tools.map((t) => t.name).sort());
   for (const t of tools) {

@@ -4,7 +4,7 @@ import { FRESHNESS_SECONDS } from "../../freshness/matrix";
 import { readWithSnapshot } from "../../freshness/coordinator";
 import { upsertBooks, type BookCardRow } from "../../storage/library-store";
 import type { TomatoToolContext } from "../../ports";
-import { cleanText, toInt } from "../parsers";
+import { cleanText, toInt, optionalInt } from "../parsers";
 import {
   bindingStart,
   accountScope,
@@ -182,7 +182,90 @@ export async function handleGetProgress(
   args: ToolInput<"get_progress">,
   ctx: TomatoToolContext,
 ) {
-  const view = args.view ?? "all";
+  const view =
+    args.book_ids && (!args.view || args.view === "all")
+      ? "books"
+      : (args.view ?? "all");
+  if (view === "books") {
+    bindingStart(ctx);
+    if (!args.book_ids?.length || args.book_id)
+      throw new TomatoInputError("批查仅传 book_ids");
+    const ids = [...new Set(args.book_ids)],
+      r = await ctx.api.usr.progressList("books", { book_ids: ids });
+    const rows = new Map(
+      asArray(r.list)
+        .map(asRecord)
+        .map((x) => [String(x.book_id), x]),
+    );
+    const items = ids.flatMap((book_id) => {
+      const x = rows.get(book_id);
+      if (!x) return [];
+      const item_id = String(x.item_id ?? x.group_id ?? "");
+      if (!/^\d{1,24}$/.test(item_id)) return [];
+      const paragraph_id = parseParagraphId(x.paragraph_id),
+        percent = Number(x.item_progress_rate),
+        rate = Number(x.progress_rate);
+      return [
+        {
+          book_id,
+          item_id,
+          paragraph_id,
+          paragraph_offset:
+            paragraph_id === null ? 0 : toInt(x.paragraph_offset),
+          precision: paragraph_id === null ? "chapter" : "paragraph",
+          progress_rate: Number.isFinite(rate)
+            ? Math.max(0, Math.min(1, rate))
+            : 0,
+          item_progress_rate:
+            x.item_progress_rate != null &&
+            x.item_progress_rate !== "" &&
+            percent >= 0 &&
+            percent <= 100
+              ? percent
+              : undefined,
+          read_timestamp_ms: progressTsMs(x),
+          source: "upstream",
+        },
+      ];
+    });
+    return {
+      view,
+      items,
+      returned: items.length,
+      has_more: false,
+      next_offset: null,
+      ...writeMeta(ctx),
+      _trace: r.trace,
+    };
+  }
+  if (args.book_ids) throw new TomatoInputError("book_ids 仅用于批查");
+  if (view === "read_stat_detail") {
+    bindingStart(ctx);
+    if (!args.book_id) throw new TomatoInputError("单书统计需要 book_id");
+    const { data, trace } = await ctx.api.usr.readStatDetail(args.book_id);
+    const day = (v: unknown) =>
+      typeof v === "string" || typeof v === "number"
+        ? String(v).slice(0, 32)
+        : undefined;
+    const read_stat_detail = {
+      total_read_time: optionalInt(data.total_read_time),
+      word_num: optionalInt(data.word_num),
+      read_day: optionalInt(data.read_day),
+      first_read_day: day(data.first_read_day),
+      last_read_day: day(data.last_read_day),
+    };
+    return {
+      view,
+      read_stat_detail,
+      returned: Object.values(read_stat_detail).some((v) => v !== undefined)
+        ? 1
+        : 0,
+      has_more: false,
+      next_offset: null,
+      ...writeMeta(ctx),
+      _trace: trace,
+    };
+  }
   const offset = args.offset ?? 0;
   const limit = args.limit ?? 30;
   if (view === "read_chapters") {

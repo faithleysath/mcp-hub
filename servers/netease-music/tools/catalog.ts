@@ -13,6 +13,7 @@ import {
   array,
   optionalId,
   profile,
+  podcastStatus,
   obj,
   rid,
   int,
@@ -40,8 +41,12 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
         {
           ids,
           level: a.quality ?? "standard",
-          encodeType: "flac",
-          ...(a.quality === "sky" ? { immerseType: "c51" } : {}),
+          encodeType: a.quality === "vivid" ? "mp3" : "flac",
+          ...(a.immerse_type
+            ? { immerseType: a.immerse_type }
+            : a.quality === "sky"
+              ? { immerseType: "c51" }
+              : {}),
         },
         c.signal,
       ),
@@ -74,6 +79,17 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
             int(trial.start) == null ? null : Number(trial.start) * 1000,
           trial_end_ms:
             int(trial.end) == null ? null : Number(trial.end) * 1000,
+          sr: int(x?.sr),
+          gain: typeof x?.gain === "number" ? x.gain : null,
+          peak: typeof x?.peak === "number" ? x.peak : null,
+          code: int(x?.code),
+          payed: int(x?.payed),
+          encode_type: str(x?.encodeType) || null,
+          url_source: int(x?.urlSource) ?? (str(x?.urlSource, 32) || null),
+          listen_type: int(obj(x?.freeTrialPrivilege).listenType),
+          play_reason:
+            int(obj(x?.freeTrialPrivilege).playReason) ??
+            (str(obj(x?.freeTrialPrivilege).playReason) || null),
           actual_quality: str(x?.level) || null,
           br: int(x?.br),
           type: str(x?.type) || null,
@@ -102,6 +118,47 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
     };
   }
   const id = need(a.track_id);
+  if (a.view === "quality_specs") {
+    const d = obj(
+      obj(await c.anon.request("qualitySpecs", { songId: id }, c.signal)).data,
+    );
+    if (rid(d.songId) !== id) throw new MusicError("INVALID_RESPONSE");
+    const specs = [
+      "l",
+      "m",
+      "h",
+      "sq",
+      "hr",
+      "db",
+      "jm",
+      "je",
+      "sk",
+      "sks",
+      "vi",
+      "vis",
+    ].flatMap((level) => {
+      const value = d[level];
+      return (
+        value == null
+          ? []
+          : level === "sks" || level === "vis"
+            ? arr(value)
+            : [value]
+      ).map((v) => {
+        const x = obj(v);
+        return {
+          level,
+          br: int(x.br),
+          fid: int(x.fid) ?? optionalId(x.fid) ?? null,
+          size: int(x.size),
+          vd: typeof x.vd === "number" ? x.vd : null,
+          sr: int(x.sr),
+          it: str(x.it, 12) || null,
+        };
+      });
+    });
+    return { ...meta("anon"), specs };
+  }
   if (a.view === "lyrics") {
     const entry = await c.publicCache.lookup(
       id,
@@ -427,13 +484,29 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
   if (endpoint === "artist") {
     const artist = entity(d.artist);
     if (artist.id !== id) throw new MusicError("INVALID_RESPONSE");
-    return { ...base, entity: artist, items: [], next_offset: null };
+    return {
+      ...base,
+      entity: {
+        ...artist,
+        certification: str(obj(d.identify).imageDesc) || null,
+        artist_uid: optionalId(obj(d.user).userId),
+      },
+      items: [],
+      next_offset: null,
+    };
   }
   if (endpoint === "album") {
     const result = slice(arr(d.songs).map(card), a);
     return {
       ...base,
-      entity: entity(d.album),
+      entity: {
+        ...entity(d.album),
+        sub_type: str(obj(d.album).subType) || null,
+        paid:
+          typeof obj(d.album).paid === "boolean"
+            ? Boolean(obj(d.album).paid)
+            : undefined,
+      },
       ...result,
     };
   }
@@ -444,10 +517,20 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
     };
   return {
     ...base,
-    entity: entity({
-      ...obj(d.djRadio ?? d.program ?? d.data),
-      ...(typeof d.subed === "boolean" ? { subed: d.subed } : {}),
-    }),
+    entity: {
+      ...(endpoint === "episode"
+        ? {
+            podcast_id: optionalId(obj(obj(d.program).radio).id),
+            podcast_name: str(obj(obj(d.program).radio).name) || null,
+          }
+        : endpoint === "podcast"
+          ? podcastStatus(obj(d.djRadio))
+          : {}),
+      ...entity({
+        ...obj(d.djRadio ?? d.program ?? d.data),
+        ...(typeof d.subed === "boolean" ? { subed: d.subed } : {}),
+      }),
+    },
     items: [],
     next_offset: null,
   };

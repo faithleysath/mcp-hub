@@ -189,6 +189,15 @@ export function card(v: unknown): Card {
   }
   return item;
 }
+export function podcastStatus(x: Row) {
+  return {
+    category_id: optionalId(x.categoryId),
+    last_program_name: str(x.lastProgramName, 64) || null,
+    last_program_at: int(x.lastProgramCreateTime),
+    new_program_count: int(x.newProgramCount),
+    finished: typeof x.finished === "boolean" ? x.finished : undefined,
+  };
+}
 export const entity = (v: unknown) => ({
   ...card(v),
   description: str(obj(v).description ?? obj(v).briefDesc ?? obj(v).desc, 1000),
@@ -247,7 +256,7 @@ export function trimSummaries<K extends string>(
   }
 }
 export const thread = (
-  type: "track" | "playlist" | "album" | "mv" | "episode",
+  type: "track" | "playlist" | "album" | "mv" | "episode" | "event",
   id: string,
 ) =>
   ({
@@ -256,4 +265,5 @@ export const thread = (
     album: "R_AL_3_",
     mv: "R_MV_5_",
     episode: "A_DJ_1_",
+    event: "",
   })[type] + id;

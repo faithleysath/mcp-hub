@@ -18,7 +18,7 @@
 | :----------- | :--------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
 | 找书与书城   | `search_books`、`discover_catalog`                                                 | 搜书、联想词、热搜、轮播词、角色、分类、书城与榜单                                                |
 | 书籍与阅读   | `get_book`、`get_directory`、`get_chapter`、`search_book_text`                     | 详情、作者与短链解析、完整目录、解密正文与书内搜索                                                |
-| 社区         | `list_community`、`post_community`                                                 | 书评、章评、段评、单条评论详情、弹幕、划线、书圈读取，以及评论、回复、赞踩写入和本人评论/回复删除 |
+| 社区         | `list_user_profile`、`list_community`、`post_community`                            | 书评、章评、段评、单条评论详情、弹幕、划线、书圈读取，以及评论、回复、赞踩写入和本人评论/回复删除 |
 | 消息中心     | `list_messages`                                                                    | 本人账号未读汇总、系统通知、评论与提及、话题互动和点赞收藏消息（只读）                            |
 | 书架与进度   | `list_shelf`、`update_shelf`、`get_progress`、`put_progress`                       | 书架分组、追更列表与追更开关、阅读历史、单书进度补查、段落级进度同步与已读章                      |
 | 标注与本地库 | `list_marks`、`put_mark`、`search_library`、`get_library_status`、`manage_library` | 远端划线/书签/笔记读取与云端增删、本地私有笔记、离线全文检索、整书慢速归档与全文索引管理          |
@@ -26,6 +26,10 @@
 ---
 
 ## 查询结果怎么读
+
+- `list_user_profile` 省略用户编号时查本人，公开读者传数字字符串，作者保留 `2_`。先查 `tabs`，再用返回的 `tab_type` 和可选的 `sub_tab_type` 浏览 `items`。用 `most_liked` 查高赞，未指定栏目时查讨论，`complete=false` 表示排名只覆盖部分内容。
+- `discover_catalog` 从 `mall` 的 `rank_cards` 取 `cell_id`、算法和题材编号，再查 `rank`。按分类选书时把 `categories` 返回的 `selection` 传给 `category_books`，另传频道、连载状态或排序。章评能看到作者点赞和踩数，平台可能忽略最新排序。
+- `list_shelf(view="folders")` 列出云端文件夹，传 `folder_id` 给 `folder_detail` 查书目。它和书架分组分开。向 `get_progress` 传 `book_ids` 实时批查最多五十本，全书进度满值为一，章内进度满值为一百。用 `read_stat_detail` 和 `book_id` 查单书天数、字数和平台时长原值。
 
 - `get_book` 显示在读、听书、收藏、主角和最新章节。公开详情中的追更标记不能确认个人追更状态，可用 `list_shelf(view="chase")` 核对。热搜包含推荐语和榜单标签。
 - 书架、追更和历史中的 `current_chapter_title` 是本人阅读位置，`latest_chapter_title` 是全书最新章。未读更新根据本地进度与更新信息推断，缺失表示信息不足。`get_progress` 可查位置来源和同步时间，已读数按返回快照去重。

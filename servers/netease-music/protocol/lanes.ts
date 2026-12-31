@@ -77,7 +77,10 @@ export function createProtocol(transport: HttpTransport, device: Device) {
       throw new MusicError("INVALID_ID");
     const path = "/api/" + spec.path.replace(":id", id);
     const recognition = endpoint === "fingerprint" || endpoint === "unifymatch";
-    const info = profile(device, spec.android);
+    const info = profile(
+      device,
+      spec.android || (endpoint === "playback_url" && args.level === "vivid"),
+    );
     const parts = spec.channel === "eapi" ? { ...info, ...session } : session;
     const cookie = Object.entries(parts)
       .filter(([, v]) => v !== undefined)

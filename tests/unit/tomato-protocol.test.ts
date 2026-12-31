@@ -1,5 +1,9 @@
 import { it, expect, vi } from "vitest";
-import { asArray, asRecord, dig } from "../../servers/tomato-novel/protocol/json";
+import {
+  asArray,
+  asRecord,
+  dig,
+} from "../../servers/tomato-novel/protocol/json";
 import { TomatoError } from "../../servers/tomato-novel/errors";
 import {
   sm3,
@@ -504,14 +508,24 @@ it("decrypts AES items, parses <p idx> paragraphs and rejects PUA or empty bodie
   expect(parseChapterHtml("   ").valid).toBe(false);
 });
 
-it.each([[1, 1], ["1", 1], [undefined, 0]] as const)(
+it.each([
+  [1, 1],
+  ["1", 1],
+  [undefined, 0],
+] as const)(
   "fetchBatch155 handles crypt_status %j",
   async (crypt_status, expected) => {
     const id = "7777777777777777777";
     const content = "<p>" + "章节正文".repeat(20) + "</p>";
-    const { ports } = mockPorts(() => makeTrRes(200, JSON.stringify({
-      code: 0, data: { [id]: { code: 0, crypt_status, content } },
-    })));
+    const { ports } = mockPorts(() =>
+      makeTrRes(
+        200,
+        JSON.stringify({
+          code: 0,
+          data: { [id]: { code: 0, crypt_status, content } },
+        }),
+      ),
+    );
     const engine = new TomatoProtocolEngine(ports, AbortSignal.timeout(5000));
     const batch = await engine.pub.fetchBatch155("7422707296066604094", [id]);
     expect(batch.cleanCount).toBe(expected);
@@ -520,7 +534,9 @@ it.each([[1, 1], ["1", 1], [undefined, 0]] as const)(
 
 it("preserves direct API-092 summary arrays", async () => {
   const data = [{ item_id: "777", summary: "example" }];
-  const { ports } = mockPorts(() => makeTrRes(200, JSON.stringify({ code: 0, data })));
+  const { ports } = mockPorts(() =>
+    makeTrRes(200, JSON.stringify({ code: 0, data })),
+  );
   const engine = new TomatoProtocolEngine(ports, AbortSignal.timeout(5000));
   expect((await engine.pub.summaries("123", ["777"])).data).toEqual(data);
 });
@@ -745,6 +761,11 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
   });
   expect(lastParam("sort")).toBe("3");
 
+  expect(new URL(cPorts.calls.at(-1)!.url).pathname).toBe(
+    "/reading/ugc/novel_comment/item/v2/",
+  );
+  expect(lastParam("need_reply")).toBe("0");
+  expect(cPorts.calls.at(-1)!.headers.Cookie).toBeUndefined();
   // Write operations: exactly one POST attempt on network failure, no auto retry.
   const wPorts = mockPorts(
     () => {
@@ -852,6 +873,97 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
   expect(chPorts.calls.length).toBe(beforeCap);
 });
 
+it("isolates public profiles, validates rank IDs and drops compound front-page filters", async () => {
+  const { ports, calls } = mockPorts(
+    () =>
+      makeTrRes(
+        200,
+        JSON.stringify({
+          code: 0,
+          data: {
+            tabs: [
+              {
+                name: "讨论",
+                tab_type: 17,
+                sub_tabs: [{ name: "章评", tab_type: 97 }],
+              },
+            ],
+            common_list_info: { has_more: false },
+            data_list: [
+              {
+                data_type: 3,
+                post: {
+                  post_id: "23",
+                  stat: { digg_count: 5, show_pv: 22 },
+                  user_info: { user_id: "private-marker" },
+                },
+              },
+              {
+                data_type: 4,
+                comment: {
+                  comment_id: "35",
+                  common: { content: { text: "test" } },
+                  stat: { reply_count: 4 },
+                  book_info: { pic: "private-marker" },
+                },
+              },
+            ],
+          },
+        }),
+      ),
+    { userJar: { sessionid: "mock" } },
+  );
+  const { pub, usr } = new TomatoProtocolEngine(
+    ports,
+    AbortSignal.timeout(5000),
+  );
+  const p = await pub.userProfile({ userId: "2_123", cursor: "" });
+  expect(p.tabs[0]).toMatchObject({
+    tab_type: 17,
+    sub_tabs: [{ tab_type: 97 }],
+  });
+  expect(p.items).toMatchObject([
+    { id: "23", digg_count: 5, show_pv: 22 },
+    { id: "35", text: "test", reply_count: 4 },
+  ]);
+  expect(JSON.stringify(p)).not.toContain("private-marker");
+  expect(calls[0]?.headers.Cookie).toBeUndefined();
+  expect(calls[0]?.url).toContain("/user/profile/2_123/v1");
+  await usr.ownProfile({ userId: "123", cursor: "", tab: 17, sub: 97 });
+  expect(calls[1]?.headers.Cookie).toContain("sessionid=");
+  const body = () => new TextDecoder().decode(calls.at(-1)?.body);
+  expect(JSON.parse(body())).toMatchObject({
+    tab_type: 17,
+    sub_tab_type: 97,
+    comment_source: 1506,
+  });
+  await usr.shelfFolders(0, "7433000000000000001");
+  expect(body()).toContain('"folder_id":7433000000000000001');
+  await usr.readStatDetail("123");
+  expect(calls.at(-1)?.url).toContain("book_id=123");
+  const bounds = { offset: 0, limit: 10 };
+  await expect(pub.discover("rank", bounds)).rejects.toThrow("cell_id");
+  await pub.discover("rank", {
+    ...bounds,
+    cell_id: "72",
+    algo_type: 104,
+    rank_sub_info_id: 37,
+  });
+  const query = () => new URL(calls.at(-1)!.url).searchParams;
+  expect(query().get("cell_id")).toBe("72");
+  expect(query().get("algo_type")).toBe("104");
+  expect(query().get("rank_sub_info_type")).toBe("1");
+  await pub.discover("category_books", {
+    ...bounds,
+    selection: { category_id: "1", selected_items: "77" },
+    query_gender: 0,
+    book_status: 0,
+    sort_by: 76,
+  });
+  expect(query().has("selected_items")).toBe(false);
+  expect(query().get("book_status")).toBe("0");
+  expect(query().get("sort_by")).toBe("76");
+});
 it("partitions upstream API IDs disjointly and keeps tool contracts strict", () => {
   const names = tomatoTools.map((t) => t.name);
   expect(new Set(names).size).toBe(names.length);

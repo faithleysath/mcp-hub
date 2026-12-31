@@ -1,5 +1,13 @@
-import { TomatoError } from "../errors";
-import { asArray, asRecord, dig, isRecord, optNum, type JsonRecord } from "./json";
+import { fetchProfile, type ProfileQuery } from "./profile";
+import { TomatoError, TomatoInputError } from "../errors";
+import {
+  asArray,
+  asRecord,
+  dig,
+  isRecord,
+  optNum,
+  type JsonRecord,
+} from "./json";
 import {
   buildCmRequest,
   buildDhRequest,
@@ -231,6 +239,9 @@ export class PublicRecipes extends BaseEngine {
     return { json: asRecord(r.json), trace };
   }
 
+  userProfile(query: ProfileQuery) {
+    return fetchProfile(this, "public", query);
+  }
   async discover(
     mode: "categories" | "category_books" | "mall" | "rank" | "short_stories",
     args: {
@@ -239,6 +250,14 @@ export class PublicRecipes extends BaseEngine {
       personalized?: boolean;
       tab_type?: number;
       cell_id?: string;
+      query_gender?: number;
+      sort_by?: number;
+      book_status?: number;
+      cell_gender?: number;
+      list_gender?: number;
+      genre_tab?: number;
+      algo_type?: number;
+      rank_sub_info_id?: number;
       offset: number;
       limit: number;
     },
@@ -272,6 +291,12 @@ export class PublicRecipes extends BaseEngine {
       return { json: asRecord(r.json), trace, lane: "public" };
     }
     if (mode === "category_books") {
+      const selection = { ...args.selection };
+      for (const key of ["query_gender", "book_status", "sort_by"] as const)
+        if (args[key] !== undefined) {
+          delete selection.selected_items;
+          selection[key] = String(args[key]);
+        }
       const r = await this.run(
         {
           apiId: "API-079",
@@ -281,7 +306,7 @@ export class PublicRecipes extends BaseEngine {
           sign: "maicy",
           bag: "reading724",
           query: {
-            ...(args.selection ?? {}),
+            ...selection,
             offset: String(args.offset),
           },
         },
@@ -315,6 +340,8 @@ export class PublicRecipes extends BaseEngine {
       return { json: asRecord(r.json), trace, lane: user ? "user" : "public" };
     }
     if (mode === "rank") {
+      if (!args.cell_id)
+        throw new TomatoInputError("请从 mall 获取榜单 cell_id");
       const r = await this.run(
         {
           apiId: "API-085",
@@ -324,23 +351,23 @@ export class PublicRecipes extends BaseEngine {
           sign: "maicy",
           bag: "reading724",
           query: {
-            cell_gender: "2",
+            cell_gender: String(args.cell_gender ?? 2),
             main_algo_type: "101,100,108,207,109,102,200,208,188,111,205",
-            genre_tab: "2",
+            genre_tab: String(args.genre_tab ?? 2),
             gender_list_type: "1",
             change_type: "1",
             rank_list_sub_tab_type_list: "1,2",
-            algo_type: "101",
+            algo_type: String(args.algo_type ?? 101),
             web_page_version_code: "1",
             tab_type: String(args.tab_type ?? 2),
-            list_gender: "1",
+            list_gender: String(args.list_gender ?? 1),
             limit: String(args.limit),
             genre_tab_name_list: "小说,出版,短剧,漫剧,听书,短篇",
             support_gender_list: "true",
-            ...(args.cell_id ? { cell_id: args.cell_id } : {}),
-            rank_sub_info_type: "0",
+            cell_id: args.cell_id,
+            rank_sub_info_type: args.rank_sub_info_id === undefined ? "0" : "1",
             offset: String(args.offset),
-            rank_sub_info_id: "0",
+            rank_sub_info_id: String(args.rank_sub_info_id ?? 0),
           },
         },
         trace,
@@ -828,7 +855,10 @@ export class PublicRecipes extends BaseEngine {
       trace,
     );
     const rawData = asRecord(r.json).data;
-    return { data: Array.isArray(rawData) ? rawData : asRecord(rawData), trace };
+    return {
+      data: Array.isArray(rawData) ? rawData : asRecord(rawData),
+      trace,
+    };
   }
 
   async searchBookText(
@@ -1343,7 +1373,7 @@ export class PublicRecipes extends BaseEngine {
       case "chapter_comments": {
         const r = await unsignedGet(
           "API-109",
-          "/reading/ugc/novel_comment/item/v:version/",
+          "/reading/ugc/novel_comment/item/v2/",
           {
             book_id: args.book_id,
             item_id: args.item_id,

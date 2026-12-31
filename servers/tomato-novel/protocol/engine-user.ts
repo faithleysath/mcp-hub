@@ -1,3 +1,4 @@
+import { fetchProfile, type ProfileQuery } from "./profile";
 import { TomatoError, TomatoInputError } from "../errors";
 import { H_SINF_B, H_SINF_C } from "./engine-base";
 import type { LaneCallSpec } from "./lanes";
@@ -588,6 +589,58 @@ export class UserRecipes {
     return { json: asRecord(r.json), trace };
   }
 
+  ownProfile(query: ProfileQuery) {
+    return fetchProfile(this.b, "user", query);
+  }
+  async shelfFolders(offset: number, folderId?: string) {
+    const trace: Trace = [];
+    const body =
+      folderId === undefined
+        ? JSON.stringify({
+            offset,
+            count: 50,
+            preview_items_limit: 50,
+            target_id: "",
+            has_detail: true,
+          })
+        : `{"folder_id":${int64ArrayJson([folderId]).slice(1, -1)},"offset":${offset},"limit":50,"target_id":"","has_detail":true}`;
+    const r = await this.b.run(
+      {
+        apiId: folderId === undefined ? "API-126" : "API-127",
+        lane: "user",
+        host: H_SINF_B,
+        method: "POST",
+        bag: "appRpc",
+        sign: "maicy",
+        path: `/reading/distribution/bookshelf_folder/${folderId === undefined ? "list" : "detail"}/v1/`,
+        bodyText: body,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      },
+      trace,
+    );
+    if (r.status !== 200 || String(r.code) !== "0")
+      throw new TomatoError("REQUEST_FAILED", "云端文件夹读取失败", { trace });
+    return { data: asRecord(asRecord(r.json).data), trace };
+  }
+  async readStatDetail(bookId: string) {
+    const trace: Trace = [];
+    const r = await this.b.run(
+      {
+        apiId: "API-175",
+        lane: "user",
+        host: H_SINF_B,
+        method: "GET",
+        bag: "appRpc",
+        sign: "maicy",
+        path: "/reading/bookapi/read_stat_detail/v:version/",
+        query: { book_id: bookId },
+      },
+      trace,
+    );
+    if (r.status !== 200 || String(r.code) !== "0")
+      throw new TomatoError("REQUEST_FAILED", "单书统计读取失败", { trace });
+    return { data: asRecord(asRecord(r.json).data), trace };
+  }
   async progressList(
     kind: "all" | "read_chapters" | "books",
     opts: {

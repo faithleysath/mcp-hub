@@ -5,6 +5,7 @@ export const toolTitles: Record<string, string> = {
   "tomato-novel.get_directory": "章节目录",
   "tomato-novel.get_chapter": "章节正文",
   "tomato-novel.search_book_text": "书内搜索",
+  "tomato-novel.list_user_profile": "读者与作者主页",
   "tomato-novel.list_community": "社区与段评",
   "tomato-novel.list_messages": "消息与通知",
   "tomato-novel.post_community": "发布与互动",

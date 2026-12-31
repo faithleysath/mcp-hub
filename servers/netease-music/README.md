@@ -13,12 +13,17 @@
 
 ## 搜索与账号功能
 
+- `discover_music` 的曲风歌曲按 `sort` 选综合（0）、最新（1）或精选前三十（2）。热门播客可传 `category_id`。用 `get_catalog_entity` 查单集所属播客、更新状态、专辑版本或歌手认证与入驻账号。
+- `get_track(view="quality_specs")` 传单个 `track_id` 查音质规格和空间音频变体。播放时可请求 `dolby` 或 `vivid`，仅 `sky` 和 `vivid` 支持按对应档位的 `it` 填写 `immerse_type`，以实际返回音质和试听限制为准。
+- `list_messages` 的 `unread` 查未读汇总，`comment_history` 查本人发过的评论，首页的 `hot_comments` 最多十五条，平台未保证覆盖所有历史。用动态的完整 `thread_id` 作为 `list_comments(resource_type="event")` 的 `id`。
+- 用 `list_library(view="mvs")` 查已收藏 MV。确认目标后可用 `update_library` 的 `subscribe_mv` 或 `unsubscribe_mv` 调整收藏。云盘的 `query` 只筛当前页，即使返回空页也请检查 `next_offset`。
+
 - 直接搜索歌曲、歌词、歌手和播客，浏览榜单、曲风、评论和公开歌单，可直接粘贴含官方链接的分享文案。`discover_music` 支持按地区查新歌和新碟、按类型和首字母查歌手、按热度或时间查歌单和 MV。`styles` 返回的子曲风编号可用于 `style_songs`。
 - 搜索时用 `hot_detail` 查看热搜分值和副标题，`suggest_entities` 联想歌曲、歌手、专辑和歌单。按用户编号查公开主页用 `get_catalog_entity(view="user")`，查公开歌单用 `list_library(view="playlists", uid="用户编号")`。
 - 歌单内可按歌名、别名、艺人或专辑筛选。分页结果的 `total_count` 表示可确认的总数。歌曲详情显示游客通道音质与可播状态，百科关联用 `get_track(view="relations")`。歌词可含卡拉 OK 版本，`include_yrc=true` 还会查询逐字时间轴、译文和罗马音，截短时会标记。评论支持推荐、热评和最新三种排序，游客请求推荐时可能实际返回热评。续页请保持请求排序不变。列表可能按内容大小缩短一页，请按返回的游标或偏移量继续。
 - 在[服务详情](https://mcp.isok.dev/servers/netease-music)扫码或用本人 Cookie 连接账号。不要把登录材料发给助手。断开连接仅解除本站绑定。
 - 连接后可查红心和收藏、听歌记录、日推与私人漫游。播放链接每次最多请求五首，受账号权益、地区和试听限制。链接会过期，请勿分享。
-- 账号状态列出绑定信息、自建和收藏歌单数。传 `include_profile=true` 可加查等级进度、累计听歌、粉丝、黑胶会员、SVIP 和音乐包到期时间及收藏统计。听歌画像按累计排行样本的播放次数加权，合唱曲目给每名艺人计入整首播放次数。
+- 账号状态列出绑定信息、自建和收藏歌单数。传 `include_profile=true` 可加查等级进度、累计听歌、粉丝、黑胶会员、SVIP 和音乐包到期时间及收藏统计。近期播放仅限本人。排行与画像可传公开用户的 `uid`，画像可选本周或累计样本，统计艺人、热门专辑和发行年代。合唱曲目给每名艺人计入整首播放次数。
 - `list_library` 可查粉丝、云盘容量与曲库匹配，云盘操作仍使用条目编号。音乐视频详情列出可用清晰度，`mv_playback_url` 按本人权益请求临时链接。
 - 查看评论回复、@我、通知、好友动态和私信摘要。查私信历史时，用会话中的 `peer_uid` 作为 `uid`，为空时不能用会话编号代替。消息不缓存，摘要可能含私人内容，请勿转发。
 - 管理云盘前先查 `list_library(view="cloud")`。云盘编号不能用歌曲详情编号代替。纠正匹配时提供当前云盘歌曲编号和目标曲库编号，取消匹配时将 `adjust_song_id` 设为 `"0"`。删除须明确确认，每次最多二十首。

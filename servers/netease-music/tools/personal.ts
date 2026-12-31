@@ -5,6 +5,7 @@ import {
   array,
   profile,
   optionalId,
+  podcastStatus,
   obj,
   rid,
   int,
@@ -119,6 +120,9 @@ export const get_account_status: MusicHandlers["get_account_status"] = async (
     snapshots: await c.user.snapshots.list(),
   };
 };
+function byteCount(v: unknown) {
+  return int(typeof v === "string" && /^\d+$/.test(v) ? Number(v) : v);
+}
 export const list_library: MusicHandlers["list_library"] = async (a, c) => {
   if (a.view === "playlists" && a.uid) {
     const d = obj(
@@ -163,6 +167,7 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
       playlists: ["library", "playlist"],
       artists: ["savedArtists", "data"],
       albums: ["savedAlbums", "data"],
+      mvs: ["savedMvs", "data"],
       podcasts: ["savedPodcasts", "djRadios"],
       follows: ["follows", "follow"],
       followers: ["followers", "followeds"],
@@ -174,11 +179,24 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
       endpoint,
       endpoint === "followers"
         ? { ...bounds(a), id: u.id, userId: u.id, time: "0", getcounts: "true" }
-        : { ...bounds(a), uid: u.id, id: u.id },
+        : endpoint === "savedMvs"
+          ? { ...bounds(a), total: true }
+          : endpoint === "cloud"
+            ? bounds(a)
+            : { ...bounds(a), uid: u.id, id: u.id },
       c.signal,
     ),
   );
   const result = page(d, d[key], a, d.count);
+  if (a.view === "cloud" && a.query) {
+    const query = a.query.toLowerCase();
+    result.items = result.items.filter((x) =>
+      [x.name, x.album, ...(x.artists ?? []), ...(x.alias ?? [])].some((v) =>
+        v?.toLowerCase().includes(query),
+      ),
+    );
+    result.total_count = null;
+  }
   if (a.view === "playlists")
     for (const [i, item] of result.items.entries()) {
       const owner =
@@ -191,10 +209,17 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
   return {
     ...base,
     ...result,
+    ...(a.view === "podcasts"
+      ? {
+          podcast_updates: array(d.djRadios)
+            .slice(0, result.items.length)
+            .map((x) => ({ id: rid(obj(x).id), ...podcastStatus(obj(x)) })),
+        }
+      : {}),
     ...(a.view === "cloud"
       ? {
-          used_bytes: int(d.size),
-          max_bytes: int(d.maxSize),
+          used_bytes: byteCount(d.size),
+          max_bytes: byteCount(d.maxSize),
         }
       : {}),
   };
@@ -254,11 +279,11 @@ export const get_listening_history: MusicHandlers["get_listening_history"] =
     const u = user(c),
       base = meta("user");
     if (a.view === "top_week" || a.view === "top_all" || a.view === "profile") {
-      const week = a.view === "top_week",
+      const week = a.view === "top_week" || a.scope === "top_week",
         d = obj(
           await u.api.request(
             "history",
-            { uid: u.id, type: week ? 1 : 0 },
+            { uid: a.uid ?? u.id, type: week ? 1 : 0 },
             c.signal,
           ),
         );
@@ -277,7 +302,33 @@ export const get_listening_history: MusicHandlers["get_listening_history"] =
           tracks: number;
         }
       >();
-      for (const v of arr(d.allData)) {
+      const albums = new Map<
+          string,
+          { id: string; name: string; plays: number }
+        >(),
+        years = new Map<number, number>();
+      for (const row of rows) {
+        if (row.album_id) {
+          const album = albums.get(row.album_id) ?? {
+            id: row.album_id,
+            name: row.album ?? "",
+            plays: 0,
+          };
+          album.plays += row.play_count;
+          albums.set(row.album_id, album);
+        }
+        if (
+          row.publish_time_ms &&
+          row.publish_time_ms > 0 &&
+          row.publish_time_ms <= Date.now()
+        ) {
+          const decade =
+            Math.floor(new Date(row.publish_time_ms).getUTCFullYear() / 10) *
+            10;
+          years.set(decade, (years.get(decade) ?? 0) + row.play_count);
+        }
+      }
+      for (const v of arr(week ? d.weekData : d.allData)) {
         const song = obj(obj(v).song);
         const seen = new Set<string>();
         for (const raw of array(song.ar ?? song.artists)) {
@@ -302,7 +353,13 @@ export const get_listening_history: MusicHandlers["get_listening_history"] =
         ...base,
         items: [],
         next_offset: null,
-        scope: "top_all" as const,
+        scope: week ? ("top_week" as const) : ("top_all" as const),
+        top_albums: [...albums.values()]
+          .sort((a, b) => b.plays - a.plays)
+          .slice(0, 5),
+        decades: [...years]
+          .sort(([a], [b]) => a - b)
+          .map(([decade, plays]) => ({ decade, plays })),
         sample_size: rows.length,
         total_plays: rows.reduce((sum, r) => sum + r.play_count, 0),
         top_tracks: rows
