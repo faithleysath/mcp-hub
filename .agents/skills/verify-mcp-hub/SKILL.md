@@ -11,13 +11,15 @@ description: 验证 MCP Hub 的 Worker、OAuth、单挂服务、存储与门户�
 
 ## Doctor
 
-异常后先在新 fixture 运行 `npm test -- tests/integration/workerd.test.ts -t discovery-execution`。确认 `test -s build/auth-error.ts && test -s build/oauth-consent.ts`，Worker 有 bundle，Wasm 可载入。迁移后检查 oauth_clients、oauth_grants、oauth_tokens 可用。只读探针查模拟授权对应的完整 resource，分别 POST 根和单挂 tools/list，根按序仅有 search_tools、run_code，/mcp/ai 仅有 echo，根凭证错用返回 401。通过后同一实例才进入分页。/health 不能证明就绪。
+异常后先在新 fixture 运行 `npm test -- tests/integration/workerd.test.ts -t discovery-execution`。确认 `test -s build/auth-error.ts && test -s build/oauth-consent.ts`，Worker 有 bundle，Wasm 可载入。迁移后检查 oauth_clients、oauth_grants、oauth_tokens 可用。只读探针查模拟授权对应的完整 resource，分别 POST 根和单挂 tools/list，根按序仅有 search_tools、run_code、inspect_calls、report_andon，/mcp/ai 按序仅有 echo、inspect_calls、report_andon，根凭证错用返回 401。通过后同一实例才进入分页。/health 不能证明就绪。
 
 业务另查 `npm test -- tests/integration/tomato-library tests/unit/migrations` 的建表与隔库哨兵，应用账号确认模拟 owner、会话和扫码上游均就绪。缺前置时记录入口和原因，先修夹具或重启自建实例。
 
 ## Drive
 
 按 [旅程索引](features/README.md) 选择入口。发现旅程以 2025-11-25 调用 search_tools，limit 为 5，按 next_cursor 翻到底，逐页检查预算与游标，对照目录全集。用 run_code 调 ai.echo 并与直连短名核对，独立检查两次返回的新鲜度时间。停用场景由 phase2 夹具验证。
+
+调用可观测与安灯只在隔离夹具中验证：核对根与单挂响应头含 `X-Trace-Id` 与 `X-Call-Id`，业务返回附 `call_meta` 轻量回执（`call_id`、`trace_id`、`duration_ms`；`run_code` 另含 `sub_calls` 与 `folded` 折叠计数，外部单挂附 `[call]` 文本行及现代协议 `_meta["dev.isok/call"]`）。单挂调用 `inspect_calls` 须按 OAuth 资源锁定端点，跨端点查调用、安灯或分段须返回未找到；用 `section`、`offset`、`limit` 沿 `next_offset` 分段续读原文，并确认未鉴权请求不落库、上传预签 URL 与下载短链 token 已脱敏。在隔离夹具中关联异常与绕路 `call_id` 调用 `report_andon`，核对整条调用链冻结、普通调用轮转删除后仍可按 `andon_id`、`call_id`、`section` 分段续读冻结原文、同锚点五分钟内合并计数且关联转存文件续期十四天；严禁在生产库创建测试安灯单，证据仅留脱敏白名单，不含原始业务内容。
 
 门户改动另执行 `npm run build`，用 `python3 -m http.server 0 --bind 127.0.0.1 --directory dist` 在独立终端启动，只使用该进程打印的回环端口。静态预览检查 `/`、`/servers/`、`/servers/tomato-novel.html`、`/account.html`，生产路由见索引。核对 dist 实际文件名。桌面与窄屏检查布局、键盘焦点、控制台和资源加载。详情点 `#open-account`，等待 `#manage[open]` 和可见状态，关闭后等 open 消失。静态服务缺少 API 和无扩展名路由，需用隔离浏览器模拟本人接口或单独运行账号集成组，不能据静态页宣称登录成功。不用固定睡眠，不复用本人会话。
 

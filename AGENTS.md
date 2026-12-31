@@ -4,6 +4,7 @@
 
 - 仅认 GitHub 不可变数字 ID `OWNER_GITHUB_ID`。禁止匿名调用 MCP 或访问私有数据，MCP 只接受目标资源的 OAuth 令牌。`/api/me` 仅限本人会话，写操作校验同源 Origin 和 CSRF 令牌。永久私库不得公开。
 - 凭证只用平台 Secret。不读 `.env`，不泄露、记录或提交机密、私有签名与个人数据，不建生产测试 Issue。临时脚本与脱敏证据放 `/tmp`。
+- 受权主 D1 私有调用日志仅保留业务排障所需原文并剔除上传预签 URL 与下载短链 token；凭证、Cookie、Vault 及未鉴权请求不落库，原始业务内容不进验证报告、公开页面或仓库。单挂平台伴随工具 `inspect_calls` 与 `report_andon` 须按 OAuth 资源锁定端点。
 - 禁止绕过检查和审稿。禁止改写已执行的 D1 迁移或删改 DO 迁移历史，已删除类的历史也要保留。
 - 门禁误杀时停下，报告合法正例和必须继续拦截的反例。经本人批准后独立修订裁判，双侧验证并由群星独审，生效后再续业务。
 - 提交、推送、合并、发布、线上迁移、线上资源或 Secret 变更均须明确批准。推送 `main` 自动发布。发布不改域名，不开 `workers_dev` 或 `preview_urls`。
@@ -13,7 +14,7 @@
 
 `mcp-hub` 的上游协议调研与排查报告统一存放在根目录的 .local 目录下，不提交入库。
 
-服务清单见 `shared/services.ts`，装配见 `gateway/adapters/index.ts`，资源与迁移见 `gateway/wrangler.jsonc`。
+服务清单见 `shared/services.ts`，平台伴随工具见 `shared/platform-tools.ts`，装配见 `gateway/adapters/index.ts`，可观测日志与安灯见 `gateway/observability/`，资源与迁移见 `gateway/wrangler.jsonc`。
 
 ## 3. 产品与契约
 
