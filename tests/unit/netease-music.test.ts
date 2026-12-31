@@ -14,6 +14,7 @@ import { fixture } from "./db";
 import { migrations } from "../migrations";
 import { tools } from "../../servers/netease-music/tools";
 import { toolPolicy } from "../../shared/mcp";
+import { card } from "../../servers/netease-music/tools/common";
 import { handlers } from "../../servers/netease-music/tools/handlers";
 import * as webProtocol from "../../servers/netease-music/protocol/crypto-weapi";
 import { decode } from "../../servers/netease-music/protocol/crypto-eapi";
@@ -845,6 +846,59 @@ it("keeps daily playlist cards identical on a D1 hit and ignores old entries", a
     db.close();
   }
 });
+it("normalizes track metadata and keeps only compact origin and privilege fields", () => {
+  const base = { id: "6", name: "demo" };
+  expect(card({ ...base, originSongSimpleData: null })).toStrictEqual(base);
+  expect(
+    card({
+      ...base,
+      no: 0,
+      cd: "1",
+      pop: 0,
+      fee: null,
+      originSongSimpleData: {
+        songId: 7,
+        name: "original",
+        artists: [{}],
+        albumMeta: { id: 2 },
+      },
+      privilege: {
+        fee: 8,
+        payed: 1,
+        cs: true,
+        fl: 320000,
+        freeTrialPrivilege: { listenType: 1 },
+      },
+    }),
+  ).toEqual({
+    ...base,
+    no: 0,
+    cd: 1,
+    pop: 0,
+    fee: 8,
+    origin_song_id: "7",
+    origin_song_name: "original",
+    privileges: { payed: 1, cs: true, fl: 320000, listen_type: 1 },
+  });
+  for (const cd of ["", "00", "1A", "1.2", "9007199254740992", 1, null]) {
+    expect(
+      card({
+        ...base,
+        cd,
+        no: -1,
+        pop: 101,
+        originSongSimpleData: { songId: 0, name: {} },
+        privilege: {
+          fee: 0,
+          payed: false,
+          cs: 1,
+          fl: -1,
+          freeTrialPrivilege: { listenType: "1" },
+        },
+      }),
+    ).toEqual({ ...base, fee: 0, privileges: {} });
+  }
+});
 it("joins privileges by id, filters albums and retains the complete detail card", async () => {
   const { ctx, db } = setup();
   const track = {
@@ -856,6 +910,9 @@ it("joins privileges by id, filters albums and retains the complete detail card"
     mv: 8,
     alia: ["alias"],
     originCoverType: 2,
+    no: 27,
+    cd: "01",
+    pop: 100,
     publishTime: 100,
   };
   const request = vi.fn(async (key: string) =>
@@ -871,7 +928,11 @@ it("joins privileges by id, filters albums and retains the complete detail card"
               maxBrLevel: "hires",
               dl: 0,
               downloadMaxBrLevel: "standard",
-              freeTrialPrivilege: { cannotListenReason: 1 },
+              fee: 8,
+              payed: 0,
+              cs: false,
+              fl: 0,
+              freeTrialPrivilege: { cannotListenReason: 1, listenType: 0 },
             },
           ],
         }
@@ -880,7 +941,7 @@ it("joins privileges by id, filters albums and retains the complete detail card"
   ctx.anon = { request };
   try {
     db.exec(
-      "INSERT INTO netease_cache VALUES('anon',0,'6','detail','','[{\"id\":\"6\"}]','old',1,9999999999999)",
+      "INSERT INTO netease_cache VALUES('anon',0,'6','detail','3:','[{\"id\":\"6\",\"name\":\"old\"}]','old',1,9999999999999)",
     );
     const args = { view: "detail", track_ids: ["6"] } as const;
     const read = () =>
@@ -894,12 +955,19 @@ it("joins privileges by id, filters albums and retains the complete detail card"
       mv_id: "8",
       alias: ["alias"],
       origin_cover_type: 2,
+      no: 27,
+      cd: 1,
+      pop: 100,
       publish_time_ms: 100,
       privileges: {
         playable: false,
         max_quality: "hires",
         download_bitrate: 0,
         download_quality: "standard",
+        payed: 0,
+        cs: false,
+        fl: 0,
+        listen_type: 0,
         cannot_listen_reason: 1,
       },
     });

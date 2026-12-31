@@ -63,6 +63,7 @@ export function card(v: unknown): Card {
     info = obj(x.info),
     creator = obj(x.creator ?? x.dj),
     main = obj(x.mainSong),
+    origin = obj(x.originSongSimpleData),
     priv = obj(x.privilege);
   const artists = array(x.ar ?? x.artists ?? song.ar)
     .slice(0, 8)
@@ -95,6 +96,13 @@ export function card(v: unknown): Card {
   if (/^https?:\/\//.test(cover)) item.cover_url = cover;
   const description = str(x.description ?? x.briefDesc ?? x.desc, 80);
   if (description) item.description = description;
+  const no = int(x.no),
+    pop = int(x.pop),
+    cd =
+      typeof x.cd === "string" && /^\d+$/.test(x.cd) ? int(Number(x.cd)) : null;
+  if (no !== null && no >= 0) item.no = no;
+  if (pop !== null && pop >= 0 && pop <= 100) item.pop = pop;
+  if (cd !== null && cd > 0) item.cd = cd;
   const numbers = {
     duration_ms: x.dt ?? x.duration ?? main.duration ?? song.dt,
     track_count:
@@ -125,6 +133,7 @@ export function card(v: unknown): Card {
   for (const [key, value] of Object.entries(numbers))
     if (int(value) !== null) Object.assign(item, { [key]: value });
   const strings = {
+    origin_song_name: origin.name,
     album: album.name ?? x.album,
     company: x.company,
     album_type: x.artist || x.artists ? x.type : undefined,
@@ -148,6 +157,7 @@ export function card(v: unknown): Card {
         [key]: str(value, key === "lyric_match" ? 60 : 160),
       });
   const links = {
+    origin_song_id: origin.songId,
     album_id: album.id,
     mv_id: x.mv ?? x.mvid,
     creator_id: creator.userId ?? (x.trackCount != null ? x.userId : undefined),
@@ -175,16 +185,21 @@ export function card(v: unknown): Card {
       );
   if (Object.keys(priv).length) {
     const pl = int(priv.pl),
-      status = int(priv.st);
+      status = int(priv.st),
+      fl = int(priv.fl),
+      trial = obj(priv.freeTrialPrivilege);
     item.privileges = {
+      payed: int(priv.payed) ?? undefined,
+      cs: typeof priv.cs === "boolean" ? priv.cs : undefined,
+      fl: fl !== null && fl >= 0 ? fl : undefined,
+      listen_type: int(trial.listenType) ?? undefined,
       download_bitrate: int(priv.dl) ?? undefined,
       download_quality: str(priv.downloadMaxBrLevel) || undefined,
       max_quality: str(priv.maxBrLevel) || undefined,
       play_quality: str(priv.playMaxBrLevel) || undefined,
       status: status ?? undefined,
       playable: pl === null ? undefined : pl > 0 && (status ?? 0) >= 0,
-      cannot_listen_reason:
-        int(obj(priv.freeTrialPrivilege).cannotListenReason) ?? undefined,
+      cannot_listen_reason: int(trial.cannotListenReason) ?? undefined,
     };
   }
   return item;

@@ -6044,7 +6044,7 @@
     "service": "netease-music",
     "name": "search_music",
     "title": "搜索音乐与热搜",
-    "description": "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
+    "description": "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。歌曲可含热度和原曲编号。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6266,6 +6266,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -6276,6 +6303,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"
@@ -6705,6 +6754,33 @@
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
                       },
+                      "no": {
+                        "description": "专辑内音轨号，保留上游零值",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cd": {
+                        "description": "碟号，去除前导零",
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "pop": {
+                        "description": "歌曲热度，零至一百",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "origin_song_id": {
+                        "description": "翻唱对应的原曲编号",
+                        "type": "string",
+                        "pattern": "^\\d{1,24}$"
+                      },
+                      "origin_song_name": {
+                        "description": "翻唱对应的原曲名",
+                        "type": "string"
+                      },
                       "origin_cover_type": {
                         "description": "上游原唱或翻唱类型码",
                         "type": "integer",
@@ -6715,6 +6791,28 @@
                         "description": "当前通道的版权与音质限制",
                         "type": "object",
                         "properties": {
+                          "payed": {
+                            "description": "付费状态码",
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "cs": {
+                            "description": "是否为云盘私有曲",
+                            "type": "boolean"
+                          },
+                          "fl": {
+                            "description": "免费最高码率，位每秒",
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "listen_type": {
+                            "description": "试听类型码",
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
                           "max_quality": {
                             "description": "资源最高音质",
                             "type": "string"
@@ -7362,6 +7460,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -7372,6 +7497,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"
@@ -7675,7 +7822,7 @@
     "service": "netease-music",
     "name": "get_track",
     "title": "歌曲详情、歌词与百科",
-    "description": "detail 与播放传歌曲编号列表，quality_specs 查单曲音质规格，其他单曲视图也传 track_id。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+    "description": "detail 与播放传歌曲编号列表。详情可含碟号、音轨号、热度、原曲和试听类型。quality_specs 查单曲音质规格，其他单曲视图也传 track_id。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -7905,6 +8052,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -7915,6 +8089,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"
@@ -8794,6 +8990,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -8804,6 +9027,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"
@@ -9307,6 +9552,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -9317,6 +9589,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"
@@ -9702,6 +9996,33 @@
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
+            "no": {
+              "description": "专辑内音轨号，保留上游零值",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cd": {
+              "description": "碟号，去除前导零",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "pop": {
+              "description": "歌曲热度，零至一百",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "origin_song_id": {
+              "description": "翻唱对应的原曲编号",
+              "type": "string",
+              "pattern": "^\\d{1,24}$"
+            },
+            "origin_song_name": {
+              "description": "翻唱对应的原曲名",
+              "type": "string"
+            },
             "origin_cover_type": {
               "description": "上游原唱或翻唱类型码",
               "type": "integer",
@@ -9712,6 +10033,25 @@
               "description": "当前通道的版权与音质限制",
               "type": "object",
               "properties": {
+                "payed": {
+                  "description": "付费状态码",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "cs": { "description": "是否为云盘私有曲", "type": "boolean" },
+                "fl": {
+                  "description": "免费最高码率，位每秒",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "listen_type": {
+                  "description": "试听类型码",
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
                 "max_quality": {
                   "description": "资源最高音质",
                   "type": "string"
@@ -11005,6 +11345,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -11015,6 +11382,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"
@@ -11527,6 +11916,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -11537,6 +11953,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"
@@ -12004,6 +12442,33 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "no": {
+                "description": "专辑内音轨号，保留上游零值",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cd": {
+                "description": "碟号，去除前导零",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pop": {
+                "description": "歌曲热度，零至一百",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "origin_song_id": {
+                "description": "翻唱对应的原曲编号",
+                "type": "string",
+                "pattern": "^\\d{1,24}$"
+              },
+              "origin_song_name": {
+                "description": "翻唱对应的原曲名",
+                "type": "string"
+              },
               "origin_cover_type": {
                 "description": "上游原唱或翻唱类型码",
                 "type": "integer",
@@ -12014,6 +12479,28 @@
                 "description": "当前通道的版权与音质限制",
                 "type": "object",
                 "properties": {
+                  "payed": {
+                    "description": "付费状态码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "cs": {
+                    "description": "是否为云盘私有曲",
+                    "type": "boolean"
+                  },
+                  "fl": {
+                    "description": "免费最高码率，位每秒",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "listen_type": {
+                    "description": "试听类型码",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "max_quality": {
                     "description": "资源最高音质",
                     "type": "string"

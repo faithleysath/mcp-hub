@@ -56,9 +56,18 @@ export const card = z.strictObject({
   mv_id: id.optional().describe("关联音乐视频编号"),
   publish_time_ms: z.int().optional().describe("发行时间，毫秒时间戳"),
   fee: z.int().optional().describe("上游收费类型，实际权益以播放结果为准"),
+  no: z.int().nonnegative().optional().describe("专辑内音轨号，保留上游零值"),
+  cd: z.int().positive().optional().describe("碟号，去除前导零"),
+  pop: z.int().min(0).max(100).optional().describe("歌曲热度，零至一百"),
+  origin_song_id: id.optional().describe("翻唱对应的原曲编号"),
+  origin_song_name: z.string().optional().describe("翻唱对应的原曲名"),
   origin_cover_type: z.int().optional().describe("上游原唱或翻唱类型码"),
   privileges: z
     .strictObject({
+      payed: z.int().optional().describe("付费状态码"),
+      cs: z.boolean().optional().describe("是否为云盘私有曲"),
+      fl: z.int().nonnegative().optional().describe("免费最高码率，位每秒"),
+      listen_type: z.int().optional().describe("试听类型码"),
       max_quality: z.string().optional().describe("资源最高音质"),
       play_quality: z.string().optional().describe("当前通道最高播放音质"),
       download_bitrate: z.int().optional().describe("可下载码率，位每秒"),

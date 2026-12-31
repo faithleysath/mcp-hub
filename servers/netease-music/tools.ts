@@ -187,7 +187,7 @@ export const tools = [
     name: "search_music",
     title: "搜索音乐与热搜",
     description:
-      "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
+      "按词搜索音乐或用歌词找歌，读已知歌曲歌词用 get_track，浏览榜单和曲风用 discover_music。歌曲可含热度和原曲编号。批量搜歌每项返回首个匹配或失败状态。热搜无需关键词，hot_detail 含热度，suggest_entities 联想多类资源。热搜和联想只限条数。",
     openWorld: true,
     input: z
       .strictObject({
@@ -412,7 +412,7 @@ export const tools = [
     name: "get_track",
     title: "歌曲详情、歌词与百科",
     description:
-      "detail 与播放传歌曲编号列表，quality_specs 查单曲音质规格，其他单曲视图也传 track_id。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
+      "detail 与播放传歌曲编号列表。详情可含碟号、音轨号、热度、原曲和试听类型。quality_specs 查单曲音质规格，其他单曲视图也传 track_id。relations 查百科关联的歌手、版本和歌单，翻唱仅列搜索结果中标明同一原曲的版本。临时播放链接仅限本人权益，每次最多五首，返回实得音质和试听范围。",
     openWorld: true,
     input: z
       .strictObject({
