@@ -1,11 +1,14 @@
 import { upstreams } from "./upstreams";
 import { problem } from "./ui";
 import { inspector } from "./inspector";
-import { $, all, el, showDialog, button, on } from "./ui.js";
+import { toolSearch } from "./tool-search";
+import { type Service } from "./ticket";
+import { $, all, el, showDialog, on } from "./ui.js";
 import { base, connect } from "./connect";
 import { appAccount } from "./app-account";
 async function status() {
   const badges = all(".tag.status");
+  if (!badges.length) return;
   try {
     const r = await fetch("/api/status", {
       credentials: "omit",
@@ -51,44 +54,41 @@ export function market() {
     void upstreams(grid).catch(problem);
     return;
   }
-  const nodes = all(".tool");
-  const terms = nodes.map((n) =>
-    [n.dataset.slug, n.dataset.search, n.textContent].join(" ").toLowerCase(),
-  );
-  const count = $(".library h2 small");
-  const empty = el("div", "没有找到相关工具", "empty");
-  empty.prepend($<HTMLTemplateElement>("#bloom").content.cloneNode(true));
-  $("#toolrows").after(empty);
-
-  function layout() {
-    clear.hidden = !search.value;
-    const q = search.value.trim().toLowerCase();
-    const visible = nodes.filter((n, i) => {
-      n.hidden = !terms[i]?.includes(q);
-      return !n.hidden;
-    });
-    empty.hidden = !!visible.length;
-    if (count) {
-      count.textContent = q
-        ? `${visible.length} / ${nodes.length}`
-        : String(nodes.length);
-      count.setAttribute("aria-label", count.textContent + " 个工具");
-    }
-  }
-  function clearSearch() {
-    search.value = "";
-    search.focus();
-    layout();
-  }
-  empty.append(button("清空搜索", clearSearch, "plain"));
-  const clear = $<HTMLButtonElement>(".clear-search");
-  on(clear, clearSearch);
-  search.addEventListener("input", layout);
   if (detail) {
-    inspector($("#toolrows"));
-    connect($(".connect"), base + "/" + detail.dataset.slug);
+    const root = $("#toolrows");
+    const refreshSearch = toolSearch(root);
+    refreshSearch();
+    inspector(root);
+    const hub = detail.dataset.slug === "hub";
+    connect($(".connect"), hub ? base : base + "/" + detail.dataset.slug);
+    if (hub) {
+      const refresh = () => void members().catch(() => {});
+      refresh();
+      addEventListener("pageshow", (e) => {
+        if (e.persisted) refresh();
+      });
+    }
     on($("#connect"), (trigger) => showDialog($("#setup"), trigger));
     if (detail.dataset.slug && $("#manage")) appAccount(detail.dataset.slug);
   }
-  layout();
+}
+
+async function members() {
+  const result = await fetch("/api/me/upstreams", { cache: "no-store" });
+  if (!result.ok) return;
+  const services: Service[] = await result.json();
+  const panel = $("#members"),
+    links = el("div", "外部", "members");
+  for (const s of services) {
+    if (s.blocked || s.review_status !== "approved") continue;
+    const link = el("a", s.name);
+    link.href = "/servers/" + s.slug;
+    links.append(link);
+  }
+  if (links.childElementCount) panel.append(links);
+  panel.hidden = false;
+  addEventListener("pagehide", () => {
+    panel.hidden = true;
+    links.remove();
+  });
 }

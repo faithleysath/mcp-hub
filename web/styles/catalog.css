@@ -1518,6 +1518,160 @@ details[open] > summary > svg:last-child {
   width: 100%;
   transition: transform 0.32s cubic-bezier(0.18, 0.6, 0.32, 1);
 }
+.poster-hub {
+  background: var(--warning-tint);
+}
+[data-slug="hub"] .caption h2 {
+  white-space: normal;
+}
+.caption .match {
+  display: block;
+  margin-top: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.caption .endpoint {
+  margin-left: 12px;
+  color: var(--blue);
+  font-size: 14px;
+}
+.caption strong small {
+  margin-left: 12px;
+  font-weight: 400;
+}
+.tool .match {
+  margin-left: 6px;
+}
+.caption mark,
+.tool mark {
+  color: var(--ink);
+  background: var(--highlight);
+  border-radius: 3px;
+}
+
+.members {
+  display: flex;
+  gap: 0 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.members a {
+  color: var(--blue);
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.companions {
+  margin-top: 24px;
+  border-bottom: var(--border);
+}
+.companions:first-child {
+  margin-top: 0;
+}
+.companion > summary {
+  border-top: var(--border);
+  min-height: 62px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.companion > summary span {
+  color: var(--dim);
+  font-weight: 400;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.companion[open] > summary {
+  color: var(--blue);
+}
+.companion .tool:last-child {
+  border-bottom: 0;
+}
+.companion .tool {
+  margin-left: 18px;
+}
+.companion .tool-title {
+  min-height: 62px;
+}
+
+.children .children .children {
+  padding-left: 8px;
+  margin-left: 0;
+}
+.annotation-note {
+  display: block;
+  margin-bottom: 14px;
+  color: var(--dim);
+  line-height: 1.6;
+}
+.annotations dd small {
+  display: block;
+  color: var(--warning);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.annotations div {
+  min-height: 34px;
+}
+.tool-title .mode.risk {
+  color: var(--danger);
+}
+
+.version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 16px;
+}
+.compare {
+  display: inline-flex;
+  background: var(--muted);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+}
+.compare button {
+  font-size: 14px;
+  padding: 0 16px;
+  min-height: 38px;
+  border-radius: var(--radius-pill);
+  color: var(--dim);
+  font-weight: 500;
+}
+.compare [aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+.change-hint {
+  font-size: 14px;
+  color: var(--warning);
+  font-weight: 500;
+  gap: 4px;
+}
+
+.tool-title code,
+.tool-title .zh,
+.notes-cell,
+.brief,
+.instructions {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.annotations dd span {
+  min-width: 0;
+}
+@media (width < 650px) {
+  .companion .tool {
+    margin-left: 0;
+  }
+  .compare button {
+    min-height: 44px;
+  }
+  .companion > summary {
+    font-size: 15px;
+  }
+}
 .poster-notebook {
   background: var(--highlight);
 }

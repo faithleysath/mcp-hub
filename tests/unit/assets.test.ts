@@ -3,7 +3,9 @@ import { it, expect } from "vitest";
 import { checkAssets, checkDocument, loadBuiltSite } from "../../scripts/build";
 import { headers } from "../../shared/security";
 import { catalog } from "../../catalog";
-import { portalContracts } from "../../web/content/portal-contracts";
+import { hub } from "../../shared/tools";
+import { protocol, modern } from "../../gateway/mcp/protocol";
+import { scope } from "../../gateway/mcp/scope";
 
 let loaded: ReturnType<typeof loadBuiltSite> | undefined;
 const built = () => (loaded ??= loadBuiltSite());
@@ -75,22 +77,77 @@ it("fingerprints the final bytes and applies exactly one cache policy", async ()
       "Cache-Control: public, max-age=31536000, immutable",
     ]);
   }
-  for (const path of ["/", "/servers", "/servers/bilibili", "/account", "/404"])
+  for (const path of [
+    "/",
+    "/servers",
+    "/servers/bilibili",
+    "/servers/hub",
+    "/account",
+    "/404",
+  ])
     expect(cacheRules(path)).toEqual([
       "Cache-Control: public, no-transform, max-age=0, must-revalidate",
     ]);
 });
 
-it("projects exactly the published service JSON assets byte for byte", async () => {
-  const { build } = await built();
-  const assets = portalContracts(build.discovery);
-  expect(assets.map((a) => a.name).sort()).toEqual(
-    catalog.map((e) => e.slug + ".json").sort(),
+it("publishes only public contracts and matches discovery and tools/list in page order", async () => {
+  const { build, site } = await built();
+  const access = scope();
+  const assets = [...build.files.keys()].filter((path) =>
+    path.endsWith(".json"),
   );
-  for (const { name, data } of assets) {
-    const bytes = build.files.get(build.url("/" + name));
-    expect(new TextDecoder().decode(bytes)).toBe(JSON.stringify(data));
+  const endpoints = [hub, ...catalog];
+  expect(assets.sort()).toEqual(
+    [
+      ...endpoints.map((e) => build.url("/" + e.slug + ".json")),
+      build.url("/platform.json"),
+    ].sort(),
+  );
+  for (const endpoint of endpoints) {
+    const html = site["servers/" + endpoint.slug + ".html"]!;
+    const api = protocol(endpoint, modern);
+    const { instructions } = api.control("server/discover", access) as {
+      instructions: string;
+    };
+    const { tools } = api.control("tools/list", access) as {
+      tools: { name: string }[];
+    };
+    const copy = html
+      .match(/class="instructions"[^>]*>(.*?)<\/div>/s)?.[1]
+      ?.replaceAll(/<\/?code>/g, "")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&")
+      .replaceAll("&quot;", '"');
+    expect(copy).toBe(instructions);
+    const rows = html
+      .split(/data-contracts="/)
+      .slice(1)
+      .flatMap((block) => {
+        const url = block.split('"')[0]!;
+        const contracts: { name: string }[] = JSON.parse(
+          new TextDecoder().decode(build.files.get(url)),
+        );
+        const names = Array.from(
+          block.matchAll(/<details class="tool" id="([^"]+)"/g),
+          (m) => m[1],
+        );
+        if (
+          url === build.url("/" + endpoint.slug + ".json") ||
+          url === build.url("/platform.json")
+        )
+          expect(contracts.map((t) => t.name)).toEqual(names);
+        return names.map((name) => contracts.find((t) => t.name === name));
+      });
+    expect(rows).toEqual(tools);
   }
+  expect(site["servers/index.html"]).toContain(
+    'data-contracts="' + build.url("/platform.json") + '"',
+  );
+  for (const html of Object.values(site))
+    expect(html).not.toMatch(
+      /approved_snapshot_json|latest_snapshot_json|credentials_enc|endpoint_url/,
+    );
 });
 
 it("serves only the current service contracts and keeps browser bundles client-only", async () => {
@@ -108,22 +165,4 @@ it("serves only the current service contracts and keeps browser bundles client-o
     expect(Buffer.from(bytes).toString()).not.toMatch(
       /jsx-runtime|react-dom|preact|svelte|vue\.runtime/i,
     );
-  for (const entry of catalog) {
-    const html = site["servers/" + entry.slug + ".html"];
-    const url = build.url("/" + entry.slug + ".json");
-    expect(html).toContain('data-contracts="' + url + '"');
-    expect(JSON.parse(new TextDecoder().decode(build.files.get(url)))).toEqual(
-      build.discovery
-        .filter((t) => t.service === entry.slug)
-        .map(
-          ({ name, description, annotations, inputSchema, outputSchema }) => ({
-            name,
-            description,
-            annotations,
-            inputSchema,
-            outputSchema,
-          }),
-        ),
-    );
-  }
 });

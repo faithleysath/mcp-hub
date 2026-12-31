@@ -187,24 +187,32 @@ export function projectHub(
 }
 export const normalize = (s: string) => s.replaceAll("-", "_");
 
-export function projectDirect<
-  T extends Discovery,
-  E extends { kind: "inline"; slug: string; fileIO?: boolean },
-  U extends { slug: string; tools: readonly { name: string }[] },
->(
-  { hub, platformCompanions, callMetaSchema, reservedPlatformName }: Inputs,
-  index: readonly T[],
-  files: E,
-  entry: NoInfer<E> | (U & { kind: "upstream" }),
-  access: Access,
-) {
-  const companions = platformCompanions.map((t) => ({
+export function projectPlatform({
+  hub,
+  platformCompanions,
+  callMetaSchema,
+}: Inputs) {
+  return platformCompanions.map((t) => ({
     def: withReceipt(
       { ...t, id: "hub." + t.name, service: hub.slug },
       callMetaSchema,
     ),
     owner: hub,
   }));
+}
+export function projectDirect<
+  T extends Discovery,
+  E extends { kind: "inline"; slug: string; fileIO?: boolean },
+  U extends { slug: string; tools: readonly { name: string }[] },
+>(
+  inputs: Inputs,
+  index: readonly T[],
+  files: E,
+  entry: NoInfer<E> | (U & { kind: "upstream" }),
+  access: Access,
+) {
+  const { callMetaSchema, reservedPlatformName } = inputs;
+  const companions = projectPlatform(inputs);
   if (entry.kind === "upstream") {
     const upstreamTools: readonly U["tools"][number][] = entry.tools;
     if (

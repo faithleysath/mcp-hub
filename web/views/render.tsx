@@ -1,5 +1,6 @@
 import { renderDocument, type SafeHtml } from "#jsx/jsx-runtime";
-import { entries, title, type AssetUrl, type Tool } from "../content/portal";
+import { portalGroups } from "../content/portal-contracts";
+import { hubEntry, title, type AssetUrl, type Tool } from "../content/portal";
 import { Header, Footer } from "./shell";
 import { Document } from "./document";
 import { Home } from "./pages/home";
@@ -35,22 +36,26 @@ export function renderSitePages(discovery: Tool[], url: AssetUrl) {
     );
   }
   page("index", "接线花园", <Home url={url} />);
-  const groups = entries.map((entry) => {
-    const tools = discovery.filter((t) => t.service === entry.slug);
-    if (tools.length !== entry.tools.length)
-      throw Error(entry.slug + " 工具目录不完整");
+  const { hub, services, platform } = portalGroups(discovery);
+  const groups = [{ entry: hubEntry, tools: hub, companions: [] }, ...services];
+  for (const group of groups) {
     page(
-      "servers/" + entry.slug,
-      title(entry),
-      <Detail entry={entry} tools={tools} url={url} />,
+      "servers/" + group.entry.slug,
+      title(group.entry),
+      <Detail
+        entry={group.entry}
+        tools={group.tools}
+        companions={group.companions}
+        platform={platform}
+        url={url}
+      />,
       "servers",
     );
-    return { entry, tools };
-  });
+  }
   page(
     "servers/index",
     "服务目录",
-    <Servers groups={groups} url={url} />,
+    <Servers groups={groups} platform={platform} url={url} />,
     "servers",
   );
   page("account", "我的空间", <Account />);

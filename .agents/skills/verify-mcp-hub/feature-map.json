@@ -158,6 +158,8 @@
       "web/client/drawing.test.ts",
       "web/client/entrance.ts",
       "web/client/inspector.ts",
+      "web/client/inspector.test.ts",
+      "web/client/tool-search.ts",
       "web/client/loading.ts",
       "web/client/loading.test.ts",
       "web/client/main.ts",

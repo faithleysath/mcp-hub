@@ -12,10 +12,22 @@ export function Poster({
   url,
   priority,
 }: {
-  slug: ServiceSlug;
+  slug: ServiceSlug | "hub";
   url: AssetUrl;
   priority?: boolean;
 }) {
+  if (slug === "hub")
+    return (
+      <div class="poster poster-hub">
+        <img
+          width="420"
+          height="260"
+          src={url("/files/plug.svg")}
+          fetchpriority={priority ? "high" : undefined}
+          alt="黑猫和黄色插头"
+        />
+      </div>
+    );
   const image = cards[slug];
   const entry = entries[image.order];
   if (!entry) throw Error("Missing service card");

@@ -67,7 +67,16 @@ export const cards: Record<
 export const entries = catalog.toSorted(
   (a, b) => cards[a.slug].order - cards[b.slug].order,
 );
-export const title = (e: Entry) => cards[e.slug].title ?? e.name;
+export const hubEntry = {
+  slug: "hub",
+  name: "MCP Hub 聚合入口",
+  tags: ["/mcp", "Code Mode"],
+  summary: "接入一次，跨服务查找和调用工具。",
+  account: undefined,
+} as const;
+export type PortalEntry = Entry | typeof hubEntry;
+export const title = (e: PortalEntry) =>
+  e.slug === "hub" ? e.name : (cards[e.slug].title ?? e.name);
 export const posterFile = (slug: ServiceSlug) =>
   "files/" + cards[slug].order + ".svg";
 export const displayFont = "files/bricolage-grotesque-latin-wght-normal.woff2";

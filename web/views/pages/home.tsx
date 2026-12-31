@@ -69,6 +69,9 @@ export function Home({ url }: { url: AssetUrl }) {
           <CloseButton />
         </div>
         <ConnectBox />
+        <a class="plain" href="/servers/hub">
+          查看聚合入口的工具与使用限制 ↗
+        </a>
       </dialog>
     </>
   );

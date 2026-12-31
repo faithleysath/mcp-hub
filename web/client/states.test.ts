@@ -263,6 +263,12 @@ it.each([
             : Response.json({ "tomato-novel": online }),
         ),
     );
+    node("#toolrows").querySelectorAll = (selector) =>
+      selector === ".tool" ? [node("first"), node("second")] : [];
+    for (const row of node("#toolrows").querySelectorAll(".tool")) {
+      row.querySelectorAll = () => [];
+      row.querySelector = () => null;
+    }
     node("first").textContent = "video";
     market();
     await vi.waitFor(() => expect(badge.textContent).toBe(label));

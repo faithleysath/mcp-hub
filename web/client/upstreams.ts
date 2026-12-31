@@ -13,6 +13,8 @@ import {
 } from "./ticket";
 import { editor } from "./upstream-editor";
 import { base } from "./connect";
+import { inspector } from "./inspector";
+import { toolSearch, highlight } from "./tool-search";
 function poster(s: Service) {
   const cover =
     (
@@ -80,34 +82,10 @@ function tool(t: Tool, flag: boolean, open: () => void) {
     mode,
     icon("plus"),
   );
-  const tabs = box("tabs"),
-    pane = box("pane"),
-    body = box("params", el("p", t.description ?? "", "brief"));
+  row.dataset.tool = t.name;
+  const body = box("params", el("p", t.description ?? "", "brief"));
   if (flag) body.append(action("查看审核批注", open, "plain audit-link"));
-  const select = (i: number) => {
-    all("button", tabs).forEach((b, j) =>
-      b.setAttribute("aria-pressed", String(i === j)),
-    );
-    pane.replaceChildren(
-      el(
-        "pre",
-        JSON.stringify(
-          [t.inputSchema, t.outputSchema ?? "无固定字段", t][i],
-          null,
-          2,
-        ),
-        "json",
-      ),
-    );
-  };
-  ["输入参数", "返回结构", "原始契约"].forEach((label, i) =>
-    tabs.append(action(label, () => select(i), "")),
-  );
-  body.append(tabs, pane);
   row.append(head, body);
-  row.ontoggle = () => {
-    if (row.open && !pane.childElementCount) select(0);
-  };
   return row;
 }
 export function changedText(old: string, next: string, reason = "") {
@@ -373,32 +351,9 @@ function detail(api: Api, initial: Service, wall: HTMLElement) {
   rows.id = "toolrows";
   section.append(aside, box("library", bar, rows));
   wall.replaceWith(back, section);
-  const clear = $(".clear-search");
-  const empty = box(
-    "empty",
-    "没有找到相关工具",
-    action("清空搜索", () => clear.click()),
-  );
-  empty.prepend($<HTMLTemplateElement>("#bloom").content.cloneNode(true));
-  rows.after(empty);
-  function filter() {
-    const q = search.value.toLowerCase().trim();
-    clear.hidden = !q;
-    let visible = 0;
-    const tools = all(".tool", rows);
-    for (const node of tools) {
-      node.hidden = !node.textContent.toLowerCase().includes(q);
-      if (!node.hidden) visible++;
-    }
-    count.textContent = q ? visible + " / " + tools.length : String(visible);
-    empty.hidden = !q || visible > 0;
-  }
-  clear.onclick = () => {
-    search.value = "";
-    search.focus();
-    filter();
-  };
-  search.oninput = filter;
+  const refreshSearch = toolSearch(rows);
+  const version = box("version");
+  rows.before(version);
   let timer: number;
   function render(s: Service) {
     clearTimeout(timer);
@@ -419,12 +374,7 @@ function detail(api: Api, initial: Service, wall: HTMLElement) {
     setup.disabled = !!s.blocked;
     const info = fold("MCP 说明"),
       limits = fold("使用限制");
-    info.append(
-      box(
-        "instructions",
-        s.latest?.instructions || s.name + " 提供 " + s.count + " 个工具。",
-      ),
-    );
+    info.id = "instructions";
     limits.append(
       box(
         "instructions",
@@ -451,21 +401,74 @@ function detail(api: Api, initial: Service, wall: HTMLElement) {
       ),
       box("notes", info, limits),
     );
-    rows.replaceChildren(
-      ...(s.latest?.tools ?? []).map((t) =>
-        tool(t, !!s.report?.findings.some((f) => f.tool === t.name), open),
-      ),
-    );
-    if (!rows.childElementCount)
-      rows.append(
-        box(
-          "empty",
-          s.last_sync_error
-            ? "同步失败，请打开安全审核重试。"
-            : "完成授权并同步后显示工具。",
+    const pending =
+      s.latest_hash !== s.approved_hash || s.review_status !== "approved";
+    version.hidden = !pending;
+    version.replaceChildren();
+    const compare = box("compare");
+    function display(latest: boolean) {
+      const expanded =
+        rows.querySelector<HTMLElement>(".tool[open]")?.dataset.tool;
+      const snapshot = latest ? s.latest : s.approved;
+      const tools = snapshot?.tools ?? [];
+      info.hidden = !snapshot?.instructions;
+      info.replaceChildren(
+        info.querySelector("summary")!,
+        box("instructions", snapshot?.instructions ?? ""),
+      );
+      rows.replaceChildren(
+        ...tools.map((t) =>
+          tool(
+            t,
+            latest && !!s.report?.findings.some((f) => f.tool === t.name),
+            open,
+          ),
         ),
       );
-    filter();
+      if (!tools.length)
+        rows.append(
+          box(
+            "empty",
+            s.last_sync_error || s.preflight_error
+              ? "同步失败，请打开安全审核查看。"
+              : "完成授权并同步后显示工具。",
+          ),
+        );
+      rows.append(
+        $<HTMLTemplateElement>("#platform-tools").content.cloneNode(true),
+      );
+      all("button", compare).forEach((b, i) =>
+        b.setAttribute("aria-pressed", String(latest === (i === 1))),
+      );
+      refreshSearch();
+      const reveal = inspector(rows, tools);
+      if (expanded && tools.some((t) => t.name === expanded)) reveal(expanded);
+    }
+    if (pending) {
+      if (s.approved && s.latest) {
+        compare.setAttribute("role", "group");
+        compare.setAttribute("aria-label", "查看工具版本");
+        compare.append(
+          action("线上生效", () => display(false), ""),
+          action("最新抓取", () => display(true), ""),
+        );
+        version.append(compare);
+      }
+      version.append(
+        el(
+          "span",
+          s.blocked
+            ? "服务暂停调用，最新版本尚未通过审核。"
+            : "最新版本尚未生效。",
+          "change-hint",
+        ),
+      );
+    }
+    const target = location.hash.slice(1);
+    const onlyLatest =
+      s.latest?.tools.some((t) => t.name === target) &&
+      !s.approved?.tools.some((t) => t.name === target);
+    display(!s.approved || !pending || !!onlyLatest);
     if ($("#manage[open] [data-report]")) open();
     function poll() {
       api("/" + s.slug)
@@ -501,12 +504,27 @@ export async function upstreams(wall: HTMLElement) {
       { length: phone.matches ? 1 : tablet.matches ? 2 : 3 },
       () => box("column"),
     );
-    const cards = nodes.filter((n) =>
-      [n.textContent, n.dataset.slug, n.dataset.search]
+    const cards = nodes.filter((n) => {
+      n.querySelector(".match")?.remove();
+      const matches = [n.textContent, n.dataset.slug, n.dataset.search]
         .join(" ")
         .toLowerCase()
-        .includes(q),
-    );
+        .includes(q);
+      let marked = false;
+      for (const label of all("h2,.caption p,.endpoint", n))
+        marked = highlight(label, q) || marked;
+      if (matches && q && !marked) {
+        const hint = el("span", "", "match");
+        const word =
+          n.dataset.search
+            ?.split(/\s+/)
+            .find((w) => w.toLowerCase().includes(q)) ?? q;
+        hint.textContent = word;
+        highlight(hint, q);
+        $(".caption", n).append(hint);
+      }
+      return matches;
+    });
     empty.hidden = cards.length > 0;
     if (!q && add) cards.push(add);
     cards.forEach((card, i) => cols[i % cols.length]!.append(card));

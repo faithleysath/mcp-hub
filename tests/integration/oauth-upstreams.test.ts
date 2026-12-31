@@ -13,6 +13,7 @@ import {
   tomatoAccounts,
   userSessionPorts,
 } from "../../gateway/adapters/tomato-account";
+import { loadBuiltSite } from "../../scripts/build";
 import { fixture, auth } from "../unit/db";
 import gateway, { type Env } from "../../gateway/router";
 import { sha256Hex, s256 } from "../../shared/crypto";
@@ -915,6 +916,12 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   const page = await send("/servers/demo", { headers });
   expect(page.status).toBe(200);
   expect(page.headers.has("Set-Cookie")).toBe(false);
+  expect(page.headers.get("Cache-Control")).toBe("private, no-store");
+  for (const options of [{}, { headers }]) {
+    const hubPage = await send("/servers/hub", options);
+    expect(hubPage.status).toBe(200);
+    expect(await hubPage.text()).toBe("public shell");
+  }
   expect(await (await send("/servers")).text()).not.toContain("Demo");
   const current = await row();
   expect(blocked(current)).toBeNull();
@@ -1077,6 +1084,18 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     "report_andon",
   ]);
   expect(definitions[0]).not.toHaveProperty("outputSchema");
+  const { build, site } = await loadBuiltSite();
+  const companions = build.files.get(build.url("/platform.json"));
+  expect(JSON.parse(new TextDecoder().decode(companions))).toEqual(
+    definitions.slice(-2),
+  );
+  for (const content of [
+    ...Object.values(site),
+    ...Array.from(build.files)
+      .filter(([url]) => url.endsWith(".json"))
+      .map(([, bytes]) => new TextDecoder().decode(bytes)),
+  ])
+    expect(content).not.toMatch(/synthetic-secret|查找页面|lookup\.items/);
   await drain();
   const inspected = await rpc("/mcp/demo", direct, "inspect_calls", {
     call_id,

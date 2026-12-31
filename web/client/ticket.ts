@@ -39,14 +39,8 @@ export function icon(name: string, n = 20) {
   svg.append(path);
   return svg;
 }
-export type Tool = {
-  name: string;
-  title?: string;
-  description?: string;
-  annotations?: { readOnlyHint: boolean; destructiveHint: boolean };
-  inputSchema: object;
-  outputSchema?: object;
-};
+import type { Contract as Tool } from "./inspector";
+export type { Tool };
 type Snapshot = { instructions?: string; tools: Tool[] };
 export type Service = {
   name: string;
