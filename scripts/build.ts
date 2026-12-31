@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { readdir, mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { build as bundle } from "esbuild";
-import { entries, staticAssets, type Tool } from "../web/content/portal";
+import { staticAssets, type Tool } from "../web/content/portal";
+import { portalContracts } from "../web/content/portal-contracts";
 import {
   renderSitePages,
   renderConsentPage,
@@ -35,18 +36,8 @@ export async function assets(): Promise<BuiltAssets> {
   const discovery: Tool[] = JSON.parse(
     await readFile("catalog/tools.json", "utf8"),
   );
-  for (const { slug } of entries) {
-    const contracts = discovery
-      .filter((t) => t.service === slug)
-      .map((t) => ({
-        name: t.name,
-        description: t.description,
-        annotations: t.annotations,
-        inputSchema: t.inputSchema,
-        outputSchema: t.outputSchema,
-      }));
-    add(slug + ".json", Buffer.from(JSON.stringify(contracts)));
-  }
+  for (const { name, data } of portalContracts(discovery))
+    add(name, Buffer.from(JSON.stringify(data)));
   for (const name of staticAssets)
     add(name, await readFile("web/assets/" + name));
   {
