@@ -953,6 +953,7 @@ it("list_shelf serial_count, real history archived_chapters and P2-8 large shelf
     { book_id: bid, group_id: "g1", group_name: "默认", modify_time: nowMs() },
   ];
   let shelfPayload = shelfArr;
+  Object.assign(shelfArr[0]!, { asterisked: true, tags: ["随读"] });
   const ctx = makeCtx({
     usr: {
       async shelfList(kind: any) {
@@ -988,6 +989,7 @@ it("list_shelf serial_count, real history archived_chapters and P2-8 large shelf
     ctx,
   );
   const shelfItem = shelf.items.find((x: any) => x.book_id === bid)!;
+  expect(shelfItem).toMatchObject({ asterisked: true, shelf_tags: ["随读"] });
   expect(shelfItem.serial_count).toBe(42);
   expect(shelfItem.archived_chapters).toBe(1);
 

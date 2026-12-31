@@ -135,7 +135,7 @@ export function card(v: unknown): Card {
     copywriter: x.copywriter,
     file_name: x.fileName,
     match_type: x.matchType,
-    matched_song_name: song.name,
+    matched_song_name: x.matchType === "unmatched" ? undefined : song.name,
     signature: x.signature,
     lyric_match: array(x.lyrics)
       .slice(0, 2)
@@ -152,7 +152,7 @@ export function card(v: unknown): Card {
     mv_id: x.mv ?? x.mvid,
     creator_id: creator.userId ?? (x.trackCount != null ? x.userId : undefined),
     main_song_id: main.id,
-    matched_song_id: song.id,
+    matched_song_id: x.matchType === "unmatched" ? undefined : song.id,
   };
   for (const [key, value] of Object.entries(links))
     if (optionalId(value)) Object.assign(item, { [key]: String(value) });

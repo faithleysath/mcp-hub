@@ -314,10 +314,68 @@ export class UserRecipes {
   }
 
   async shelfList(
-    upstream: "shelf" | "history" | "enrich" | "chase",
+    upstream:
+      | "shelf"
+      | "history"
+      | "enrich"
+      | "chase"
+      | "topping"
+      | "tabs"
+      | "subscriptions"
+      | "panel_info",
     payload: JsonRecord,
   ) {
     const trace: Trace = [];
+    if (
+      upstream === "topping" ||
+      upstream === "tabs" ||
+      upstream === "subscriptions" ||
+      upstream === "panel_info"
+    ) {
+      const spec = (
+        {
+          topping: {
+            apiId: "API-128",
+            path: "/reading/bookapi/bookshelf/topping/get/v1/",
+            query: { min_data_version: 0 },
+          },
+          tabs: {
+            apiId: "API-129",
+            path: "/reading/bookapi/bookshelf/tab/v1/",
+            query: { session_data: "" },
+          },
+          subscriptions: {
+            apiId: "API-180",
+            path: "/reading/user/subscribe/list/v1/",
+            query: {
+              offset: payload.offset,
+              limit: payload.limit,
+              tab_type: payload.tab_type,
+            },
+          },
+          panel_info: {
+            apiId: "API-181",
+            path: "/reading/bookapi/bookshelf/panel_info/v1/",
+            method: "POST",
+            bodyObj: {
+              book_list: asArray(payload.book_ids).map((book_id) => ({
+                book_id,
+                book_type: 0,
+              })),
+            },
+          },
+        } as const
+      )[upstream];
+      const r = await this.b.run(
+        { ...spec, lane: "user", host: H_SINF_B, bag: "appRpc", sign: "maicy" },
+        trace,
+      );
+      if (r.status !== 200 || String(r.code) !== "0")
+        throw new TomatoError("REQUEST_FAILED", "书架扩展资料读取失败", {
+          trace,
+        });
+      return { json: asRecord(r.json), trace };
+    }
     if (upstream === "chase") {
       const r = await this.b.run(
         {
@@ -707,27 +765,70 @@ export class UserRecipes {
         : data.data_list || data.list || data.progress_list;
       return { list: asArray(arr), json: asRecord(r.json), trace };
     }
-    const r = await this.b.run(
+    try {
+      const r = await this.b.run(
+        {
+          apiId: "API-140",
+          lane: "user",
+          host: "https://fanqienovel.com",
+          path: "/api/reader/book/read_item_list",
+          method: "GET",
+          sign: "none",
+          web: true,
+          csrf: true,
+          bag: "raw",
+          queryOrder: "urlsearch",
+          query: { book_id: opts.book_id! },
+        },
+        trace,
+      );
+      const data = asRecord(r.json).data;
+      if (r.status === 200 && String(r.code) === "0" && Array.isArray(data)) {
+        const list = data.map((x) =>
+          String(typeof x === "object" ? asRecord(x).item_id : x),
+        );
+        if (list.every((id) => /^\d{1,24}$/.test(id)))
+          return { list, json: asRecord(r.json), trace };
+      }
+    } catch (error) {
+      if (
+        !(error instanceof TomatoError) ||
+        !["REQUEST_FAILED", "TIMEOUT"].includes(error.code)
+      )
+        throw error;
+    }
+    const app = await this.b.run(
       {
-        apiId: "API-140",
+        apiId: "API-182",
         lane: "user",
-        host: "https://fanqienovel.com",
-        path: "/api/reader/book/read_item_list",
-        method: "GET",
-        sign: "none",
-        web: true,
-        csrf: true,
-        bag: "raw",
-        queryOrder: "urlsearch",
-        query: { book_id: opts.book_id! },
+        host: H_SINF_B,
+        path: "/reading/bookapi/read_progress/read_item_list/v1/",
+        method: "POST",
+        sign: "maicy",
+        bag: "appRpc",
+        bodyObj: {
+          book_id: opts.book_id,
+          book_type: 0,
+          clientItemProgressTime: [],
+        },
       },
       trace,
     );
-    const data = asRecord(r.json).data;
-    const list = asArray(data).map((x) =>
+    const data = asRecord(app.json).data;
+    const rows = Array.isArray(data) ? data : asRecord(data).item_progress_list;
+    const list = asArray(rows).map((x) =>
       String(typeof x === "object" ? asRecord(x).item_id : x),
     );
-    return { list, json: asRecord(r.json), trace };
+    if (
+      app.status !== 200 ||
+      String(app.code) !== "0" ||
+      !Array.isArray(rows) ||
+      !list.every((id) => /^\d{1,24}$/.test(id))
+    )
+      throw new TomatoError("REQUEST_FAILED", "无法确认已读章节列表", {
+        trace,
+      });
+    return { list, json: asRecord(app.json), trace };
   }
 
   async progressUpload(input: {

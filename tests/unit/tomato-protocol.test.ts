@@ -873,6 +873,90 @@ it("executes the 4 fallback chains including CM 156 and never auto-retries write
   expect(chPorts.calls.length).toBe(beforeCap);
 });
 
+it("reads author topics on both lanes and never sends account cookies to public shelves", async () => {
+  const { ports, calls } = mockPorts(
+    (url) =>
+      makeTrRes(
+        200,
+        JSON.stringify({
+          code: 0,
+          data: url.includes("person/bookshelf")
+            ? { total: 0, items: null, has_more: false }
+            : {
+                common_list_info: { has_more: false },
+                data_list: Array.from({ length: 50 }, (_, i) => ({
+                  data_type: 6,
+                  topic: {
+                    topic_id: String(100 + i),
+                    common: { content: { pure_text: "寄语", text: "富文本" } },
+                    stat: { comment_count: 7, digg_count: 2, show_pv: 10 },
+                  },
+                })),
+              },
+        }),
+      ),
+    { userJar: { sessionid: "mock" } },
+  );
+  const { pub, usr } = new TomatoProtocolEngine(
+    ports,
+    AbortSignal.timeout(5000),
+  );
+  const query = { userId: "2_123", cursor: "", tab: 2, sub: 101 };
+  for (const page of [
+    await pub.userProfile(query),
+    await usr.ownProfile({ ...query, userId: "123" }),
+  ]) {
+    expect(page.scanned).toBe(50);
+    expect(page.items).toHaveLength(50);
+    expect(page.items[0]).toMatchObject({
+      id: "100",
+      data_type: 6,
+      text: "寄语",
+      reply_count: 7,
+      digg_count: 2,
+      show_pv: 10,
+    });
+  }
+  await pub.publicShelf("2_123", "玄幻", 3, 5);
+  expect(calls[2]?.headers.Cookie).toBeUndefined();
+  expect(Object.fromEntries(new URL(calls[2]!.url).searchParams)).toMatchObject(
+    { user_id: "2_123", tab_name: "玄幻", offset: "3", count: "5" },
+  );
+});
+it("reads App shelf extras and falls back only on failed Web chapter lists", async () => {
+  const { ports, calls } = mockPorts(
+    (url) =>
+      makeTrRes(
+        200,
+        JSON.stringify(
+          url.includes("fanqienovel.com")
+            ? { code: -1 }
+            : { code: 0, data: { item_progress_list: [{ item_id: "42" }] } },
+        ),
+      ),
+    { userJar: { sessionid: "mock", passport_csrf_token: "mock" } },
+  );
+  const { usr } = new TomatoProtocolEngine(ports, AbortSignal.timeout(5000));
+  expect(
+    (await usr.progressList("read_chapters", { book_id: "99" })).list,
+  ).toEqual(["42"]);
+  const body = () => JSON.parse(new TextDecoder().decode(calls.at(-1)?.body));
+  expect(body()).toEqual({
+    book_id: "99",
+    book_type: 0,
+    clientItemProgressTime: [],
+  });
+  await usr.shelfList("panel_info", { book_ids: ["123"] });
+  expect(body()).toEqual({ book_list: [{ book_id: "123", book_type: 0 }] });
+  for (const [view, key, value] of [
+    ["topping", "min_data_version", "0"],
+    ["tabs", "session_data", ""],
+    ["subscriptions", "tab_type", "7"],
+  ] as const) {
+    await usr.shelfList(view, { offset: 0, limit: 15, tab_type: 7 });
+    expect(new URL(calls.at(-1)!.url).searchParams.get(key)).toBe(value);
+  }
+});
 it("isolates public profiles, validates rank IDs and drops compound front-page filters", async () => {
   const { ports, calls } = mockPorts(
     () =>
@@ -1176,6 +1260,8 @@ it("rekeys via API-153 once when API-154 key_version differs and retries decrypt
             crypt_status: 0,
             content,
             title: "T",
+            author_speak: "寄语",
+            annotation_descriptions: ["注释"],
           },
         }),
       );
@@ -1187,6 +1273,11 @@ it("rekeys via API-153 once when API-154 key_version differs and retries decrypt
     AbortSignal.timeout(5000),
   ).pub.readChapter("7422707296066604094", "7777777777777777777");
   expect(ch.route).toBe("154");
+  expect(ch).toMatchObject({
+    author_speak: "寄语",
+    annotation_descriptions: ["注释"],
+  });
+  expect(ch.parsed.plainText).not.toContain("寄语");
   expect(ch.parsed.plainText).toContain("密钥版本自愈");
   expect(refreshKey).toHaveBeenCalledTimes(1);
   const fullUrls = h.calls

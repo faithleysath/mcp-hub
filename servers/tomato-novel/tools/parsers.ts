@@ -513,8 +513,15 @@ export function parseComments(
         listen_duration: optionalInt(stat.listen_duration ?? c.listen_duration),
         forwarded_count: optionalInt(stat.forwarded_count ?? c.forwarded_count),
         show_pv: optionalInt(stat.show_pv ?? c.show_pv),
-        disagree_count: optionalInt(c.disagree_count),
-        has_author_digg: optionalFlag(c.has_author_digg),
+        comment_type: Number.isSafeInteger(
+          common.comment_type ?? c.comment_type,
+        )
+          ? Number(common.comment_type ?? c.comment_type)
+          : undefined,
+        disagree_count: optionalInt(stat.disagree_count ?? c.disagree_count),
+        has_author_digg: optionalFlag(
+          c.has_author_digg ?? stat.has_author_digg,
+        ),
         read_item_count: optionalInt(
           asRecord(expand.extra).novelapp_read_item_cnt,
         ),
@@ -627,6 +634,9 @@ export function parseParaCounts(json: unknown) {
   return Object.entries(map)
     .map(([k, v]) => ({
       para_index: Number(k),
+      hot: cleanText(asRecord(v).hot, 80) || undefined,
+      user_count: optionalInt(asRecord(v).user_count),
+      is_author_comment: optionalFlag(asRecord(v).is_author_comment),
       count:
         typeof v === "object" && v !== null
           ? toInt(asRecord(v).count, 0)

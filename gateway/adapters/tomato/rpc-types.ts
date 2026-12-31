@@ -39,6 +39,7 @@ export const RUNTIME_RPC_METHODS = {
     fetchBatch155: true,
     readChapter: true,
     communityRead: true,
+    publicShelf: true,
     userProfile: true,
   },
   usr: {

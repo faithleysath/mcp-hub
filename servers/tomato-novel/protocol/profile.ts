@@ -78,18 +78,22 @@ export async function fetchProfile(
   const items = rows.flatMap((v) => {
     const x = asRecord(v),
       data_type = x.data_type;
-    if (data_type !== 3 && data_type !== 4) return [];
-    const body = asRecord(data_type === 4 ? x.comment : x.post),
+    if (data_type !== 3 && data_type !== 4 && data_type !== 6) return [];
+    const body = asRecord(
+        data_type === 6 ? x.topic : data_type === 4 ? x.comment : x.post,
+      ),
       common = asRecord(body.common),
       stat = asRecord(body.stat),
       id = String(
-        body.comment_id ??
+        body.topic_id ??
+          body.comment_id ??
           body.post_id ??
           common.comment_id ??
           common.post_id ??
           "",
       );
-    const raw = asRecord(common.content).text ?? body.title;
+    const content = asRecord(common.content);
+    const raw = content.pure_text || content.text || common.title || body.title;
     return [
       {
         data_type,
@@ -97,7 +101,9 @@ export async function fetchProfile(
         text:
           typeof raw === "string" ? Array.from(raw).slice(0, 100).join("") : "",
         digg_count: count(stat.digg_count),
-        reply_count: count(stat.reply_count),
+        reply_count: count(
+          data_type === 6 ? stat.comment_count : stat.reply_count,
+        ),
         show_pv: count(stat.show_pv),
       },
     ];

@@ -88,7 +88,7 @@ export async function handleSearchBooks(
       tab: args.tab ?? "book",
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 4,
+      pv: 5,
     },
     tier: "F4",
     windowSec,
@@ -131,19 +131,56 @@ export async function handleSearchBooks(
         count = (payload.hot_terms as unknown[]).length;
       } else if (mode === "cue") {
         const cueData = asRecord(j.data);
-        const firstCue = asRecord(asArray(cueData.data_v1)[0]);
+        const cues = asArray(cueData.data_v1)
+          .map(asRecord)
+          .map((x) => ({
+            text: cleanText(x.text, 200),
+            book_id: cleanText(x.book_id, 24) || undefined,
+          }))
+          .filter((x) => x.text);
+        const firstCue = asRecord(cues[0]);
         const text = cleanText(cueData.text ?? firstCue.text ?? "", 200);
-        const bid = asRecord(j.data).book_id
-          ? String(asRecord(j.data).book_id)
-          : undefined;
+        const bid =
+          cleanText(cueData.book_id ?? firstCue.book_id, 24) || undefined;
         if (text) payload.cue = { text, ...(bid ? { book_id: bid } : {}) };
-        count = text ? 1 : 0;
+        if (cues.length) payload.cues = cues.slice(0, args.limit ?? 15);
+        count = cues.length
+          ? Math.min(cues.length, args.limit ?? 15)
+          : text
+            ? 1
+            : 0;
       } else {
-        const cards = bookCards(j).slice(0, args.limit ?? 15);
-        payload.characters = cards;
-        count = cards.length;
+        const data = asRecord(j.data);
+        const groups = asArray(data.character_groups).map(asRecord);
+        const characters = (groups.length ? groups : [data])
+          .flatMap((group) =>
+            asArray(group.characters).map((v) => {
+              const x = asRecord(v),
+                info = asRecord(asRecord(x.user_info).base_info);
+              return {
+                name: cleanText(
+                  info.user_name || asRecord(x.high_light).text,
+                  100,
+                ),
+                description: cleanText(info.description, 300) || undefined,
+                book_id: cleanText(group.book_id, 24) || undefined,
+                title: cleanText(group.book_name, 120) || undefined,
+              };
+            }),
+          )
+          .filter((x) => x.name);
+        const start = args.offset ?? 0;
+        const page = characters.slice(start, start + (args.limit ?? 15));
+        payload.characters = page;
+        count = page.length;
+        more = start + count < characters.length;
       }
-      const hasMore = mode === "search" ? more : count >= (args.limit ?? 15);
+      const hasMore =
+        mode === "search" || mode === "character"
+          ? more
+          : mode === "cue"
+            ? false
+            : count >= (args.limit ?? 15);
       return {
         value: {
           ...payload,
@@ -229,7 +266,7 @@ export async function handleDiscoverCatalog(
       ...filters,
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 4,
+      pv: 5,
     },
     tier: isCat ? "F1" : "F4",
     windowSec,
@@ -286,7 +323,11 @@ export async function handleDiscoverCatalog(
         payload.short_stories = list
           .map((x: unknown) => {
             const record = asRecord(x);
+            const post = asRecord(dig(record, "mixed_data", "post_data"));
             return {
+              author:
+                cleanText(asRecord(post.user_info).user_name, 80) || undefined,
+              excerpt: cleanText(post.content, 240) || undefined,
               post_id: String(
                 record.post_id ??
                   asRecord(dig(record, "mixed_data", "post_data")).post_id ??

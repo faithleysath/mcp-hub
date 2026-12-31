@@ -69,6 +69,10 @@ const COMMUNITY_API: Record<string, string> = {
   circle_comments: "API-117",
   circle_forum: "API-118",
   comment_detail: "API-163",
+  topic: "API-176",
+  topic_comments: "API-177",
+  praise_status: "API-178",
+  praise_list: "API-179",
 };
 
 function decodeCommunityCursor(raw: string | undefined): {
@@ -118,6 +122,10 @@ export async function handleListCommunity(
       "comment_detail",
     ].includes(kind)
   )
+    requireId(bookId, "book_id");
+  if (kind === "topic" || kind === "topic_comments")
+    requireId(args.topic_id, "topic_id");
+  if (kind === "praise_list" || kind === "praise_status")
     requireId(bookId, "book_id");
   if (kind === "comment_detail") requireId(args.comment_id, "comment_id");
   if (kind !== "comment_detail" && args.service_id !== undefined)
@@ -171,6 +179,7 @@ export async function handleListCommunity(
       book_id: bookId,
       item_id: itemId || undefined,
       para_index: args.para_index,
+      topic_id: args.topic_id,
       comment_id: args.comment_id,
       service_id:
         kind === "comment_detail" ? (args.service_id ?? 2) : undefined,
@@ -182,7 +191,7 @@ export async function handleListCommunity(
       offset: effectiveOffset,
       limit,
       item_version: itemVersion,
-      pv: kind === "chapter_comments" ? 7 : 6,
+      pv: 8,
     },
     tier: "F3",
     windowSec: windowClean,
@@ -213,7 +222,42 @@ export async function handleListCommunity(
         "circle_forum",
         "comment_detail",
       ].includes(kind);
-      if (kind === "para_counts") {
+      if (kind === "topic") {
+        const text = cleanText(metadata.pure_content || metadata.content, 6000);
+        if (String(metadata.topic_id) !== args.topic_id)
+          throw new TomatoError("REQUEST_FAILED", "话题编号不匹配");
+        value.topic = {
+          topic_id: args.topic_id,
+          title: cleanText(metadata.title || metadata.big_title, 160),
+          text,
+        };
+        count = 1;
+        meaningful = true;
+      } else if (kind === "praise_status" || kind === "praise_list") {
+        const status = kind === "praise_status";
+        const source = status ? j : metadata;
+        const total = optionalInt(source.praise_total_num);
+        if (total === undefined)
+          throw new TomatoError("REQUEST_FAILED", "无法确认书赞总数");
+        const entries = status
+          ? undefined
+          : asArray(source.praise_list)
+              .slice(effectiveOffset, effectiveOffset + limit)
+              .map((v) => ({
+                create_time: optionalInt(asRecord(v).create_time),
+                name: cleanText(asRecord(asRecord(v).User).user_name, 80),
+              }));
+        value.praise = {
+          total,
+          enabled: optionalFlag(source.enable_praise),
+          entries,
+        };
+        count = entries?.length ?? 1;
+        more =
+          !status &&
+          effectiveOffset + count < asArray(source.praise_list).length;
+        meaningful = true;
+      } else if (kind === "para_counts") {
         value.para_counts = parseParaCounts(j);
         count = (value.para_counts as unknown[]).length;
         meaningful = count > 0;
@@ -291,7 +335,7 @@ export async function handleListCommunity(
       value.returned = count;
       value.has_more = !nonPaginated && more && count > 0;
       value.next_offset = value.has_more ? nextOffset : null;
-      if (value.has_more && r.fallbackUsed) {
+      if (value.has_more && (r.fallbackUsed || kind === "topic_comments")) {
         const fbNext = toInt(metadata.next_offset, 0);
         if (fbNext > effectiveOffset) value.next_offset = fbNext;
       }

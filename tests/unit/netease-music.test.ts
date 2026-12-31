@@ -74,7 +74,19 @@ it("projects history, unread and shared events without leaking private metadata"
       };
     if (key === "msgComments")
       return {
-        comments: [{ ...row, parentCommentId: 8, beRepliedContent: "parent" }],
+        comments: [
+          {
+            ...row,
+            resourceType: "4",
+            resourceJson: JSON.stringify({
+              name: "song",
+              id: 77,
+              resourceType: "4",
+            }),
+            parentCommentId: 8,
+            beRepliedContent: "parent",
+          },
+        ],
       };
     return {
       data: args.time
@@ -119,6 +131,7 @@ it("projects history, unread and shared events without leaking private metadata"
       parent_comment_id: "8",
       be_replied_content: "parent",
       resource_type: "track",
+      resource: { type: "track", id: "77" },
     });
     expect((await call({ view: "events" })).items[0]).toMatchObject({
       resource: { type: "program" },
@@ -126,6 +139,341 @@ it("projects history, unread and shared events without leaking private metadata"
       pic_count: 1,
       liked: true,
     });
+  } finally {
+    db.close();
+  }
+});
+it("pages followers without trusting offset or more, and completes MV counts only on a known last page", async () => {
+  const { ctx, db } = setup();
+  const people = range(17).map((userId) => ({
+    userId,
+    nickname: "fan",
+    encryptUserId: "private-marker",
+  }));
+  const request = vi.fn(async (key: string, a: Input) => {
+    if (key === "followers")
+      return { followeds: people.slice(0, Number(a.limit)), more: false };
+    if (key === "savedMvs")
+      return { data: [{ id: 4 }, { id: 5 }], hasMore: false };
+    if (key === "cloud")
+      return {
+        data: [
+          {
+            songId: 4,
+            matchType: "unmatched",
+            simpleSong: { id: 4, name: "self" },
+          },
+        ],
+      };
+    throw Error(key);
+  });
+  ctx.user!.api = { request };
+  try {
+    for (const limit of [1, 3]) {
+      let offset: number | null = 0;
+      const ids: string[] = [];
+      while (offset !== null) {
+        const result: Awaited<ReturnType<typeof handlers.list_library>> =
+          await handlers.list_library(
+            { view: "followers", limit, offset },
+            ctx,
+          );
+        expect(request.mock.calls.at(-1)?.[1]).toMatchObject({
+          offset: 0,
+          limit: offset + limit + 1,
+        });
+        expect(JSON.stringify(result)).not.toContain("private-marker");
+        ids.push(...result.items.map((x) => x.id));
+        expect(result.next_offset).toBe(ids.length < 17 ? ids.length : null);
+        offset = result.next_offset;
+      }
+      expect(ids).toEqual(range(17));
+    }
+    expect(
+      await handlers.list_library({ view: "mvs", offset: 3, limit: 3 }, ctx),
+    ).toMatchObject({ next_offset: null, total_count: 5 });
+    request.mockResolvedValueOnce({
+      followeds: people.slice(0, 5),
+      more: true,
+    });
+    expect(
+      await handlers.list_library(
+        { view: "followers", offset: 3, limit: 3 },
+        ctx,
+      ),
+    ).toMatchObject({ items: [{ id: "4" }, { id: "5" }], next_offset: 5 });
+    const cloud = await handlers.list_library({ view: "cloud" }, ctx);
+    expect(cloud.items[0]).toMatchObject({ match_type: "unmatched" });
+    expect(cloud.items[0]).not.toHaveProperty("matched_song_id");
+    expect(cloud.items[0]).not.toHaveProperty("matched_song_name");
+  } finally {
+    db.close();
+  }
+});
+it("requires explicit social confirmation before following or unfollowing a different account", async () => {
+  const { ctx, db } = setup(),
+    request = vi.fn(async (_key: string, _args: Input) => ({ data: true }));
+  ctx.user!.api = { request };
+  try {
+    for (const [action, endpoint] of [
+      ["follow_user", "followUser"],
+      ["unfollow_user", "unfollowUser"],
+    ] as const) {
+      const target = { action, id: "8" };
+      const confirmed = { ...target, confirm_follow: true };
+      const input = schema("update_library");
+      for (const bad of [
+        target,
+        { ...target, confirm_follow: false },
+        { action, confirm_follow: true },
+        { ...confirmed, confirm_avatar: true },
+        { ...confirmed, action: "like_track" },
+      ])
+        expect(input.safeParse(bad).success).toBe(false);
+      expect(input.safeParse(confirmed).success).toBe(true);
+      await expect(handlers.update_library(target, ctx)).rejects.toThrow(
+        "INVALID_ARGUMENTS",
+      );
+      await expect(
+        handlers.update_library({ ...confirmed, id: "3" }, ctx),
+      ).rejects.toThrow("INVALID_ARGUMENTS");
+      expect(request).not.toHaveBeenCalled();
+      expect(await handlers.update_library(confirmed, ctx)).toMatchObject({
+        id: "8",
+        lane: "user",
+      });
+      expect(request.mock.calls).toEqual([[endpoint, { id: "8" }, ctx.signal]]);
+      request.mockResolvedValueOnce({ data: false });
+      await expect(handlers.update_library(confirmed, ctx)).rejects.toThrow(
+        "UPSTREAM_REJECTED",
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+      request.mockClear();
+    }
+  } finally {
+    db.close();
+  }
+});
+it("uses guest discovery envelopes, local feed windows, and advancing upstream cursors", async () => {
+  const { ctx, db } = setup();
+  const row = { id: 1, name: "first" },
+    rows = [row, { id: 2, name: "second" }];
+  const payload: Record<string, unknown> = {
+    styleHead: { data: { tagId: 1, name: "genre", songNum: 3 } },
+    styleAlbums: { data: { albums: rows, page: { more: true, total: 8 } } },
+    styleArtists: { data: { artists: rows, page: { more: false, total: 2 } } },
+    stylePlaylists: {
+      data: {
+        playlist: [{ ...row, songCount: 3 }],
+        page: { more: false, total: 1 },
+      },
+    },
+    topArtists: { artists: rows, more: true },
+    artistMvs: { mvs: rows, hasMore: true },
+    topMvs: { data: rows, hasMore: true },
+    firstMvs: { data: rows },
+    similarArtists: { artists: rows },
+    similarMvs: { mvs: rows },
+    similarPlaylists: { playlists: rows },
+    podcastCategories: { categories: rows },
+    topPodcasts: { toplist: rows },
+    recommendedPodcasts: { djRadios: rows },
+    topPrograms: { toplist: rows.map((program) => ({ program })) },
+    pickedSongs: { result: rows.map((song) => ({ song })) },
+    pickedPrograms: { result: rows.map((program) => ({ program })) },
+    pickedMvs: { result: rows },
+    pickedPlaylists: { result: rows },
+    exclusive: { result: rows },
+    artistBio: {
+      briefDesc: "artist",
+      introduction: [{ ti: "life", txt: "bio" }],
+    },
+    voiceLyric: { data: { lyricUrl: "http://d1.music.126.net/test" } },
+    playlistDynamic: {
+      playCount: 5,
+      bookedCount: 4,
+      commentCount: 3,
+      shareCount: 2,
+    },
+    highQuality: { playlists: rows, lasttime: 42, more: true },
+    search: {
+      result: {
+        queryRewriteInfo: { type: "query_correct", rewriteQuery: "fixed" },
+        songs: rows,
+      },
+    },
+    suggestions: {
+      result: { songs: rows, artists: rows, albums: rows, playlists: rows },
+    },
+    userEvents: {
+      events: [
+        {
+          id: 1,
+          info: { threadId: "A_EV_2_1_2" },
+          user: { avatarUrl: "private-marker" },
+        },
+      ],
+      more: true,
+      lasttime: 99,
+    },
+    wiki: {
+      data: {
+        blocks: [
+          {
+            code: "SONG_PLAY_ABOUT_SIMILAR_SONG",
+            creatives: [
+              {
+                resources: [
+                  {
+                    resourceType: "SONG",
+                    resourceId: "8",
+                    uiElement: { mainTitle: { title: "related" } },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    relations: {
+      data: {
+        blocks: [
+          {
+            rnData: {
+              moreVersionSongs: [
+                { id: 8, name: "version", artistNames: ["artist"] },
+              ],
+              simPlaylist: [
+                { playlistId: 7, name: "list", playCount: 9, trackCount: 3 },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+  const request = vi.fn(async (key: string, _args: Input) => payload[key]);
+  ctx.anon = { request };
+  const call = async (name: keyof typeof handlers, args: object) => {
+    const def = tools.find((t) => t.name === name)!;
+    return def.output.parse(
+      await handlers[name](def.inputSchemaObj.parse(args) as never, ctx),
+    );
+  };
+  try {
+    for (const mode of [
+      "style_head",
+      "style_albums",
+      "style_artists",
+      "style_playlists",
+      "top_artists",
+      "artist_mvs",
+      "top_mvs",
+      "first_mvs",
+      "similar_artists",
+      "similar_mvs",
+      "similar_playlists",
+      "podcast_categories",
+      "top_podcasts",
+      "recommended_podcasts",
+      "top_programs",
+      "picked_songs",
+      "picked_programs",
+      "picked_playlists",
+      "picked_mvs",
+      "exclusive",
+    ]) {
+      const args = mode.startsWith("style_")
+        ? { style_id: "1" }
+        : mode.startsWith("similar_") || mode === "artist_mvs"
+          ? { id: "1" }
+          : {};
+      expect(await call("discover_music", { mode, ...args })).toMatchObject({
+        lane: "anon",
+        items: expect.arrayContaining([expect.objectContaining({ id: "1" })]),
+      });
+    }
+    expect(
+      await call("discover_music", {
+        mode: "top_programs",
+        offset: 1,
+        limit: 1,
+      }),
+    ).toMatchObject({ items: [{ id: "2" }], next_offset: null });
+    const mode = "highquality_playlists";
+    expect(await call("discover_music", { mode, limit: 2 })).toMatchObject({
+      next_before: 42,
+      next_offset: null,
+    });
+    await expect(call("discover_music", { mode, before: 42 })).rejects.toThrow(
+      "INVALID_RESPONSE",
+    );
+    payload.highQuality = { playlists: [{ id: 3 }], more: false };
+    expect(await call("discover_music", { mode, before: 42 })).toMatchObject({
+      items: [{ id: "3" }],
+      next_before: null,
+    });
+    expect(request.mock.calls.at(-1)?.[1]).toMatchObject({ lasttime: 42 });
+    expect(
+      await call("get_catalog_entity", { view: "artist_intro", id: "1" }),
+    ).toMatchObject({ introduction: "artist\nlife\nbio" });
+    expect(
+      await call("get_catalog_entity", { view: "voice_lyric", id: "1" }),
+    ).toMatchObject({ lyric_url: "http://d1.music.126.net/test" });
+    expect(
+      await call("get_playlist", { view: "dynamic", playlist_id: "1" }),
+    ).toMatchObject({
+      items: [
+        {
+          subscribed_count: 4,
+          play_count: 5,
+          comment_count: 3,
+          share_count: 2,
+        },
+      ],
+    });
+    expect(
+      await call("get_track", { view: "wiki", track_id: "1" }),
+    ).toMatchObject({ relations: [{ id: "8", type: "similar" }] });
+    expect(
+      await call("get_track", { view: "relations", track_id: "1" }),
+    ).toMatchObject({
+      relations: [{ artists: ["artist"] }, { play_count: 9, track_count: 3 }],
+    });
+    expect(
+      await call("search_music", { query: "test", mode: "tracks" }),
+    ).toMatchObject({ corrected_query: "fixed" });
+    expect(
+      await call("search_music", {
+        query: "test",
+        mode: "suggest_entities",
+        limit: 4,
+      }),
+    ).toMatchObject({
+      items: ["track", "artist", "album", "playlist"].map((resource_type) => ({
+        resource_type,
+      })),
+    });
+    const events = await handlers.list_messages(
+      { view: "events", uid: "1" },
+      ctx,
+    );
+    expect(events.lane).toBe("anon");
+    expect(JSON.stringify(events)).not.toContain("private-marker");
+    await call("list_messages", {
+      view: "events",
+      uid: "1",
+      cursor: events.next_cursor,
+    });
+    expect(request.mock.calls.at(-1)?.[1]).toMatchObject({ id: "1", time: 99 });
+    await expect(
+      call("list_messages", {
+        view: "events",
+        uid: "2",
+        cursor: events.next_cursor,
+      }),
+    ).rejects.toThrow("INVALID_ARGUMENTS");
   } finally {
     db.close();
   }
@@ -151,6 +499,8 @@ it("keeps music specifications separate, respects selected pages and uses only m
           id: 1,
           code: 403,
           sr: 48000,
+          type: "av3a",
+          encodeType: "mp3",
           peak: 0.6,
           gain: -2.5,
           freeTrialPrivilege: { listenType: 1 },
@@ -225,6 +575,18 @@ it("keeps music specifications separate, respects selected pages and uses only m
     expect(
       await call("search_music", { mode: "podcasts", query: "show", limit: 2 }),
     ).toMatchObject({ total_count: 10 });
+    expect(
+      await call("search_music", {
+        mode: "podcasts",
+        query: "show",
+        limit: 2,
+        offset: 2,
+      }),
+    ).toMatchObject({
+      items: [{ id: "3" }, { id: "4" }],
+      next_offset: 4,
+      total_count: 10,
+    });
     const specs = await call("get_track", {
       view: "quality_specs",
       track_id: "1",
@@ -241,7 +603,16 @@ it("keeps music specifications separate, respects selected pages and uses only m
         immerse_type: "vi",
       }),
     ).toMatchObject({
-      playback: [{ url: null, code: 403, sr: 48000, listen_type: 1 }],
+      playback: [
+        {
+          url: null,
+          code: 403,
+          sr: 48000,
+          listen_type: 1,
+          type: "av3a",
+          encode_type: "mp3",
+        },
+      ],
     });
     expect(request.mock.calls.at(-1)?.[1]).toMatchObject({
       encodeType: "mp3",
@@ -1333,7 +1704,7 @@ it("requests chronological comments with the returned timestamp and increasing p
 });
 it("uses the upstream catalog shapes, verifies artist identity and filters covers by original song", async () => {
   const { ctx, db } = setup();
-  const song = { id: 6, name: "sample" };
+  const song = { id: 6, name: "sample", al: { id: 5, name: "record" } };
   const data: Record<string, object> = {
     artist: { artist: { id: 3684, name: "林俊杰" } },
     artistAlbums: { hotAlbums: [song], more: false },
@@ -1422,7 +1793,9 @@ it("uses the upstream catalog shapes, verifies artist identity and filters cover
       { songid: "6", limit: 20, offset: 0 },
       ctx.signal,
     );
-    expect((await track("covers")).items?.map((x) => x.id)).toEqual(["7"]);
+    const covers = await track("covers");
+    expect(covers.items?.map((x) => x.id)).toEqual(["7"]);
+    expect(covers.original).toMatchObject({ album: "record", album_id: "5" });
     expect(
       await handlers.discover_music(
         { mode: "style_songs", style_id: "1000", limit: 1, offset: 2 },

@@ -23,7 +23,7 @@ import { handlePostCommunity } from "../../servers/tomato-novel/tools/user/commu
 import { handleListCommunity } from "../../servers/tomato-novel/tools/public/community-read";
 import { handlePutMark } from "../../servers/tomato-novel/tools/local-handlers";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
-import type { ToolInput } from "../../servers/tomato-novel/tools";
+import type { ToolArgs, ToolInput } from "../../servers/tomato-novel/tools";
 import {
   TomatoError,
   TomatoInputError,
@@ -173,6 +173,364 @@ it("pages overlong profile responses, sorts across pages and reports incomplete 
     call({ ...a, tab_type: 18, cursor: page.next_cursor }),
   ).rejects.toThrow();
 });
+it("returns every topic comment across 5+5+5+1 and projects only public collection previews", async () => {
+  const items = Array.from({ length: 16 }, (_, i) => ({
+    id: String(i),
+    text: "话题帖",
+    data_type: 4,
+  }));
+  const ctx = makeCtx({
+    pub: {
+      userProfile: async () => ({ items, scanned: 16, more: false, trace: [] }),
+      publicShelf: async () => ({
+        data: {
+          total: 11,
+          has_more: false,
+          bookshelf_tab: [{ tab_name: "历史", count: 11 }],
+          items: [
+            { relative_type: 1, book: { book_id: "123", book_name: "甲" } },
+            {
+              relative_type: 7,
+              booklist: {
+                base_info: {
+                  group_id: "1234567890123456789",
+                  group_name: "自建",
+                },
+                bookinfos: [
+                  { book_id: "124", book_name: "乙", thumb_url: "hidden" },
+                ],
+              },
+            },
+          ],
+        },
+        trace: [],
+      }),
+    },
+  });
+  const def = tomatoTools.find((t) => t.name === "list_user_profile")!;
+  const call = async (args: object) =>
+    def.output.parse(
+      (
+        await executeTomatoTool(
+          "list_user_profile",
+          def.inputSchemaObj.parse({ user_id: "2_123", limit: 5, ...args }),
+          ctx,
+        )
+      ).data,
+    );
+  let cursor: string | null = null;
+  const ids = [];
+  for (const n of [5, 5, 5, 1]) {
+    const p = await call({
+      view: "items",
+      tab_type: 3,
+      sub_tab_type: 111,
+      cursor: cursor ?? undefined,
+    });
+    expect(p.items).toHaveLength(n);
+    ids.push(...p.items.map((x) => x.id));
+    cursor = p.next_cursor;
+  }
+  expect(cursor).toBeNull();
+  expect(ids).toEqual(items.map((x) => x.id));
+  const shelf = await call({ view: "shelf" });
+  expect(shelf).toMatchObject({
+    complete: true,
+    next_offset: null,
+    total: 11,
+    categories: [{ tab_name: "历史", count: 11 }],
+    shelf: [
+      { books: [{ title: "甲" }] },
+      { group_id: "1234567890123456789", books: [{ title: "乙" }] },
+    ],
+  });
+  expect(JSON.stringify(shelf)).not.toContain("hidden");
+});
+it("downgrades paragraph sentinel in synced and live views and distinguishes missing words from zero", async () => {
+  const book_id = nextBookId(),
+    item_id = nextItemId();
+  const ctx = makeCtx({
+    usr: {
+      progressList: async () => ({
+        list: [
+          {
+            book_id,
+            item_id,
+            real_chapter_order: 1,
+            paragraph_id: "10000",
+            paragraph_offset: 6,
+            read_timestamp_ms: now(),
+          },
+        ],
+        trace: [],
+      }),
+      readStatDetail: async (id: string) => ({
+        data:
+          id === "1" ? { word_num: 0, total_read_time: 90 } : { read_day: 1 },
+        trace: [],
+      }),
+    },
+  });
+  for (const args of [
+    { view: "all", force_refresh: true },
+    { view: "books", book_ids: [book_id] },
+  ] as const) {
+    const result = await handleGetProgress(
+      args.view === "all" ? args : { view: "books", book_ids: [book_id] },
+      ctx,
+    );
+    await checkOutput("get_progress", result);
+    expect("items" in result && result.items).toContainEqual(
+      expect.objectContaining({
+        book_id,
+        precision: "chapter",
+        paragraph_id: 10000,
+        paragraph_offset: 0,
+      }),
+    );
+  }
+  await tdb
+    .prepare(
+      "UPDATE tomato_progress SET paragraph_id='42',paragraph_offset=3 WHERE book_id=?",
+    )
+    .bind(book_id)
+    .run();
+  const merged = await handleGetProgress(
+    { view: "all", force_refresh: true },
+    ctx,
+  );
+  expect("items" in merged && merged.items).toContainEqual(
+    expect.objectContaining({
+      book_id,
+      precision: "paragraph",
+      paragraph_id: 42,
+      paragraph_offset: 3,
+    }),
+  );
+  for (const id of ["1", "2"]) {
+    const stat = await handleGetProgress(
+      { view: "read_stat_detail", book_id: id },
+      ctx,
+    );
+    expect(stat).toMatchObject({
+      read_stat_detail:
+        id === "1"
+          ? { word_num: 0, total_read_time: 90 }
+          : { word_num: undefined },
+    });
+  }
+});
+it("reads past a thousand history entries without skipping the last page", async () => {
+  const shelfList = vi.fn(
+    async (_: string, { offset }: { offset: number }) => ({
+      json: {
+        code: 0,
+        data: {
+          data_list: Array.from(
+            { length: offset === 1000 ? 1 : 100 },
+            (_, i) => ({ book_id: String(2000 + offset + i) }),
+          ),
+          has_more: offset < 1000,
+          next_offset: offset + 100,
+        },
+      },
+      trace: [],
+    }),
+  );
+  const out = await handleListShelf(
+    { view: "history", force_refresh: true, offset: 1000, limit: 10 },
+    makeCtx({ usr: { shelfList } }),
+  );
+  expect(out).toMatchObject({
+    total: 1001,
+    has_more: false,
+    items: [{ book_id: "3000" }],
+  });
+  expect(shelfList).toHaveBeenCalledTimes(11);
+});
+it("selects only the requested shelf and community fields", async () => {
+  const pubData: Record<string, object> = {
+    topic: { data: { topic_id: "9", pure_content: "寄语", title: "标题" } },
+    topic_comments: {
+      data: {
+        comment: [
+          {
+            comment_id: "3",
+            text: "好",
+            comment_type: -514,
+            has_author_digg: true,
+            disagree_count: 2,
+          },
+        ],
+        has_more: true,
+        next_offset: 4,
+      },
+    },
+    praise_status: { enable_praise: false, praise_total_num: 8 },
+    praise_list: {
+      data: {
+        praise_total_num: 8,
+        praise_list: [
+          {
+            User: { user_name: "甲" },
+            create_time: 2,
+            gift_text: "hidden",
+            product_name: "hidden",
+          },
+        ],
+      },
+    },
+    para_counts: {
+      data: {
+        data: {
+          "3": { count: 4, user_count: 2, is_author_comment: false, hot: "1" },
+        },
+      },
+    },
+  };
+  const shelfData: Record<string, object> = {
+    topping: { data_version: 0 },
+    tabs: { tab_list: [{ tab_name: "书架", tab_type: 7 }] },
+    subscriptions: {
+      subscribe_list: [{ book_info: { book_id: "11", book_name: "上新" } }],
+      has_more: true,
+      next_offset: 15,
+    },
+    panel_info: { book_list: [{ book_id: "12", item_title: "第二章" }] },
+  };
+  const ctx = makeCtx({
+    pub: {
+      communityRead: async (kind: string) => ({
+        json: { code: 0, ...pubData[kind] },
+        trace: [],
+      }),
+    },
+    usr: {
+      shelfList: async (kind: string) => ({
+        json: { code: 0, data: shelfData[kind] },
+        trace: [],
+      }),
+    },
+  });
+  for (const [kind, expected] of [
+    ["topic", { topic: { text: "寄语" } }],
+    [
+      "topic_comments",
+      {
+        next_offset: 4,
+        comments: [
+          { comment_type: -514, has_author_digg: true, disagree_count: 2 },
+        ],
+      },
+    ],
+    ["praise_status", { praise: { enabled: false, total: 8 } }],
+    ["praise_list", { praise: { entries: [{ name: "甲" }] } }],
+    [
+      "para_counts",
+      { para_counts: [{ user_count: 2, hot: "1", is_author_comment: false }] },
+    ],
+  ] as const) {
+    const result = await handleListCommunity(
+      {
+        kind,
+        book_id: "8",
+        topic_id: "9",
+        item_id: "22",
+        item_version: "1",
+        force_refresh: true,
+      },
+      ctx,
+    );
+    await checkOutput("list_community", result);
+    expect(result).toMatchObject(expected);
+    expect(JSON.stringify(result)).not.toContain("hidden");
+  }
+  for (const [view, expected] of [
+    ["topping", { entries: [] }],
+    ["tabs", { entries: [{ title: "书架" }] }],
+    ["subscriptions", { entries: [{ book_id: "11" }], next_offset: 15 }],
+    ["panel_info", { entries: [{ chapter_title: "第二章" }] }],
+  ] as const) {
+    const result = await handleListShelf(
+      { view, ...(view === "panel_info" ? { book_ids: ["12"] } : {}) },
+      ctx,
+    );
+    await checkOutput("list_shelf", result);
+    expect(result).toMatchObject(expected);
+  }
+});
+it("keeps all rotating prompts and maps grouped characters and short story previews", async () => {
+  const ctx = makeCtx({
+    pub: {
+      search: async (mode: string) => ({
+        json: {
+          code: 0,
+          data:
+            mode === "cue"
+              ? { data_v1: [{ text: "甲" }, { text: "乙" }] }
+              : {
+                  character_groups: [
+                    {
+                      book_id: "9",
+                      book_name: "书名",
+                      characters: [{ high_light: { text: "角色名" } }],
+                    },
+                  ],
+                },
+        },
+        trace: [],
+      }),
+      discover: async () => ({
+        json: {
+          code: 0,
+          data: {
+            cell_view: {
+              cell_data: [
+                {
+                  mixed_data: {
+                    post_data: {
+                      post_id: "9",
+                      user_info: { user_name: "作者" },
+                      content: "摘录",
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        trace: [],
+      }),
+    },
+  });
+  for (const [name, args, expected] of [
+    [
+      "search_books",
+      { mode: "cue" },
+      { cues: [{ text: "甲" }, { text: "乙" }] },
+    ],
+    [
+      "search_books",
+      { mode: "character", query: "角色" },
+      { characters: [{ book_id: "9", name: "角色名" }] },
+    ],
+    [
+      "discover_catalog",
+      { mode: "short_stories" },
+      { short_stories: [{ author: "作者", excerpt: "摘录" }] },
+    ],
+  ] as const) {
+    const def = tomatoTools.find((t) => t.name === name)!;
+    const result = await executeTomatoTool(
+      name,
+      def.inputSchemaObj.parse({ ...args, force_refresh: true }) as ToolArgs<
+        typeof name
+      >,
+      ctx,
+    );
+    expect(def.output.parse(result.data)).toMatchObject(expected);
+  }
+});
 it("returns real-time progress units, single book statistics and folder pages", async () => {
   const ctx = makeCtx({
     usr: {
@@ -207,7 +565,9 @@ it("returns real-time progress units, single book statistics and folder pages", 
     ctx,
   );
   await checkOutput("get_progress", stat);
-  expect(stat).toMatchObject({ read_stat_detail: { read_day: 4 } });
+  expect(stat).toMatchObject({
+    read_stat_detail: { read_day: 4, word_num: 123 },
+  });
   const folders = await handleListShelf({ view: "folders" }, ctx);
   await checkOutput("list_shelf", folders);
   expect(folders).toMatchObject({ folders: [], total: 0 });

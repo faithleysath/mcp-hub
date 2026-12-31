@@ -41,7 +41,28 @@ export type NormalizedTocItem = {
   content_md5?: string;
 };
 
+function companions(item: JsonRecord) {
+  const speak = item.author_speak;
+  const author_speak =
+    typeof speak === "string" ? speak : asRecord(speak).content;
+  const notes = item.annotation_descriptions;
+  const annotation_descriptions = (
+    Array.isArray(notes) ? notes : Object.values(asRecord(notes))
+  )
+    .slice(0, 20)
+    .map((v) => (typeof v === "string" ? v : asRecord(v).description))
+    .filter((v): v is string => typeof v === "string" && !!v)
+    .map((v) => v.slice(0, 300));
+  return {
+    ...(typeof author_speak === "string" && author_speak
+      ? { author_speak: author_speak.slice(0, 2000) }
+      : {}),
+    ...(annotation_descriptions.length ? { annotation_descriptions } : {}),
+  };
+}
 export type DecodedChapter = {
+  author_speak?: string;
+  annotation_descriptions?: string[];
   parsed: ParsedChapter;
   title: string;
   route: "104" | "154" | "155" | "156";
@@ -237,6 +258,41 @@ export class PublicRecipes extends BaseEngine {
       trace,
     );
     return { json: asRecord(r.json), trace };
+  }
+
+  async publicShelf(
+    userId: string,
+    tab: string,
+    offset: number,
+    count: number,
+  ) {
+    const trace: string[] = [];
+    const r = await this.run(
+      {
+        lane: "public",
+        apiId: "API-097",
+        host: H_SINF_B,
+        path: "/reading/ugc/person/bookshelf/v",
+        sign: "maicy",
+        bag: "reading724",
+        cookieMode: "none",
+        query: { user_id: userId, tab_name: tab, offset, count },
+      },
+      trace,
+    );
+    const data = asRecord(asRecord(r.json).data);
+    if (
+      r.status !== 200 ||
+      String(r.code) !== "0" ||
+      typeof data.has_more !== "boolean" ||
+      (!Array.isArray(data.items) && data.total !== 0)
+    )
+      throw new TomatoError(
+        "REQUEST_FAILED",
+        "无法确认公开书架，作者编号须保留原前缀",
+        { trace },
+      );
+    return { data, trace };
   }
 
   userProfile(query: ProfileQuery) {
@@ -1061,6 +1117,7 @@ export class PublicRecipes extends BaseEngine {
         text: clean ? text : "",
         plainText: clean ? parsed!.plainText : "",
         puaCount: dec.puaCount || 0,
+        ...companions(it),
         title: String(it.title || dec.title || ""),
         clean,
       };
@@ -1109,6 +1166,7 @@ export class PublicRecipes extends BaseEngine {
           return {
             parsed,
             title: "",
+            ...companions(asRecord(asRecord(r.json).data)),
             route: "104",
             upstreamVersion: "",
             trace,
@@ -1170,6 +1228,7 @@ export class PublicRecipes extends BaseEngine {
           return {
             parsed,
             title: String(dec.title || item.title || ""),
+            ...companions(item),
             route: "154",
             upstreamVersion: String(item.version || ""),
             trace,
@@ -1190,6 +1249,7 @@ export class PublicRecipes extends BaseEngine {
         return {
           parsed: parseChapterHtml(got.text),
           title: got.title,
+          ...companions(got),
           route: "155",
           upstreamVersion: "",
           trace,
@@ -1287,6 +1347,60 @@ export class PublicRecipes extends BaseEngine {
     };
 
     switch (kind) {
+      case "topic":
+      case "topic_comments":
+      case "praise_status":
+      case "praise_list": {
+        const [apiId, path, query] = (
+          {
+            topic: [
+              "API-176",
+              "topic/content/v1/",
+              { topic_id: args.topic_id, book_id: "11111" },
+            ],
+            topic_comments: [
+              "API-177",
+              "novel_comment/topic/v1/",
+              {
+                topic_id: args.topic_id,
+                book_id: "11111",
+                service_id: 6,
+                source: "bookstore",
+                has_book: "true",
+                count: lim,
+                offset: off,
+                sort: args.sort === "latest" ? "create_time" : "smart_hot",
+              },
+            ],
+            praise_status: [
+              "API-178",
+              "praise/status/v/",
+              { book_id: args.book_id },
+            ],
+            praise_list: [
+              "API-179",
+              "praise/list/v/",
+              { book_id: args.book_id },
+            ],
+          } as const
+        )[kind];
+        const r = await this.run(
+          {
+            apiId,
+            lane: "public",
+            host: H_SINF_B,
+            path: "/reading/ugc/" + path,
+            sign: "maicy",
+            bag: "reading724",
+            cookieMode: "none",
+            query,
+          },
+          trace,
+        );
+        if (r.status !== 200 || String(r.code) !== "0")
+          throw new TomatoError("REQUEST_FAILED", "社区读取失败", { trace });
+        return { json: asRecord(r.json), trace };
+      }
       case "book_reviews": {
         const bodyObj = {
           business_param: {

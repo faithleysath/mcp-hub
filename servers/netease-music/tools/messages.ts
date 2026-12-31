@@ -50,7 +50,8 @@ function resourceType(v: unknown) {
         14: "podcast",
         62: "video",
       } as Record<number, string>
-    )[int(v) ?? -1] ?? null
+    )[typeof v === "string" && /^\d+$/.test(v) ? Number(v) : (int(v) ?? -1)] ??
+    null
   );
 }
 function threadId(v: unknown) {
@@ -101,12 +102,12 @@ function resourceSummary(view: string, x: Row, body: Row, nested: Row) {
   if (!resource) return;
   const data = summary(resource.resourceJson);
   const name = plain(resource.resourceName) || plain(data.name);
-  const type = int(data.resourceType ?? resource.resourceType);
+  const type = resourceType(data.resourceType ?? resource.resourceType);
   if (name)
     return {
       name: str(name, 80),
       id: optionalId(data.id),
-      type: type === null ? null : String(type),
+      type,
     };
 }
 function item(view: string, x: Row, self: string) {
@@ -180,9 +181,10 @@ function item(view: string, x: Row, self: string) {
 }
 
 export const list_messages: MusicHandlers["list_messages"] = async (a, c) => {
-  const u = user(c),
-    { view, limit = 20 } = a;
-  const scope = [view, view === "comment_history" ? u.id : a.uid].join(":"),
+  const { view, limit = 20 } = a;
+  const scope = [view, view === "comment_history" ? user(c).id : a.uid].join(
+      ":",
+    ),
     byOffset = view === "forwards" || view === "private_users";
   let cursor: number | undefined;
   if (a.cursor) {
@@ -195,6 +197,33 @@ export const list_messages: MusicHandlers["list_messages"] = async (a, c) => {
       throw new MusicError("INVALID_ARGUMENTS");
     }
   }
+  if (view === "events" && a.uid) {
+    const d = obj(
+      await c.anon.request(
+        "userEvents",
+        { id: a.uid, time: cursor ?? -1, limit, getcounts: true },
+        c.signal,
+      ),
+    );
+    const items = arr(d.events)
+      .slice(0, limit)
+      .map((x) => item(view, obj(x), ""));
+    trimSummaries(items, "text");
+    const value = int(d.lasttime);
+    return {
+      ...meta("anon"),
+      items,
+      next_cursor:
+        d.more &&
+        items.length &&
+        value &&
+        value > 0 &&
+        (!cursor || value < cursor)
+          ? encodeCursor({ scope, value })
+          : null,
+    };
+  }
+  const u = user(c);
   const offset = cursor ?? 0;
   if (view === "unread") {
     const d = obj(await u.api.request("unread", {}, c.signal));

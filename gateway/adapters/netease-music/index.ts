@@ -90,10 +90,12 @@ export async function netease(call: Call): Promise<ToolResponse> {
       ].includes(tool) ||
       ("view" in a && a.view === "intelligence") ||
       ("private" in a && a.private);
-    const publicLibrary =
-      tool === "list_library" && "uid" in a && a.uid !== undefined;
-    const live =
-      personal && !publicLibrary ? await runtime.current(signal) : null;
+    const publicRead =
+      (tool === "list_library" ||
+        (tool === "list_messages" && "view" in a && a.view === "events")) &&
+      "uid" in a &&
+      a.uid !== undefined;
+    const live = personal && !publicRead ? await runtime.current(signal) : null;
     const protocol = await runtime.protocol();
     const db = env.NETEASE_DB;
     let lease: Lease | undefined;
@@ -131,7 +133,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
         );
       },
       sessionStatus:
-        personal && !publicLibrary
+        personal && !publicRead
           ? live
             ? "active"
             : (await runtime.port.status()).session_status

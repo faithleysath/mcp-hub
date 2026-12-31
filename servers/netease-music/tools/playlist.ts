@@ -171,6 +171,24 @@ export async function tracks(c: NeteaseContext, a: Selection, liked = false) {
   };
 }
 export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
+  if (a.view === "dynamic") {
+    const d = obj(
+      await c.anon.request("playlistDynamic", { id: a.playlist_id }, c.signal),
+    );
+    return {
+      ...meta("anon"),
+      items: [
+        card({
+          id: a.playlist_id,
+          playCount: d.playCount,
+          shareCount: d.shareCount,
+          commentCount: d.commentCount,
+          subscribedCount: d.bookedCount,
+        }),
+      ],
+      next_offset: null,
+    };
+  }
   if (a.view === "detail")
     return {
       ...meta(a.private ? "user" : "anon"),

@@ -203,6 +203,8 @@ it("runs the write guard before dispatch and classifies cloud and social refusal
     ["cloudPublish", 250],
     ["likeResource", 250],
     ["unlikeResource", 250],
+    ["followUser", 250],
+    ["unfollowUser", 400],
   ] as const) {
     const guard = vi.fn(async () => {});
     const send = vi.fn(async () => ({ data: { code }, cookies: [] }));

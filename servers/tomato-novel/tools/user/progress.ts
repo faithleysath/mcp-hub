@@ -59,6 +59,10 @@ function parseParagraphId(v: unknown): number | null {
   return n <= 50000 ? n : null;
 }
 
+function hasParagraph(id: number | null) {
+  return id !== null && id !== 10000;
+}
+
 function progressTsMs(x: JsonRecord): number {
   const ms = toInt(x?.read_timestamp_ms, 0);
   if (ms > 0) return ms;
@@ -84,13 +88,13 @@ ON CONFLICT(book_id) DO UPDATE SET
   item_id=excluded.item_id,
   chapter_order=excluded.chapter_order,
   chapter_title=excluded.chapter_title,
-  paragraph_id=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_id WHEN tomato_progress.synced_at >= ${p.since} AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_id ELSE '' END,
-  paragraph_offset=CASE WHEN excluded.paragraph_id != '' THEN excluded.paragraph_offset WHEN tomato_progress.synced_at >= ${p.since} AND excluded.item_id = tomato_progress.item_id THEN tomato_progress.paragraph_offset ELSE 0 END,
+  paragraph_id=CASE WHEN excluded.paragraph_id IN ('','10000') AND tomato_progress.synced_at >= ${p.since} AND excluded.item_id = tomato_progress.item_id AND tomato_progress.paragraph_id NOT IN ('','10000') THEN tomato_progress.paragraph_id ELSE excluded.paragraph_id END,
+  paragraph_offset=CASE WHEN excluded.paragraph_id IN ('','10000') AND tomato_progress.synced_at >= ${p.since} AND excluded.item_id = tomato_progress.item_id AND tomato_progress.paragraph_id NOT IN ('','10000') THEN tomato_progress.paragraph_offset ELSE excluded.paragraph_offset END,
   progress_rate=excluded.progress_rate,
   read_timestamp_ms=excluded.read_timestamp_ms,
-  source=CASE WHEN tomato_progress.synced_at < ${p.since} OR excluded.paragraph_id != '' OR excluded.item_id != tomato_progress.item_id OR tomato_progress.read_timestamp_ms < excluded.read_timestamp_ms THEN 'upstream' ELSE tomato_progress.source END,
+  source=CASE WHEN tomato_progress.synced_at < ${p.since} OR excluded.paragraph_id NOT IN ('','10000') OR excluded.item_id != tomato_progress.item_id OR tomato_progress.read_timestamp_ms < excluded.read_timestamp_ms THEN 'upstream' ELSE tomato_progress.source END,
   synced_at=excluded.synced_at
-WHERE tomato_progress.synced_at < ${p.since} OR excluded.read_timestamp_ms > tomato_progress.read_timestamp_ms OR (excluded.read_timestamp_ms = tomato_progress.read_timestamp_ms AND (NULLIF(excluded.paragraph_id, '') IS NOT NULL OR NULLIF(tomato_progress.paragraph_id, '') IS NULL))`;
+WHERE tomato_progress.synced_at < ${p.since} OR excluded.read_timestamp_ms > tomato_progress.read_timestamp_ms OR (excluded.read_timestamp_ms = tomato_progress.read_timestamp_ms AND (excluded.paragraph_id NOT IN ('','10000') OR tomato_progress.paragraph_id IN ('','10000')))`;
 
 function mapProgressRow(r: ProgressRow) {
   const paragraphId = parseParagraphId(r.paragraph_id);
@@ -116,9 +120,11 @@ function mapProgressRow(r: ProgressRow) {
       : {}),
     chapter_title: String(r.chapter_title || ""),
     paragraph_id: paragraphId,
-    precision: (paragraphId !== null ? "paragraph" : "chapter") as
+    precision: (hasParagraph(paragraphId) ? "paragraph" : "chapter") as
       "paragraph" | "chapter",
-    paragraph_offset: Number(r.paragraph_offset) || 0,
+    paragraph_offset: hasParagraph(paragraphId)
+      ? Number(r.paragraph_offset) || 0
+      : 0,
     progress_rate: Number(r.progress_rate) || 0,
     read_timestamp_ms: Number(r.read_timestamp_ms) || 0,
   };
@@ -167,7 +173,9 @@ async function backfillSingleBookProgress(
         order,
         title,
         paragraphId: paraId !== null ? String(paraId) : "",
-        paragraphOffset: paraId !== null ? toInt(rec.paragraph_offset, 0) : 0,
+        paragraphOffset: hasParagraph(paraId)
+          ? toInt(rec.paragraph_offset, 0)
+          : 0,
         rate,
         timestamp: tsMs,
         now,
@@ -210,9 +218,10 @@ export async function handleGetProgress(
           book_id,
           item_id,
           paragraph_id,
-          paragraph_offset:
-            paragraph_id === null ? 0 : toInt(x.paragraph_offset),
-          precision: paragraph_id === null ? "chapter" : "paragraph",
+          paragraph_offset: hasParagraph(paragraph_id)
+            ? toInt(x.paragraph_offset)
+            : 0,
+          precision: hasParagraph(paragraph_id) ? "paragraph" : "chapter",
           progress_rate: Number.isFinite(rate)
             ? Math.max(0, Math.min(1, rate))
             : 0,
@@ -417,11 +426,10 @@ export async function handleGetProgress(
                 : null,
           title: cleanText(x?.chapter_title ?? x?.item_title, 200),
           paragraphId: paraId !== null ? String(paraId) : "",
-          paragraphOffset:
-            paraId !== null
-              ? toInt(x?.paragraph_offset, 0) ||
-                toInt(dig(x, "progress_pos_info_v2", "start_element_offset"), 0)
-              : 0,
+          paragraphOffset: hasParagraph(paraId)
+            ? toInt(x?.paragraph_offset, 0) ||
+              toInt(dig(x, "progress_pos_info_v2", "start_element_offset"), 0)
+            : 0,
           rate: Number(x?.progress_rate ?? x?.page_progress_rate ?? 0) || 0,
           timestamp: progressTsMs(x),
           now,

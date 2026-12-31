@@ -27,9 +27,13 @@
 
 ## 查询结果怎么读
 
-- `list_user_profile` 省略用户编号时查本人，公开读者传数字字符串，作者保留 `2_`。先查 `tabs`，再用返回的 `tab_type` 和可选的 `sub_tab_type` 浏览 `items`。用 `most_liked` 查高赞，未指定栏目时查讨论，`complete=false` 表示排名只覆盖部分内容。
+- `list_user_profile` 省略用户编号时查本人，公开读者传数字字符串，作者保留 `2_`。先查 `tabs`，再用返回的 `tab_type` 和可选的 `sub_tab_type` 浏览 `items`。用 `most_liked` 查高赞，未指定栏目时查讨论，`complete=false` 表示排名只覆盖部分内容。作者有话说属于话题，可把类型 6 的编号交给 `list_community(kind="topic")` 查正文，或用 `topic_comments` 查评论。原始页条数 `scanned` 可能大于返回上限，请沿 `next_cursor` 续读。
+- `list_user_profile(view="shelf", user_id="…")` 查公开书架，`categories` 返回可选分类。传 `tab_name` 筛选，用 `next_offset` 继续。公开书单展示名称和最多五本预览，书数与书单条数可能不同。
+- `get_chapter` 实时取章时会返回来源附带的作者寄语和注释。本地正文不保存这些附加信息。
 - `discover_catalog` 从 `mall` 的 `rank_cards` 取 `cell_id`、算法和题材编号，再查 `rank`。按分类选书时把 `categories` 返回的 `selection` 传给 `category_books`，另传频道、连载状态或排序。章评能看到作者点赞和踩数，平台可能忽略最新排序。
-- `list_shelf(view="folders")` 列出云端文件夹，传 `folder_id` 给 `folder_detail` 查书目。它和书架分组分开。向 `get_progress` 传 `book_ids` 实时批查最多五十本，全书进度满值为一，章内进度满值为一百。用 `read_stat_detail` 和 `book_id` 查单书天数、字数和平台时长原值。
+- `list_shelf(view="folders")` 列出云端文件夹，传 `folder_id` 给 `folder_detail` 查书目。它和书架分组分开。向 `get_progress` 传 `book_ids` 实时批查最多五十本，全书进度满值为一，章内进度满值为一百。用 `read_stat_detail` 和 `book_id` 查单书天数、字数和累计秒数。平台有时会在已有进度时返回零字。段落哨兵值 10000 按章级位置展示。
+- `list_shelf` 的 `topping`、`tabs`、`subscriptions` 分别查置顶、书架页签和上新订阅。`panel_info` 接受最多五十个 `book_ids`。实时书架可返回星标和书架标签，使用 `force_refresh` 可重新查询。
+- `list_community` 传书号和 `praise_status` 查书赞开关与总数，`praise_list` 查看近期公开记录。两者都无法确认本人对某条评论的点赞状态。
 
 - `get_book` 显示在读、听书、收藏、主角和最新章节。公开详情中的追更标记不能确认个人追更状态，可用 `list_shelf(view="chase")` 核对。热搜包含推荐语和榜单标签。
 - 书架、追更和历史中的 `current_chapter_title` 是本人阅读位置，`latest_chapter_title` 是全书最新章。未读更新根据本地进度与更新信息推断，缺失表示信息不足。`get_progress` 可查位置来源和同步时间，已读数按返回快照去重。

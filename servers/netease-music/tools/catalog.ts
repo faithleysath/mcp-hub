@@ -245,7 +245,7 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
         ["moreVersionSongs", "version"],
         ["simPlaylist", "playlist"],
       ] as const)
-        for (const row of array(data[key]).slice(0, 5)) {
+        for (const row of array(data[key]).slice(0, 10)) {
           const x = obj(row),
             related = optionalId(x.artistId ?? x.playlistId ?? x.id);
           if (related)
@@ -253,6 +253,19 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
               type,
               id: related,
               name: str(x.artistName ?? x.name, 80),
+              ...(type === "playlist"
+                ? {
+                    track_count: int(x.trackCount) ?? undefined,
+                    play_count: int(x.playCount) ?? undefined,
+                  }
+                : {}),
+              ...(type === "version"
+                ? {
+                    artists: array(x.artistNames)
+                      .slice(0, 4)
+                      .map((n) => str(n, 32)),
+                  }
+                : {}),
             });
         }
     }
@@ -263,7 +276,7 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
       await c.anon.request("tracks", { c: JSON.stringify([{ id }]) }, c.signal),
     );
     const song = obj(arr(detail.songs).find((x) => String(obj(x).id) === id));
-    const title = str(song.name);
+    const title = str(obj(song.originSongSimpleData).name) || str(song.name);
     if (!title) throw new MusicError("NOT_FOUND");
     const original = rid(obj(song.originSongSimpleData).songId ?? id);
     const d = obj(
@@ -295,6 +308,7 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
         name: source.name,
         artists: source.artists,
         album_id: source.album_id,
+        album: source.album,
       },
     };
   }
@@ -316,6 +330,26 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
     SONG_PLAY_ABOUT_RELATED_PLAYLIST: "相关歌单",
   };
   const title = (x: unknown) => str(obj(obj(obj(x).uiElement).mainTitle).title);
+  const relations = [];
+  for (const block of blocks)
+    for (const creative of array(obj(block).creatives))
+      for (const resource of array(obj(creative).resources)) {
+        const x = obj(resource),
+          id = optionalId(x.resourceId);
+        if (
+          id &&
+          (x.resourceType === "SONG" || x.resourceType === "PLAYLIST") &&
+          relations.length < 30
+        )
+          relations.push({
+            id,
+            type:
+              x.resourceType === "SONG"
+                ? ("similar" as const)
+                : ("playlist" as const),
+            name: str(title(x), 80),
+          });
+      }
   const summary = blocks
     .flatMap((v) => {
       const block = obj(v),
@@ -336,11 +370,15 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
     })
     .filter(Boolean)
     .join("\n");
-  if (!summary) throw new MusicError("NOT_FOUND");
+  if (!summary && !relations.length) throw new MusicError("NOT_FOUND");
+  let excerpt = str(summary, 4000);
+  while (excerpt && jsonBytes({ relations, summary: excerpt }) > 16000)
+    excerpt = str(excerpt, Math.floor(excerpt.length * 0.9));
   return {
     ...meta("anon"),
-    summary: str(summary, 4000),
-    truncated: summary.length > 4000,
+    relations,
+    summary: excerpt,
+    truncated: summary.length > excerpt.length,
   };
 };
 async function resolve(link: string, signal: AbortSignal) {
@@ -409,6 +447,40 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
       next_offset: null,
     };
   const id = need(a.id);
+  if (a.view === "artist_intro") {
+    const d = obj(await c.anon.request("artistBio", { id }, c.signal));
+    const introduction = [
+      str(d.briefDesc, 1000),
+      ...arr(d.introduction).map((v) =>
+        [str(obj(v).ti), str(obj(v).txt, 4000)].join("\n"),
+      ),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return {
+      ...meta("anon"),
+      items: [],
+      next_offset: null,
+      id,
+      introduction: str(introduction, 4000),
+    };
+  }
+  if (a.view === "voice_lyric") {
+    const url = obj(
+      obj(await c.anon.request("voiceLyric", { programId: id }, c.signal)).data,
+    ).lyricUrl;
+    return {
+      ...meta("anon"),
+      items: [],
+      next_offset: null,
+      id,
+      lyric_url:
+        typeof url === "string" &&
+        /^https?:\/\/[\w.-]+\.music\.126\.net\//i.test(url)
+          ? url
+          : null,
+    };
+  }
   if (a.view === "mv_playback_url") {
     if (!neteasePlaybackEnabled) throw new MusicError("PLAYBACK_DISABLED");
     const x = obj(

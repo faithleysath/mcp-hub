@@ -3,12 +3,85 @@ import { encodeCursor, decodeCursor } from "../../../shared/contracts";
 import { TomatoInputError } from "../errors";
 import type { TomatoToolContext } from "../ports";
 import type { ToolArgs } from "../tools";
+import { asArray, asRecord } from "../protocol/json";
+import { cleanText, optionalInt } from "./parsers";
 import { bindingStart, localMeta } from "./shared";
 
 export async function handleUserProfile(
   a: ToolArgs<"list_user_profile">,
   ctx: TomatoToolContext,
 ) {
+  if (a.view === "shelf") {
+    if (
+      !a.user_id ||
+      a.tab_type !== undefined ||
+      a.sub_tab_type !== undefined ||
+      a.max_pages !== undefined ||
+      a.cursor !== undefined
+    )
+      throw new TomatoInputError(
+        "公开书架需 user_id，分类用 tab_name，翻页用 offset",
+      );
+    const offset = a.offset ?? 0;
+    const { data, trace } = await ctx.api.pub.publicShelf(
+      a.user_id,
+      a.tab_name ?? "",
+      offset,
+      a.limit,
+    );
+    const rows = asArray(data.items);
+    const book = (v: unknown) => {
+      const x = asRecord(v),
+        book_id = String(x.book_id ?? "");
+      return /^\d{1,24}$/.test(book_id)
+        ? [
+            {
+              book_id,
+              title: cleanText(x.book_name, 120),
+              author: cleanText(x.author, 80),
+            },
+          ]
+        : [];
+    };
+    const shelf = rows.flatMap((v) => {
+      const x = asRecord(v),
+        list = asRecord(x.booklist),
+        info = asRecord(list.base_info);
+      if (x.relative_type === 1)
+        return book(x.book).map((b) => ({ books: [b] }));
+      if (
+        x.relative_type !== 7 ||
+        list.all_book_is_privacy === true ||
+        !info.group_name
+      )
+        return [];
+      return [
+        {
+          group_id: String(info.group_id ?? "") || undefined,
+          group_name: cleanText(info.group_name, 100),
+          books: asArray(list.bookinfos).slice(0, 5).flatMap(book),
+        },
+      ];
+    });
+    const categories = asArray(data.bookshelf_tab).map((v) => ({
+      tab_name: cleanText(asRecord(v).tab_name, 100),
+      count: optionalInt(asRecord(v).count),
+    }));
+    return {
+      ...localMeta(ctx, { lane: "public", source: "upstream", cached: false }),
+      _trace: trace,
+      items: [],
+      shelf,
+      categories,
+      total: optionalInt(data.total),
+      scanned: rows.length,
+      complete: data.has_more === false && shelf.length === rows.length,
+      next_cursor: null,
+      next_offset: data.has_more && rows.length ? offset + rows.length : null,
+    };
+  }
+  if (a.tab_name !== undefined || a.offset !== undefined)
+    throw new TomatoInputError("仅公开书架接受 tab_name 和 offset");
   const self = a.user_id === undefined;
   if (self) bindingStart(ctx);
   const userId = a.user_id ?? ctx.account?.account_id;

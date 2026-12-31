@@ -1,3 +1,4 @@
+import { MusicError } from "../errors";
 import type { MusicHandlers } from "../tools";
 import type { NeteaseContext } from "../ports";
 import {
@@ -15,6 +16,7 @@ import {
   need,
   slice,
   bounds,
+  compactPage,
   page,
   str,
 } from "./common";
@@ -162,6 +164,38 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
       next_offset: null,
     };
   }
+  if (a.view === "followers") {
+    // The upstream ignores offset and may report more=false even on a full page.
+    const { offset, limit } = bounds(a),
+      end = Math.min(offset + limit, 1000);
+    if (offset >= 1000) throw new MusicError("LIMIT_EXCEEDED");
+    const d = obj(
+      await u.api.request(
+        "followers",
+        {
+          id: u.id,
+          userId: u.id,
+          time: "0",
+          getcounts: "true",
+          offset: 0,
+          limit: end + 1,
+        },
+        c.signal,
+      ),
+    );
+    const rows = arr(d.followeds),
+      count = int(d.total) ?? int(d.count);
+    const items = rows.slice(offset, end).map(card);
+    const more =
+      rows.length > end ||
+      d.more === true ||
+      (count !== null && count > rows.length);
+    if (!items.length && more) throw new MusicError("LIMIT_EXCEEDED");
+    return {
+      ...base,
+      ...compactPage(items, offset, more ? offset + items.length : null, count),
+    };
+  }
   const [endpoint, key] = (
     {
       playlists: ["library", "playlist"],
@@ -170,24 +204,29 @@ export const list_library: MusicHandlers["list_library"] = async (a, c) => {
       mvs: ["savedMvs", "data"],
       podcasts: ["savedPodcasts", "djRadios"],
       follows: ["follows", "follow"],
-      followers: ["followers", "followeds"],
       cloud: ["cloud", "data"],
     } as const
   )[a.view];
   const d = obj(
     await u.api.request(
       endpoint,
-      endpoint === "followers"
-        ? { ...bounds(a), id: u.id, userId: u.id, time: "0", getcounts: "true" }
-        : endpoint === "savedMvs"
-          ? { ...bounds(a), total: true }
-          : endpoint === "cloud"
-            ? bounds(a)
-            : { ...bounds(a), uid: u.id, id: u.id },
+      endpoint === "savedMvs"
+        ? { ...bounds(a), total: true }
+        : endpoint === "cloud"
+          ? bounds(a)
+          : { ...bounds(a), uid: u.id, id: u.id },
       c.signal,
     ),
   );
   const result = page(d, d[key], a, d.count);
+  if (
+    a.view === "mvs" &&
+    result.total_count === null &&
+    d.hasMore === false &&
+    result.items.length &&
+    result.next_offset === null
+  )
+    result.total_count = bounds(a).offset + result.items.length;
   if (a.view === "cloud" && a.query) {
     const query = a.query.toLowerCase();
     result.items = result.items.filter((x) =>

@@ -64,7 +64,7 @@ const podcastStatus = {
 };
 const playback = z.strictObject({
   id: id.describe("平台资源编号，保留数字字符串"),
-  url: text.describe("临时播放地址，不可用时为空"),
+  url: text.describe("临时原址，可能为 HTTP。仅允许 TLS 时拒用明文地址"),
   status: z
     .enum(["available", "trial", "unavailable", "missing"])
     .describe("missing 表示无记录，unavailable 表示有记录但无可用地址。"),
@@ -76,7 +76,9 @@ const playback = z.strictObject({
   peak: z.number().nullable().describe("响度峰值"),
   code: num.describe("单曲状态码"),
   payed: num.describe("付费状态码"),
-  encode_type: text.describe("编码格式"),
+  encode_type: text.describe(
+    "上游编码标签，可能固定为 mp3，实际格式以 type 为准",
+  ),
   url_source: num.or(z.string()).describe("播放来源码"),
   listen_type: num.describe("试听类型码"),
   play_reason: text.or(z.int()).describe("播放原因或原因码"),
@@ -232,6 +234,7 @@ export const tools = [
       ),
     output: z.strictObject({
       ...list,
+      corrected_query: z.string().optional().describe("平台实际采用的纠错词"),
       hot_details: z
         .array(
           z.strictObject({
@@ -262,7 +265,7 @@ export const tools = [
     name: "discover_music",
     title: "榜单、精选与曲风",
     description:
-      "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。普通歌单可按标签和排序查找，新歌和新碟可选地区。查细分曲风歌曲先从 styles 的 children 取编号。",
+      "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。普通歌单可按标签和排序查找，新歌和新碟可选地区。曲风用 styles 的子编号。picked 系列和 exclusive 为公开推荐。精品歌单用 next_before 续页。",
     openWorld: true,
     input: z
       .strictObject({
@@ -277,11 +280,41 @@ export const tools = [
             "artists",
             "styles",
             "style_songs",
+            "style_head",
+            "style_albums",
+            "style_artists",
+            "style_playlists",
+            "top_artists",
+            "artist_mvs",
+            "top_mvs",
+            "first_mvs",
+            "similar_mvs",
+            "similar_artists",
+            "similar_playlists",
+            "podcast_categories",
+            "top_podcasts",
+            "recommended_podcasts",
+            "top_programs",
+            "picked_playlists",
+            "picked_songs",
+            "picked_mvs",
+            "picked_programs",
+            "exclusive",
             "mvs",
             "podcasts",
           ])
           .describe("查询模式"),
         ...page,
+        before: z
+          .int()
+          .positive()
+          .optional()
+          .describe("精品歌单上一页的 next_before"),
+        id: id
+          .optional()
+          .describe(
+            "artist_mvs 和 similar_artists 传歌手编号，similar_mvs 传 MV 编号，similar_playlists 传歌曲编号",
+          ),
         tag: playlistTagSchema
           .optional()
           .describe("官方歌单标签白名单中的标签"),
@@ -311,7 +344,7 @@ export const tools = [
         order: z
           .enum(["hot", "new"])
           .optional()
-          .describe("普通歌单按热门或最新排序，默认热门"),
+          .describe("普通歌单按热门或最新，播客榜按热门或新晋，默认热门"),
         mv_area: z
           .enum(["全部", "内地", "港台", "欧美", "日本", "韩国"])
           .optional()
@@ -329,22 +362,34 @@ export const tools = [
         (a) =>
           a.mode === "playlist_tags"
             ? fields(a, [])
-            : (a.area !== "OTHER" || a.mode === "artists") &&
-              fields(a, a.mode === "style_songs" ? ["style_id"] : [], [
-                ...paging,
-                ...((
-                  {
-                    style_songs: ["sort"],
-                    podcasts: ["category_id"],
-                    playlists: ["tag", "order"],
-                    highquality_playlists: ["tag"],
-                    new_songs: ["area"],
-                    new_albums: ["area"],
-                    artists: ["area", "type", "initial"],
-                    mvs: ["mv_area", "mv_type", "mv_order"],
-                  } as Record<string, string[]>
-                )[a.mode] ?? []),
-              ]),
+            : a.mode === "highquality_playlists"
+              ? fields(a, [], ["limit", "tag", "before"])
+              : a.mode === "style_head"
+                ? fields(a, ["style_id"])
+                : (a.area !== "OTHER" || a.mode === "artists") &&
+                  fields(
+                    a,
+                    a.mode.startsWith("style_")
+                      ? ["style_id"]
+                      : a.mode.startsWith("similar_") || a.mode === "artist_mvs"
+                        ? ["id"]
+                        : [],
+                    [
+                      ...paging,
+                      ...((
+                        {
+                          style_songs: ["sort"],
+                          podcasts: ["category_id"],
+                          playlists: ["tag", "order"],
+                          top_podcasts: ["order"],
+                          new_songs: ["area"],
+                          new_albums: ["area"],
+                          artists: ["area", "type", "initial"],
+                          mvs: ["mv_area", "mv_type", "mv_order"],
+                        } as Record<string, string[]>
+                      )[a.mode] ?? []),
+                    ],
+                  ),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
@@ -359,6 +404,7 @@ export const tools = [
           }),
         )
         .describe("本页资源卡片"),
+      next_before: num.optional().describe("精品歌单续页时间戳，末页为空"),
       tags: z.array(z.string()).optional().describe("可用于筛选歌单的标签"),
     }),
   }),
@@ -474,6 +520,7 @@ export const tools = [
             .optional()
             .describe("按署名顺序排列的艺人"),
           album_id: id.optional().describe("原曲所属专辑编号"),
+          album: z.string().optional().describe("原曲专辑名"),
         })
         .optional()
         .describe("原曲，资料缺失时仅含编号"),
@@ -483,12 +530,17 @@ export const tools = [
             type: z
               .enum(["artist", "similar", "version", "playlist"])
               .describe("关联资源的分类"),
+            artists: z.array(z.string()).optional().describe("版本艺人"),
+            track_count: z.int().optional().describe("歌单曲目数"),
+            play_count: z.int().optional().describe("歌单播放量"),
             id: id.describe("平台资源编号，保留数字字符串"),
             name: z.string().describe("资源展示名"),
           }),
         )
         .optional()
-        .describe("百科关联艺人、相似歌曲、其他版本和歌单，各最多五项"),
+        .describe(
+          "wiki 给出相关歌曲和歌单，relations 分列艺人、相似曲、版本和歌单，各最多十项",
+        ),
       summary: z.string().optional().describe("曲目百科摘要"),
       truncated: z
         .boolean()
@@ -500,12 +552,18 @@ export const tools = [
     name: "get_playlist",
     title: "歌单详情与曲目检索",
     description:
-      "已知歌单编号查曲目，列我的歌单用 list_library。私密歌单用本人身份，可核对本地待定快照。筛选至少提供关键词或时间条件。心动模式使用本人身份，需起始歌曲。续页带回上页版本。",
+      "dynamic 查公开播放、收藏和互动计数。已知歌单编号查曲目，列我的歌单用 list_library。私密歌单用本人身份，可核对本地待定快照。筛选至少提供关键词或时间条件。心动模式使用本人身份，需起始歌曲。续页带回上页版本。",
     openWorld: true,
     input: z
       .strictObject({
         view: z
-          .enum(["detail", "tracks", "filter_tracks", "intelligence"])
+          .enum([
+            "detail",
+            "dynamic",
+            "tracks",
+            "filter_tracks",
+            "intelligence",
+          ])
           .describe("查看内容"),
         playlist_id: playlist,
         private: z.boolean().optional().describe("使用本人身份查看"),
@@ -517,23 +575,25 @@ export const tools = [
       .refine(
         (a) =>
           validTime(a) &&
-          (a.view === "intelligence"
-            ? fields(a, ["playlist_id", "track_id"], ["private"]) &&
-              a.private !== false
-            : a.view === "detail"
-              ? fields(a, ["playlist_id"], ["private"])
-              : fields(
-                  a,
-                  ["playlist_id"],
-                  [
-                    "private",
-                    "version",
-                    ...paging,
-                    ...(a.view === "filter_tracks" ? filters : []),
-                  ],
-                ) &&
-                (a.view !== "filter_tracks" ||
-                  filters.some((k) => Object.hasOwn(a, k)))),
+          (a.view === "dynamic"
+            ? fields(a, ["playlist_id"])
+            : a.view === "intelligence"
+              ? fields(a, ["playlist_id", "track_id"], ["private"]) &&
+                a.private !== false
+              : a.view === "detail"
+                ? fields(a, ["playlist_id"], ["private"])
+                : fields(
+                    a,
+                    ["playlist_id"],
+                    [
+                      "private",
+                      "version",
+                      ...paging,
+                      ...(a.view === "filter_tracks" ? filters : []),
+                    ],
+                  ) &&
+                  (a.view !== "filter_tracks" ||
+                    filters.some((k) => Object.hasOwn(a, k)))),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({
@@ -548,7 +608,7 @@ export const tools = [
     name: "get_catalog_entity",
     title: "歌手、专辑、播客与链接",
     description:
-      "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目、音乐视频或用户公开主页。mv_playback_url 按本人权益获取临时链接。按名称找编号用 search_music。",
+      "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目、音乐视频或用户公开主页。mv_playback_url 按本人权益获取临时链接。artist_intro 传歌手编号，voice_lyric 传单集编号。按名称找编号用 search_music。",
     openWorld: true,
     input: z
       .strictObject({
@@ -557,6 +617,8 @@ export const tools = [
             "resolve_link",
             "artist",
             "artist_songs",
+            "artist_intro",
+            "voice_lyric",
             "artist_albums",
             "album",
             "podcast",
@@ -614,6 +676,10 @@ export const tools = [
       ),
     output: z.strictObject({
       ...list,
+      introduction: z.string().optional().describe("歌手介绍，最多四千字"),
+      lyric_url: text
+        .optional()
+        .describe("单集官方字幕地址，可能为 HTTP，缺失时为空"),
       resource_type: z
         .string()
         .optional()
@@ -792,7 +858,7 @@ export const tools = [
     name: "list_library",
     title: "个人歌单、红心、收藏与云盘",
     description:
-      "查个人歌单、红心、收藏、关注、粉丝与云盘，指定 uid 可查公开歌单。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
+      "查个人歌单、红心、收藏、关注、粉丝与云盘。MV 续页可能无总数，按 next_offset 继续。粉丝查询限前一千条，指定 uid 可查公开歌单。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
     openWorld: true,
     input: z
       .strictObject({
@@ -988,7 +1054,9 @@ export const tools = [
           .describe(
             "comments 查收到的回复，comment_history 查本人发表的评论，forwards 查 @我，unread 查未读汇总且不分页",
           ),
-        uid: id.optional().describe("仅私信历史必填，对方用户编号"),
+        uid: id
+          .optional()
+          .describe("私信历史必填对方编号，events 可指定公开动态作者编号"),
         cursor: z
           .string()
           .min(1)
@@ -1004,6 +1072,7 @@ export const tools = [
             : fields(a, a.view === "private_history" ? ["uid"] : [], [
                 "cursor",
                 "limit",
+                ...(a.view === "events" ? ["uid"] : []),
               ]),
         "未读汇总不分页，仅私信历史须提供对方编号",
       ),
@@ -1278,9 +1347,9 @@ export const tools = [
   }),
   writeTool({
     name: "update_library",
-    title: "红心、收藏与头像管理",
+    title: "红心、收藏、关注与头像管理",
     description:
-      "设置歌曲红心或歌单、歌手、专辑、播客、MV 的收藏状态，先确认目标与操作。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
+      "设置歌曲红心或歌单、歌手、专辑、播客、MV 的收藏状态，先确认目标与操作。关注或取关用户须确认社交影响。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
     openWorld: true,
     destructive: true,
     idempotent: false,
@@ -1290,6 +1359,8 @@ export const tools = [
         action: z
           .enum([
             "update_avatar",
+            "follow_user",
+            "unfollow_user",
             "like_track",
             "unlike_track",
             "subscribe_playlist",
@@ -1303,9 +1374,13 @@ export const tools = [
             "subscribe_mv",
             "unsubscribe_mv",
           ])
-          .describe("设置收藏状态或更换头像"),
-        id: target.optional().describe("红心或收藏操作的目标资源编号"),
+          .describe("设置收藏、关注状态或更换头像"),
+        id: target.optional().describe("目标资源或用户编号"),
         file_id: imageFile,
+        confirm_follow: z
+          .boolean()
+          .optional()
+          .describe("用户明确确认关注或取关后设为真"),
         confirm_avatar: z
           .boolean()
           .optional()
@@ -1316,7 +1391,9 @@ export const tools = [
           a.action === "update_avatar"
             ? fields(a, ["file_id", "confirm_avatar"]) &&
               a.confirm_avatar === true
-            : fields(a, ["id"]),
+            : a.action === "follow_user" || a.action === "unfollow_user"
+              ? fields(a, ["id", "confirm_follow"]) && a.confirm_follow === true
+              : fields(a, ["id"]),
         "请核对所选分支的参数与确认条件",
       ),
     output: z.strictObject({

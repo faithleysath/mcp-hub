@@ -35,7 +35,7 @@
 **MCP Hub** 把日常高频的阅读、音乐和文件服务整合成符合 [Model Context Protocol](https://modelcontextprotocol.io/) 标准的在线工具集。只需接入一个地址，就能让 Claude、Cursor、Codex 等 AI 客户端直接：
 
 - [番茄小说](servers/tomato-novel/README.md) 检索和阅读小说，管理书架和阅读进度
-- [网易云音乐](servers/netease-music/README.md) 听歌识曲、搜歌、查歌词，管理歌单、收藏和云盘
+- [网易云音乐](servers/netease-music/README.md) 听歌识曲、搜歌、查歌词、浏览榜单与推荐，管理歌单、关注、收藏和云盘
 - [临时储物柜](servers/files/README.md) 暂存私人文件、生成可撤销的下载短链，预览文本和图片
 
 ### 核心特点
@@ -55,7 +55,7 @@
 | **聚合入口（Code Mode）** | 按需搜索并串联调用全部服务（提供 `search_tools`、`run_code`） | `https://mcp.isok.dev/mcp` | [快速接入](#快速接入) |
 | **番茄阅读** | 搜书找榜、正文阅读、书架进度同步、个人互动与本地永久书库 | `https://mcp.isok.dev/mcp/tomato-novel` | [详情文档](servers/tomato-novel/README.md) |
 | **哔哩哔哩** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | `https://mcp.isok.dev/mcp/bilibili` | [详情文档](servers/bilibili/README.md) |
-| **网易云音乐** | 听歌识曲、搜歌、查歌词、听歌画像、查看消息与动态、管理歌单、收藏与云盘 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
+| **网易云音乐** | 听歌识曲、搜歌、查歌词、听歌画像、查看消息与动态、管理歌单、关注、收藏与云盘 | `https://mcp.isok.dev/mcp/netease-music` | [详情文档](servers/netease-music/README.md) |
 | **临时储物柜** | 抓取公开 HTTPS 文件、暂存、预览、追加文本、续期与分享 | `https://mcp.isok.dev/mcp/files` | [详情文档](servers/files/README.md) |
 | **模型与算法** | 占位服务，仅提供 `echo` 连通性测试，重写后接入实际功能 | `https://mcp.isok.dev/mcp/ai` | [详情文档](servers/ai/README.md) |
 

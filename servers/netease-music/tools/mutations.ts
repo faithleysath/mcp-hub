@@ -239,6 +239,19 @@ export const update_library: MusicHandlers["update_library"] = async (a, c) => {
     return { ...meta("user"), id: u.id };
   }
   const id = need(a.id);
+  if (action === "follow_user" || action === "unfollow_user") {
+    if (a.confirm_follow !== true || id === u.id)
+      throw new MusicError("INVALID_ARGUMENTS");
+    const result = obj(
+      await u.api.request(
+        action === "follow_user" ? "followUser" : "unfollowUser",
+        { id },
+        c.signal,
+      ),
+    );
+    if (result.data === false) throw new MusicError("UPSTREAM_REJECTED");
+    return { ...meta("user"), id };
+  }
   if (action === "like_track" || action === "unlike_track") {
     return u.withPlaylistLock(async (signal) => {
       const data = obj(

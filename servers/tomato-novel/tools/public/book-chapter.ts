@@ -689,6 +689,8 @@ export async function handleGetChapter(
       next_offset: nextOffset,
       paragraphs: page,
       images: r.parsed.images,
+      author_speak: r.author_speak,
+      annotation_descriptions: r.annotation_descriptions,
       version: String(ch?.upstream_version || r.upstreamVersion || ""),
       content_hash: saved.contentHash,
       ...localMeta(ctx, {

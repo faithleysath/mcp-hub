@@ -10,7 +10,13 @@ import {
   type BookCardRow,
 } from "../../storage/library-store";
 import type { TomatoToolContext } from "../../ports";
-import { cleanText, toInt, optionalInt } from "../parsers";
+import {
+  cleanText,
+  toInt,
+  optionalInt,
+  optionalFlag,
+  parseTags,
+} from "../parsers";
 import { bindingStart, accountScope, localMeta, pickBase } from "../shared";
 import type { ToolInput } from "../../tools";
 import { asArray, asRecord, dig, type JsonRecord } from "../../protocol/json";
@@ -159,6 +165,80 @@ export async function handleListShelf(
   const limit = args.limit ?? 30;
   if ((view === "folder_detail") !== (args.folder_id !== undefined))
     throw new TomatoInputError("仅 folder_detail 需要 folder_id");
+  if (
+    (view === "panel_info") !== (args.book_ids !== undefined) ||
+    (view !== "subscriptions" && args.tab_type !== undefined)
+  )
+    throw new TomatoInputError("panel_info 需要 book_ids，仅订阅接受 tab_type");
+  if (
+    view === "topping" ||
+    view === "tabs" ||
+    view === "subscriptions" ||
+    view === "panel_info"
+  ) {
+    bindingStart(ctx);
+    const sub = view === "subscriptions";
+    const { json, trace } = await ctx.api.usr.shelfList(view, {
+      offset,
+      limit: Math.min(limit, 15),
+      tab_type: args.tab_type ?? 7,
+      book_ids: args.book_ids,
+    });
+    const data = asRecord(json.data);
+    const rows = Array.isArray(json.data)
+      ? json.data
+      : {
+          topping: data.topping_list,
+          tabs: data.tab_list,
+          subscriptions: data.subscribe_list,
+          panel_info: data.book_list,
+        }[view];
+    if (
+      !Array.isArray(rows) &&
+      !(view === "topping" && data.data_version === 0)
+    )
+      throw new TomatoError("REQUEST_FAILED", "无法确认书架扩展列表格式", {
+        trace,
+      });
+    const page = sub
+      ? asArray(rows)
+      : asArray(rows).slice(offset, offset + limit);
+    const entries = page.map((v) => {
+      const x = asRecord(v),
+        b = asRecord(x.book_info);
+      return {
+        book_id: cleanText(x.book_id ?? b.book_id, 24) || undefined,
+        title:
+          cleanText(x.book_name ?? b.book_name ?? x.tab_name ?? x.title, 120) ||
+          undefined,
+        tab_type: optionalInt(x.tab_type),
+        item_id: cleanText(x.item_id, 24) || undefined,
+        chapter_title: cleanText(x.item_title, 120) || undefined,
+        update_time: optionalInt(x.update_time),
+      };
+    });
+    if (entries.some((x) => Object.values(x).every((v) => v === undefined)))
+      throw new TomatoError("REQUEST_FAILED", "无法确认书架扩展条目", {
+        trace,
+      });
+    const more = sub
+      ? optionalFlag(data.has_more) === true
+      : offset + entries.length < asArray(rows).length;
+    const next = optionalInt(data.next_offset) ?? offset + entries.length;
+    if (more && next <= offset)
+      throw new TomatoError("REQUEST_FAILED", "订阅分页未推进", { trace });
+    return {
+      view,
+      entries,
+      items: [],
+      total: sub ? (optionalInt(data.total) ?? null) : asArray(rows).length,
+      returned: entries.length,
+      has_more: more,
+      next_offset: more ? next : null,
+      ...writeMeta(ctx),
+      _trace: trace,
+    };
+  }
   if (view === "folders" || view === "folder_detail") {
     bindingStart(ctx);
     if (args.group_name)
@@ -291,7 +371,7 @@ export async function handleListShelf(
         const list: JsonRecord[] = [];
         const trace: string[] = [];
         let cursor = 0;
-        for (let page = 0; page < 10; page++) {
+        for (let page = 0; page < 100; page++) {
           if (signal.aborted)
             throw new TomatoError("INTERRUPTED", "Request cancelled");
           const r = await ctx.api.usr.shelfList("history", { offset: cursor });
@@ -306,7 +386,7 @@ export async function handleListShelf(
           list.push(...asArray(data.data_list).map(asRecord));
           if (!Number(data.has_more)) break;
           const next = Number(data.next_offset);
-          if (!Number.isSafeInteger(next) || next <= cursor || page === 9)
+          if (!Number.isSafeInteger(next) || next <= cursor || page === 99)
             throw new TomatoError(
               "REQUEST_FAILED",
               "Incomplete history pagination",
@@ -603,7 +683,18 @@ export async function handleListShelf(
             .prepare(ctx.db)
             .run();
         });
-        return { emptyPreserved: false, trace: r.trace, completedAt };
+        const extras = new Map(
+          asArray(shelfArr)
+            .map(asRecord)
+            .map((x) => [
+              String(x.book_id),
+              {
+                asterisked: optionalFlag(x.asterisked),
+                shelf_tags: x.tags == null ? undefined : parseTags(x.tags),
+              },
+            ]),
+        );
+        return { emptyPreserved: false, trace: r.trace, completedAt, extras };
       },
       ctx.signal,
     );
@@ -633,7 +724,10 @@ export async function handleListShelf(
       view,
       total: local.total,
       groups: local.groups,
-      items: local.items,
+      items: local.items.map((item) => ({
+        ...item,
+        ...syncOutcome.extras?.get(item.book_id),
+      })),
       returned: local.items.length,
       has_more: hasMore,
       next_offset: hasMore ? offset + local.items.length : null,

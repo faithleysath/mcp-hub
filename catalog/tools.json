@@ -178,70 +178,31 @@
           "required": ["text"],
           "additionalProperties": false
         },
-        "characters": {
-          "description": "角色命中的作品",
+        "cues": {
+          "description": "平台轮播提示",
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "book_id": {
-                "type": "string",
-                "description": "书号可能超出安全整数精度，保留数字字符串。"
-              },
-              "title": { "type": "string", "description": "平台展示书名" },
-              "author": { "type": "string", "description": "作品署名" },
-              "author_id": {
-                "description": "作者账号编号，按字符串保留",
-                "type": "string"
-              },
-              "cover_url": { "type": "string", "description": "封面图片地址" },
-              "abstract": { "type": "string", "description": "作品内容简介" },
-              "category": { "type": "string", "description": "平台归类名称" },
-              "score": { "description": "平台展示评分", "type": "number" },
-              "word_count": {
-                "description": "作品累计字数",
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "chapter_count": {
-                "description": "作品已发布章节数",
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "tags": {
-                "description": "平台题材标签",
-                "type": "array",
-                "items": { "type": "string" }
-              },
-              "latest_chapter_id": {
-                "description": "最新章节号，保留数字字符串",
-                "type": "string"
-              },
-              "latest_chapter_title": {
-                "description": "最近发布的章节名",
-                "type": "string"
-              },
-              "latest_chapter_at": {
-                "description": "最近更新的毫秒时间戳",
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "creation_status": {
-                "description": "平台连载或完结状态",
-                "type": "string"
-              }
+              "text": { "type": "string", "description": "提示文案" },
+              "book_id": { "description": "关联书号", "type": "string" }
             },
-            "required": [
-              "book_id",
-              "title",
-              "author",
-              "cover_url",
-              "abstract",
-              "category"
-            ],
+            "required": ["text"],
+            "additionalProperties": false
+          }
+        },
+        "characters": {
+          "description": "角色与所属作品",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "description": "角色名" },
+              "description": { "description": "简介", "type": "string" },
+              "book_id": { "description": "作品编号", "type": "string" },
+              "title": { "description": "作品名", "type": "string" }
+            },
+            "required": ["name"],
             "additionalProperties": false
           }
         },
@@ -645,7 +606,9 @@
                 "type": "string",
                 "description": "短篇帖子编号，区别于书号"
               },
-              "title": { "type": "string", "description": "短篇展示标题" }
+              "title": { "type": "string", "description": "短篇展示标题" },
+              "author": { "description": "短篇作者", "type": "string" },
+              "excerpt": { "description": "短篇摘录", "type": "string" }
             },
             "required": ["post_id", "title"],
             "additionalProperties": false
@@ -1848,6 +1811,15 @@
           "description": "平台章节号，保留数字字符串"
         },
         "title": { "type": "string", "description": "当前章节名" },
+        "author_speak": {
+          "description": "实时来源附带的作者寄语",
+          "type": "string"
+        },
+        "annotation_descriptions": {
+          "description": "实时来源附带的章节注释",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "total_paragraphs": {
           "type": "integer",
           "minimum": -9007199254740991,
@@ -2173,7 +2145,7 @@
     "service": "tomato-novel",
     "name": "list_user_profile",
     "title": "读者与作者主页",
-    "description": "浏览读者或作者的发言，找讨论中获赞最多的内容。按书或章节查评论用 list_community，高赞榜请核对 complete。",
+    "description": "查公开书架、发言或讨论获赞榜。局部排名见 complete。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -2191,12 +2163,24 @@
         },
         "view": {
           "default": "tabs",
-          "description": "items 逐页浏览，most_liked 未指定栏目时按讨论区已扫描内容的获赞数排名",
+          "description": "items 浏览发言，most_liked 默认按讨论区获赞排序，shelf 需公开 user_id",
           "type": "string",
-          "enum": ["tabs", "items", "most_liked"]
+          "enum": ["tabs", "items", "most_liked", "shelf"]
         },
         "tab_type": {
           "description": "浏览时传 tabs 的标签编号",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "tab_name": {
+          "description": "公开书架分类，取 categories",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "offset": {
+          "description": "公开书架续页起点",
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
@@ -2334,11 +2318,11 @@
             "properties": {
               "data_type": {
                 "type": "number",
-                "enum": [3, 4],
-                "description": "3 帖子，4 评论"
+                "enum": [3, 4, 6],
+                "description": "3 帖子含章节更新，4 评论含话题帖，6 话题含作者有话说"
               },
               "id": {
-                "description": "帖子或评论编号",
+                "description": "帖子、评论或话题编号",
                 "type": "string",
                 "pattern": "^\\d{1,24}$"
               },
@@ -2367,11 +2351,77 @@
           },
           "description": "当前页或已扫描范围内的高赞内容"
         },
+        "categories": {
+          "description": "公开书架分类",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tab_name": { "type": "string", "description": "分类名" },
+              "count": {
+                "description": "分类书数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["tab_name"],
+            "additionalProperties": false
+          }
+        },
+        "shelf": {
+          "description": "公开书架条目",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "group_id": { "description": "书单编号", "type": "string" },
+              "group_name": { "description": "书单名", "type": "string" },
+              "books": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "book_id": {
+                      "type": "string",
+                      "pattern": "^\\d{1,24}$",
+                      "description": "书号"
+                    },
+                    "title": { "type": "string", "description": "书名" },
+                    "author": { "type": "string", "description": "作者" }
+                  },
+                  "required": ["book_id", "title", "author"],
+                  "additionalProperties": false
+                },
+                "description": "单书或书单预览，最多五本"
+              }
+            },
+            "required": ["books"],
+            "additionalProperties": false
+          }
+        },
+        "total": {
+          "description": "平台书数，可能与书单数不同",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "next_offset": {
+          "description": "书架续页起点，末页为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
+        },
         "scanned": {
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991,
-          "description": "本次检查的上游条数"
+          "description": "上游原始页条数，可能超过 limit，请沿游标续读"
         },
         "complete": {
           "type": "boolean",
@@ -2427,9 +2477,13 @@
             "circle_topics",
             "circle_comments",
             "circle_forum",
-            "comment_detail"
+            "comment_detail",
+            "topic",
+            "topic_comments",
+            "praise_status",
+            "praise_list"
           ],
-          "description": "para_counts 各段评论数，comment_detail 单条评论详情，其余按类型浏览；circle_forum 查书圈编号 forum_id。"
+          "description": "para_counts 查段评数，circle_forum 查书圈编号，话题可查详情和评论，praise_status 和 praise_list 按书号查书赞开关和近期记录。"
         },
         "book_id": {
           "description": "查看书评、划线、书摘、书圈、章评或段评时需要书号。如果本地已有章节记录，系统可自动补全。",
@@ -2451,6 +2505,11 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10000
+        },
+        "topic_id": {
+          "description": "话题详情或话题评论必填，取书圈话题或主页类型 6 的编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
         },
         "service_id": {
           "description": "仅 comment_detail 使用，传 list_messages 的业务码，默认 2 为书评，1 为段评",
@@ -2592,6 +2651,54 @@
           },
           "additionalProperties": false
         },
+        "topic": {
+          "description": "话题详情",
+          "type": "object",
+          "properties": {
+            "topic_id": {
+              "type": "string",
+              "pattern": "^\\d{1,24}$",
+              "description": "话题编号"
+            },
+            "title": { "type": "string", "description": "话题标题" },
+            "text": { "type": "string", "description": "话题正文，最多六千字" }
+          },
+          "required": ["topic_id", "title", "text"],
+          "additionalProperties": false
+        },
+        "praise": {
+          "description": "作品书赞信息，不能判断本人是否点赞",
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "书赞总数"
+            },
+            "enabled": { "description": "是否开放书赞", "type": "boolean" },
+            "entries": {
+              "description": "平台最近五十条内分页",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string", "description": "公开昵称" },
+                  "create_time": {
+                    "description": "时间戳原值",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["total"],
+          "additionalProperties": false
+        },
         "para_counts": {
           "description": "各段落的讨论量",
           "type": "array",
@@ -2609,6 +2716,17 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991,
                 "description": "该段落的评论条数"
+              },
+              "hot": { "description": "热度标记", "type": "string" },
+              "user_count": {
+                "description": "参与人数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "is_author_comment": {
+                "description": "作者是否参与",
+                "type": "boolean"
               }
             },
             "required": ["para_index", "count"],
@@ -2651,6 +2769,12 @@
               },
               "service_id": {
                 "description": "评论所属业务类型码",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "comment_type": {
+                "description": "平台评论类型码",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -3353,9 +3477,31 @@
       "properties": {
         "view": {
           "default": "shelf",
-          "description": "folders 查云端文件夹，folder_detail 查其中书目，与书架分组分开。",
+          "description": "folders 查文件夹，folder_detail 查书目，topping 查置顶，tabs 查页签，subscriptions 查上新订阅，panel_info 查书架面板。",
           "type": "string",
-          "enum": ["shelf", "history", "chase", "folders", "folder_detail"]
+          "enum": [
+            "shelf",
+            "history",
+            "chase",
+            "folders",
+            "folder_detail",
+            "topping",
+            "tabs",
+            "subscriptions",
+            "panel_info"
+          ]
+        },
+        "book_ids": {
+          "description": "仅 panel_info 必填，最多五十本",
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": { "type": "string", "pattern": "^\\d{1,24}$" }
+        },
+        "tab_type": {
+          "description": "仅上新订阅使用，默认 7，每页最多十五条",
+          "type": "number",
+          "enum": [7, 8]
         },
         "folder_id": {
           "description": "仅 folder_detail 必填，取 folders 的文件夹编号",
@@ -3450,6 +3596,32 @@
             "additionalProperties": false
           }
         },
+        "entries": {
+          "description": "置顶、页签、订阅或面板条目",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "book_id": { "description": "书号", "type": "string" },
+              "title": { "description": "书名或页签标题", "type": "string" },
+              "tab_type": {
+                "description": "页签类型",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "item_id": { "description": "章节号", "type": "string" },
+              "chapter_title": { "description": "章节标题", "type": "string" },
+              "update_time": {
+                "description": "更新时间戳原值",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "additionalProperties": false
+          }
+        },
         "groups": {
           "description": "可筛选的书架分组名",
           "type": "array",
@@ -3460,6 +3632,15 @@
           "items": {
             "type": "object",
             "properties": {
+              "asterisked": {
+                "description": "实时书架返回的星标",
+                "type": "boolean"
+              },
+              "shelf_tags": {
+                "description": "实时书架标签",
+                "type": "array",
+                "items": { "type": "string" }
+              },
               "book_id": {
                 "type": "string",
                 "description": "平台书号，保留数字字符串"
@@ -3848,11 +4029,11 @@
           "type": "object",
           "properties": {
             "total_read_time": {
-              "description": "平台累计时长原值，单位未确认",
+              "description": "累计阅读时长（秒）",
               "type": "number"
             },
             "word_num": {
-              "description": "阅读字数",
+              "description": "平台阅读字数，已有进度时也可能返回零",
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
@@ -3908,10 +4089,10 @@
                   },
                   { "type": "null" }
                 ],
-                "description": "章内段落位置，精度不足时为空"
+                "description": "平台段落位置原值"
               },
               "precision": {
-                "description": "chapter 仅定位到章，段落号可能为空。",
+                "description": "chapter 仅定位到章，空值和 10000 均无精确段落。",
                 "type": "string",
                 "enum": ["paragraph", "chapter"]
               },
@@ -6355,6 +6536,10 @@
           ],
           "description": "续页起点，末页为空"
         },
+        "corrected_query": {
+          "description": "平台实际采用的纠错词",
+          "type": "string"
+        },
         "hot_details": {
           "description": "热搜排行与热度信息",
           "type": "array",
@@ -6818,7 +7003,7 @@
     "service": "netease-music",
     "name": "discover_music",
     "title": "榜单、精选与曲风",
-    "description": "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。普通歌单可按标签和排序查找，新歌和新碟可选地区。查细分曲风歌曲先从 styles 的 children 取编号。",
+    "description": "浏览公开榜单、新歌、新专辑、歌手和播客。按关键词查找用 search_music。普通歌单可按标签和排序查找，新歌和新碟可选地区。曲风用 styles 的子编号。picked 系列和 exclusive 为公开推荐。精品歌单用 next_before 续页。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -6841,6 +7026,26 @@
             "artists",
             "styles",
             "style_songs",
+            "style_head",
+            "style_albums",
+            "style_artists",
+            "style_playlists",
+            "top_artists",
+            "artist_mvs",
+            "top_mvs",
+            "first_mvs",
+            "similar_mvs",
+            "similar_artists",
+            "similar_playlists",
+            "podcast_categories",
+            "top_podcasts",
+            "recommended_podcasts",
+            "top_programs",
+            "picked_playlists",
+            "picked_songs",
+            "picked_mvs",
+            "picked_programs",
+            "exclusive",
             "mvs",
             "podcasts"
           ],
@@ -6857,6 +7062,17 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 30
+        },
+        "before": {
+          "description": "精品歌单上一页的 next_before",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "id": {
+          "description": "artist_mvs 和 similar_artists 传歌手编号，similar_mvs 传 MV 编号，similar_playlists 传歌曲编号",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
         },
         "tag": {
           "description": "官方歌单标签白名单中的标签",
@@ -6965,7 +7181,7 @@
           "pattern": "^[a-zA-Z#]$"
         },
         "order": {
-          "description": "普通歌单按热门或最新排序，默认热门",
+          "description": "普通歌单按热门或最新，播客榜按热门或新晋，默认热门",
           "type": "string",
           "enum": ["hot", "new"]
         },
@@ -7432,6 +7648,17 @@
             { "type": "null" }
           ],
           "description": "续页起点，末页为空"
+        },
+        "next_before": {
+          "description": "精品歌单续页时间戳，末页为空",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            { "type": "null" }
+          ]
         },
         "tags": {
           "description": "可用于筛选歌单的标签",
@@ -8017,7 +8244,7 @@
                 "description": "平台资源编号，保留数字字符串"
               },
               "url": {
-                "description": "临时播放地址，不可用时为空",
+                "description": "临时原址，可能为 HTTP。仅允许 TLS 时拒用明文地址",
                 "type": ["string", "null"]
               },
               "status": {
@@ -8090,7 +8317,7 @@
                 "description": "付费状态码"
               },
               "encode_type": {
-                "description": "编码格式",
+                "description": "上游编码标签，可能固定为 mp3，实际格式以 type 为准",
                 "type": ["string", "null"]
               },
               "url_source": {
@@ -8277,13 +8504,14 @@
               "description": "原曲所属专辑编号",
               "type": "string",
               "pattern": "^\\d{1,24}$"
-            }
+            },
+            "album": { "description": "原曲专辑名", "type": "string" }
           },
           "required": ["id", "name"],
           "additionalProperties": false
         },
         "relations": {
-          "description": "百科关联艺人、相似歌曲、其他版本和歌单，各最多五项",
+          "description": "wiki 给出相关歌曲和歌单，relations 分列艺人、相似曲、版本和歌单，各最多十项",
           "type": "array",
           "items": {
             "type": "object",
@@ -8292,6 +8520,23 @@
                 "type": "string",
                 "enum": ["artist", "similar", "version", "playlist"],
                 "description": "关联资源的分类"
+              },
+              "artists": {
+                "description": "版本艺人",
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "track_count": {
+                "description": "歌单曲目数",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "play_count": {
+                "description": "歌单播放量",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
               },
               "id": {
                 "type": "string",
@@ -8319,7 +8564,7 @@
     "service": "netease-music",
     "name": "get_playlist",
     "title": "歌单详情与曲目检索",
-    "description": "已知歌单编号查曲目，列我的歌单用 list_library。私密歌单用本人身份，可核对本地待定快照。筛选至少提供关键词或时间条件。心动模式使用本人身份，需起始歌曲。续页带回上页版本。",
+    "description": "dynamic 查公开播放、收藏和互动计数。已知歌单编号查曲目，列我的歌单用 list_library。私密歌单用本人身份，可核对本地待定快照。筛选至少提供关键词或时间条件。心动模式使用本人身份，需起始歌曲。续页带回上页版本。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8332,7 +8577,13 @@
       "properties": {
         "view": {
           "type": "string",
-          "enum": ["detail", "tracks", "filter_tracks", "intelligence"],
+          "enum": [
+            "detail",
+            "dynamic",
+            "tracks",
+            "filter_tracks",
+            "intelligence"
+          ],
           "description": "查看内容"
         },
         "playlist_id": {
@@ -8827,7 +9078,7 @@
     "service": "netease-music",
     "name": "get_catalog_entity",
     "title": "歌手、专辑、播客与链接",
-    "description": "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目、音乐视频或用户公开主页。mv_playback_url 按本人权益获取临时链接。按名称找编号用 search_music。",
+    "description": "解析分享链接中的类型和编号，或用编号查歌手、作品、专辑、播客、节目、音乐视频或用户公开主页。mv_playback_url 按本人权益获取临时链接。artist_intro 传歌手编号，voice_lyric 传单集编号。按名称找编号用 search_music。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -8844,6 +9095,8 @@
             "resolve_link",
             "artist",
             "artist_songs",
+            "artist_intro",
+            "voice_lyric",
             "artist_albums",
             "album",
             "podcast",
@@ -9323,6 +9576,14 @@
             { "type": "null" }
           ],
           "description": "续页起点，末页为空"
+        },
+        "introduction": {
+          "description": "歌手介绍，最多四千字",
+          "type": "string"
+        },
+        "lyric_url": {
+          "description": "单集官方字幕地址，可能为 HTTP，缺失时为空",
+          "type": ["string", "null"]
         },
         "resource_type": {
           "description": "分享链接中的类型。song 对应歌曲，program 对应单集，djradio 对应播客。",
@@ -10509,7 +10770,7 @@
     "service": "netease-music",
     "name": "list_library",
     "title": "个人歌单、红心、收藏与云盘",
-    "description": "查个人歌单、红心、收藏、关注、粉丝与云盘，指定 uid 可查公开歌单。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
+    "description": "查个人歌单、红心、收藏、关注、粉丝与云盘。MV 续页可能无总数，按 next_offset 继续。粉丝查询限前一千条，指定 uid 可查公开歌单。红心曲目可按关键词或加入时间筛选，批量检查红心选 check_liked 并传 track_ids。",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -12166,7 +12427,7 @@
           "description": "comments 查收到的回复，comment_history 查本人发表的评论，forwards 查 @我，unread 查未读汇总且不分页"
         },
         "uid": {
-          "description": "仅私信历史必填，对方用户编号",
+          "description": "私信历史必填对方编号，events 可指定公开动态作者编号",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -13151,8 +13412,8 @@
     "id": "netease-music.update_library",
     "service": "netease-music",
     "name": "update_library",
-    "title": "红心、收藏与头像管理",
-    "description": "设置歌曲红心或歌单、歌手、专辑、播客、MV 的收藏状态，先确认目标与操作。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
+    "title": "红心、收藏、关注与头像管理",
+    "description": "设置歌曲红心或歌单、歌手、专辑、播客、MV 的收藏状态，先确认目标与操作。关注或取关用户须确认社交影响。更换本人公开头像须明确确认，仅传图片编号和确认标记，返回本人用户编号。",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -13167,6 +13428,8 @@
           "type": "string",
           "enum": [
             "update_avatar",
+            "follow_user",
+            "unfollow_user",
             "like_track",
             "unlike_track",
             "subscribe_playlist",
@@ -13180,10 +13443,10 @@
             "subscribe_mv",
             "unsubscribe_mv"
           ],
-          "description": "设置收藏状态或更换头像"
+          "description": "设置收藏、关注状态或更换头像"
         },
         "id": {
-          "description": "红心或收藏操作的目标资源编号",
+          "description": "目标资源或用户编号",
           "type": "string",
           "pattern": "^\\d{1,24}$"
         },
@@ -13191,6 +13454,10 @@
           "description": "储物柜图片编号，仅支持不超过 2 MiB 的 JPEG 或 PNG",
           "type": "string",
           "pattern": "^f_[0-9a-z]{12}$"
+        },
+        "confirm_follow": {
+          "description": "用户明确确认关注或取关后设为真",
+          "type": "boolean"
         },
         "confirm_avatar": {
           "description": "用户明确确认覆盖公开头像后设为真",

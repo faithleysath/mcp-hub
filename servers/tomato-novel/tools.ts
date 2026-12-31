@@ -59,6 +59,7 @@ const commentItem = z.strictObject({
   para_index: z.int().optional().describe("从零起算的段落位置"),
   author_user_id: z.string().optional().describe("发言者账号编号"),
   service_id: z.int().optional().describe("评论所属业务类型码"),
+  comment_type: z.int().optional().describe("平台评论类型码"),
   disagree_count: z.int().optional().describe("踩数"),
   has_author_digg: z.boolean().optional().describe("作者是否点赞"),
   can_user_del: z.boolean().optional().describe("平台是否允许当前用户删除"),
@@ -84,6 +85,8 @@ const commentItem = z.strictObject({
 });
 
 const shelfItem = z.strictObject({
+  asterisked: z.boolean().optional().describe("实时书架返回的星标"),
+  shelf_tags: z.array(z.string()).optional().describe("实时书架标签"),
   book_id: z.string().describe("平台书号，保留数字字符串"),
   title: z.string().describe("平台展示书名"),
   author: z.string().describe("作品署名"),
@@ -116,11 +119,11 @@ const progressItem = z.strictObject({
   item_id: z.string().describe("平台章节号，保留数字字符串"),
   chapter_order: z.int().optional().describe("阅读位置对应的章节序号"),
   chapter_title: z.string().optional().describe("对应章节的展示名"),
-  paragraph_id: z.int().nullable().describe("章内段落位置，精度不足时为空"),
+  paragraph_id: z.int().nullable().describe("平台段落位置原值"),
   precision: z
     .enum(["paragraph", "chapter"])
     .optional()
-    .describe("chapter 仅定位到章，段落号可能为空。"),
+    .describe("chapter 仅定位到章，空值和 10000 均无精确段落。"),
   paragraph_offset: z.int().describe("段内阅读偏移量"),
   progress_rate: z.number().describe("全书进度，0 到 1"),
   item_progress_rate: z
@@ -270,7 +273,26 @@ export const tools = [
         })
         .optional()
         .describe("搜索框推荐词及关联作品"),
-      characters: z.array(bookCard).optional().describe("角色命中的作品"),
+      cues: z
+        .array(
+          z.strictObject({
+            text: z.string().describe("提示文案"),
+            book_id: z.string().optional().describe("关联书号"),
+          }),
+        )
+        .optional()
+        .describe("平台轮播提示"),
+      characters: z
+        .array(
+          z.strictObject({
+            name: z.string().describe("角色名"),
+            description: z.string().optional().describe("简介"),
+            book_id: z.string().optional().describe("作品编号"),
+            title: z.string().optional().describe("作品名"),
+          }),
+        )
+        .optional()
+        .describe("角色与所属作品"),
       returned: z.int().describe("本页实际条数"),
       has_more: z
         .boolean()
@@ -407,6 +429,8 @@ export const tools = [
           z.strictObject({
             post_id: z.string().describe("短篇帖子编号，区别于书号"),
             title: z.string().describe("短篇展示标题"),
+            author: z.string().optional().describe("短篇作者"),
+            excerpt: z.string().optional().describe("短篇摘录"),
           }),
         )
         .optional()
@@ -736,6 +760,11 @@ export const tools = [
       book_id: z.string().describe("平台书号，保留数字字符串"),
       item_id: z.string().describe("平台章节号，保留数字字符串"),
       title: z.string().describe("当前章节名"),
+      author_speak: z.string().optional().describe("实时来源附带的作者寄语"),
+      annotation_descriptions: z
+        .array(z.string())
+        .optional()
+        .describe("实时来源附带的章节注释"),
       total_paragraphs: z.int().describe("整章段落总数"),
       offset: z.int().describe("本页起始段落位置"),
       returned: z.int().describe("本页实际条数"),
@@ -821,8 +850,7 @@ export const tools = [
   readTool({
     name: "list_user_profile",
     title: "读者与作者主页",
-    description:
-      "浏览读者或作者的发言，找讨论中获赞最多的内容。按书或章节查评论用 list_community，高赞榜请核对 complete。",
+    description: "查公开书架、发言或讨论获赞榜。局部排名见 complete。",
     openWorld: true,
     input: z.strictObject({
       user_id: z
@@ -831,16 +859,23 @@ export const tools = [
         .optional()
         .describe("公开读者传数字账号，作者保留 2_ 前缀，省略查已连接的本人"),
       view: z
-        .enum(["tabs", "items", "most_liked"])
+        .enum(["tabs", "items", "most_liked", "shelf"])
         .default("tabs")
         .describe(
-          "items 逐页浏览，most_liked 未指定栏目时按讨论区已扫描内容的获赞数排名",
+          "items 浏览发言，most_liked 默认按讨论区获赞排序，shelf 需公开 user_id",
         ),
       tab_type: z
         .int()
         .nonnegative()
         .optional()
         .describe("浏览时传 tabs 的标签编号"),
+      tab_name: z
+        .string()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("公开书架分类，取 categories"),
+      offset: z.int().nonnegative().optional().describe("公开书架续页起点"),
       sub_tab_type: z
         .int()
         .nonnegative()
@@ -877,8 +912,10 @@ export const tools = [
       items: z
         .array(
           z.strictObject({
-            data_type: z.literal([3, 4]).describe("3 帖子，4 评论"),
-            id: idStr.optional().describe("帖子或评论编号"),
+            data_type: z
+              .literal([3, 4, 6])
+              .describe("3 帖子含章节更新，4 评论含话题帖，6 话题含作者有话说"),
+            id: idStr.optional().describe("帖子、评论或话题编号"),
             text: z.string().describe("发言摘录"),
             digg_count: z.int().optional().describe("累计获赞"),
             reply_count: z.int().optional().describe("回复数"),
@@ -886,7 +923,40 @@ export const tools = [
           }),
         )
         .describe("当前页或已扫描范围内的高赞内容"),
-      scanned: z.int().describe("本次检查的上游条数"),
+      categories: z
+        .array(
+          z.strictObject({
+            tab_name: z.string().describe("分类名"),
+            count: z.int().optional().describe("分类书数"),
+          }),
+        )
+        .optional()
+        .describe("公开书架分类"),
+      shelf: z
+        .array(
+          z.strictObject({
+            group_id: z.string().optional().describe("书单编号"),
+            group_name: z.string().optional().describe("书单名"),
+            books: z
+              .array(
+                z.strictObject({
+                  book_id: idStr.describe("书号"),
+                  title: z.string().describe("书名"),
+                  author: z.string().describe("作者"),
+                }),
+              )
+              .describe("单书或书单预览，最多五本"),
+          }),
+        )
+        .optional()
+        .describe("公开书架条目"),
+      total: z.int().optional().describe("平台书数，可能与书单数不同"),
+      next_offset: z
+        .int()
+        .nullable()
+        .optional()
+        .describe("书架续页起点，末页为空"),
+      scanned: z.int().describe("上游原始页条数，可能超过 limit，请沿游标续读"),
       complete: z
         .boolean()
         .describe(
@@ -916,9 +986,13 @@ export const tools = [
           "circle_comments",
           "circle_forum",
           "comment_detail",
+          "topic",
+          "topic_comments",
+          "praise_status",
+          "praise_list",
         ])
         .describe(
-          "para_counts 各段评论数，comment_detail 单条评论详情，其余按类型浏览；circle_forum 查书圈编号 forum_id。",
+          "para_counts 查段评数，circle_forum 查书圈编号，话题可查详情和评论，praise_status 和 praise_list 按书号查书赞开关和近期记录。",
         ),
       book_id: idStr
         .optional()
@@ -943,6 +1017,9 @@ export const tools = [
         .max(10000)
         .optional()
         .describe("查段评需指定段落号。"),
+      topic_id: idStr
+        .optional()
+        .describe("话题详情或话题评论必填，取书圈话题或主页类型 6 的编号"),
       service_id: z
         .int()
         .positive()
@@ -1009,11 +1086,38 @@ export const tools = [
         })
         .optional()
         .describe("书圈规模、关联与状态"),
+      topic: z
+        .strictObject({
+          topic_id: idStr.describe("话题编号"),
+          title: z.string().describe("话题标题"),
+          text: z.string().describe("话题正文，最多六千字"),
+        })
+        .optional()
+        .describe("话题详情"),
+      praise: z
+        .strictObject({
+          total: z.int().describe("书赞总数"),
+          enabled: z.boolean().optional().describe("是否开放书赞"),
+          entries: z
+            .array(
+              z.strictObject({
+                name: z.string().describe("公开昵称"),
+                create_time: z.int().optional().describe("时间戳原值"),
+              }),
+            )
+            .optional()
+            .describe("平台最近五十条内分页"),
+        })
+        .optional()
+        .describe("作品书赞信息，不能判断本人是否点赞"),
       para_counts: z
         .array(
           z.strictObject({
             para_index: z.int().describe("从零起算的段落位置"),
             count: z.int().describe("该段落的评论条数"),
+            hot: z.string().optional().describe("热度标记"),
+            user_count: z.int().optional().describe("参与人数"),
+            is_author_comment: z.boolean().optional().describe("作者是否参与"),
           }),
         )
         .optional()
@@ -1208,11 +1312,31 @@ export const tools = [
     openWorld: true,
     input: z.strictObject({
       view: z
-        .enum(["shelf", "history", "chase", "folders", "folder_detail"])
+        .enum([
+          "shelf",
+          "history",
+          "chase",
+          "folders",
+          "folder_detail",
+          "topping",
+          "tabs",
+          "subscriptions",
+          "panel_info",
+        ])
         .default("shelf")
         .describe(
-          "folders 查云端文件夹，folder_detail 查其中书目，与书架分组分开。",
+          "folders 查文件夹，folder_detail 查书目，topping 查置顶，tabs 查页签，subscriptions 查上新订阅，panel_info 查书架面板。",
         ),
+      book_ids: z
+        .array(idStr)
+        .min(1)
+        .max(50)
+        .optional()
+        .describe("仅 panel_info 必填，最多五十本"),
+      tab_type: z
+        .literal([7, 8])
+        .optional()
+        .describe("仅上新订阅使用，默认 7，每页最多十五条"),
       folder_id: idStr
         .optional()
         .describe("仅 folder_detail 必填，取 folders 的文件夹编号"),
@@ -1248,6 +1372,19 @@ export const tools = [
         )
         .optional()
         .describe("文件夹内书目"),
+      entries: z
+        .array(
+          z.strictObject({
+            book_id: z.string().optional().describe("书号"),
+            title: z.string().optional().describe("书名或页签标题"),
+            tab_type: z.int().optional().describe("页签类型"),
+            item_id: z.string().optional().describe("章节号"),
+            chapter_title: z.string().optional().describe("章节标题"),
+            update_time: z.int().optional().describe("更新时间戳原值"),
+          }),
+        )
+        .optional()
+        .describe("置顶、页签、订阅或面板条目"),
       groups: z.array(z.string()).optional().describe("可筛选的书架分组名"),
       items: z.array(shelfItem).describe("当前页书架作品与阅读位置"),
       returned: z.int().describe("本页实际条数"),
@@ -1318,11 +1455,11 @@ export const tools = [
       view: z.string().describe("实际返回的资料分支"),
       read_stat_detail: z
         .strictObject({
-          total_read_time: z
-            .number()
+          total_read_time: z.number().optional().describe("累计阅读时长（秒）"),
+          word_num: z
+            .int()
             .optional()
-            .describe("平台累计时长原值，单位未确认"),
-          word_num: z.int().optional().describe("阅读字数"),
+            .describe("平台阅读字数，已有进度时也可能返回零"),
           read_day: z.int().optional().describe("阅读天数"),
           first_read_day: z.string().optional().describe("首次阅读日原值"),
           last_read_day: z.string().optional().describe("最近阅读日原值"),

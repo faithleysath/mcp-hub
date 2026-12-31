@@ -50,11 +50,20 @@ export const search_music: MusicHandlers["search_music"] = async (a, c) => {
       obj(await c.anon.request("suggestions", { s: need(a.query) }, c.signal))
         .result,
     );
+    const groups = (["track", "artist", "album", "playlist"] as const).map(
+      (type) => ({
+        type,
+        rows: array(r[type === "track" ? "songs" : type + "s"]),
+      }),
+    );
     const items = [];
-    for (const type of ["track", "artist", "album", "playlist"] as const)
-      for (const v of array(r[type === "track" ? "songs" : type + "s"]))
-        items.push({ ...card(v), resource_type: type });
-    return { ...base, items: items.slice(0, a.limit ?? 30) };
+    for (let i = 0; i < Math.max(...groups.map((g) => g.rows.length)); i++)
+      for (const { type, rows } of groups)
+        if (i < rows.length) {
+          items.push({ ...card(rows[i]), resource_type: type });
+          if (items.length === (a.limit ?? 30)) return { ...base, items };
+        }
+    return { ...base, items };
   }
   if (mode === "hot" || mode === "suggest") {
     const data = obj(
@@ -98,12 +107,16 @@ export const search_music: MusicHandlers["search_music"] = async (a, c) => {
     return { ...base, matches };
   }
   const { offset, limit } = bounds(a),
-    r = await search(need(a.query), offset, limit);
+    r = await search(need(a.query), mode === "podcasts" ? 0 : offset, limit);
+  const rewrite = obj(r.queryRewriteInfo);
+  const correction =
+    rewrite.type === "query_correct" ? str(rewrite.rewriteQuery, 100) : "";
   return {
     ...base,
+    ...(correction ? { corrected_query: correction } : {}),
     ...page(
       r,
-      r[key] ?? [],
+      mode === "podcasts" ? arr(r[key] ?? []).slice(offset) : (r[key] ?? []),
       a,
       mode === "podcasts" ? r.djRadiosCount : r[key.slice(0, -1) + "Count"],
     ),
@@ -118,21 +131,93 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
       tags: [...playlistTags],
       next_offset: null,
     };
+  const { offset, limit } = bounds(a);
+  const base = meta("anon");
+  if (mode === "style_head") {
+    const d = obj(
+      obj(
+        await c.anon.request(
+          "styleHead",
+          { tagId: need(a.style_id) },
+          c.signal,
+        ),
+      ).data,
+    );
+    return {
+      ...base,
+      items: [
+        {
+          ...card({ ...d, trackCount: d.songNum, cover: array(d.cover)[0] }),
+          description: str(d.desc, 1000),
+        },
+      ],
+      next_offset: null,
+    };
+  }
+  if (mode === "highquality_playlists") {
+    const d = obj(
+      await c.anon.request(
+        "highQuality",
+        { cat: a.tag ?? "全部", lasttime: a.before ?? 0, limit },
+        c.signal,
+      ),
+    );
+    const rows = arr(d.playlists);
+    const result = compactPage(
+      rows.slice(0, limit).map(card),
+      0,
+      null,
+      int(d.total),
+    );
+    const used = result.items.length;
+    const next =
+      used < rows.length
+        ? int(obj(rows[used - 1]).updateTime)
+        : d.more
+          ? int(d.lasttime)
+          : null;
+    if (
+      (used < rows.length || d.more) &&
+      (!used ||
+        !next ||
+        next <= 0 ||
+        (a.before !== undefined && next >= a.before))
+    )
+      throw new MusicError("INVALID_RESPONSE");
+    return { ...base, ...result, next_offset: null, next_before: next };
+  }
   const [endpoint, key] = (
     {
       charts: ["charts", "list"],
       playlists: ["playlists", "playlists"],
-      highquality_playlists: ["highQuality", "playlists"],
+      style_albums: ["styleAlbums", "albums"],
+      style_artists: ["styleArtists", "artists"],
+      style_playlists: ["stylePlaylists", "playlist"],
+      top_artists: ["topArtists", "artists"],
+      artist_mvs: ["artistMvs", "mvs"],
+      top_mvs: ["topMvs", "data"],
+      first_mvs: ["firstMvs", "data"],
+      similar_mvs: ["similarMvs", "mvs"],
+      similar_artists: ["similarArtists", "artists"],
+      similar_playlists: ["similarPlaylists", "playlists"],
+      podcast_categories: ["podcastCategories", "categories"],
+      top_podcasts: ["topPodcasts", "toplist"],
+      recommended_podcasts: ["recommendedPodcasts", "djRadios"],
+      top_programs: ["topPrograms", "toplist"],
+      picked_playlists: ["pickedPlaylists", "result"],
+      picked_songs: ["pickedSongs", "result"],
+      picked_mvs: ["pickedMvs", "result"],
+      picked_programs: ["pickedPrograms", "result"],
+      exclusive: ["exclusive", "result"],
       new_songs: ["newSongs", "data"],
       new_albums: ["newAlbums", "albums"],
       artists: ["artists", "artists"],
       styles: ["styles", "data"],
-      style_songs: ["styleSongs", "data"],
+      style_songs: ["styleSongs", "songs"],
       mvs: ["mvs", "data"],
       podcasts: ["podcasts", "djRadios"],
     } as const
   )[mode];
-  const { offset, limit } = bounds(a);
   const area = { ALL: -1, ZH: 7, EA: 96, JP: 8, KR: 16, OTHER: 0 }[
     a.area ?? "ALL"
   ];
@@ -164,7 +249,52 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
         }
       : {}),
   };
-  const base = meta("anon");
+  if (mode === "artist_mvs") {
+    const d = obj(
+      await c.anon.request(
+        "artistMvs",
+        { artistId: need(a.id), offset, limit },
+        c.signal,
+      ),
+    );
+    return { ...base, ...page(d, d.mvs, a) };
+  }
+  // These feeds ignore offset. Page a single bounded selection locally.
+  if (
+    mode.startsWith("picked_") ||
+    mode.startsWith("similar_") ||
+    [
+      "first_mvs",
+      "podcast_categories",
+      "recommended_podcasts",
+      "top_podcasts",
+      "top_programs",
+      "exclusive",
+    ].includes(mode)
+  ) {
+    const params = {
+      limit: mode === "top_podcasts" || mode === "top_programs" ? 100 : 30,
+      ...(mode === "similar_mvs"
+        ? { mvid: need(a.id) }
+        : mode === "similar_artists"
+          ? { artistid: need(a.id) }
+          : mode === "similar_playlists"
+            ? { songid: need(a.id) }
+            : mode === "top_podcasts"
+              ? { type: a.order === "new" ? 0 : 1 }
+              : {}),
+    };
+    const d = obj(await c.anon.request(endpoint, params, c.signal));
+    const items = arr(d[key]).map((row) => {
+      const x = obj(row);
+      if (mode === "top_programs" || mode === "picked_programs")
+        return card({ ...obj(x.program), copywriter: x.copywriter });
+      if (mode === "picked_songs")
+        return card({ ...obj(x.song), copywriter: x.copywriter });
+      return card(row);
+    });
+    return { ...base, ...slice(items, a) };
+  }
   if (mode === "podcasts" && a.category_id) {
     const d = obj(
       await c.anon.request(
@@ -175,10 +305,10 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
     );
     return { ...base, ...page(d, d.djRadios, a, d.count) };
   }
-  if (mode === "style_songs") {
+  if (mode.startsWith("style_")) {
     const d = obj(
       await c.anon.request(
-        "styleSongs",
+        endpoint,
         {
           tagId: need(a.style_id),
           size: limit,
@@ -192,39 +322,18 @@ export const discover_music: MusicHandlers["discover_music"] = async (a, c) => {
       pagination = obj(data.page);
     if (a.sort === 2)
       return { ...base, ...slice(arr(data.songs).slice(0, 30).map(card), a) };
-    return { ...base, ...page(pagination, data.songs, a, pagination.total) };
-  }
-  if (mode === "highquality_playlists") {
-    let lasttime = 0,
-      skip = offset;
-    const items = [];
-    for (let batch = 0; batch < 10; batch++) {
-      const d = obj(
-        await c.anon.request(
-          "highQuality",
-          { cat: a.tag ?? "全部", lasttime, limit: 100 },
-          c.signal,
-        ),
-      );
-      const rows = arr(d.playlists);
-      items.push(...rows.slice(skip).map(card));
-      skip = Math.max(0, skip - rows.length);
-      if (items.length > limit || !d.more)
-        return {
-          ...base,
-          ...compactPage(
-            items.slice(0, limit),
-            offset,
-            items.length > limit ? offset + limit : null,
-            int(d.total),
-          ),
-        };
-      const next = Number(obj(rows.at(-1)).updateTime);
-      if (!Number.isSafeInteger(next) || next <= 0 || next === lasttime)
-        throw new MusicError("INVALID_RESPONSE");
-      lasttime = next;
-    }
-    throw new MusicError("LIMIT_EXCEEDED");
+    const rows = arr(data[key]);
+    return {
+      ...base,
+      ...page(
+        pagination,
+        mode === "style_playlists"
+          ? rows.map((v) => ({ ...obj(v), trackCount: obj(v).songCount }))
+          : rows,
+        a,
+        pagination.total,
+      ),
+    };
   }
   const d = obj(await c.anon.request(endpoint, args, c.signal));
   const rows = d[key],

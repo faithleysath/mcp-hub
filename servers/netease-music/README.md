@@ -11,15 +11,24 @@
 - 支持单声道或双声道。`offset_sec` 默认 0，最多 3600 秒。`duration_sec` 默认 6 秒，可选 2、3、4、6、9、12、15 秒。AAC 按音频帧边界截取，片段最多 1 MiB。剩余时长不足时请提前起点或缩短窗口。未命中时 `matches` 为空，可改选更清晰的片段。
 - 两种引擎均不支持纯旋律哼唱、MIDI、乐谱或纯单音合成旋律。已知歌词或歌名时用 `search_music`。
 
+## 发现与推荐
+
+- 用 `discover_music(mode="styles")` 选取曲风编号，再传 `style_id` 查看 `style_head`、`style_songs`、`style_albums`、`style_artists` 或 `style_playlists`。精品歌单 `highquality_playlists` 续页时保持标签不变，把 `next_before` 作为下一次的 `before`，为空时停止。
+- `top_artists`、`top_mvs` 和 `first_mvs` 分别查热门歌手、MV 榜和首播。用 `id` 传歌手编号查 `artist_mvs` 或 `similar_artists`，传 MV 编号查 `similar_mvs`，传歌曲编号查 `similar_playlists`。
+- `podcast_categories` 查播客分类，`top_podcasts` 按 `order="hot"` 或 `"new"` 查热门或新晋榜，`top_programs` 查节目榜，`recommended_podcasts` 查推荐播客。用 `get_catalog_entity` 的 `voice_lyric` 传单集编号查官方字幕地址，`artist_intro` 传歌手编号查介绍。
+- `picked_playlists`、`picked_songs`、`picked_mvs`、`picked_programs` 和 `exclusive` 为公开推荐。推荐结果会刷新，榜单和推荐的本地分页总数只代表本批可见条目。用 `get_playlist(view="dynamic")` 查公开歌单播放、收藏与互动计数。
+- `list_messages(view="events", uid="用户编号")` 查指定用户公开动态。省略用户编号时查询本人的好友动态。
+
 ## 搜索与账号功能
 
 - `discover_music` 的曲风歌曲按 `sort` 选综合（0）、最新（1）或精选前三十（2）。热门播客可传 `category_id`。用 `get_catalog_entity` 查单集所属播客、更新状态、专辑版本或歌手认证与入驻账号。
-- `get_track(view="quality_specs")` 传单个 `track_id` 查音质规格和空间音频变体。播放时可请求 `dolby` 或 `vivid`，仅 `sky` 和 `vivid` 支持按对应档位的 `it` 填写 `immerse_type`，以实际返回音质和试听限制为准。
+- `get_track(view="quality_specs")` 传单个 `track_id` 查音质规格和空间音频变体。播放时可请求 `dolby` 或 `vivid`，仅 `sky` 和 `vivid` 支持按对应档位的 `it` 填写 `immerse_type`，以实际返回音质和试听限制为准。实际格式看 `type`，上游标签 `encode_type` 可能仍为 `mp3`。播放与字幕原址可能使用 HTTP，要求 TLS 的客户端应拒用明文地址。
 - `list_messages` 的 `unread` 查未读汇总，`comment_history` 查本人发过的评论，首页的 `hot_comments` 最多十五条，平台未保证覆盖所有历史。用动态的完整 `thread_id` 作为 `list_comments(resource_type="event")` 的 `id`。
-- 用 `list_library(view="mvs")` 查已收藏 MV。确认目标后可用 `update_library` 的 `subscribe_mv` 或 `unsubscribe_mv` 调整收藏。云盘的 `query` 只筛当前页，即使返回空页也请检查 `next_offset`。
+- 用 `list_library(view="followers")` 按 `next_offset` 继续查粉丝，最多浏览前一千条。关注或取关会改变社交关系，明确确认目标和操作后再调用 `update_library`，传 `action="follow_user"` 或 `"unfollow_user"`、目标用户 `id` 和 `confirm_follow=true`。
+- 用 `list_library(view="mvs")` 查已收藏 MV。续页可能缺少总数，按 `next_offset` 继续。确认目标后可用 `update_library` 的 `subscribe_mv` 或 `unsubscribe_mv` 调整收藏。云盘的 `query` 只筛当前页，即使返回空页也请检查 `next_offset`。
 
 - 直接搜索歌曲、歌词、歌手和播客，浏览榜单、曲风、评论和公开歌单，可直接粘贴含官方链接的分享文案。`discover_music` 支持按地区查新歌和新碟、按类型和首字母查歌手、按热度或时间查歌单和 MV。`styles` 返回的子曲风编号可用于 `style_songs`。
-- 搜索时用 `hot_detail` 查看热搜分值和副标题，`suggest_entities` 联想歌曲、歌手、专辑和歌单。按用户编号查公开主页用 `get_catalog_entity(view="user")`，查公开歌单用 `list_library(view="playlists", uid="用户编号")`。
+- 搜索时用 `hot_detail` 查看热搜分值和副标题，`suggest_entities` 交错列出歌曲、歌手、专辑和歌单。平台纠错时可查看 `corrected_query`。按用户编号查公开主页用 `get_catalog_entity(view="user")`，查公开歌单用 `list_library(view="playlists", uid="用户编号")`。
 - 歌单内可按歌名、别名、艺人或专辑筛选。分页结果的 `total_count` 表示可确认的总数。歌曲详情显示游客通道音质与可播状态，百科关联用 `get_track(view="relations")`。歌词可含卡拉 OK 版本，`include_yrc=true` 还会查询逐字时间轴、译文和罗马音，截短时会标记。评论支持推荐、热评和最新三种排序，游客请求推荐时可能实际返回热评。续页请保持请求排序不变。列表可能按内容大小缩短一页，请按返回的游标或偏移量继续。
 - 在[服务详情](https://mcp.isok.dev/servers/netease-music)扫码或用本人 Cookie 连接账号。不要把登录材料发给助手。断开连接仅解除本站绑定。
 - 连接后可查红心和收藏、听歌记录、日推与私人漫游。播放链接每次最多请求五首，受账号权益、地区和试听限制。链接会过期，请勿分享。
