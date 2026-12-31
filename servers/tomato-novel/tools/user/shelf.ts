@@ -185,14 +185,13 @@ export async function handleListShelf(
       book_ids: args.book_ids,
     });
     const data = asRecord(json.data);
-    const rows = Array.isArray(json.data)
-      ? json.data
-      : {
-          topping: data.topping_list,
-          tabs: data.tab_list,
-          subscriptions: data.subscribe_list,
-          panel_info: data.book_list,
-        }[view];
+    const rows = sub
+      ? data.subscribe_items
+      : view === "panel_info" || Array.isArray(json.data)
+        ? json.data
+        : view === "topping"
+          ? data.topping_list
+          : data.tab_list;
     if (
       !Array.isArray(rows) &&
       !(view === "topping" && data.data_version === 0)

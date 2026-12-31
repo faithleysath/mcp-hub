@@ -392,11 +392,18 @@ it("selects only the requested shelf and community fields", async () => {
     topping: { data_version: 0 },
     tabs: { tab_list: [{ tab_name: "书架", tab_type: 7 }] },
     subscriptions: {
-      subscribe_list: [{ book_info: { book_id: "11", book_name: "上新" } }],
+      subscribe_items: [{ book_info: { book_id: "11", book_name: "上新" } }],
       has_more: true,
       next_offset: 15,
     },
-    panel_info: { book_list: [{ book_id: "12", item_title: "第二章" }] },
+    panel_info: [
+      {
+        book_id: "7422707296066604094",
+        book_type: 0,
+        add_book_time: 0,
+        listening_and_reading_time: 0,
+      },
+    ],
   };
   const ctx = makeCtx({
     pub: {
@@ -449,15 +456,49 @@ it("selects only the requested shelf and community fields", async () => {
     ["topping", { entries: [] }],
     ["tabs", { entries: [{ title: "书架" }] }],
     ["subscriptions", { entries: [{ book_id: "11" }], next_offset: 15 }],
-    ["panel_info", { entries: [{ chapter_title: "第二章" }] }],
+    [
+      "panel_info",
+      { entries: [{ book_id: "7422707296066604094" }], returned: 1 },
+    ],
   ] as const) {
     const result = await handleListShelf(
-      { view, ...(view === "panel_info" ? { book_ids: ["12"] } : {}) },
+      {
+        view,
+        ...(view === "panel_info" ? { book_ids: ["7422707296066604094"] } : {}),
+      },
       ctx,
     );
     await checkOutput("list_shelf", result);
     expect(result).toMatchObject(expected);
   }
+  shelfData.subscriptions = {
+    subscribe_items: [],
+    next_offset: 0,
+    has_more: false,
+    online_total_count: 0,
+    offline_total_count: 0,
+    session_id: "hidden",
+  };
+  const empty = await handleListShelf(
+    { view: "subscriptions", tab_type: 8 },
+    ctx,
+  );
+  await checkOutput("list_shelf", empty);
+  expect(empty).toMatchObject({
+    entries: [],
+    returned: 0,
+    has_more: false,
+    next_offset: null,
+  });
+  expect(JSON.stringify(empty)).not.toContain("hidden");
+  shelfData.subscriptions = { has_more: false };
+  await expect(
+    handleListShelf({ view: "subscriptions" }, ctx),
+  ).rejects.toMatchObject({ code: "REQUEST_FAILED" });
+  shelfData.panel_info = {};
+  await expect(
+    handleListShelf({ view: "panel_info", book_ids: ["12"] }, ctx),
+  ).rejects.toMatchObject({ code: "REQUEST_FAILED" });
 });
 it("keeps all rotating prompts and maps grouped characters and short story previews", async () => {
   const ctx = makeCtx({

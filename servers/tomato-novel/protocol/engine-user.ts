@@ -7,18 +7,20 @@ import { asArray, asRecord, dig, str, type JsonRecord } from "./json";
 
 type Trace = string[];
 
+function decimalId(id: unknown): string {
+  if (
+    typeof id !== "string" ||
+    !/^[1-9]\d{0,18}$/.test(id) ||
+    BigInt(id) > 9223372036854775807n
+  )
+    throw new TomatoInputError("id must be a positive int64 decimal string");
+  return id;
+}
+
 export function int64ArrayJson(ids: string[]): string {
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100)
     throw new TomatoInputError("id list must contain 1 to 100 items");
-  for (const id of ids) {
-    if (
-      typeof id !== "string" ||
-      !/^[1-9]\d{0,18}$/.test(id) ||
-      BigInt(id) > 9223372036854775807n
-    )
-      throw new TomatoInputError("id must be a positive int64 decimal string");
-  }
-  return `[${ids.join(",")}]`;
+  return `[${Array.from(ids, decimalId).join(",")}]`;
 }
 
 export class UserRecipes {
@@ -357,12 +359,7 @@ export class UserRecipes {
             apiId: "API-181",
             path: "/reading/bookapi/bookshelf/panel_info/v1/",
             method: "POST",
-            bodyObj: {
-              book_list: asArray(payload.book_ids).map((book_id) => ({
-                book_id,
-                book_type: 0,
-              })),
-            },
+            bodyText: `{"book_list":[${Array.from(asArray(payload.book_ids), (id) => `{"book_id":${decimalId(id)},"book_type":0}`).join(",")}]}`,
           },
         } as const
       )[upstream];

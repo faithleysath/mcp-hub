@@ -946,8 +946,18 @@ it("reads App shelf extras and falls back only on failed Web chapter lists", asy
     book_type: 0,
     clientItemProgressTime: [],
   });
-  await usr.shelfList("panel_info", { book_ids: ["123"] });
-  expect(body()).toEqual({ book_list: [{ book_id: "123", book_type: 0 }] });
+  await usr.shelfList("panel_info", {
+    book_ids: ["7422707296066604094", "123"],
+  });
+  expect(new TextDecoder().decode(calls.at(-1)?.body)).toBe(
+    '{"book_list":[{"book_id":7422707296066604094,"book_type":0},{"book_id":123,"book_type":0}]}',
+  );
+  const sent = calls.length;
+  for (const id of ["01", "1,2", "9223372036854775808"])
+    await expect(
+      usr.shelfList("panel_info", { book_ids: [id] }),
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  expect(calls).toHaveLength(sent);
   for (const [view, key, value] of [
     ["topping", "min_data_version", "0"],
     ["tabs", "session_data", ""],

@@ -496,6 +496,57 @@ it("adapter _meta reports local_only, last_verified_at, and real refresh_error_c
   expect(tdb).toBeTruthy();
 });
 
+it("reads top-level praise status even at zero and keeps rejection evidence out of user text", async () => {
+  const { env, invokeMethod, raw } = makeAdapterEnv();
+  try {
+    const args = { kind: "praise_status", book_id: "7422707296066604094" };
+    invokeMethod.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        json: {
+          code: 0,
+          enable_praise: true,
+          praise_total_num: 0,
+          author_id: "private-marker",
+        },
+        trace: ["API-178:0"],
+      },
+    } as any);
+    const first = await (await callAdapter(env, "list_community", args)).json();
+    expect(first).toMatchObject({
+      result: {
+        structuredContent: {
+          praise: { enabled: true, total: 0 },
+          returned: 1,
+          has_more: false,
+        },
+      },
+    });
+    expect(JSON.stringify(first)).not.toContain("private-marker");
+    invokeMethod.mockResolvedValueOnce({
+      ok: false,
+      code: "REQUEST_FAILED",
+      safeMessage: "private-marker",
+      trace: ["API-178:101021"],
+      retryable: false,
+    } as any);
+    const rejected = await (
+      await callAdapter(env, "list_community", {
+        ...args,
+        book_id: "7098235271900037133",
+      })
+    ).json();
+    expect(rejected).toMatchObject({
+      result: {
+        isError: true,
+        _meta: { "dev.isok/tomato": { upstream_trace: ["API-178:101021"] } },
+      },
+    });
+    expect(JSON.stringify(rejected)).not.toContain("private-marker");
+  } finally {
+    raw.close();
+  }
+});
 it("search_tools recalls all reported high-frequency Chinese and English queries", () => {
   const expectations: Array<[string, string]> = [
     ["fanqie search chapter", "search"],
