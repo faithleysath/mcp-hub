@@ -10,11 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CONCURRENCY,
-  assess,
   atomicWrite,
   review,
   reviewBatches,
-  reviewSchema,
   runWithConcurrency,
 } from "../scripts/prompt-review";
 import tools from "../catalog/tools.json";
@@ -166,7 +164,8 @@ const snapshot = {
   tools: syntheticTools,
   meta: syntheticMeta,
 } as Parameters<typeof reviewBatches>[0];
-const ok = { verdict: "PASS", blocks: [], nits: [] };
+import { decide, project } from "../scripts/review/copy";
+const ok = { findings: [] };
 const score = (id: string) => ({
   id,
   P: 5,
@@ -175,13 +174,19 @@ const score = (id: string) => ({
   A: 4,
   C: 4,
   K: 4,
-  annotation_contradiction: false,
 });
 const issue = {
-  location: "a",
-  rule: "annotation_contradiction",
-  reason: "冲突",
-  suggestion: "修复",
+  id: "a",
+  path: "description",
+  quote: "说明",
+  dimension: "C",
+  kind: "suggestion",
+  reason: "不清",
+  fix: "补充",
+};
+const task = {
+  targets: ["a"],
+  group: { tools: [project({ name: "a", description: "说明" }, "a")] },
 };
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -200,42 +205,41 @@ const passFor = (data: unknown) => ({
   ...ok,
   scores: (data as { targets: string[] }).targets.map(score),
 });
-it("requires exact score coverage and independently enforces contradiction blocks", () => {
-  const check = (...scores: unknown[]) => assess({ ...ok, scores }, ["a"]);
-  const s = score("a"),
-    bad = { ...s, annotation_contradiction: true };
-  for (const list of [
+it("rejects missing scores, invented locations and model adjudication", () => {
+  const s = score("a");
+  for (const scores of [
     [],
     [s, s],
     [score("b")],
     [{ ...s, P: 0 }],
     [{ ...s, K: 6 }],
     [{ ...s, U: 3.5 }],
-    [bad],
-    [{ ...bad, B: 1 }],
+    [{ ...s, annotation_contradiction: true }],
+    [{ ...s, U: 1 }],
   ])
-    expect(() => check(...list)).toThrow();
-  const blocked = { ...ok, blocks: [issue] };
-  expect(() => assess({ ...blocked, scores: [bad] }, ["a"])).toThrow();
-  expect(assess({ ...blocked, scores: [{ ...bad, B: 1 }] }, ["a"]).ok).toBe(
-    false,
-  );
-  expect(check(s)).toMatchObject({
+    expect(() => decide({ ...ok, scores }, task)).toThrow();
+  for (const patch of [
+    { verdict: "PASS" },
+    { findings: [{ ...issue, rule: "annotation_contradiction" }] },
+    { findings: [{ ...issue, quote: "不存在" }] },
+    { findings: [{ ...issue, kind: "contradiction" }] },
+  ])
+    expect(() => decide({ ...ok, scores: [s], ...patch }, task)).toThrow();
+  expect(decide({ ...ok, scores: [s] }, task)).toMatchObject({
     ok: true,
-    grades: [{ total: 4.05, grade: "A", nit: false }],
+    grades: [{ total: 4.05, grade: "A" }],
   });
-  expect(check({ ...s, P: 1 })).toMatchObject({
-    ok: false,
-    grades: [{ blocked: true }],
-  });
-  expect(reviewSchema.parse(ok)).toEqual(ok);
-  expect(reviewSchema.safeParse({ ...ok, scores: [s] }).success).toBe(false);
 });
-
-it("blocks low weighted scores and weak dimensions even on PASS", () => {
-  const base = { ...score("a"), P: 3, U: 3, B: 3, A: 3, C: 3, K: 3 };
-  const check = (patch: object) =>
-    assess({ ...ok, scores: [{ ...base, ...patch }] }, ["a"]);
+it("enforces TDQS-2 independently of model preferences", () => {
+  const check = (patch: object, dimension = "C") =>
+    decide(
+      {
+        scores: [{ id: "a", P: 3, U: 3, B: 3, A: 3, C: 3, K: 3, ...patch }],
+        findings: [{ ...issue, dimension }],
+      },
+      task,
+    );
+  expect(check({}).ok).toBe(true);
   expect(check({ C: 2 })).toMatchObject({
     ok: false,
     grades: [{ total: 2.9 }],
@@ -244,13 +248,11 @@ it("blocks low weighted scores and weak dimensions even on PASS", () => {
     ok: true,
     grades: [{ total: 3 }],
   });
-  expect(check({ P: 5, U: 4, K: 1 })).toMatchObject({
+  expect(check({ P: 5, U: 4, K: 1 }, "K")).toMatchObject({
     ok: false,
     grades: [{ total: 3.5 }],
   });
-  for (const A of [undefined, null, "4", NaN, Infinity])
-    expect(() => check({ A })).toThrow();
-  expect(() => assess(ok, ["a"])).toThrow();
+  expect(() => check({ K: 1 })).toThrow();
 });
 
 it.each([
@@ -286,7 +288,9 @@ it("splits large services with balanced coverage and concise sibling summaries",
   expect(new Set(allTargets)).toEqual(new Set(largeTools.map((t) => t.id)));
   for (const batch of batches) {
     expect(batch.group.tools).toEqual(
-      largeTools.filter((t) => batch.targets.includes(t.id)),
+      largeTools
+        .filter((t) => batch.targets.includes(t.id))
+        .map((t) => project(t, t.id)),
     );
     const others = largeTools.filter((t) => !batch.targets.includes(t.id));
     expect(batch.siblings.map((s) => s.id)).toEqual(others.map((t) => t.id));
@@ -523,7 +527,7 @@ it("staged revalidates cached verdict, scores and global context across all batc
   await review("staged", io);
   expect(io.ask).toHaveBeenCalledTimes(1);
 
-  ticket.batches[targetKey].verdict = "PASS";
+  delete ticket.batches[targetKey].verdict;
   const dropped = ticket.batches[targetKey].scores.pop();
   io.setTicket(JSON.stringify(ticket));
   await review("staged", io);
@@ -631,16 +635,15 @@ it("persists passing batches on partial failure or block and retries only unfini
       blockOnce = false;
       const target = (data as { targets: string[] }).targets[0]!;
       return {
-        verdict: "FAIL",
-        blocks: [
+        findings: [
           {
-            location: target,
-            rule: "rule",
-            reason: "bad",
-            suggestion: "fix",
+            ...issue,
+            id: target,
+            kind: "misleading",
+            path: "name",
+            quote: target.split(".").at(-1),
           },
         ],
-        nits: [],
         scores: [score(target)],
       };
     }
