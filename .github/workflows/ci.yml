@@ -110,7 +110,7 @@ jobs:
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           set +e
-          ./node_modules/.bin/wrangler deploy --config gateway/wrangler.jsonc >"$log" 2>&1
+          ./node_modules/.bin/wrangler deploy --config gateway/wrangler.jsonc --tag "$GITHUB_SHA" >"$log" 2>&1
           status=$?
           set -e
           if [ "$status" -ne 0 ]; then

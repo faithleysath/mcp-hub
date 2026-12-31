@@ -159,7 +159,7 @@ export function checkRoot(
   if (
     !isDeepStrictEqual(
       tools.map(({ name, annotations }) => ({ name, annotations })),
-      tools.length === 2 ? expected.slice(0, 2) : expected,
+      expected,
     )
   )
     throw Error("review/input-mismatch root tool order or annotations");

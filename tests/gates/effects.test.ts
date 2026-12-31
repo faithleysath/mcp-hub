@@ -27,7 +27,7 @@ it("checks both live root surfaces", () => {
   checkRoot(hub.tools);
 });
 
-it("accepts only the ordered two- and four-tool root contracts", () => {
+it("accepts only the ordered four-tool root contract", () => {
   const read = {
     readOnlyHint: true,
     destructiveHint: false,
@@ -58,28 +58,27 @@ it("accepts only the ordered two- and four-tool root contracts", () => {
   const reject = (tools: Parameters<typeof checkRoot>[0]) =>
     expect(() => checkRoot(tools)).toThrow(/input-mismatch/);
   reject([]);
-  for (const tools of [root.slice(0, 2), root]) {
-    checkRoot(tools);
-    reject([...tools, { ...root[0]!, name: "extra" }]);
-    for (const [i, tool] of tools.entries()) {
-      reject(tools.toSpliced(i, 1));
-      const replace = (annotations: unknown) =>
-        reject([
-          ...tools.slice(0, i),
-          { ...tool, annotations },
-          ...tools.slice(i + 1),
-        ]);
-      replace(undefined);
-      replace({ ...tool.annotations, extra: false });
-      for (const [key, value] of Object.entries(tool.annotations)) {
-        replace({ ...tool.annotations, [key]: !value });
-        const missing = { ...tool.annotations };
-        Reflect.deleteProperty(missing, key);
-        replace(missing);
-      }
-      for (let j = i + 1; j < tools.length; j++)
-        reject(tools.with(i, tools[j]!).with(j, tool));
+  reject(root.slice(0, 2));
+  checkRoot(root);
+  reject([...root, { ...root[0]!, name: "extra" }]);
+  for (const [i, tool] of root.entries()) {
+    reject(root.toSpliced(i, 1));
+    const replace = (annotations: unknown) =>
+      reject([
+        ...root.slice(0, i),
+        { ...tool, annotations },
+        ...root.slice(i + 1),
+      ]);
+    replace(undefined);
+    replace({ ...tool.annotations, extra: false });
+    for (const [key, value] of Object.entries(tool.annotations)) {
+      replace({ ...tool.annotations, [key]: !value });
+      const missing = { ...tool.annotations };
+      Reflect.deleteProperty(missing, key);
+      replace(missing);
     }
+    for (let j = i + 1; j < root.length; j++)
+      reject(root.with(i, root[j]!).with(j, tool));
   }
 });
 async function bind<T>(

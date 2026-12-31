@@ -34,7 +34,7 @@ export const rules = {
   },
   "catalog/reserved-name": {
     kind: "invariant",
-    fix: "避开 oauth、call、raw、api 及连字符转下划线后的同名键。",
+    fix: "避开 oauth、call、raw、api、hub、inspect_calls、report_andon 及连字符转下划线后的同名键。",
   },
   "tool/effect": {
     kind: "invariant",
