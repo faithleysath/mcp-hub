@@ -1,7 +1,8 @@
 import { createFilesPort } from "../policy/files";
 import type { StagedImage } from "../../shared/files-port";
 import { recorder } from "../logs";
-import { type Entry } from "../../catalog";
+import { runtimeCatalog, invokeExternal, type RuntimeEntry } from "./runtime";
+import { catalog } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 
 import { directTools, modern, negotiate, protocol } from "./protocol";
@@ -21,7 +22,7 @@ export async function rpc(
   r: Request,
   env: Env,
   ctx: ExecutionContext,
-  e: Entry | typeof hub,
+  e: RuntimeEntry | typeof hub,
 ) {
   const origin = r.headers.get("Origin");
   const trace = crypto.randomUUID(),
@@ -74,7 +75,13 @@ export async function rpc(
     r.headers.get("MCP-Protocol-Version") === modern ? undefined : null;
   try {
     const principal =
-      url.origin === issuer && (await bearer(env.DB, r.headers, url.pathname));
+      url.origin === issuer &&
+      (await bearer(
+        env.DB,
+        r.headers,
+        url.pathname,
+        e.kind === "upstream" ? e.id : null,
+      ));
     if (!principal) {
       const response = error(401, "请先授权", id);
       const path = url.pathname;
@@ -88,13 +95,38 @@ export async function rpc(
       cors.set("Allow", "POST");
       return new Response(null, { status: 405, headers: cors });
     }
+    if (e.kind === "upstream" && e.status)
+      return finish(
+        Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32000,
+              message: e.status,
+              data: { code: e.status, retryable: false },
+            },
+          },
+          { status: 503 },
+        ),
+      );
     const config = policy;
-    const state = e.kind === "hub" ? undefined : config.services[e.slug];
+    const state =
+      e.kind === "hub" || e.kind === "upstream"
+        ? undefined
+        : config.services[e.slug];
     if (state?.enabled === false)
       return finish(
         error(503, "服务维护中", id, undefined, undefined, "MAINTENANCE"),
       );
-    const access = scope(config.services);
+    const access = scope(
+      config.services,
+      e.kind === "hub"
+        ? await runtimeCatalog(env.DB)
+        : e.kind === "upstream"
+          ? [e]
+          : catalog,
+    );
     const body = await boundedBody(r, 262144);
     let data;
     try {
@@ -207,20 +239,31 @@ export async function rpc(
             result = await run(
               parsed.data.code,
               (entry, name, input, signal, raw) => {
-                write ??= writeTool(entry, name);
+                if (entry.kind !== "upstream") write ??= writeTool(entry, name);
                 const sub = log.begin(entry.slug, name, input, auth, parent);
-                const child = invoke(
-                  {
-                    ...trusted,
-                    raw: raw ?? false,
-                    id: sub.call_id,
-                    env: {
-                      ...env,
-                      trace: sub,
-                    },
-                    signal,
-                  },
-                  { e: entry, tool: name, args: input },
+                const child = (
+                  entry.kind === "upstream"
+                    ? invokeExternal(
+                        env,
+                        entry,
+                        name,
+                        input,
+                        signal,
+                        sub.call_id,
+                      )
+                    : invoke(
+                        {
+                          ...trusted,
+                          raw: raw ?? false,
+                          id: sub.call_id,
+                          env: {
+                            ...env,
+                            trace: sub,
+                          },
+                          signal,
+                        },
+                        { e: entry, tool: name, args: input },
+                      )
                 ).then((res) => {
                   if (res.headers.get("X-MCP-Cache") === "bypass")
                     bypass = true;
@@ -299,6 +342,18 @@ export async function rpc(
     if (!target)
       return finish(
         error(200, "未知工具，请核对工具名", id, undefined, -32602),
+      );
+    if (target.owner.kind === "upstream")
+      return finish(
+        await invokeExternal(
+          env,
+          target.owner,
+          tool,
+          data.params?.arguments ?? {},
+          r.signal,
+          id,
+          wire.call,
+        ),
       );
     write = writeTool(target.owner, tool);
     return await finish(

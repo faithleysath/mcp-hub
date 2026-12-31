@@ -21,7 +21,7 @@ export function fixture() {
   );
   for (const [path, token] of tokens) {
     db.prepare(
-      "INSERT INTO oauth_grants VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
+      "INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at,last_used_at) VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
     ).run(path, "https://mcp.isok.dev" + path);
     db.prepare(
       "INSERT INTO oauth_tokens VALUES(?,?,'access',9999999999999,NULL)",

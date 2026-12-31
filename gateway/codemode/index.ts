@@ -11,6 +11,7 @@ import { MetaError, ToolError, type Call } from "./errors";
 import index from "../../catalog/tools.json";
 import { catalog, meta, type Entry } from "../../catalog";
 import { tools, searchArgs } from "../../shared/tools";
+import type { RuntimeEntry, External } from "../mcp/runtime";
 import { scope, type Scope } from "../mcp/scope";
 import {
   RUN_CODE_CODE_DESCRIPTION,
@@ -23,7 +24,7 @@ export { HUB_INSTRUCTIONS } from "./prompts";
 const all = scope();
 export { hub } from "../../shared/tools";
 function overview(access: Scope) {
-  return catalog
+  return (access.entries ?? catalog)
     .filter((e) => access.map[e.slug])
     .map((e) => ({
       service: e.slug,
@@ -233,7 +234,7 @@ function detailSchema(t: object) {
     }),
   );
 }
-type DiscoveryTool = (typeof index)[number];
+type DiscoveryTool = (typeof index)[number] | External["tools"][number];
 
 function compactType(schema: SchemaNode) {
   return signature(schema).replace(/"(?:\\.|[^"\\])*"|, /g, (token) =>
@@ -251,7 +252,7 @@ function compactSharedPlan(tools: DiscoveryTool[]) {
     for (const child of Object.values(node)) visit(child);
   }
   const rows = tools.map((tool, i) => {
-    const schema: SchemaNode = tool.outputSchema;
+    const schema: SchemaNode = tool.outputSchema ?? {};
     return Object.entries(schema.properties ?? {}).map(([key, prop]) => {
       visit(prop);
       const field =
@@ -340,7 +341,12 @@ function serviceGuide(slug: Entry["slug"]) {
 export function search(
   input: unknown,
   access: Scope = all,
-  definitions: readonly DiscoveryTool[] = index,
+  definitions: readonly DiscoveryTool[] = [
+    ...index,
+    ...(access.entries ?? []).flatMap((e) =>
+      e.kind === "upstream" ? e.tools : [],
+    ),
+  ],
 ) {
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
@@ -365,7 +371,7 @@ export function search(
   if (a.service && terms.length > 1 && terms[0] === fold(a.service))
     terms.shift();
   // Only fall back to broad metadata when no tool matches directly.
-  type Match = { t: (typeof index)[number]; rank: number };
+  type Match = { t: DiscoveryTool; rank: number };
   const direct: Match[] = [],
     related: Match[] = [];
   for (const t of definitions) {
@@ -375,7 +381,11 @@ export function search(
       (a.tool && fold(a.tool) !== fold(t.id) && fold(a.tool) !== fold(t.name))
     )
       continue;
-    const service = searchServices.get(t.service)!;
+    const entry = access.entries?.find((e) => e.slug === t.service);
+    const service = searchServices.get(t.service) ?? {
+      names: entry?.name ?? "",
+      metadata: entry?.summary.toLowerCase() ?? "",
+    };
     const haystack = fold(
       [
         ...(a.service ? [] : [t.service, t.id, service.names]),
@@ -437,10 +447,21 @@ export function search(
       selected.map((t) => t.service as Entry["slug"]),
     )) {
       const tools = selected.filter((t) => t.service === slug);
-      const plan = compact ? compactSharedPlan(tools) : undefined;
-      service_instructions[slug] = serviceGuide(slug) + (plan?.guide ?? "");
+      const entry = access.entries?.find((e) => e.slug === slug);
+      const plan =
+        compact && entry?.kind !== "upstream"
+          ? compactSharedPlan(tools)
+          : undefined;
+      service_instructions[slug] =
+        (entry?.kind === "upstream"
+          ? entry.instructions.slice(0, 500)
+          : serviceGuide(slug)) + (plan?.guide ?? "");
       tools.forEach((t, i) =>
-        outputs.set(t.id, plan?.outputs[i] ?? compactType(t.outputSchema)),
+        outputs.set(
+          t.id,
+          plan?.outputs[i] ??
+            (t.outputSchema ? compactType(t.outputSchema) : "unknown"),
+        ),
       );
     }
     const items = selected.map((t) => ({
@@ -605,7 +626,7 @@ function failure(
 export async function run(
   code: string,
   invoke: (
-    e: Entry,
+    e: RuntimeEntry,
     tool: string,
     args: object,
     signal: AbortSignal,
@@ -642,9 +663,15 @@ export async function run(
     const output = await quickjs.run(
       code,
       async (s, t, args, raw) => {
-        const e = resolve(catalog, s, (x) => x.slug);
-        const target = resolve(
-          index.filter((x) => x.service === e.slug),
+        const e = resolve<RuntimeEntry>(
+          [...(access.entries ?? catalog)],
+          s,
+          (x) => x.slug,
+        );
+        const target = resolve<DiscoveryTool>(
+          e.kind === "upstream"
+            ? e.tools
+            : index.filter((x) => x.service === e.slug),
           t,
           (x) => x.name,
         );
@@ -682,7 +709,9 @@ export async function run(
               "",
               response.inlineError,
               response.inlineError.hint ??
-                accountHint(e.slug, response.inlineError.reason),
+                (e.kind === "upstream"
+                  ? undefined
+                  : accountHint(e.slug, response.inlineError.reason)),
             );
           if (!response.ok) {
             const text = await response.text();

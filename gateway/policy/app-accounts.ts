@@ -49,19 +49,14 @@ const safe = (a: Account): SafeAccountDto => ({
 });
 function vault<T>(
   master: Buffer,
-  slug: AccountSlug,
-  purpose: "credentials" | "qr",
+  slug: string,
+  purpose: "credentials" | "qr" | "flow",
   schema: Schema<T>,
+  namespace = "mcp-hub/app",
 ) {
-  const domain = JSON.stringify(["mcp-hub/app", slug, purpose, 1]);
+  const domain = JSON.stringify([namespace, slug, purpose, 1]);
   const key = Buffer.from(
-    hkdfSync(
-      "sha256",
-      master,
-      Buffer.from("mcp-hub/app"),
-      Buffer.from(domain),
-      32,
-    ),
+    hkdfSync("sha256", master, Buffer.from(namespace), Buffer.from(domain), 32),
   );
   const aad = (id: unknown[]) => Buffer.from(JSON.stringify([domain, ...id]));
   return {
@@ -104,6 +99,18 @@ function vault<T>(
       }
     },
   };
+}
+export function upstreamVault<T>(
+  env: Env,
+  id: string,
+  schema: Schema<T>,
+  purpose: "credentials" | "flow" = "credentials",
+) {
+  const raw = env.CREDENTIAL_ENC_KEY ?? "",
+    master = Buffer.from(raw, "base64");
+  if (master.length !== 32 || master.toString("base64") !== raw)
+    throw Error("VAULT_UNAVAILABLE");
+  return vault(master, id, purpose, schema, "mcp-hub/upstream");
 }
 export const cleanExpiredAuthSessions = (db: D1Database) =>
   sql`DELETE FROM app_auth_sessions WHERE expires_at<=${dbNow}`

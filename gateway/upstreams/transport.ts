@@ -1,0 +1,242 @@
+import { z } from "zod";
+import { sql } from "../../shared/d1";
+import type { Env } from "../env";
+import { credentials, headers, blocked, lookup, type Row } from "./model";
+import { custom, json, outbound } from "./network";
+import { current, discover } from "./oauth";
+import { schedule } from "./review";
+import { createLeasePort } from "../policy/leases";
+const version = "2025-11-25";
+const init = {
+  protocolVersion: version,
+  capabilities: {},
+  clientInfo: { name: "mcp-hub", version: "1" },
+};
+const envelope = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.string(),
+  result: z.record(z.string(), z.unknown()),
+});
+export async function result(res: Response, id: string) {
+  const type = res.headers.get("content-type")?.split(";")[0]?.trim();
+  if (type === "application/json") {
+    const msg = envelope.parse(await json(res, 2097152));
+    if (msg.id !== id) throw Error();
+    return msg.result;
+  }
+  if (type !== "text/event-stream" || !res.body) throw Error();
+  const reader = res.body.getReader(),
+    decoder = new TextDecoder();
+  let text = "",
+    size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || (size += value.length) > 2097152) throw Error();
+      text += decoder.decode(value, { stream: true });
+      const events = text.split(/\r?\n\r?\n/);
+      text = events.pop()!;
+      for (const event of events) {
+        const data = event
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith("data:"))
+          .map((l) => l.slice(5).trimStart())
+          .join("\n");
+        if (!data) continue;
+        const msg = envelope.safeParse(JSON.parse(data));
+        if (msg.success && msg.data.id === id) return msg.data.result;
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+function send(
+  url: string,
+  h: Headers,
+  method: string,
+  params: unknown,
+  id?: string,
+  signal?: AbortSignal,
+) {
+  h.set("Accept", "application/json, text/event-stream");
+  h.set("Content-Type", "application/json");
+  return outbound(
+    url,
+    h,
+    JSON.stringify({ jsonrpc: "2.0", method, params, id }),
+    signal,
+  );
+}
+export async function challenge(url: string) {
+  const id = crypto.randomUUID(),
+    r = await send(url, new Headers(), "initialize", init, id);
+  const metadata = /resource_metadata="([^"]+)"/i.exec(
+    r.headers.get("WWW-Authenticate") ?? "",
+  )?.[1];
+  if (r.status === 401 || r.status === 403) {
+    await r.body?.cancel();
+    return { metadata, auth: true };
+  }
+  if (!r.ok) throw Error();
+  const data = await result(r, id);
+  return {
+    auth: false,
+    name: z.object({ name: z.string() }).parse(data.serverInfo).name,
+  };
+}
+export async function probe(url: string) {
+  const resp = await challenge(url);
+  if (!resp.auth) return { auth_kind: "none", name: resp.name };
+  const info = await discover(url, resp.metadata).catch(() => null);
+  return info
+    ? {
+        auth_kind: "oauth2",
+        mode: info.client_id_metadata_document_supported
+          ? "CIMD"
+          : info.registration_endpoint
+            ? "DCR"
+            : "manual",
+      }
+    : { auth_kind: "bearer" };
+}
+async function connection(env: Env, original: Row, signal?: AbortSignal) {
+  const row = await current(env, original);
+  const secret = credentials(env, row);
+  const h = custom(
+    headers.parse(JSON.parse(row.public_headers_json)),
+    secret.headers ?? {},
+  );
+  if (secret.bearer) h.set("Authorization", "Bearer " + secret.bearer);
+  async function request(method: string, params: unknown) {
+    const id =
+      method === "notifications/initialized" ? undefined : crypto.randomUUID();
+    const r = await send(row.endpoint_url, h, method, params, id, signal);
+    if (r.status === 401 || r.status === 403)
+      await sql`UPDATE upstreams SET auth_status='expired' WHERE id=${row.id} AND credential_epoch=${row.credential_epoch} AND row_version=${row.row_version}`
+        .prepare(env.DB)
+        .run();
+    if (r.status === 404 && h.has("MCP-Session-Id"))
+      await sql`UPDATE upstreams SET session_id=NULL,protocol_version=NULL WHERE id=${row.id} AND session_id=${h.get("MCP-Session-Id")}`
+        .prepare(env.DB)
+        .run();
+    if (!r.ok) throw Error();
+    if (!id) {
+      await r.body?.cancel();
+      return {} as Record<string, unknown>;
+    }
+    if (method === "initialize") {
+      const sid = r.headers.get("MCP-Session-Id");
+      if (sid) h.set("MCP-Session-Id", sid);
+    }
+    return result(r, id);
+  }
+  async function initialize() {
+    const data = await request("initialize", init);
+    const protocol = z
+      .enum([version, "2025-06-18", "2025-03-26"])
+      .parse(data.protocolVersion);
+    h.set("MCP-Protocol-Version", protocol);
+    await request("notifications/initialized", {});
+    await sql`UPDATE upstreams SET protocol_version=${protocol},session_id=${h.get("MCP-Session-Id")} WHERE id=${row.id} AND credential_epoch=${row.credential_epoch}`
+      .prepare(env.DB)
+      .run();
+    return data;
+  }
+  if (row.protocol_version) {
+    h.set("MCP-Protocol-Version", row.protocol_version);
+    if (row.session_id) h.set("MCP-Session-Id", row.session_id);
+  }
+  return {
+    request,
+    initialize,
+    reset() {
+      h.delete("MCP-Session-Id");
+      h.delete("MCP-Protocol-Version");
+    },
+  };
+}
+export async function sync(env: Env, ctx: ExecutionContext, row: Row) {
+  if (row.auth_status !== "ready") throw Error();
+  const acquire = await createLeasePort(env.DB, `upstream:${row.id}`)(
+    "sync",
+    60000,
+  );
+  if (!acquire) throw Error();
+  try {
+    const c = await connection(env, row);
+    c.reset();
+    const { serverInfo, instructions = "" } = await c.initialize();
+    const tools: unknown[] = [];
+    let payloadBytes = 0;
+    let cursor: string | undefined;
+    const seen = new Set<string>();
+    do {
+      const page = z
+        .object({
+          tools: z.array(z.unknown()),
+          nextCursor: z.string().optional(),
+        })
+        .parse(await c.request("tools/list", { cursor }));
+      payloadBytes += new TextEncoder().encode(
+        JSON.stringify(page.tools),
+      ).length;
+      for (const tool of page.tools) {
+        tools.push(tool);
+        if (tools.length > 200) break;
+      }
+      if (payloadBytes > 524288 + 600) break;
+      cursor = page.nextCursor;
+      if (cursor !== undefined) {
+        if (seen.has(cursor) || seen.size >= 200) throw Error();
+        seen.add(cursor);
+      }
+    } while (cursor !== undefined && tools.length <= 200);
+    await acquire.check();
+    await schedule(env, ctx, row, { serverInfo, instructions, tools });
+    await sql`UPDATE upstreams SET last_synced_at=${Date.now()},last_sync_error=NULL WHERE id=${row.id} AND credential_epoch=${row.credential_epoch}`
+      .prepare(env.DB)
+      .run();
+  } catch {
+    await sql`UPDATE upstreams SET last_sync_error='SYNC_FAILED',review_id=NULL,review_status='review_error' WHERE id=${row.id} AND credential_epoch=${row.credential_epoch}`
+      .prepare(env.DB)
+      .run();
+  } finally {
+    await acquire.release();
+  }
+}
+export async function call(
+  env: Env,
+  entry: { slug: string; id: string; hash: string },
+  name: string,
+  args: unknown,
+  signal: AbortSignal,
+) {
+  const row = await lookup(env.DB, entry.slug);
+  if (
+    !row ||
+    row.id !== entry.id ||
+    row.approved_hash !== entry.hash ||
+    blocked(row)
+  )
+    throw Error();
+  const c = await connection(env, row, signal);
+  if (!row.protocol_version) await c.initialize();
+  const live = await lookup(env.DB, entry.slug);
+  if (
+    !live ||
+    live.id !== row.id ||
+    live.credential_epoch !== row.credential_epoch ||
+    live.approved_hash !== entry.hash ||
+    blocked(live)
+  )
+    throw Error();
+  const data = await c.request("tools/call", { name, arguments: args });
+  return z
+    .object({
+      content: z.array(z.record(z.string(), z.unknown())),
+      structuredContent: z.record(z.string(), z.unknown()).optional(),
+      isError: z.boolean().optional(),
+    })
+    .parse(data);
+}

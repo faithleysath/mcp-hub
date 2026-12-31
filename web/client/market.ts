@@ -1,3 +1,5 @@
+import { upstreams } from "./upstreams";
+import { problem } from "./ui";
 import { inspector } from "./inspector";
 import { $, all, el, showDialog, button, on } from "./ui.js";
 import { base, connect } from "./connect";
@@ -16,6 +18,7 @@ async function status() {
         result[badge.closest<HTMLElement>("[data-slug]")!.dataset.slug!];
       if (typeof online !== "boolean") continue;
       badge.dataset.online = String(online);
+      badge.dataset.state = online ? "online" : "off";
       badge.textContent = online ? "在线" : "离线";
     }
   } catch {
@@ -27,18 +30,35 @@ export function market() {
   const grid = $("#wall"),
     search = $<HTMLInputElement>("input[type=search]"),
     detail = $(".detail");
-  const nodes = all(grid ? ".tile" : ".tool");
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.key !== "/" ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      $("dialog[open]") ||
+      !(e.target instanceof HTMLElement) ||
+      e.target.isContentEditable ||
+      e.target.closest("input,textarea,select")
+    )
+      return;
+    e.preventDefault();
+    search.focus();
+  });
+  if (grid) {
+    void upstreams(grid).catch(problem);
+    return;
+  }
+  const nodes = all(".tool");
   const terms = nodes.map((n) =>
     [n.dataset.slug, n.dataset.search, n.textContent].join(" ").toLowerCase(),
   );
   const count = $(".library h2 small");
-  const empty = el(
-    "div",
-    grid ? "没有找到相关服务" : "没有找到相关工具",
-    "empty",
-  );
+  const empty = el("div", "没有找到相关工具", "empty");
   empty.prepend($<HTMLTemplateElement>("#bloom").content.cloneNode(true));
-  (grid || $("#toolrows")).after(empty);
+  $("#toolrows").after(empty);
 
   function layout() {
     clear.hidden = !search.value;
@@ -63,23 +83,6 @@ export function market() {
   empty.append(button("清空搜索", clearSearch, "plain"));
   const clear = $<HTMLButtonElement>(".clear-search");
   on(clear, clearSearch);
-  document.addEventListener("keydown", (e) => {
-    if (
-      e.key !== "/" ||
-      e.defaultPrevented ||
-      e.isComposing ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.altKey ||
-      $("dialog[open]") ||
-      !(e.target instanceof HTMLElement) ||
-      e.target.isContentEditable ||
-      e.target.closest("input,textarea,select")
-    )
-      return;
-    e.preventDefault();
-    search.focus();
-  });
   search.addEventListener("input", layout);
   if (detail) {
     inspector($("#toolrows"));

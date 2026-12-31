@@ -4,7 +4,17 @@ import { methods } from "./clients";
 export function resourcePath(path: string) {
   return path === "/mcp" || services.some((s) => path === "/mcp/" + s.slug);
 }
-export function metadata(path: string) {
+import { slugSchema } from "../upstreams/model";
+export async function externalResource(db: D1Database, path: string) {
+  const slug = path.slice(5);
+  if (!path.startsWith("/mcp/") || !slugSchema.safeParse(slug).success)
+    return null;
+  return db
+    .prepare("SELECT id,name FROM upstreams WHERE slug=?")
+    .bind(slug)
+    .first<{ id: string; name: string }>();
+}
+export function metadata(path: string, external = false) {
   if (path === "/.well-known/oauth-authorization-server")
     return Response.json({
       issuer: origin,
@@ -22,7 +32,7 @@ export function metadata(path: string) {
     });
   const prefix = "/.well-known/oauth-protected-resource",
     target = path.slice(prefix.length);
-  if (!path.startsWith(prefix) || !resourcePath(target))
+  if (!path.startsWith(prefix) || (!external && !resourcePath(target)))
     return new Response(null, { status: 404 });
   return Response.json({
     resource: origin + target,

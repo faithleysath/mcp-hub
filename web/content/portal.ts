@@ -71,7 +71,9 @@ export const title = (e: Entry) => cards[e.slug].title ?? e.name;
 export const posterFile = (slug: ServiceSlug) =>
   "files/" + cards[slug].order + ".svg";
 export const displayFont = "files/bricolage-grotesque-latin-wght-normal.woff2";
+export const covers = ["notebook", "lens", "tasks", "design", "plug"];
 export const staticAssets = [
+  ...covers.map((k) => "files/" + k + ".svg"),
   displayFont,
   "files/ibm-plex-mono-latin-400-normal.woff2",
   "cat.svg",

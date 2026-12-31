@@ -1,0 +1,519 @@
+import { it, expect, vi, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+vi.mock("../../gateway/codemode/wasm", () => ({
+  default: Reflect.construct(WebAssembly.Module, [
+    readFileSync(
+      "node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm",
+    ),
+  ]),
+}));
+import { randomBytes } from "node:crypto";
+import { fixture, auth } from "../unit/db";
+import gateway, { type Env } from "../../gateway/router";
+import { sha256Hex, s256 } from "../../shared/crypto";
+import {
+  createAppAccountPort,
+  upstreamVault,
+} from "../../gateway/policy/app-accounts";
+import {
+  blocked,
+  credentials,
+  lookup,
+  secrets,
+  slugSchema,
+  snapshot,
+} from "../../gateway/upstreams/model";
+import {
+  current,
+  begin,
+  complete,
+  clientDocument,
+} from "../../gateway/upstreams/oauth";
+import { endpoint, custom, outbound } from "../../gateway/upstreams/network";
+import { valid } from "../../gateway/upstreams/schema";
+import {
+  schedule,
+  preflight,
+  today,
+  expireReviews,
+} from "../../gateway/upstreams/review";
+import { runtimeCatalog } from "../../gateway/mcp/runtime";
+import { scope } from "../../gateway/mcp/scope";
+import { search } from "../../gateway/codemode";
+const origin = "https://mcp.isok.dev",
+  url = "https://tools.example.com/mcp",
+  issuer = "https://auth.example.com";
+const approved = {
+  verdict: "approve",
+  risk_level: "low",
+  summary: "通过",
+  findings: [],
+};
+const data = {
+  serverInfo: { name: "demo", version: "1" },
+  instructions: "测试",
+  tools: [
+    {
+      name: "lookup",
+      description: "查找页面",
+      inputSchema: {
+        type: "object",
+        required: ["key"],
+        properties: { key: { type: "string" } },
+      },
+    },
+  ],
+};
+afterEach(() => vi.unstubAllGlobals());
+function setup() {
+  const { db, DB } = fixture();
+  const run = vi.fn(
+    async (
+      _model: string,
+      _options: { messages: { content: string }[] },
+    ): Promise<{ response: unknown }> => ({ response: approved }),
+  );
+  const env = {
+    DB,
+    AI: { run },
+    CREDENTIAL_ENC_KEY: randomBytes(32).toString("base64"),
+    ASSETS: {
+      fetch: async () =>
+        new Response("public shell", { headers: { "Set-Cookie": "fixture" } }),
+    },
+    AUTH_PERIMETER: { limit: async () => ({ success: true }) },
+  } as unknown as Env;
+  const jobs: Promise<unknown>[] = [];
+  const ctx = {
+    waitUntil: (p: Promise<unknown>) => jobs.push(p),
+  } as unknown as ExecutionContext;
+  const drain = async () => {
+    while (jobs.length) await Promise.all(jobs.splice(0));
+  };
+  const row = async () => (await lookup(DB, "demo"))!;
+  const seed = () =>
+    db
+      .prepare(
+        "INSERT INTO upstreams(id,slug,name,endpoint_url,auth_kind,auth_status,created_at) VALUES('first','demo','demo',?,'none','ready',0)",
+      )
+      .run(url);
+  const send = (path: string, init: RequestInit = {}) =>
+    gateway.fetch(new Request(origin + path, init), env, ctx);
+  return { db, DB, env, ctx, run, drain, row, seed, send };
+}
+it("isolates upstream secrets from account, other row, purpose and epoch", async () => {
+  const { env, db } = setup();
+  const app = createAppAccountPort(env, "tomato-novel", {
+    credentials: secrets,
+    qr: secrets,
+  });
+  const value = { bearer: "synthetic" };
+  await app.connectCookie(async () => ({
+    credentials: value,
+    account_id: "owner",
+    display_name: null,
+  }));
+  const encrypted = db
+    .prepare("SELECT credentials_enc FROM app_accounts")
+    .get()!.credentials_enc as string;
+  const vault = upstreamVault(env, "tomato-novel", secrets);
+  expect(() => vault.open(encrypted, 1, "owner")).toThrow();
+  const sealed = vault.seal(value, 1);
+  expect(vault.open(sealed, 1)).toEqual(value);
+  expect(() => vault.open(sealed, 2)).toThrow();
+  expect(() => upstreamVault(env, "other", secrets).open(sealed, 1)).toThrow();
+  expect(() =>
+    upstreamVault(env, "tomato-novel", secrets, "flow").open(sealed, 1),
+  ).toThrow();
+});
+it("validates public endpoints and every redirect without forwarding controlled headers", async () => {
+  for (const raw of [
+    "http://example.com",
+    "https://127.0.0.1",
+    "https://[::1]",
+    "https://isok.dev",
+    origin,
+    "https://a.isok.dev",
+    "https://host.internal",
+    "https://user@example.com",
+  ])
+    expect(() => endpoint(raw)).toThrow();
+  for (const key of [
+    "Host",
+    "mcp-protocol-version",
+    "MCP-Session-Id",
+    "Origin",
+    "CF-Connecting-IP",
+    "Connection",
+    "Cookie",
+  ])
+    expect(() => custom({ [key]: "x" })).toThrow();
+  expect(() => custom({ Test: "a" }, { test: "b" })).toThrow();
+  const request = vi.fn(async () => Response.redirect(origin, 307));
+  vi.stubGlobal("fetch", request);
+  await expect(outbound(url, new Headers())).rejects.toThrow();
+  expect(request).toHaveBeenCalledOnce();
+  for (const slug of [
+    "files",
+    "oauth",
+    "hub",
+    "new",
+    "probe",
+    "call",
+    "raw",
+    "bad_name",
+    "a".repeat(33),
+  ])
+    expect(slugSchema.safeParse(slug).success).toBe(false);
+});
+it("validates nested JSON input with local references, unions and bounded recursion", () => {
+  const schema = {
+    type: "object",
+    required: ["items"],
+    additionalProperties: false,
+    properties: {
+      items: { type: "array", minItems: 1, items: { $ref: "#/$defs/item" } },
+    },
+    $defs: {
+      item: { oneOf: [{ type: "integer", minimum: 1 }, { enum: ["all"] }] },
+    },
+  };
+  expect(valid(schema, { items: [1, "all"] })).toBe(true);
+  for (const x of [
+    {},
+    { items: [] },
+    { items: [0] },
+    { items: [1], other: true },
+    { items: [false] },
+    null,
+  ])
+    expect(valid(schema, x)).toBe(false);
+  expect(valid({ $ref: "https://example.com" }, {})).toBe(false);
+  expect(
+    valid(
+      { $defs: { loop: { $ref: "#/$defs/loop" } }, $ref: "#/$defs/loop" },
+      {},
+    ),
+  ).toBe(false);
+});
+it("preflights hostile or oversized snapshots without AI and applies conservative hints", async () => {
+  const { env, ctx, run, seed, row } = setup();
+  seed();
+  expect(snapshot.parse(data).tools[0]?.annotations).toEqual({
+    readOnlyHint: false,
+    idempotentHint: false,
+    destructiveHint: true,
+    openWorldHint: true,
+  });
+  for (const instructions of [
+    "\u200b",
+    "\u202e",
+    "[INST]",
+    "<|system|>",
+    "<<SYS>>",
+    "<|im_start|>",
+    "大".repeat(180000),
+  ]) {
+    await schedule(env, ctx, await row(), { ...data, instructions });
+    expect((await row()).review_status).toBe("rejected");
+  }
+  expect(
+    preflight({
+      ...data,
+      tools: Array.from({ length: 201 }, (_, i) => ({
+        name: "a" + i,
+        inputSchema: { type: "object" },
+      })),
+    }).rejected,
+  ).toBe(true);
+  expect(run).not.toHaveBeenCalled();
+});
+it("counts distinct hashes atomically, promotes only current approved snapshots and permits free manual review", async () => {
+  const { db, DB, env, ctx, run, drain, seed, row } = setup();
+  seed();
+  const first = await row();
+  await Promise.all([
+    schedule(env, ctx, first, data),
+    schedule(env, ctx, first, {
+      ...data,
+      serverInfo: { version: "1", name: "demo" },
+    }),
+  ]);
+  await drain();
+  expect(run).toHaveBeenCalledOnce();
+  expect(blocked(await row())).toBeNull();
+  for (let i = 2; i <= 10; i++) {
+    await schedule(env, ctx, await row(), { ...data, instructions: String(i) });
+    await drain();
+  }
+  const changed = { ...data, instructions: "11" };
+  await schedule(env, ctx, await row(), changed);
+  const full = await row();
+  expect(full).toMatchObject({
+    auto_review_count: 10,
+    review_status: "quota_exceeded",
+  });
+  expect(blocked(full)).toBe("REVIEW_REQUIRED");
+  expect(run).toHaveBeenCalledTimes(10);
+  await schedule(env, ctx, full, changed, true);
+  await drain();
+  expect(await row()).toMatchObject({
+    review_status: "approved",
+    auto_review_count: 10,
+    review_trigger: "manual",
+  });
+  expect(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM usage_events WHERE provider='workers_ai' AND status='ok'",
+      )
+      .get()?.n,
+  ).toBe(11);
+  expect(today(Date.parse("2026-01-01T16:00:00Z"))).toBe("2026-01-02");
+  db.exec("UPDATE upstreams SET auto_review_day='2000-01-01'");
+  await schedule(env, ctx, await row(), data);
+  await drain();
+  expect((await row()).auto_review_count).toBe(1);
+  db.exec("UPDATE upstreams SET review_status='reviewing',review_started_at=1");
+  await expireReviews(DB);
+  expect((await row()).review_status).toBe("review_error");
+});
+it("rejects a blocking second shard and fails closed for invalid or critical reports", async () => {
+  const { env, ctx, run, drain, seed, row } = setup();
+  seed();
+  run.mockResolvedValueOnce({ response: approved }).mockResolvedValueOnce({
+    response: {
+      ...approved,
+      findings: [
+        {
+          severity: "block",
+          category: "prompt_injection",
+          reason: "注入",
+          tool: "tool20",
+        },
+      ],
+    },
+  });
+  await schedule(env, ctx, await row(), {
+    ...data,
+    tools: Array.from({ length: 21 }, (_, i) => ({
+      name: "tool" + i,
+      inputSchema: { type: "object" },
+    })),
+  });
+  await drain();
+  expect((await row()).review_status).toBe("rejected");
+  const tags = run.mock.calls.map(
+    ([, o]) =>
+      o.messages[1]!.content.match(/^<UNTRUSTED_MCP_SNAPSHOT_[a-f0-9]+>/)?.[0],
+  );
+  expect(tags[0]).toBeTruthy();
+  expect(tags[1]).not.toBe(tags[0]);
+  for (const [response, status] of [
+    [{ ...approved, risk_level: "critical" }, "rejected"],
+    [{ ...approved, extra: true }, "review_error"],
+    ["bad", "review_error"],
+  ] as const) {
+    run.mockResolvedValueOnce({ response });
+    await schedule(env, ctx, await row(), {
+      ...data,
+      instructions: JSON.stringify(response),
+    });
+    await drain();
+    expect(await row()).toMatchObject({
+      review_status: status,
+      approved_hash: null,
+    });
+  }
+});
+it("binds discovery, CIMD, owner, issuer and single-use PKCE before single-flight refresh", async () => {
+  const { db, env, seed, row } = setup();
+  seed();
+  db.exec("UPDATE upstreams SET auth_kind='oauth2',auth_status='pending'");
+  let exchanges = 0,
+    challenge = "";
+  vi.stubGlobal("fetch", async (raw: URL, init: RequestInit) => {
+    const path = raw.pathname;
+    if (path.includes("protected-resource"))
+      return Response.json({ resource: url, authorization_servers: [issuer] });
+    if (path.includes("authorization-server"))
+      return Response.json({
+        issuer,
+        authorization_endpoint: issuer + "/authorize",
+        token_endpoint: issuer + "/token",
+        registration_endpoint: issuer + "/register",
+        client_id_metadata_document_supported: true,
+      });
+    if (path !== "/token") throw Error();
+    const params = new URLSearchParams(String(init.body));
+    exchanges++;
+    if (params.has("code_verifier"))
+      expect(await s256(params.get("code_verifier")!)).toBe(challenge);
+    return Response.json({
+      access_token: "token" + exchanges,
+      token_type: "Bearer",
+      refresh_token: "refresh",
+      expires_in: 3600,
+    });
+  });
+  const start = async () => {
+    const reply = await begin(env, await row(), "owner");
+    const p = new URL((await reply.json<{ url: string }>()).url).searchParams;
+    expect(p.get("client_id")).toBe(clientDocument.client_id);
+    challenge = p.get("code_challenge")!;
+    return new URLSearchParams({
+      iss: issuer,
+      state: p.get("state")!,
+      code: "synthetic",
+    });
+  };
+  const done = (p: URLSearchParams, owner = "owner") =>
+    complete(env, p, owner, async () => {});
+  const wrong = await start();
+  wrong.set("iss", origin);
+  await expect(done(wrong)).rejects.toThrow();
+  const p = await start();
+  await expect(done(p, "other")).rejects.toThrow();
+  expect(exchanges).toBe(0);
+  expect((await done(p)).status).toBe(303);
+  await expect(done(p)).rejects.toThrow();
+  db.exec("UPDATE upstreams SET token_expires_at=1");
+  const stale = await row();
+  const refreshed = await Promise.all([
+    current(env, stale),
+    current(env, stale),
+  ]);
+  expect(exchanges).toBe(2);
+  for (const r of refreshed) expect(credentials(env, r).bearer).toBe("token2");
+});
+it("keeps owner APIs private, routes approved tools through both entrances, and revokes deleted IDs", async () => {
+  const { db, DB, send, drain, row } = setup();
+  const sid = randomBytes(32).toString("hex"),
+    path = "/api/me/upstreams";
+  db.prepare("INSERT INTO web_sessions VALUES(?,'tester',?)").run(
+    await sha256Hex(sid),
+    Date.now() + 60000,
+  );
+  const headers = {
+    Cookie: "__Host-hub=" + sid,
+    Origin: origin,
+    "X-CSRF-Token": await sha256Hex("csrf:" + sid),
+  };
+  const body = JSON.stringify({
+    name: "Demo",
+    slug: "demo",
+    endpoint_url: url,
+    auth_kind: "headers",
+    secret_headers: { "X-Key": "synthetic-secret" },
+    public_headers: { "X-Version": "v1" },
+  });
+  expect((await send(path)).status).toBe(401);
+  for (const h of [
+    { ...headers, Origin: issuer },
+    { ...headers, "X-CSRF-Token": "wrong" },
+  ])
+    expect(
+      (await send(path, { method: "POST", headers: h, body })).status,
+    ).toBe(403);
+  vi.stubGlobal("fetch", async (_raw: URL, init: RequestInit) => {
+    const { method, id } = JSON.parse(String(init.body));
+    const h = new Headers(init.headers);
+    expect(h.get("X-Key")).toBe("synthetic-secret");
+    if (method === "initialize")
+      return Response.json(
+        {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            serverInfo: data.serverInfo,
+            protocolVersion: "2025-11-25",
+          },
+        },
+        { headers: { "MCP-Session-Id": "demo-session" } },
+      );
+    expect(h.get("MCP-Session-Id")).toBe("demo-session");
+    expect(h.get("MCP-Protocol-Version")).toBe("2025-11-25");
+    if (!id) return new Response(null, { status: 202 });
+    const result =
+      method === "tools/list"
+        ? { tools: data.tools }
+        : { content: [{ type: "text", text: "success" }] };
+    return new Response(
+      "data: " + JSON.stringify({ jsonrpc: "2.0", id, result }) + "\r\n\r\n",
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  });
+  const create = () => send(path, { method: "POST", headers, body });
+  const added = await create();
+  expect(added.status).toBe(201);
+  expect(await added.text()).not.toContain("synthetic-secret");
+  await drain();
+  const listing = await send(path, { headers });
+  const summary = await listing.text();
+  expect(summary).toContain("lookup");
+  expect(summary).toContain("查找页面");
+  expect(summary).not.toMatch(
+    /inputSchema|X-Key|synthetic-secret|endpoint_url|credentials_enc/,
+  );
+  expect((await send("/servers/demo")).status).toBe(404);
+  const page = await send("/servers/demo", { headers });
+  expect(page.status).toBe(200);
+  expect(page.headers.has("Set-Cookie")).toBe(false);
+  expect(await (await send("/servers")).text()).not.toContain("Demo");
+  const current = await row();
+  expect(blocked(current)).toBeNull();
+  const access = scope({}, await runtimeCatalog(DB));
+  expect(search({ service: "demo" }, access).items[0]?.signature).toContain(
+    "Promise<unknown>",
+  );
+  const token = "mcp_oat_" + randomBytes(32).toString("base64url");
+  db.prepare(
+    "INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at,upstream_id) VALUES('g','client',?,'mcp:use','','',0,9999999999999,?)",
+  ).run(origin + "/mcp/demo", current.id);
+  db.prepare(
+    "INSERT INTO oauth_tokens VALUES(?,'g','access',9999999999999,NULL)",
+  ).run(await sha256Hex(token));
+  const direct = { Authorization: "Bearer " + token };
+  const rpc = (resource: string, h: typeof auth, name: string, args: object) =>
+    send(resource, {
+      method: "POST",
+      headers: h,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        method: "tools/call",
+        id: 1,
+        params: { name, arguments: args },
+      }),
+    });
+  expect((await rpc("/mcp/demo", auth, "lookup", {})).status).toBe(401);
+  expect((await rpc("/mcp/demo", direct, "lookup", {})).status).toBe(400);
+  expect(
+    await (await rpc("/mcp/demo", direct, "lookup", { key: "x" })).text(),
+  ).toContain("success");
+  expect(
+    await (
+      await rpc("/mcp", auth, "run_code", {
+        code: "return await hub.demo.lookup({key:'x'})",
+      })
+    ).text(),
+  ).toContain("success");
+  for (const [set, code] of [
+    ["enabled=0", "DISABLED"],
+    ["enabled=1,auth_status='expired'", "AUTH_EXPIRED"],
+    ["auth_status='ready',latest_hash='other'", "REVIEW_REQUIRED"],
+  ] as const) {
+    db.exec("UPDATE upstreams SET " + set);
+    const res = await rpc("/mcp/demo", direct, "lookup", { key: "x" });
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain(code);
+  }
+  await send(path + "/demo", { method: "DELETE", headers });
+  expect(
+    db.prepare("SELECT id FROM oauth_grants WHERE id='g'").get(),
+  ).toBeUndefined();
+  await create();
+  await drain();
+  expect((await row()).id).not.toBe(current.id);
+  expect((await rpc("/mcp/demo", direct, "lookup", {})).status).toBe(401);
+  await drain();
+});

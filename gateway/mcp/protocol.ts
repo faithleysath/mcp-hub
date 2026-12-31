@@ -1,4 +1,4 @@
-import { catalog, meta, type Entry } from "../../catalog";
+import { catalog, meta } from "../../catalog";
 import index from "../../catalog/tools.json";
 import { hub } from "../../shared/tools";
 import { hubTools } from "../codemode";
@@ -15,7 +15,8 @@ const legacy: [string, ...string[]] = [
 ];
 const supported = [modern, ...legacy];
 const prefix = "io.modelcontextprotocol/";
-type Endpoint = Entry | typeof hub;
+import type { RuntimeEntry } from "./runtime";
+type Endpoint = RuntimeEntry | typeof hub;
 export const companionNames = new Set([
   "put_file",
   "fetch_file",
@@ -25,7 +26,8 @@ export const companionNames = new Set([
   "create_link",
 ]);
 const files = catalog.find((e) => e.slug === "files")!;
-export function directTools(e: Entry, access: Scope) {
+export function directTools(e: RuntimeEntry, access: Scope) {
+  if (e.kind === "upstream") return e.tools.map((def) => ({ def, owner: e }));
   const own = index
     .filter((t) => t.service === e.slug)
     .map((def) => ({ def, owner: e }));
@@ -157,7 +159,9 @@ export function protocol(e: Endpoint, version: string) {
           serverInfo: { name: "mcp-hub", version: "3" },
           instructions: HUB_INSTRUCTIONS,
         }
-      : meta[e.slug];
+      : e.kind === "upstream"
+        ? e
+        : meta[e.slug];
   const capabilities = { tools: {} };
   const current = version === modern;
   const structured = version >= "2025-06-18";

@@ -1,4 +1,10 @@
-import { cards, title, type Tool, type AssetUrl } from "../../content/portal";
+import {
+  covers,
+  cards,
+  title,
+  type Tool,
+  type AssetUrl,
+} from "../../content/portal";
 import { toolTitles } from "../../content/tool-titles.zh-CN";
 import { keywords } from "../../../shared/tool-keywords";
 import type { Entry } from "../../../catalog";
@@ -19,6 +25,13 @@ export function Servers({ groups, url }: { groups: Group[]; url: AssetUrl }) {
     [t.id, t.title, toolTitles[t.id], keywords[t.id]].join(" ");
   return (
     <div class="wrap inner">
+      {covers.map((k) => (
+        <template id={"cover-" + k}>
+          <div class={"poster poster-" + k}>
+            <img src={url("/files/" + k + ".svg")} alt="" />
+          </div>
+        </template>
+      ))}
       <div class="bar">
         <h1>
           服务目录

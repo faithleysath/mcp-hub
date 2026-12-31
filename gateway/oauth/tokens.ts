@@ -21,6 +21,7 @@ export async function bearer(
   db: D1Database,
   headers: Headers,
   path: string,
+  upstreamId: string | null = null,
 ): Promise<Principal | false> {
   const raw = /^Bearer (mcp_oat_[\w-]{43})$/i.exec(
     headers.get("Authorization") ?? "",
@@ -29,7 +30,7 @@ export async function bearer(
   const now = Date.now();
   const row =
     await sql`SELECT g.id AS grantId,g.scope,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
- WHERE t.hash=${await sha256Hex(raw)} AND t.kind='access' AND t.expires_at>${now} AND g.expires_at>${now} AND g.resource=${origin + path}`
+ WHERE t.hash=${await sha256Hex(raw)} AND t.kind='access' AND t.expires_at>${now} AND g.expires_at>${now} AND g.resource=${origin + path} AND g.upstream_id IS ${upstreamId}`
       .prepare(db)
       .first<{
         last_used_at: number | null;

@@ -8,9 +8,9 @@ type Metric = {
 };
 export async function start(
   env: Env | undefined,
-  provider: "r2",
+  provider: "r2" | "workers_ai",
   op: string,
-  type: "bytes" | "ops",
+  type: "bytes" | "ops" | "tokens",
 ) {
   const skip = async (
     _status: "failed" | "ok" | "unknown",

@@ -149,7 +149,7 @@ async function fixture(
       tokens.set(path, token);
       await db
         .prepare(
-          "INSERT INTO oauth_grants VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
+          "INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at,last_used_at) VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
         )
         .bind(path, origin + path)
         .run();

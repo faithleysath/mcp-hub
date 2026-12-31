@@ -6,7 +6,8 @@ import { boundedBody, TooLarge } from "../../shared/crypto";
 import { manage, pairing } from "../oauth/clients";
 import { isAppAccountsPath } from "../apps/http";
 import { appAccountRoute } from "../adapters/app-accounts";
-async function route(r: Request, env: Env) {
+import { upstreamRoute } from "../upstreams/api";
+async function route(r: Request, env: Env, ctx?: ExecutionContext) {
   const url = new URL(r.url),
     p = url.pathname,
     method = r.method,
@@ -22,8 +23,11 @@ async function route(r: Request, env: Env) {
     return deny(429);
   if (p === "/auth/github" && method === "GET") return login(env);
   if (p === "/auth/github/callback" && method === "GET") return github(r, env);
+  const upstream =
+    p === "/auth/upstreams/callback" || /^\/api\/me\/upstreams(?:\/|$)/.test(p);
   const resource = /^\/api\/me\/(clients|grants)(?:\/([\w-]+))?$/.exec(p);
   if (
+    !upstream &&
     !resource &&
     !isAppAccountsPath(p) &&
     !["/api/me", "/api/me/pairing", "/auth/logout"].includes(p)
@@ -53,6 +57,7 @@ async function route(r: Request, env: Env) {
     }
   }
 
+  if (upstream && ctx) return upstreamRoute(r, env, ctx, user.hash, body);
   if (isAppAccountsPath(p)) {
     if (
       method === "POST" &&
@@ -84,10 +89,10 @@ async function route(r: Request, env: Env) {
   if (!resource?.[1]) return deny(405);
   return manage(db, resource[1], resource[2], method, body);
 }
-export async function platform(r: Request, env: Env) {
+export async function platform(r: Request, env: Env, ctx?: ExecutionContext) {
   let res;
   try {
-    res = await route(r, env);
+    res = await route(r, env, ctx);
   } catch (err) {
     res = deny(err instanceof TooLarge ? 413 : 503);
   }

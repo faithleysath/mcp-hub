@@ -2,8 +2,11 @@ import { sql } from "../../shared/d1";
 import type { AccountSlug } from "../../shared/services";
 
 export const dbNow = sql`CAST(unixepoch('subsec')*1000 AS INTEGER)`;
-export function createLeasePort(db: D1Database, slug: AccountSlug) {
-  return async (resource: "refresh" | "playlists", ttlMs: number) => {
+export function createLeasePort(
+  db: D1Database,
+  slug: AccountSlug | `upstream:${string}`,
+) {
+  return async (resource: "refresh" | "playlists" | "sync", ttlMs: number) => {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0)
       throw Error("INVALID_LEASE");
     const key = `app:${slug}:${resource}`,

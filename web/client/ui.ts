@@ -72,6 +72,7 @@ export function button(
 export function showDialog(
   box: HTMLDialogElement,
   trigger: HTMLElement | SVGElement,
+  dismiss = () => box.close(),
 ) {
   if (box.open) return;
   const outside = (e: PointerEvent) => {
@@ -92,7 +93,7 @@ export function showDialog(
     pointer = undefined;
   };
   box.onpointerup = (e) => {
-    if (pointer === e.pointerId && outside(e)) box.close();
+    if (pointer === e.pointerId && outside(e)) dismiss();
     pointer = undefined;
   };
   // Safari 点击按钮不一定聚焦；让 showModal 原生记录返回点，避免异步 close 抢焦点。

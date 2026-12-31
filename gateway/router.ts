@@ -9,6 +9,9 @@ import { catalog } from "../catalog";
 import { hub } from "./codemode";
 import type { Env } from "./env";
 import { oauth, cleanup } from "./oauth/http";
+import { external } from "./mcp/runtime";
+import { lookup, slugSchema } from "./upstreams/model";
+import { session, origin as site } from "./account/identity";
 import { rpc } from "./mcp/http";
 import { tomatoRuntimeStub } from "./adapters/tomato/rpc-types";
 
@@ -82,10 +85,31 @@ export default {
       path.startsWith("/api/me/")
     ) {
       const { platform } = await import("./account/routes");
-      return platform(r, env);
+      return platform(r, env, ctx);
     }
     if (path === "/mcp") return rpc(r, env, ctx, hub);
     const entry = catalog.find((e) => path === "/mcp/" + e.slug);
+    const slug = path.split("/")[2] ?? "";
+    if (!entry && origin === site && slugSchema.safeParse(slug).success) {
+      if (path === "/mcp/" + slug) {
+        const row = await lookup(env.DB, slug);
+        if (row) return rpc(r, env, ctx, external(row));
+      }
+      if (path === "/servers/" + slug && r.method === "GET" && env.ASSETS) {
+        const owner = await session(r, env);
+        if (!owner || !(await lookup(env.DB, slug))) return missing();
+        const page = await env.ASSETS.fetch(site + "/servers");
+        const headers = new Headers({
+          ...pageHeaders,
+          "Content-Type": "text/html; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+        });
+        headers.set("Cache-Control", "private, no-store");
+        headers.set("Content-Security-Policy", publicCsp);
+        headers.set("Referrer-Policy", "no-referrer");
+        return new Response(page.body, { headers, status: page.status });
+      }
+    }
     if (
       origin === "https://mcp.isok.dev" &&
       !entry &&

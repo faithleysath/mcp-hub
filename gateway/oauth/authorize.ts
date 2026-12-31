@@ -8,7 +8,7 @@ import { randomId } from "../../shared/crypto";
 import type { Env } from "../env";
 import { client, matches } from "./clients";
 import { normalizeScope } from "./tokens";
-import { resourcePath } from "./metadata";
+import { externalResource, resourcePath } from "./metadata";
 
 function page(values?: Record<string, string>) {
   const html = consent.replace(/\{\{(\w+)\}\}/g, (_, key) =>
@@ -24,6 +24,7 @@ function page(values?: Record<string, string>) {
   });
 }
 type Pending = {
+  upstreamId: string | null;
   id: string;
   uri: string;
   state: string | null;
@@ -63,10 +64,11 @@ export async function authorize(r: Request, env: Env, url: URL) {
     p.get("code_challenge_method") !== "S256"
   )
     return fail("invalid_request");
-  if (
-    !resource.startsWith(origin) ||
-    !resourcePath(resource.slice(origin.length))
-  )
+  const target = resource.slice(origin.length),
+    external = resource.startsWith(origin)
+      ? await externalResource(db, target)
+      : null;
+  if (!resource.startsWith(origin) || (!resourcePath(target) && !external))
     return fail("invalid_target");
   const scope = normalizeScope(p.get("scope") ?? "mcp:use");
   if (!scope) return fail("invalid_scope");
@@ -87,6 +89,7 @@ export async function authorize(r: Request, env: Env, url: URL) {
   }
   const nonce = randomId(43),
     pending: Pending = {
+      upstreamId: external?.id ?? null,
       id,
       uri,
       state,
@@ -102,7 +105,7 @@ export async function authorize(r: Request, env: Env, url: URL) {
     nonce,
     app: c.name,
     host: new URL(uri).host,
-    resource: service?.name ?? "全部工具",
+    resource: service?.name ?? external?.name ?? "全部工具",
     prefix: offline ? "最长 " : "",
     amount: offline ? "90" : "15",
     unit: offline ? "天 · 可离线续期" : "分钟 · 不可续期",
@@ -124,7 +127,7 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
       .prepare(db)
       .first<{ payload: string }>();
   if (!row) return deny();
-  const { id, uri, state, resource, scope, challenge } = JSON.parse(
+  const { id, uri, state, resource, scope, challenge, upstreamId } = JSON.parse(
     row.payload,
   ) as Pending;
   if (decision === "deny")
@@ -135,7 +138,7 @@ export async function decide(r: Request, env: Env, p: URLSearchParams) {
     code = "mcp_oac_" + randomId(43),
     expires = now + 90000;
   const issued = await db.batch([
-    sql`INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at) SELECT ${grant},id,${resource},${scope},${uri},${challenge},${now},${expires} FROM oauth_clients WHERE id=${id}`.prepare(
+    sql`INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at,upstream_id) SELECT ${grant},id,${resource},${scope},${uri},${challenge},${now},${expires},${upstreamId ?? null} FROM oauth_clients WHERE id=${id} AND (${upstreamId ?? null} IS NULL OR EXISTS(SELECT 1 FROM upstreams WHERE id=${upstreamId ?? null}))`.prepare(
       db,
     ),
     sql`INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) SELECT ${await sha256Hex(code)},id,'code',${expires} FROM oauth_grants WHERE id=${grant}`.prepare(

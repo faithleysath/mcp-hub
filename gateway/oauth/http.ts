@@ -2,7 +2,8 @@ import { authError } from "./error";
 import { boundedBody, TooLarge } from "../../shared/crypto";
 import { origin, deny } from "../account/identity";
 import type { Env } from "../env";
-import { metadata } from "./metadata";
+import { clientDocument } from "../upstreams/oauth";
+import { metadata, externalResource } from "./metadata";
 import { authorize, decide } from "./authorize";
 import { register, failure, pairing } from "./clients";
 import { exchange } from "./tokens";
@@ -14,7 +15,18 @@ async function route(r: Request, env: Env, url: URL) {
   if (path !== "/authorize" && r.method === "OPTIONS")
     return new Response(null, { status: 204 });
   if (path.startsWith("/.well-known/"))
-    return r.method === "GET" ? metadata(path) : deny(405);
+    return r.method !== "GET"
+      ? deny(405)
+      : path === "/.well-known/mcp-client.json"
+        ? Response.json(clientDocument)
+        : metadata(
+            path,
+            path.startsWith("/.well-known/oauth-protected-resource/") &&
+              !!(await externalResource(
+                env.DB,
+                path.slice("/.well-known/oauth-protected-resource".length),
+              )),
+          );
   if (!(await env.AUTH_PERIMETER.limit({ key: ip })).success) return deny(429);
   if (path === "/authorize" && r.method === "GET")
     return authorize(r, env, url);
@@ -88,6 +100,7 @@ export async function cleanup(db: D1Database) {
   const expired = [
     "web_sessions",
     "oauth_requests",
+    "upstream_oauth_flows",
     "oauth_grants",
     "oauth_pairing",
     "leases",

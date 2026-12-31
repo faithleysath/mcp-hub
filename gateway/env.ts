@@ -6,6 +6,7 @@ export const databases = {
 
 export interface Env extends Record<keyof typeof databases, D1Database> {
   trace?: { trace_id: string; call_id: string };
+  AI?: Ai;
   ASSETS: Fetcher;
   FILES: R2Bucket;
   LIBRARY: R2Bucket;
