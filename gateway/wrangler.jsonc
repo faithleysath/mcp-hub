@@ -12,9 +12,8 @@
     ]
   },
   "preview_urls": false,
-  "observability": {
-    "enabled": false
-  },
+  "observability": { "enabled": true },
+  "version_metadata": { "binding": "CF_VERSION" },
   "name": "mcp-hub",
   "main": "worker.ts",
   "durable_objects": {

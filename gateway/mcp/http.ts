@@ -1,5 +1,7 @@
 import { createFilesPort } from "../policy/files";
 import type { StagedImage } from "../../shared/files-port";
+import { traceId } from "../observability/ids";
+import { traced } from "../observability/telemetry";
 import { recorder } from "../logs";
 import { runtimeCatalog, invokeExternal, type RuntimeEntry } from "./runtime";
 import { catalog } from "../../catalog";
@@ -25,8 +27,14 @@ export async function rpc(
   e: RuntimeEntry | typeof hub,
 ) {
   const origin = r.headers.get("Origin");
-  const trace = crypto.randomUUID(),
-    log = recorder(env.DB, ctx, new URL(r.url).pathname, trace);
+  const trace = traceId(),
+    log = recorder(
+      env,
+      ctx,
+      new URL(r.url).pathname,
+      trace,
+      typeof r.cf?.colo === "string" ? r.cf.colo : undefined,
+    );
   let write: string | undefined;
   let root: ReturnType<typeof log.begin> | undefined,
     bytes = 0;
@@ -74,6 +82,7 @@ export async function rpc(
   let id: string | number | null | undefined =
     r.headers.get("MCP-Protocol-Version") === modern ? undefined : null;
   try {
+    const authStart = Date.now();
     const principal =
       url.origin === issuer &&
       (await bearer(
@@ -91,9 +100,27 @@ export async function rpc(
       );
       return finish(response);
     }
+    const auth = {
+      label: principal.label,
+      kind: "oauth",
+      id: principal.grantId,
+    };
+    root = log.begin(
+      e.slug,
+      "request",
+      undefined,
+      auth,
+      null,
+      r.headers.get("MCP-Protocol-Version") ?? undefined,
+    );
+    root.telemetry.span("oauth", authStart);
+    root.telemetry.stage = "upstream_gate";
+    if (e.kind === "upstream") root.telemetry.upstreamHash = e.hash;
     if (r.method !== "POST") {
       cors.set("Allow", "POST");
-      return new Response(null, { status: 405, headers: cors });
+      const response = new Response(null, { status: 405, headers: cors });
+      root.commit(response, 0, 0);
+      return response;
     }
     if (e.kind === "upstream" && e.status)
       return finish(
@@ -119,15 +146,23 @@ export async function rpc(
       return finish(
         error(503, "服务维护中", id, undefined, undefined, "MAINTENANCE"),
       );
+    const catalogStart = Date.now();
+    root.telemetry.stage = "catalog";
     const access = scope(
       config.services,
       e.kind === "hub"
-        ? await runtimeCatalog(env.DB)
+        ? await runtimeCatalog(traced(env, root).DB)
         : e.kind === "upstream"
           ? [e]
           : catalog,
     );
-    const body = await boundedBody(r, 262144);
+    root.telemetry.span("catalog", catalogStart);
+    root.telemetry.stage = "protocol";
+    const body = await root.telemetry.timed("body", () =>
+      boundedBody(r, 262144),
+    );
+    const validate = Date.now();
+    bytes = body.byteLength;
     let data;
     try {
       data = JSON.parse(new TextDecoder().decode(body));
@@ -158,8 +193,13 @@ export async function rpc(
       (e.kind === "hub"
         ? e.tools.find((t) => t.name === data.params?.name)?.name
         : target?.def.name) ?? "other";
+    root.tool = method === "tools/call" ? tool : method.slice(0, 128);
+    root.service = target?.owner.slug ?? e.slug;
+    root.args = data.params?.arguments;
     const version = negotiate(r.headers, data, id);
     if (version instanceof Response) return finish(version);
+    root.telemetry.span("validate", validate);
+    root.version = version;
     const wire = protocol(e, version);
     if (method !== "tools/call") {
       if (version !== modern && id == null)
@@ -196,18 +236,7 @@ export async function rpc(
       return finish(
         error(400, "未知工具，请核对工具名", id, undefined, -32602),
       );
-    const auth = {
-      label: principal.label,
-      kind: "oauth",
-      id: principal.grantId,
-    };
-    bytes = body.byteLength;
-    root = log.begin(
-      target?.owner.slug ?? e.slug,
-      tool,
-      data.params?.arguments,
-      auth,
-    );
+    root.telemetry.stage = "execute";
     const parent = root.call_id;
     const trusted = {
       env,
@@ -222,10 +251,12 @@ export async function rpc(
     };
     if (e.kind === "hub") {
       const { arguments: args = {} } = data.params ?? {};
+      const began = Date.now();
       let result;
       let bypass = false;
       try {
-        if (tool === "search_tools") result = success(search(args, access));
+        if (tool === "search_tools")
+          result = success(search(args, access, undefined, root.telemetry));
         else if (tool === "run_code") {
           const parsed = runArgs.safeParse(args);
           if (!parsed.success)
@@ -241,11 +272,20 @@ export async function rpc(
               parsed.data.code,
               (entry, name, input, signal, raw) => {
                 if (entry.kind !== "upstream") write ??= writeTool(entry, name);
-                const sub = log.begin(entry.slug, name, input, auth, parent);
+                const sub = log.begin(
+                  entry.slug,
+                  name,
+                  input,
+                  auth,
+                  parent,
+                  version,
+                );
+                sub.telemetry.stage = "execute";
+                const childEnv = traced(env, sub);
                 const child = (
                   entry.kind === "upstream"
                     ? invokeExternal(
-                        env,
+                        childEnv,
                         entry,
                         name,
                         input,
@@ -257,10 +297,7 @@ export async function rpc(
                           ...trusted,
                           raw: raw ?? false,
                           id: sub.call_id,
-                          env: {
-                            ...env,
-                            trace: sub,
-                          },
+                          env: childEnv,
                           signal,
                         },
                         { e: entry, tool: name, args: input },
@@ -274,6 +311,14 @@ export async function rpc(
                     new TextEncoder().encode(JSON.stringify(input)).length,
                   );
                 });
+                child.catch(() =>
+                  sub.commit(
+                    new Response(null, { status: 502 }),
+                    0,
+                    0,
+                    "TOOL_UNAVAILABLE",
+                  ),
+                );
                 running.push(child);
                 return child;
               },
@@ -281,23 +326,33 @@ export async function rpc(
               r.signal,
               async (id, signal) => {
                 const staged: StagedImage[] = [];
-                await createFilesPort(
-                  env,
-                  "files",
-                  staged,
-                  signal,
-                ).attachPreview(id);
+                await trace.telemetry.timed("image.reload", () =>
+                  createFilesPort(
+                    traced(env, trace),
+                    "files",
+                    staged,
+                    signal,
+                  ).attachPreview(id),
+                );
                 return staged[0];
               },
               access.allowed.has("files.get_file")
-                ? ({ bytes, ...input }, signal) =>
-                    createFilesPort(
-                      { ...env, trace },
-                      "files",
-                      [],
-                      signal,
-                    ).save({ ...input, body: bytes })
+                ? async ({ bytes, ...input }, signal) => {
+                    const saved = await trace.telemetry.timed(
+                      "overflow.spill",
+                      () =>
+                        createFilesPort(
+                          traced(env, trace),
+                          "files",
+                          [],
+                          signal,
+                        ).save({ ...input, body: bytes }),
+                    );
+                    trace.telemetry.overflow.push(saved.file_id);
+                    return saved;
+                  }
                 : undefined,
+              trace.telemetry,
             );
           } finally {
             await Promise.allSettled(running);
@@ -338,6 +393,7 @@ export async function rpc(
           ],
         };
       }
+      root.telemetry.span(tool, began);
       return await finish(
         Response.json(
           { jsonrpc: "2.0", id, result: wire.call(result) },
@@ -358,7 +414,7 @@ export async function rpc(
     if (target.owner.kind === "upstream")
       return finish(
         await invokeExternal(
-          env,
+          traced(env, root),
           target.owner,
           tool,
           data.params?.arguments ?? {},
@@ -372,7 +428,7 @@ export async function rpc(
       await invoke(
         {
           ...trusted,
-          env: { ...env, trace: root },
+          env: traced(env, root),
           direct: wire.call,
         },
         { e: target.owner, tool, args: data.params?.arguments },

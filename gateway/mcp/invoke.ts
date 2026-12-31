@@ -90,6 +90,9 @@ export async function invoke(
       return Object.assign(error(413, "工具请求超过 128 KiB", id), {
         inlineError: { code: "LIMIT_EXCEEDED", noWrite: true },
       });
+    const telemetry = env.trace?.telemetry;
+    if (telemetry) telemetry.write = !!write;
+    const began = Date.now();
     const response = await adapters[e.slug]({
       internal: !direct,
       raw: trusted.raw ?? false,
@@ -102,6 +105,11 @@ export async function invoke(
       data,
       body,
     });
+    if (telemetry) {
+      telemetry.span("adapter", began);
+      telemetry.noWrite = !!response.inlineError?.noWrite;
+      telemetry.executed = response.headers.get("X-MCP-Outcome") === "ok";
+    }
     if (direct && write && response.status !== 200)
       return unavailable(
         id,

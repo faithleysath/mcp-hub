@@ -1,3 +1,5 @@
+import { redact } from "../observability/redact";
+import { deliveries, flags, type Telemetry } from "../observability/telemetry";
 import { accountHint, writeWarning } from "../adapters/failures";
 import { failureCode, reasons } from "../../shared/failure";
 import { codeMode } from "../../shared/policy";
@@ -204,6 +206,7 @@ export function search(
       e.kind === "upstream" ? e.tools : [],
     ),
   ],
+  telemetry?: Telemetry,
 ) {
   const parsed = searchArgs.safeParse(input);
   if (!parsed.success)
@@ -331,15 +334,35 @@ export function search(
       next_cursor: next < total ? String(next) : null,
     };
   }
+  function recorded(page: ReturnType<typeof renderPage>, stage: string) {
+    if (telemetry) {
+      const size = jsonBytes(page);
+      telemetry.discovery = {
+        candidates: found.map(({ t, rank }) => ({ id: t.id, rank })),
+        offset,
+        limit,
+        total,
+        returned: page.returned,
+        truncated: page.next_cursor !== null,
+        stage,
+        budget,
+        bytes: size,
+      };
+      if (size >= budget * 0.9 || stage !== "full")
+        telemetry.flags |= flags.limit;
+    }
+    return page;
+  }
   let page = renderPage(candidates.length);
-  if (jsonBytes(page) <= budget) return page;
+  if (jsonBytes(page) <= budget) return recorded(page, "full");
   let low = 2,
     high = candidates.length - 1;
   if (candidates.length > 1) page = renderPage(1);
   if (jsonBytes(page) > budget) {
     if (candidates[0] && external.has(candidates[0].service))
-      return fitExternal(!!a.detail, (stage, width) =>
-        renderPage(1, stage, width),
+      return recorded(
+        fitExternal(!!a.detail, (stage, width) => renderPage(1, stage, width)),
+        "external",
       );
     throw new MetaError(
       "发现页超过 24 KiB，请精简工具定义或用 detail=false 浏览。",
@@ -355,11 +378,12 @@ export function search(
       low = mid + 1;
     } else high = mid - 1;
   }
-  return page;
+  return recorded(page, "reduced");
 }
-function discover(input: unknown, access: Scope) {
+function discover(input: unknown, access: Scope, telemetry?: Telemetry) {
   if (input === undefined) return overview(access);
-  if (typeof input !== "string") return search(input, access);
+  if (typeof input !== "string")
+    return search(input, access, undefined, telemetry);
   const [service, tool, ...rest] = input.split(".");
   if (!service || tool === "" || rest.length)
     throw new MetaError(
@@ -367,7 +391,12 @@ function discover(input: unknown, access: Scope) {
       undefined,
       "INVALID_ARGUMENTS",
     );
-  const page = search({ service, tool, detail: !!tool, limit: 50 }, access);
+  const page = search(
+    { service, tool, detail: !!tool, limit: 50 },
+    access,
+    undefined,
+    telemetry,
+  );
   if (tool) {
     const item = page.items[0];
     return item && page.shared_types
@@ -503,9 +532,21 @@ export async function run(
     signal: AbortSignal,
   ) => Promise<StagedImage | undefined>,
   sink?: SpillSink,
+  telemetry?: Telemetry,
 ) {
   const calls: Call[] = [];
   const writes = new Set<Call>();
+  function writeOutcome() {
+    if (!telemetry) return;
+    telemetry.write = writes.size > 0;
+    telemetry.applied = Array.from(writes).some(
+      (c) => c.status === "succeeded",
+    );
+    telemetry.uncertain = Array.from(writes).some(
+      (c) => c.status === "unconfirmed",
+    );
+  }
+
   let readOnly = true;
   const stop = new AbortController();
   const signal = AbortSignal.any([
@@ -529,6 +570,7 @@ export async function run(
         : undefined;
     const collector = new ImageExportCollector();
     const { quickjs } = await import("./quickjs");
+    if (telemetry) telemetry.logs = [];
     const output = await quickjs.run(
       code,
       async (s, t, args, raw) => {
@@ -559,7 +601,17 @@ export async function run(
         calls.push(call);
         async function deliver(result: ToolResult) {
           const { json, bytes, text } = serializeToolResult(result, raw);
+          const telemetry = response && deliveries.get(response);
+          if (
+            telemetry &&
+            bytes.length >= OVERFLOW_POLICY.toolInlineBytes * 0.9
+          )
+            telemetry.flags |= flags.limit;
           if (bytes.length <= OVERFLOW_POLICY.toolInlineBytes) return json;
+          if (telemetry) {
+            telemetry.deliveryFailed = true;
+            telemetry.executed = true;
+          }
           if (!spill || e.slug === "files") throw oversizedTool();
           const writing = writes.has(call);
           if (writing) call.status = "unconfirmed";
@@ -569,6 +621,7 @@ export async function run(
               : await spill(encoder.encode(text), "text/plain", call.tool);
           if (overflow) {
             call.overflow_file_id = overflow.file_id;
+            telemetry?.overflow.push(overflow.file_id);
             if (writing) {
               call.status = "succeeded";
               call.code = "RESULT_TOO_LARGE";
@@ -711,15 +764,23 @@ export async function run(
       },
       signal,
       access.map,
-      (input) => discover(input, access),
+      (input) => discover(input, access, telemetry),
       spill ? OVERFLOW_POLICY.maxSpillBytes : OVERFLOW_POLICY.finalInlineBytes,
+      telemetry,
     );
     const failed_calls = calls
       .filter((c) => c.status === "failed")
       .map(({ seq, tool, code }) => ({ seq, tool, code }));
+    writeOutcome();
+    if (telemetry) {
+      telemetry.executed = true;
+      if (failed_calls.length) telemetry.flags |= flags.swallowed;
+    }
     const result = failed_calls.length ? { ...output, failed_calls } : output;
     // Export mutates image references. Keep the original JSON for standalone files.
     const rawBytes = encoder.encode(JSON.stringify(result));
+    if (telemetry && rawBytes.length >= OVERFLOW_POLICY.finalInlineBytes * 0.9)
+      telemetry.flags |= flags.limit;
     if (rawBytes.length <= OVERFLOW_POLICY.finalInlineBytes) {
       const images = await collector.export(
         output.value,
@@ -744,6 +805,14 @@ export async function run(
         undefined,
         "RESULT_TOO_LARGE",
       );
+    if (telemetry) {
+      const safe = redact(new TextDecoder().decode(rawBytes), telemetry.issued);
+      telemetry.overflowOriginal = {
+        bytes: rawBytes.length,
+        head: safe.slice(0, 1024),
+        tail: safe.slice(-1024),
+      };
+    }
     return {
       ...success({
         value: null,
@@ -755,6 +824,8 @@ export async function run(
       isError: false,
     };
   } catch (err) {
+    writeOutcome();
+    if (telemetry?.executed) telemetry.deliveryFailed = true;
     const known =
       err instanceof MetaError || err instanceof ToolError ? err : undefined;
     const error = signal.aborted

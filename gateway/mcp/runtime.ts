@@ -55,11 +55,18 @@ export async function invokeExternal(
   id: string | number,
   wire?: (r: Record<string, unknown>) => object,
 ) {
+  const t = env.trace?.telemetry;
+  if (t) t.upstreamHash = entry.hash;
   const tool = entry.tools.find((t) => t.name === name);
   if (!tool || !valid(tool.inputSchema, args))
     return error(400, "参数不符合工具契约", id, undefined, -32602);
   try {
+    if (t) {
+      t.stage = "upstream";
+      t.write = !tool.annotations.readOnlyHint;
+    }
     const result = await call(env, entry, name, args, signal);
+    if (t) t.executed = !result.isError;
     return Response.json(
       { jsonrpc: "2.0", id, result: wire ? wire(result) : result },
       { headers: { "X-MCP-Outcome": result.isError ? "tool_error" : "ok" } },

@@ -1,6 +1,7 @@
 import { sql } from "../../../shared/d1";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../../env";
+import { Telemetry } from "../../observability/telemetry";
 import { libraryStore } from "../../policy/library";
 import {
   TomatoError,
@@ -43,6 +44,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   private readonly library: ReturnType<typeof libraryStore>;
+  private readonly tracedLibrary: (ids: {
+    call_id: string;
+    trace_id: string;
+  }) => ReturnType<typeof libraryStore>;
   private transport: HttpTransport = new DirectHttpTransport();
   private lanes: Record<"public" | "user", LaneScheduler> = {
     public: new LaneScheduler({ maxConcurrency: 3, queueLimit: 16 }),
@@ -58,6 +63,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, { TOMATO_DB: env.TOMATO_DB });
     this.library = libraryStore(env);
+    this.tracedLibrary = (ids) =>
+      libraryStore({ ...env, trace: { ...ids, telemetry: new Telemetry() } });
     this.rows(sql`DROP TABLE IF EXISTS credential`);
     this.rows(sql`DROP TABLE IF EXISTS login_attempts`);
     this.rows(sql`CREATE TABLE IF NOT EXISTS devices (
@@ -303,19 +310,77 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       target: "pub" | "usr";
       method: string;
       args: unknown[];
+      trace?: { trace_id: string; call_id: string };
     },
     session?: UserSessionPorts,
   ): Promise<MethodRpcResult> {
+    const start = Date.now();
+    const slots = new Set<number>();
+    const lanes: NonNullable<MethodRpcResult["doTelemetry"]>["lanes"] = [];
+    const laneGate: NonNullable<LaneRuntimePorts["laneGate"]> = async (
+      lane,
+      pacing,
+      fn,
+      exclusive,
+      signal,
+    ) => {
+      const queued = Date.now();
+      return this.runInLane(
+        lane,
+        pacing,
+        async () => {
+          const began = Date.now();
+          const record: (typeof lanes)[number] = {
+            lane,
+            pacing_ms: pacing,
+            queued_ms: began - queued,
+            offset_ms: began - start,
+            duration_ms: 0,
+          };
+          lanes.push(record);
+          try {
+            const response = await fn();
+            record.status = response.status;
+            return response;
+          } finally {
+            record.duration_ms = Date.now() - began;
+          }
+        },
+        exclusive,
+        signal,
+      );
+    };
+    const timing = () =>
+      req.trace
+        ? {
+            doTelemetry: {
+              ...req.trace,
+              slots: [...slots],
+              lanes,
+              duration_ms: Date.now() - start,
+            },
+          }
+        : {};
     try {
       const engine = new TomatoProtocolEngine(
-        session ? { ...this.lanePorts, ...session } : this.lanePorts,
+        {
+          ...this.lanePorts,
+          ...session,
+          laneGate,
+          getDevice: async (kind, signal) => {
+            const device = await this.getDevice(kind, signal);
+            if (device.slot !== undefined) slots.add(device.slot);
+            return device;
+          },
+        },
         AbortSignal.timeout(55_000),
       );
-      return await invokeRuntimeMethod(engine, req);
+      return { ...(await invokeRuntimeMethod(engine, req)), ...timing() };
     } catch (e) {
       const te = toTomatoError(e);
       return {
         ok: false,
+        ...timing(),
         code: te.code,
         reason: te.opts.reason,
         safeMessage: te.safeMessage,
@@ -338,17 +403,28 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     return { ok: true };
   }
 
-  async runArchiveSlice(bookId?: string) {
-    return this.runArchiveSliceGuarded(bookId);
+  async runArchiveSlice(
+    bookId?: string,
+    trace?: { trace_id: string; call_id: string },
+  ) {
+    return this.runArchiveSliceGuarded(
+      bookId,
+      trace ? this.tracedLibrary(trace) : this.library,
+    );
   }
 
-  private runArchiveSliceGuarded(bookId?: string) {
-    const next = this.archiveChain.then(() => this.executeArchiveSlice(bookId));
+  private runArchiveSliceGuarded(bookId?: string, library = this.library) {
+    const next = this.archiveChain.then(() =>
+      this.executeArchiveSlice(bookId, library),
+    );
     this.archiveChain = next.catch(() => undefined);
     return next;
   }
 
-  private async executeArchiveSlice(bookId?: string) {
+  private async executeArchiveSlice(
+    bookId: string | undefined,
+    library: ReturnType<typeof libraryStore>,
+  ) {
     const engine = new TomatoProtocolEngine(
       this.lanePorts,
       AbortSignal.timeout(120_000),
@@ -356,7 +432,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     return runArchiveSlice(
       {
         db: this.env.TOMATO_DB,
-        library: this.library,
+        library,
         upstream: engine.pub,
       },
       bookId ? { bookId } : {},

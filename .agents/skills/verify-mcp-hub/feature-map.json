@@ -91,6 +91,8 @@
   {
     "id": "business-persistence",
     "paths": [
+      "gateway/observability/",
+      "tests/unit/d1-observability.test.ts",
       "gateway/migrations-tomato/",
       "gateway/adapters/tomato/",
       "gateway/adapters/tomato.ts",

@@ -10,7 +10,22 @@ export type UserSessionPorts = Required<
     "getUserSession" | "applyUserSetCookies" | "markUserExpired"
   >
 >;
-export type MethodRpcResult =
+export type MethodRpcResult = {
+  doTelemetry?: {
+    trace_id: string;
+    call_id: string;
+    duration_ms: number;
+    slots: number[];
+    lanes: {
+      pacing_ms: number;
+      lane: string;
+      queued_ms: number;
+      duration_ms: number;
+      offset_ms: number;
+      status?: number;
+    }[];
+  };
+} & (
   | { ok: true; value: unknown }
   | {
       ok: false;
@@ -22,7 +37,8 @@ export type MethodRpcResult =
       httpStatus?: number | undefined;
       upstreamCode?: number | string | undefined;
       trace?: string[] | undefined;
-    };
+    }
+);
 
 /** The runtime allow-list and the compile-time method names have one owner. */
 export const RUNTIME_RPC_METHODS = {
@@ -82,12 +98,16 @@ export type TomatoRuntimeRpc = {
       target: "pub" | "usr";
       method: string;
       args: unknown[];
+      trace?: { trace_id: string; call_id: string };
     },
     session?: UserSessionPorts,
   ): Promise<MethodRpcResult>;
   runAccount(task: () => Promise<void>): Promise<void>;
   wakeArchive(): Promise<{ ok: true }>;
-  runArchiveSlice(bookId?: string): Promise<unknown>;
+  runArchiveSlice(
+    bookId?: string,
+    trace?: { trace_id: string; call_id: string },
+  ): Promise<unknown>;
   reconcileFromCron(): Promise<{
     rearmed_jobs: number;
     snapshot_exported: boolean;

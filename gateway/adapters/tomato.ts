@@ -38,9 +38,11 @@ type AdapterCall = {
   body: Uint8Array;
 };
 
+import { flags } from "../observability/telemetry";
 function remoteApi(
   stub: TomatoRuntimeRpc,
   session: ReturnType<typeof userSessionPorts>,
+  trace: AdapterCall["env"]["trace"],
 ): TomatoApi {
   const makeProxy = (target: "pub" | "usr") =>
     new Proxy(
@@ -54,6 +56,14 @@ function remoteApi(
                 target,
                 method: prop,
                 args,
+                ...(trace
+                  ? {
+                      trace: {
+                        trace_id: trace.trace_id,
+                        call_id: trace.call_id,
+                      },
+                    }
+                  : {}),
               },
               target === "usr" ||
                 (prop === "discover" &&
@@ -62,7 +72,42 @@ function remoteApi(
                 ? session
                 : undefined,
             );
+            const t = trace?.telemetry;
+            if (t && res.doTelemetry) {
+              t.details.device_slots = res.doTelemetry.slots;
+              t.span(
+                "tomato.do." + prop,
+                Date.now() - res.doTelemetry.duration_ms,
+              );
+              for (const record of res.doTelemetry.lanes) {
+                const offset =
+                  Date.now() -
+                  t.started -
+                  res.doTelemetry.duration_ms +
+                  record.offset_ms;
+                t.spans.push(
+                  {
+                    stage: "tomato.queue." + record.lane,
+                    offset_ms: offset - record.queued_ms,
+                    duration_ms: record.queued_ms,
+                    pacing_ms: record.pacing_ms,
+                  },
+                  {
+                    stage: "tomato.http." + record.lane,
+                    offset_ms: offset,
+                    duration_ms: record.duration_ms,
+                  },
+                );
+                if (record.status !== undefined) t.status = record.status;
+              }
+            }
             if (res.ok) return res.value;
+            if (t) {
+              t.stage = "tomato.do";
+              if (res.httpStatus !== undefined) t.status = res.httpStatus;
+              if (res.upstreamCode !== undefined)
+                t.code = String(res.upstreamCode);
+            }
             throw new TomatoError(res.code, res.safeMessage, {
               reason: res.reason,
               retryable: res.retryable,
@@ -165,7 +210,11 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       db: env.TOMATO_DB,
       library: libraryStore(env),
       files: createFilesPort(env, "tomato-novel", images, c.signal),
-      api: remoteApi(stub, userSessionPorts(accounts, binding.epoch)),
+      api: remoteApi(
+        stub,
+        userSessionPorts(accounts, binding.epoch),
+        env.trace,
+      ),
       account: binding.account,
       async withActiveBinding(write) {
         // Hold the same exclusive lane as login and disconnect until the last D1 write.
@@ -190,7 +239,12 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
         await stub.wakeArchive();
       },
       runArchiveSliceNow: async (bookId: string) =>
-        stub.runArchiveSlice(bookId),
+        stub.runArchiveSlice(
+          bookId,
+          env.trace
+            ? { trace_id: env.trace.trace_id, call_id: env.trace.call_id }
+            : undefined,
+        ),
       verifyAccount: () => verifyTomato(env),
     };
     const { data, trace, refreshErrorCode } = await executeTomatoTool(
@@ -209,7 +263,14 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
         ? new Date(binding.account.last_verified_at).toISOString()
         : null);
     const meta = metaBase(structuredContent, lastVerifiedAt, refreshErrorCode);
+    if (
+      env.trace?.telemetry &&
+      (meta["dev.isok/tomato"].degraded || meta["dev.isok/tomato"].stale)
+    )
+      env.trace.telemetry.flags |= flags.degraded;
     meta["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
+    if (env.trace?.telemetry)
+      env.trace.telemetry.details.tomato = meta["dev.isok/tomato"];
     const headers = {
       "X-MCP-Outcome": "ok",
       "X-MCP-Cache": toolPolicy(def.annotations).bypassCache

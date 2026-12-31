@@ -641,6 +641,10 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
       })
     ).text(),
   ).toContain("success");
+  await drain();
+  for(const mode of ["external","sandbox"]){
+    expect(db.prepare("SELECT upstream_hash,upstream_status,spans_json FROM call_logs l JOIN call_payloads p ON l.id=p.call_id WHERE entry_mode=? AND tool='lookup' AND status='ok'").get(mode)).toMatchObject({upstream_hash:current.approved_hash,upstream_status:200,spans_json:expect.stringContaining("upstream.tools/call")});
+  }
   for (const [set, code] of [
     ["enabled=0", "DISABLED"],
     ["enabled=1,auth_status='expired'", "AUTH_EXPIRED"],

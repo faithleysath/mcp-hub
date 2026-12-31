@@ -271,6 +271,50 @@ it.each(["tomato-novel", "files", "ai", "bilibili", "netease-music"])("workerd: 
     await mf.dispose();
   }
 });
+it("workerd: logging and compressed payload counters survive D1 triggers and cascade", async () => {
+  const { mf, db, rpc } = await fixture();
+  try {
+    const res = await rpc("/mcp", {}, "run_code", {
+      code: "return await hub.ai.echo({message:'hello'})",
+    });
+    await res.text();
+    await expect
+      .poll(() =>
+        db.prepare("SELECT payload_rows FROM obs_quota").first("payload_rows"),
+      )
+      .toBe(2);
+    const trace = res.headers.get("X-Trace-Id");
+    expect(trace).toMatch(/^t_\w{12}$/);
+    const quota = await db
+      .prepare(
+        "SELECT log_rows,payload_rows,payload_bytes,(SELECT sum(stored_bytes) FROM call_payloads) AS bytes FROM obs_quota",
+      )
+      .first();
+    expect(quota).toMatchObject({
+      log_rows: 2,
+      payload_rows: 2,
+      payload_bytes: quota?.bytes,
+    });
+    expect(Number(quota?.bytes)).toBeGreaterThan(0);
+    const {createReport,readReport}=await import("../../gateway/observability/store");
+    const storage=db as unknown as D1Database;
+    const owner={scopeEndpoint:null,endpoint:"/mcp",credential_id:"test",auth_label:"test",build_version:null,mcp_version:null};
+    const report=await createReport(storage,owner,{title:"fixture",summary:"trace",outcome:"suggestion",trace_ids:[trace!]});
+    await db
+      .prepare("DELETE FROM call_logs WHERE trace_id=?")
+      .bind(trace)
+      .run();
+    expect(await db.prepare("SELECT * FROM obs_quota").first()).toMatchObject({
+      log_rows: 0,
+      payload_rows: 0,
+      payload_bytes: 0,
+      evidence_rows:2,
+    });
+    expect((await readReport(storage,owner,String(report.id)))?.evidence).toHaveLength(2);
+  } finally {
+    await mf.dispose();
+  }
+});
 it("workerd: discovery-execution via 2025-11-25", async () => {
   const { mf, rpc, oauth, db } = await fixture();
   const pages = [];
@@ -1039,6 +1083,8 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
       expect(JSON.stringify(failure)).toContain("写入结果未确认");
       expect(JSON.stringify(failure)).not.toContain(marker);
     }
+    await expect.poll(()=>db.prepare("SELECT count(*) n FROM call_logs l JOIN call_payloads p ON l.id=p.call_id WHERE tool='manage_cloud' AND upstream_code IS NOT NULL AND failure_stage LIKE 'music.%' AND d1_rows_read>0 AND spans_json LIKE '%music.cache.user%'").first("n")).toBe(2);
+    await expect.poll(()=>db.prepare("SELECT count(*) n FROM call_logs l JOIN call_payloads p ON l.id=p.call_id WHERE tool='manage_playlist' AND spans_json LIKE '%music.lock.acquired%'").first("n")).toBe(2);
     expect(plays).toBe(2);
     expect(writes).toBe(2);
     for (const [database, tables] of [
@@ -1585,14 +1631,16 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     ]);
     expect(JSON.stringify(detail)).not.toMatch(/SECRET|PRIVATE|logs/);
     const db = await mf.getD1Database("DB");
-    expect(
-      await db
-        .prepare(
-          "SELECT status,error_code FROM call_logs WHERE trace_id=? AND parent_id IS NOT NULL",
-        )
-        .bind(detail.trace_id)
-        .first(),
-    ).toEqual({ status: "tool_error", error_code: "INVALID_ARGUMENTS" });
+    await expect
+      .poll(() =>
+        db
+          .prepare(
+            "SELECT status,error_code FROM call_logs WHERE trace_id=? AND parent_id IS NOT NULL",
+          )
+          .bind(detail.trace_id)
+          .first(),
+      )
+      .toEqual({ status: "tool_error", error_code: "INVALID_ARGUMENTS" });
     const caught = await run(
       "try{await hub.tomato_novel.post_community({action:'add_book_review'})}catch(e){return e.message}",
     );
@@ -1618,6 +1666,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
       }),
     ]);
     const { file_id, total_bytes } = big.structuredContent.value[2];
+    await expect.poll(()=>db.prepare("SELECT execution_status,delivery_status,overflow_state,spans_json FROM call_logs l JOIN call_payloads p ON l.id=p.call_id WHERE tool='search_books' AND overflow_files_json LIKE ?").bind("%"+file_id+"%").first()).toMatchObject({execution_status:"ok",delivery_status:"failed",overflow_state:"saved",spans_json:expect.stringContaining("tomato.do.")});
     let offset: number | null = 0,
       text = "";
     do {
@@ -1755,12 +1804,25 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
       data: "/9j/",
     });
     expect(preview.result.content).toHaveLength(2);
+    const images:string[]=[];
+    for(let i=0;i<17;i++){
+      const saved=await call("put_file",{name:"frame-"+i+".jpg",mime_type:"image/jpeg",encoding:"base64",content:"/9j/"});
+      images.push(saved.file.file_id);
+    }
+    const reloaded=await rpc("/mcp",{},"run_code",{code:"let first;for(const id of "+JSON.stringify(images)+"){const {file}=await hub.files.get_file({file_id:id,mode:'image'});first??=file}return first"});
+    expect(JSON.parse(await reloaded.text()).result.content[1]?.data).toBe("/9j/");
+    const usage=await mf.getD1Database("DB");
+    await expect.poll(()=>usage.prepare("SELECT e.model_or_op,json_extract(e.meta_json,'$.read_bytes') AS bytes FROM usage_events e JOIN call_logs l ON e.call_id=l.id WHERE l.trace_id=? AND l.parent_id IS NULL AND e.model_or_op='class_b'").bind(reloaded.headers.get("X-Trace-Id")).first()).toMatchObject({model_or_op:"class_b",bytes:3});
     const large = (await (
       await rpc("/mcp", {}, "run_code", {
         code: "const {file}=await hub.files.put_file({name:'notes.md',content:'a'.repeat(65536)});return await hub.files.update_file({file_id:file.file_id,append_text:'b'.repeat(65536)})",
       })
     ).json()) as any;
     expect(large.result.structuredContent.value.file.size_bytes).toBe(131072);
+    const tooBig=await rpc("/mcp",{},"run_code",{code:"await hub.files.put_file({name:'written.txt',content:'ok'});return 'a'.repeat(40000)"});
+    expect(JSON.parse(await tooBig.text()).result.isError).toBe(true);
+    const db=await mf.getD1Database("DB");
+    await expect.poll(()=>db.prepare("SELECT execution_status,delivery_status,write_effect FROM call_logs WHERE trace_id=? AND parent_id IS NULL").bind(tooBig.headers.get("X-Trace-Id")).first()).toEqual({execution_status:"ok",delivery_status:"failed",write_effect:"applied"});
     expect(
       await call("delete_files", { file_ids: [file.file_id] }),
     ).toMatchObject({ deleted_count: 1 });

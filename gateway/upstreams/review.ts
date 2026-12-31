@@ -52,12 +52,13 @@ export function preflight(data: unknown) {
     /\p{Cf}|<\|[^|<>]{1,80}\|>|\[\/?INST\]|<<\/?SYS>>/iu.test(json);
   return { json, oversized, rejected, data: parsed.data };
 }
+import { callId, traceId } from "../observability/ids";
 async function inspect(env: Env, part: Snapshot, trace_id: string) {
   if (!env.AI) throw Error();
   const tag =
     "UNTRUSTED_MCP_SNAPSHOT_" + crypto.randomUUID().replaceAll("-", "");
   const end = await start(
-    { ...env, trace: { trace_id, call_id: crypto.randomUUID() } },
+    { ...env, trace: { trace_id, call_id: callId() } },
     "workers_ai",
     model,
     "tokens",
@@ -172,7 +173,7 @@ export async function schedule(
 ) {
   const check = preflight(input),
     hash = await sha256Hex(check.json),
-    job = crypto.randomUUID(),
+    job = traceId(),
     now = Date.now(),
     day = today(now);
   if (manual && (!row.latest_snapshot_json || hash !== row.latest_hash))

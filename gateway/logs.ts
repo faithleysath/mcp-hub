@@ -21,32 +21,79 @@ export function preview(args: unknown) {
     }
   return JSON.stringify(safe);
 }
+import type { Env } from "./env";
+import { callId, fingerprint } from "./observability/ids";
+import { Telemetry, flags, deliveries } from "./observability/telemetry";
+import { payload } from "./observability/payload";
+import { rotate } from "./observability/quota";
+let cold = true;
 export function recorder(
-  db: D1Database,
+  env: Env,
   ctx: ExecutionContext,
   endpoint: string,
   trace: string,
+  colo?: string,
 ) {
-  const rows: D1PreparedStatement[] = [];
+  const db = env.DB,
+    build = env.CF_VERSION?.id ?? null,
+    issued = new Set<string>(),
+    started = Date.now(),
+    first = cold;
+  cold = false;
+  const rows: (() => Promise<D1PreparedStatement[]>)[] = [];
+  async function flush() {
+    try {
+      for (let i = 0; i < rows.length; i += 4) {
+        const batch = await Promise.allSettled(
+          rows.slice(i, i + 4).map((fn) => fn()),
+        );
+        for (const item of batch)
+          if (item.status === "rejected")
+            console.error("Call log preparation failed");
+        const ready = batch.flatMap((v) =>
+          v.status === "fulfilled" ? v.value : [],
+        );
+        if (ready.length)
+          await db
+            .batch(ready)
+            .catch(() => console.error("Call log batch failed"));
+      }
+    } finally {
+      await rotate(db);
+    }
+  }
   function begin(
     service: string,
     tool: string,
     args: unknown,
     auth: { id: string; kind: string; label: string },
     parent: string | null = null,
+    version?: string,
   ) {
-    const call_id = crypto.randomUUID(),
-      time = Date.now();
+    const id = callId(),
+      t = new Telemetry(issued, parent ? Date.now() : started),
+      time = t.started;
+    let committed = false;
     return {
-      call_id,
+      call_id: id,
       trace_id: trace,
+      telemetry: t,
+      service,
+      tool,
+      args,
+      version,
       commit(
         res: Response,
-        bytes: number,
+        req: number,
         size: number,
         code?: unknown,
         failed?: boolean,
+        result?: unknown,
+        detail?: unknown,
       ) {
+        if (committed) return;
+        committed = true;
+        const { tool, service, args, version } = this;
         const error = code !== undefined || failed || !res.ok;
         const reason = error ? failureCode(code ?? res.status) : null;
         const status =
@@ -65,21 +112,59 @@ export function recorder(
           !/(?:mcp_|bearer|cookie|token|[\w-]{32})/i.test(auth.label)
             ? auth.label
             : "—";
-        try {
-          rows.push(
-            sql`INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at) VALUES(${call_id},${trace},${parent},${service},${tool},${endpoint},${auth.kind},${auth.id},${label},${status},${res.status},${reason},${reason?.toLowerCase().replaceAll("_", " ") ?? null},${cache === "hit" || cache === "miss" ? cache : "bypass"},${Date.now() - time},${bytes},${size},${preview(args)},${time})`.prepare(
+        const duration = Date.now() - time;
+        t.span("request", time);
+        rows.push(async () => {
+          const failed = !!error || t.deliveryFailed;
+          const stage = failed
+            ? t.deliveryFailed
+              ? "delivery"
+              : t.stage
+            : null;
+          const fp = failed
+            ? await fingerprint(service, tool, stage, reason, t.status, t.code)
+            : null;
+          const outcome = t.outcome(!!error);
+          if (duration >= 108000 || (!parent && rows.length >= 30))
+            t.flags |= flags.limit;
+          const mode = parent
+            ? "sandbox"
+            : endpoint === "/mcp"
+              ? "root"
+              : t.upstreamHash
+                ? "external"
+                : "direct";
+          const stmt =
+            sql`INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at,entry_mode,mcp_version,build_version,upstream_hash,worker_colo,isolate_cold_start,failure_stage,upstream_status,upstream_code,error_fingerprint,overflow_state,execution_status,delivery_status,write_effect,flags,regression_of,d1_rows_read,d1_rows_written,meta_json)
+ VALUES(${id},${trace},${parent},${service},${tool},${endpoint},${auth.kind},${auth.id},${label},${status},${res.status},${reason},${reason?.toLowerCase().replaceAll("_", " ") ?? null},${cache === "hit" || cache === "miss" ? cache : "bypass"},${duration},${req},${size},${preview(args)},${time},${mode},${version ?? null},${build},${t.upstreamHash ?? null},${colo ?? null},${Number(first && !parent)},${stage},${t.status ?? null},${t.code ?? null},${fp},${t.overflow.length ? "saved" : "none"},${outcome.execution_status},${outcome.delivery_status},${outcome.write_effect},
+ ${t.flags} | coalesce((SELECT CASE WHEN status!='ok' OR delivery_status='failed' THEN ${flags.retry} ELSE 0 END FROM call_logs WHERE credential_id=${auth.id} AND service=${service} AND tool=${tool} AND endpoint=${endpoint} AND created_at BETWEEN ${time - 30000} AND ${time} ORDER BY created_at DESC,seq DESC LIMIT 1),0),
+ (SELECT id FROM andon_reports WHERE error_fingerprint=${fp} AND status='resolved' AND resolved_version<>${build} AND endpoint=${endpoint} AND resolved_at<=${time} ORDER BY resolved_at DESC LIMIT 1),${t.read},${t.written},${JSON.stringify(t.details)})`.prepare(
               db,
-            ),
-          );
-          if (!parent)
-            ctx.waitUntil(
-              Promise.resolve()
-                .then(() => db.batch(rows))
-                .catch(() => console.error("Call log batch failed")),
             );
-        } catch {
-          console.error("Call log preparation failed");
-        }
+          if (["inspect_calls", "report_andon"].includes(tool)) return [stmt];
+          try {
+            return [
+              stmt,
+              await payload(
+                db,
+                id,
+                t,
+                args,
+                result,
+                detail,
+                time,
+                tool === "run_code" && service === "hub",
+              ),
+            ];
+          } catch {
+            console.error("Payload preparation failed");
+            return [stmt];
+          }
+        });
+        if (!parent)
+          ctx.waitUntil(
+            flush().catch(() => console.error("Call log flush failed")),
+          );
       },
     };
   }
@@ -88,85 +173,105 @@ export function recorder(
     call?: ReturnType<typeof begin>,
     bytes = 0,
   ) {
-    if (!res.body) {
-      if (call && res.inline) {
-        const { structuredContent, images } = res.inline;
-        call.commit(
+    let committed = false;
+    try {
+      if (call && res.inlineError?.noWrite) call.telemetry.noWrite = true;
+      if (!res.body) {
+        const sc = res.inline?.structuredContent;
+        const size = res.inline
+          ? new TextEncoder().encode(JSON.stringify(sc)).length +
+            res.inline.images.reduce((n, m) => n + m.bytes.length, 0)
+          : 0;
+        call?.commit(
           res,
           bytes,
-          new TextEncoder().encode(JSON.stringify(structuredContent)).length +
-            images.reduce((n, m) => n + m.bytes.length, 0),
+          size,
+          res.inlineError?.code,
+          !!res.inlineError,
+          sc,
+          res.inlineError,
         );
-      } else call?.commit(res, bytes, 0);
-      return res;
-    }
-    const msg = (await res.json()) as {
-      error?: {
-        data?: { code?: string; retryable?: boolean; trace_id?: string };
-        code?: string;
+        if (call) deliveries.set(res, call.telemetry);
+        committed = true;
+        return res;
+      }
+      const msg = (await res.json()) as {
+        error?: {
+          data?: { code?: string; retryable?: boolean; trace_id?: string };
+          code?: string;
+        };
+        result?: {
+          structuredContent?: unknown;
+          isError?: boolean;
+          content?: Array<{ type?: string; text?: string }>;
+        };
       };
-      result?: {
-        isError?: boolean;
-        content?: Array<{ type?: string; text?: string }>;
-      };
-    };
-    let code = msg.error?.data?.code ?? msg.error?.code;
-    if (msg.error?.data?.retryable !== undefined)
-      msg.error.data.trace_id = trace;
-    if (msg.result?.isError) {
-      for (const part of msg.result.content ?? []) {
-        if (part.type !== "text") continue;
-        try {
-          const f = JSON.parse(part.text ?? "") as {
-            code?: string;
-            [key: string]: unknown;
-          };
-          if (f?.code) {
-            code = f.code;
-            part.text = JSON.stringify({ ...f, trace_id: trace });
-          }
-        } catch {}
+      let code = msg.error?.data?.code ?? msg.error?.code;
+      if (msg.error?.data?.retryable !== undefined)
+        msg.error.data.trace_id = trace;
+      if (msg.result?.isError) {
+        for (const part of msg.result.content ?? []) {
+          if (part.type !== "text") continue;
+          try {
+            const f = JSON.parse(part.text ?? "") as {
+              code?: string;
+              [key: string]: unknown;
+            };
+            if (f?.code) {
+              code = f.code;
+              part.text = JSON.stringify({ ...f, trace_id: trace });
+            }
+          } catch {}
+        }
+      }
+      const serial = Date.now();
+      const body = JSON.stringify(msg);
+      call?.telemetry.span("serialize", serial);
+      const data = msg.result?.structuredContent;
+      if (
+        call &&
+        data &&
+        typeof data === "object" &&
+        "failed_calls" in data &&
+        Array.isArray(data.failed_calls) &&
+        data.failed_calls.length
+      )
+        call.telemetry.flags |= flags.swallowed;
+      call?.commit(
+        res,
+        bytes,
+        new TextEncoder().encode(body).length,
+        code,
+        msg.result?.isError,
+        data ?? (msg.result?.isError ? undefined : msg.result),
+        msg.error ?? (msg.result?.isError ? msg.result : undefined),
+      );
+      committed = true;
+      const annotated: ToolResponse = new Response(body, {
+        status: res.status,
+        headers: res.headers,
+      });
+      if (call) deliveries.set(annotated, call.telemetry);
+      if (res.inlineError) annotated.inlineError = res.inlineError;
+      return annotated;
+    } finally {
+      if (!committed) {
+        if (call) call.telemetry.deliveryFailed = true;
+        call?.commit(res, bytes, 0, "INVALID_RESPONSE");
       }
     }
-    const body = JSON.stringify(msg);
-    call?.commit(
-      res,
-      bytes,
-      new TextEncoder().encode(body).length,
-      code,
-      msg.result?.isError,
-    );
-    const annotated: ToolResponse = new Response(body, {
-      status: res.status,
-      headers: res.headers,
-    });
-    if (res.inlineError) annotated.inlineError = res.inlineError;
-    return annotated;
   }
   return { begin, annotate };
 }
 export async function prune(db: D1Database) {
-  const now = Date.now(),
-    day = 86400000;
+  const now = Date.now();
   await db.batch([
-    db
-      .prepare(
-        "UPDATE usage_events SET status='unknown' WHERE status='started' AND created_at<?",
-      )
-      .bind(now - 3600000),
-    ...["call_logs", "usage_events"].map((table) =>
-      db
-        .prepare(
-          "DELETE FROM " +
-            table +
-            " WHERE id IN (SELECT id FROM " +
-            table +
-            " WHERE created_at<? ORDER BY created_at LIMIT 2000)",
-        )
-        .bind(now - 30 * day),
+    sql`UPDATE usage_events SET status='unknown',duration_ms=${now}-created_at WHERE status='started' AND created_at<${now - 3600000}`.prepare(
+      db,
     ),
-    db
-      .prepare("DELETE FROM usage_daily WHERE day<?")
-      .bind(new Date(now - 364 * day).toISOString().slice(0, 10)),
+    sql`DELETE FROM usage_daily WHERE day<${new Date(now - 364 * 86400000).toISOString().slice(0, 10)}`.prepare(
+      db,
+    ),
   ]);
+  await rotate(db, true);
 }

@@ -17,12 +17,34 @@ const envelope = z.object({
   id: z.string(),
   result: z.record(z.string(), z.unknown()),
 });
-export async function result(res: Response, id: string) {
+export async function result(
+  res: Response,
+  id: string,
+  telemetry?: import("../observability/telemetry").Telemetry,
+) {
+  function checked(value: unknown) {
+    if (
+      telemetry &&
+      value &&
+      typeof value === "object" &&
+      "id" in value &&
+      value.id === id &&
+      "error" in value &&
+      value.error &&
+      typeof value.error === "object" &&
+      "code" in value.error &&
+      typeof value.error.code === "number"
+    ) {
+      telemetry.code = String(value.error.code);
+      throw Error("Upstream RPC failed");
+    }
+    return envelope.safeParse(value);
+  }
   const type = res.headers.get("content-type")?.split(";")[0]?.trim();
   if (type === "application/json") {
-    const msg = envelope.parse(await json(res, 2097152));
-    if (msg.id !== id) throw Error();
-    return msg.result;
+    const msg = checked(await json(res, 2097152));
+    if (!msg.success || msg.data.id !== id) throw Error();
+    return msg.data.result;
   }
   if (type !== "text/event-stream" || !res.body) throw Error();
   const reader = res.body.getReader(),
@@ -43,7 +65,7 @@ export async function result(res: Response, id: string) {
           .map((l) => l.slice(5).trimStart())
           .join("\n");
         if (!data) continue;
-        const msg = envelope.safeParse(JSON.parse(data));
+        const msg = checked(JSON.parse(data));
         if (msg.success && msg.data.id === id) return msg.data.result;
       }
     }
@@ -112,7 +134,13 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
   async function request(method: string, params: unknown) {
     const id =
       method === "notifications/initialized" ? undefined : crypto.randomUUID();
-    const r = await send(row.endpoint_url, h, method, params, id, signal);
+    const telemetry = env.trace?.telemetry;
+    const sendRequest = () =>
+      send(row.endpoint_url, h, method, params, id, signal);
+    const r = await (telemetry
+      ? telemetry.timed("upstream." + method, sendRequest)
+      : sendRequest());
+    if (telemetry) telemetry.status = r.status;
     if (r.status === 401 || r.status === 403)
       await sql`UPDATE upstreams SET auth_status='expired' WHERE id=${row.id} AND credential_epoch=${row.credential_epoch} AND row_version=${row.row_version}`
         .prepare(env.DB)
@@ -130,7 +158,7 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
       const sid = r.headers.get("MCP-Session-Id");
       if (sid) h.set("MCP-Session-Id", sid);
     }
-    return result(r, id);
+    return result(r, id, telemetry);
   }
   async function initialize() {
     const data = await request("initialize", init);

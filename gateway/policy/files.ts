@@ -24,12 +24,22 @@ import {
   limits,
 } from "../../shared/files";
 import type { z } from "zod";
+import { traceId, callId } from "../observability/ids";
+export function extendOverflowFiles(
+  db: D1Database,
+  report: string,
+  now: number,
+) {
+  return sql`UPDATE files SET expires_at=expires_at+1209600000 WHERE state='ready' AND expires_at>${now} AND id IN (SELECT value FROM andon_reports,json_each(overflow_files_json) WHERE andon_reports.id=${report} AND occurrence_count=1)`.prepare(
+    db,
+  );
+}
 export function internal(env: Env): Env {
   return env.trace
     ? env
     : {
         ...env,
-        trace: { trace_id: crypto.randomUUID(), call_id: crypto.randomUUID() },
+        trace: { trace_id: traceId(), call_id: callId() },
       };
 }
 export function hasBucket(env: Env) {
@@ -54,7 +64,25 @@ export async function measured<T>(
     await finish("failed");
     throw e;
   }
+  const range =
+    result && typeof result === "object" && "range" in result
+      ? result.range
+      : null;
+  const size =
+    range &&
+    typeof range === "object" &&
+    "length" in range &&
+    typeof range.length === "number"
+      ? range.length
+      : op === "class_b" &&
+          result &&
+          typeof result === "object" &&
+          "size" in result &&
+          typeof result.size === "number"
+        ? result.size
+        : 0;
   await finish("ok", {
+    ...(op === "class_b" ? { meta: { read_bytes: size } } : {}),
     units,
     usd:
       op === "write_bytes" || op === "delete"
@@ -285,6 +313,7 @@ export async function prepareUpload(env: Env, input: z.output<typeof upload>) {
     until: row.upload_until,
     size: row.max_bytes,
   });
+  env.trace?.telemetry?.issued.add(url);
   return {
     file_id: row.id,
     upload: {
@@ -417,6 +446,7 @@ export async function issue(
         expires_at: number;
       }>();
   if (!row) throw new Fault("NOT_FOUND");
+  env.trace?.telemetry?.issued.add(token);
   return { ...row, url: downloadOrigin(env) + "/d/" + token };
 }
 async function discard(env: Env, key: string) {

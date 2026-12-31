@@ -70,7 +70,7 @@ it("batches root and child calls with independent IDs, redacted arguments and tr
   ).toBe('{"limit":4,"book_id":"123"}');
   db.exec("UPDATE call_logs SET created_at=0");
   await prune(DB);
-  expect(db.prepare("SELECT * FROM call_logs").all()).toHaveLength(0);
+  expect(db.prepare("SELECT * FROM call_logs").all()).toHaveLength(rows.length);
 });
 
 it("excludes a disabled service from direct access, discovery and execution", async () => {

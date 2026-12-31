@@ -26,6 +26,7 @@ export interface CodeSandbox {
     allowedMap: Record<string, string[]>,
     local?: (input: unknown) => unknown,
     maxOutputBytes?: number,
+    telemetry?: import("../observability/telemetry").Telemetry,
   ): Promise<{ value: unknown; logs: string[] }>;
 }
 let engine: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
@@ -205,6 +206,7 @@ export const quickjs: CodeSandbox = {
     allowedMap,
     local,
     maxOutputBytes = OVERFLOW_POLICY.finalInlineBytes,
+    telemetry,
   ) {
     const tooLarge = () =>
       new MetaError(
@@ -218,18 +220,21 @@ export const quickjs: CodeSandbox = {
         undefined,
         "LIMIT_EXCEEDED",
       );
+    const init = Date.now();
     const q = await (engine ??= newQuickJSWASMModuleFromVariant(
       newVariant(variant, { wasmModule }),
     ));
     const c = q.newContext(),
       rt = c.runtime;
+    telemetry?.span("wasm.init", init);
+    const began = Date.now();
     let ticks = 0,
       calls = 0,
       queries = 0,
       size = 0;
     let fatal: MetaError | undefined;
     let diagnosing = false;
-    const logs: string[] = [];
+    const logs: string[] = telemetry?.logs ?? [];
     const allowed = new Set(
       Object.entries(allowedMap).flatMap(([slug, names]) =>
         names.map((name) => (slug + "." + name).replaceAll("-", "_")),
@@ -364,7 +369,16 @@ export const quickjs: CodeSandbox = {
             ),
           );
         if (!queue.length && pending.size < codeMode.parallel) start();
-        else queue.push({ d, start });
+        else {
+          const queued = Date.now();
+          queue.push({
+            d,
+            start: () => {
+              telemetry?.span("sandbox.queue", queued);
+              start();
+            },
+          });
+        }
         return d.handle.dup();
       }).consume((h) => c.setProp(c.global, "bridge", h));
       c.unwrapResult(c.evalCode(setup(allowedMap, maxOutputBytes))).dispose();
@@ -523,6 +537,10 @@ return (error,json)=>define(error,"overflow",{__proto__:null,value:freeze(parse(
         inspect.dispose();
       }
     } finally {
+      if (telemetry) {
+        telemetry.span("sandbox.exec", began);
+        telemetry.details.sandbox = { ticks, queries, calls };
+      }
       for (const h of diagnostics.keys()) h.dispose();
       for (const d of pending.keys()) d.dispose();
       for (const { d } of queue) d.dispose();

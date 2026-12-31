@@ -1,0 +1,327 @@
+import { readFileSync } from "node:fs";
+vi.mock("../../gateway/codemode/wasm", () => ({
+  default: Reflect.construct(WebAssembly.Module, [
+    readFileSync(
+      "node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm",
+    ),
+  ]),
+}));
+import { it, expect, vi } from "vitest";
+import { fixture, auth } from "./db";
+import gateway, { type Env } from "../../gateway/router";
+import { recorder, prune } from "../../gateway/logs";
+import { rotate, limits } from "../../gateway/observability/quota";
+import {
+  createReport,
+  readReport,
+  listReports,
+  updateReport,
+  listCalls,
+  readSegment,
+} from "../../gateway/observability/store";
+import { pack, unpack } from "../../gateway/observability/gzip";
+import { traceId } from "../../gateway/observability/ids";
+import { flags } from "../../gateway/observability/telemetry";
+import { libraryStore, chapterBodyKey } from "../../gateway/policy/library";
+import { prepareUpload, issue, measured } from "../../gateway/policy/files";
+const owner = {
+  scopeEndpoint: null,
+  endpoint: "/mcp",
+  auth_label: "test",
+  credential_id: "grant",
+  build_version: "v1",
+  mcp_version: "2025-11-25",
+};
+const report = {
+  title: "写入后超限",
+  outcome: "worked_around" as const,
+  summary: "已改用分段读取",
+};
+const principal = { id: "grant", label: "test", kind: "oauth" };
+function setup() {
+  const { db, DB } = fixture(),
+    waits: Promise<unknown>[] = [];
+  const ctx = {
+    waitUntil: (p: Promise<unknown>) => waits.push(p),
+  } as unknown as ExecutionContext;
+  const env = {
+    DB,
+    CF_VERSION: { id: "v1" },
+    R2_ACCOUNT_ID: "a".repeat(32),
+    R2_ACCESS_KEY_ID: "fixture",
+    R2_SECRET_ACCESS_KEY: "fixture",
+  } as Env;
+  const log = () => recorder(env, ctx, "/mcp", traceId(), "HKG");
+  const quota = () => db.prepare("SELECT * FROM obs_quota").get();
+  return {
+    db,
+    DB,
+    ctx,
+    env,
+    log,
+    quota,
+    flush: () => Promise.all(waits.splice(0)),
+  };
+}
+it("logs authenticated failures, control, discovery and swallowed failures only after OAuth", async () => {
+  const { env, ctx, DB, flush } = setup();
+  async function request(body: string, headers: Record<string, string>) {
+    const res = await gateway.fetch(
+      new Request("https://mcp.isok.dev/mcp", {
+        method: "POST",
+        headers,
+        body,
+      }),
+      env,
+      ctx,
+    );
+    await flush();
+    return res.status;
+  }
+  expect(await request("bad", {})).toBe(401);
+  expect(await request("bad", { Origin: "https://invalid.test" })).toBe(403);
+  expect(await listCalls(DB, owner)).toEqual([]);
+  expect(await request("bad", auth)).toBe(400);
+  await request(
+    JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/list" }),
+    auth,
+  );
+  await request(
+    JSON.stringify({
+      id: 2,
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: { name: "search_tools", arguments: { limit: 1 } },
+    }),
+    auth,
+  );
+  const calls = await listCalls(DB, owner);
+  expect(calls.map((c) => c.tool)).toEqual([
+    "search_tools",
+    "tools/list",
+    "request",
+  ]);
+  const discovery = await readSegment(DB, owner, {
+    call_id: String(calls[0]!.id),
+    field: "discovery",
+    limit: 32768,
+  });
+  expect(JSON.parse(discovery!.text)).toMatchObject({
+    returned: 1,
+    truncated: true,
+    candidates: expect.arrayContaining([
+      expect.objectContaining({ rank: expect.any(Number) }),
+    ]),
+  });
+  await request(
+    JSON.stringify({
+      id: 3,
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: {
+        name: "run_code",
+        arguments: {
+          code: "try{await hub.files.put_file({})}catch(e){return 1}",
+        },
+      },
+    }),
+    auth,
+  );
+  expect(
+    Number((await listCalls(DB, owner))[0]!.flags) & flags.swallowed,
+  ).toBeTruthy();
+});
+it("redacts only credentials issued during this request, including copies in child and parent", async () => {
+  const { env, log, db, DB, flush } = setup(),
+    r = log(),
+    root = r.begin("hub", "run_code", { code: "return 1" }, principal),
+    sub = r.begin("files", "create_upload", {}, principal, root.call_id);
+  const traced = { ...env, trace: sub };
+  const upload = await prepareUpload(traced, {
+    name: "a.txt",
+    size_bytes: 1,
+    mime_type: "text/plain",
+  });
+  db.prepare("UPDATE files SET state='ready',size_bytes=1 WHERE id=?").run(
+    upload.file_id,
+  );
+  const link = await issue(traced, upload.file_id, 60);
+  const business = "https://example.test/data?token=user-value";
+  const result = { upload, link, business };
+  for (const c of [sub, root])
+    c.commit(new Response(), 1, 1, undefined, false, result);
+  await flush();
+  expect(upload.upload.url).toContain("X-Amz-");
+  expect(link.url).toContain("/d/");
+  for (const c of [root, sub]) {
+    const data = await readSegment(DB, owner, {
+      call_id: c.call_id,
+      field: "result",
+    });
+    expect(data!.text).toContain(business);
+    expect(data!.text).not.toContain(upload.upload.url);
+    expect(data!.text).not.toContain(link.url.split("/d/")[1]);
+    expect(data!.text.match(/REDACTED_CREDENTIAL/g)).toHaveLength(2);
+  }
+  const big = await pack("大".repeat(180000));
+  expect(JSON.parse(await unpack(big.blob))).toMatchObject({ bytes: 540000 });
+});
+it("pins whole trees once, extends overflow, separates effects and delivery, scopes evidence and detects regression", async () => {
+  const { env, log, db, DB, flush, quota } = setup(),
+    now = Date.now();
+  db.prepare(
+    "INSERT INTO files VALUES('f_1','key','file','text/plain','text','files','ready',1,1,'tag',?,?,0)",
+  ).run(now, now + 60000);
+  const r = log(),
+    root = r.begin("hub", "run_code", { code: "return 42" }, principal),
+    child = r.begin(
+      "files",
+      "put_file",
+      { content: "甲😀乙" },
+      principal,
+      root.call_id,
+    );
+  Object.assign(child.telemetry, {
+    executed: true,
+    write: true,
+    deliveryFailed: true,
+    overflow: ["f_1"],
+  });
+  child.commit(new Response(), 1, 2, undefined, false, { large: "data" });
+  root.commit(new Response(), 1, 2);
+  const other = log().begin("files", "get_file", {}, principal);
+  other.commit(new Response(), 1, 1);
+  await flush();
+  const row = (await listCalls(DB, owner, { id: child.call_id }))[0]!;
+  expect(row).toMatchObject({
+    worker_colo: "HKG",
+    execution_status: "ok",
+    delivery_status: "failed",
+    write_effect: "applied",
+    has_payload: 1,
+  });
+  const input = {
+    ...report,
+    call_ids: [child.call_id],
+    workaround_call_ids: [other.call_id],
+    trace_ids: [root.trace_id],
+  };
+  const isolated = { ...owner, endpoint: "/mcp/ai", scopeEndpoint: "/mcp/ai" };
+  await expect(createReport(DB, isolated, input, now)).rejects.toThrow();
+  const first = await createReport(DB, owner, input, now),
+    id = String(first.id);
+  expect(id).toMatch(/^a_\d{6}_\w{4}$/);
+  expect(await createReport(DB, owner, input, now + 299999)).toMatchObject({
+    id,
+    occurrence_count: 2,
+  });
+  expect(quota()).toMatchObject({ evidence_rows: 3, report_rows: 1 });
+  expect(db.prepare("SELECT expires_at FROM files").get()?.expires_at).toBe(
+    now + 60000 + 14 * 86400000,
+  );
+  expect(await readReport(DB, isolated, id)).toBeNull();
+  expect(await listCalls(DB, isolated)).toEqual([]);
+  expect(
+    await listReports(DB, owner, String(row.error_fingerprint)),
+  ).toHaveLength(1);
+  await updateReport(DB, id, { status: "resolved", fix_commit: "fix" }, "v1");
+  env.CF_VERSION!.id = "v2";
+  const retry = log().begin("files", "put_file", {}, principal);
+  retry.telemetry.deliveryFailed = true;
+  retry.commit(new Response(), 1, 1);
+  await flush();
+  expect((await listCalls(DB, owner, { id: retry.call_id }))[0]).toMatchObject({
+    regression_of: id,
+    flags: flags.retry,
+  });
+  db.exec("DELETE FROM call_logs");
+  expect(quota()).toMatchObject({
+    log_rows: 0,
+    payload_rows: 0,
+    payload_bytes: 0,
+    evidence_rows: 3,
+  });
+  const frozen = await readReport(DB, owner, id);
+  expect(frozen?.failure).toHaveLength(2);
+  expect(frozen?.only_workaround[0]?.tool).toBe("get_file");
+  const q = { andon_id: id, call_id: child.call_id, field: "args" as const };
+  expect(await readSegment(DB, isolated, q)).toBeNull();
+  expect((await readSegment(DB, owner, q))?.text).toContain("甲😀乙");
+  expect(await updateReport(DB, id, { status: "open" }, "v2")).toMatchObject({
+    resolved_at: null,
+  });
+  db.exec("DELETE FROM andon_reports");
+  expect(quota()).toMatchObject({
+    evidence_rows: 0,
+    evidence_bytes: 0,
+    report_rows: 0,
+  });
+});
+it("evicts only closed reports at capacity and admits distinct reports without cooldown", async () => {
+  const { DB, quota } = setup();
+  const now = Date.now();
+  const first = await createReport(DB, owner, report, now);
+  const second = await createReport(DB, owner, report, now + 300000);
+  expect(second.id).not.toBe(first.id);
+  for (let i = 2; i < limits.reports; i++)
+    await createReport(DB, owner, { ...report, title: String(i) }, now);
+  await expect(
+    createReport(DB, owner, { ...report, title: "full" }, now),
+  ).rejects.toThrow();
+  await updateReport(DB, String(second.id), { status: "closed" }, null);
+  await createReport(DB, owner, { ...report, title: "next" }, now);
+  expect(await readReport(DB, owner, String(second.id))).toBeNull();
+  expect(await readReport(DB, owner, String(first.id))).toBeTruthy();
+  expect(quota()?.report_rows).toBe(500);
+});
+it("rotates by sequence and compressed bytes, recalibrates without TTL, and links system usage", async () => {
+  const { env, db, DB, quota } = setup();
+  await measured(env, "class_b", async () => ({ size: 31 }));
+  expect(
+    db
+      .prepare(
+        "SELECT auth_kind,duration_ms,meta_json FROM (SELECT l.auth_kind,e.duration_ms,e.meta_json FROM usage_events e JOIN call_logs l ON l.id=e.call_id)",
+      )
+      .get(),
+  ).toMatchObject({
+    auth_kind: "system",
+    duration_ms: expect.any(Number),
+    meta_json: '{"read_bytes":31}',
+  });
+  await libraryStore({
+    ...env,
+    LIBRARY: { delete: async () => {} } as unknown as R2Bucket,
+  }).delete(["1", "2"].map((n) => chapterBodyKey("1", n, "a".repeat(64))));
+  expect(
+    db
+      .prepare("SELECT units FROM usage_events WHERE model_or_op='delete'")
+      .get()?.units,
+  ).toBe(2);
+  db.exec(`DELETE FROM call_logs;DELETE FROM usage_events;
+ WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20001) INSERT INTO call_logs(id,trace_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,duration_ms,req_bytes,res_bytes,created_at) SELECT i,'t','a','b','/mcp','oauth','c','c','ok',200,1,1,1,0 FROM n;
+ INSERT INTO call_payloads(call_id,seq,spans_json,overflow_files_json,sizes_json,stored_bytes,created_at) SELECT id,seq,'[]','[]','{}',1,0 FROM call_logs ORDER BY seq DESC LIMIT 5001;
+ WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<50001) INSERT INTO usage_events(id,trace_id,call_id,provider,model_or_op,unit_type,status,meta_json,created_at) SELECT i,'t','c','r2','delete','ops','ok','{}',i FROM n;`);
+  await rotate(DB);
+  expect(quota()).toMatchObject({
+    log_rows: 18400,
+    payload_rows: 4600,
+    event_rows: 46000,
+  });
+  expect(
+    db.prepare("SELECT id FROM call_logs ORDER BY seq LIMIT 1").get()?.id,
+  ).toBe("1602");
+  db.exec("UPDATE call_payloads SET stored_bytes=100000");
+  expect(quota()?.payload_bytes).toBe(460000000);
+  await rotate(DB);
+  expect(Number(quota()?.payload_bytes)).toBeLessThanOrEqual(
+    limits.bytes * 0.92,
+  );
+  expect(
+    db
+      .prepare("SELECT call_id FROM call_payloads ORDER BY seq DESC LIMIT 1")
+      .get()?.call_id,
+  ).toBe("20001");
+  db.exec("UPDATE obs_quota SET log_rows=0");
+  await prune(DB);
+  expect(quota()?.log_rows).toBe(18400);
+});

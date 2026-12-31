@@ -15,10 +15,13 @@ it("upgrades history without counting completed events twice", () => {
     );
   const before = rows();
   for (const sql of upgrades) db.exec(sql);
-  expect(rows()).toEqual(before);
+  expect(rows()).toEqual([
+    before[0]!.map((row) => ({ ...row, duration_ms: null })),
+    before[1],
+  ]);
   expect(() =>
     db.exec(
-      "INSERT INTO usage_events VALUES('bad','t','c','invalid_provider','m',1,'ops',NULL,'started',NULL,'{}',1)",
+      "INSERT INTO usage_events VALUES('bad','t','c','invalid_provider','m',1,'ops',NULL,'started',NULL,'{}',1,NULL)",
     ),
   ).toThrow(/CHECK constraint/i);
   expect(
@@ -29,7 +32,7 @@ it("upgrades history without counting completed events twice", () => {
       .get()?.n,
   ).toBe(0);
   db.exec(
-    "INSERT INTO usage_events VALUES('b','t','c','r2','class_a',1,'ops',NULL,'started',NULL,'{}',1); UPDATE usage_events SET status='ok'",
+    "INSERT INTO usage_events VALUES('b','t','c','r2','class_a',1,'ops',NULL,'started',NULL,'{}',1,NULL); UPDATE usage_events SET status='ok'",
   );
   expect(rows()[1]).toHaveLength(2);
   expect(db.prepare("SELECT * FROM app_accounts").all()).toEqual([]);

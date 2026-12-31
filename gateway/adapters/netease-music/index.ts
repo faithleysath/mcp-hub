@@ -63,6 +63,7 @@ const hints = new Map([
 export async function netease(call: Call): Promise<ToolResponse> {
   const { env, tool, signal, id } = call;
   let sent = false;
+  let trace: Env["trace"];
   try {
     const def = tools.find((d) => d.name === tool);
     const args = def?.inputSchemaObj.safeParse(
@@ -76,6 +77,7 @@ export async function netease(call: Call): Promise<ToolResponse> {
     if (playback && !neteasePlaybackEnabled)
       throw new MusicError("PLAYBACK_DISABLED");
     signal.throwIfAborted();
+    trace = env.trace;
     if (!env.NETEASE_DB || !env.DB) throw new MusicError("MAINTENANCE");
     const runtime = account(env);
     const personal =
@@ -95,7 +97,12 @@ export async function netease(call: Call): Promise<ToolResponse> {
         (tool === "list_messages" && "view" in a && a.view === "events")) &&
       "uid" in a &&
       a.uid !== undefined;
+    const laneStart = Date.now();
     const live = personal && !publicRead ? await runtime.current(signal) : null;
+    env.trace?.telemetry?.span(
+      live ? "music.cache.user" : "music.cache.anon",
+      laneStart,
+    );
     const protocol = await runtime.protocol();
     const db = env.NETEASE_DB;
     let lease: Lease | undefined;
@@ -158,9 +165,14 @@ export async function netease(call: Call): Promise<ToolResponse> {
               return { vip_type: state.vip_type };
             },
             async withPlaylistLock(run) {
+              const lockStart = Date.now();
               const lock = await createLeasePort(env.DB, "netease-music")(
                 "playlists",
                 45000,
+              );
+              env.trace?.telemetry?.span(
+                lock ? "music.lock.acquired" : "music.lock.busy",
+                lockStart,
               );
               if (!lock) throw new MusicError("BUSY");
               lease = lock;
@@ -203,6 +215,11 @@ export async function netease(call: Call): Promise<ToolResponse> {
     )
       throw new MusicError("BINDING_CHANGED");
     const structuredContent = def.output.parse(value);
+    if (env.trace?.telemetry)
+      env.trace.telemetry.details.music = {
+        sent,
+        cache_lane: live ? "user" : "anon",
+      };
     const headers = {
       "X-MCP-Outcome": "ok",
       "X-MCP-Cache":
@@ -231,6 +248,11 @@ export async function netease(call: Call): Promise<ToolResponse> {
       { headers },
     );
   } catch (error) {
+    if (trace?.telemetry && error instanceof MusicError) {
+      trace.telemetry.details.music = { code: error.code, sent };
+      trace.telemetry.stage = "music." + error.code;
+      trace.telemetry.code = String(error.upstreamCode ?? error.code);
+    }
     const name =
       error instanceof MusicError || error instanceof Fault
         ? error.code

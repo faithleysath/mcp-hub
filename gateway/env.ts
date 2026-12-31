@@ -5,7 +5,12 @@ export const databases = {
 } as const;
 
 export interface Env extends Record<keyof typeof databases, D1Database> {
-  trace?: { trace_id: string; call_id: string };
+  CF_VERSION?: WorkerVersionMetadata;
+  trace?: {
+    trace_id: string;
+    call_id: string;
+    telemetry?: import("./observability/telemetry").Telemetry;
+  };
   AI?: Ai;
   ASSETS: Fetcher;
   FILES: R2Bucket;

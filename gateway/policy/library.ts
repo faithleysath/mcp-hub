@@ -106,7 +106,12 @@ export function libraryStore(env: Env): LibraryBlobStore {
     async delete(keys) {
       const list = (Array.isArray(keys) ? keys : [keys]).map(assertLibraryKey);
       if (list.length)
-        await measured(env, "delete", () => env.LIBRARY.delete(list));
+        await measured(
+          env,
+          "delete",
+          () => env.LIBRARY.delete(list),
+          list.length,
+        );
     },
     async list(prefix, cursor, limit = 100) {
       assertLibraryPrefix(prefix);
