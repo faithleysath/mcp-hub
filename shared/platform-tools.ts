@@ -106,6 +106,11 @@ const summary = z.strictObject({
   status,
   duration_ms,
   seq: num("日志序号"),
+  client_label: str("授权时登记的客户端名称，缺失时显示破折号"),
+  mcp_version: z
+    .string()
+    .nullable()
+    .describe("本次请求的 MCP 协议版本，未确定时为空"),
   endpoint: str("调用入口"),
   created_at: num("调用时间戳，毫秒"),
   flags: strings("摩擦信号"),
@@ -162,7 +167,8 @@ const detail = summary.extend({
   failure_stage: z.string().nullable().describe("异常发生阶段"),
   upstream_status: z.int().nullable().describe("上游响应状态码"),
   upstream_code: z.string().nullable().describe("上游错误编号"),
-  mcp_version: z.string().nullable().describe("请求协议版本"),
+  client_id: str("发起调用的 OAuth 客户端注册编号").optional(),
+  user_agent: str("本次请求中客户端声明的软件标识，最多 256 个字符").optional(),
   has_payload: z.boolean().describe("是否保留分段原文"),
   metadata_json: str("完整索引和分段大小，格式为 JSON"),
 });

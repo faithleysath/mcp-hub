@@ -16,7 +16,12 @@ export function normalizeScope(value: string) {
     ? "mcp:use offline_access"
     : "mcp:use";
 }
-export type Principal = { kind: "oauth"; grantId: string; label: string };
+export type Principal = {
+  kind: "oauth";
+  grantId: string;
+  clientId: string;
+  label: string;
+};
 export async function bearer(
   db: D1Database,
   headers: Headers,
@@ -29,13 +34,14 @@ export async function bearer(
   if (!raw) return false;
   const now = Date.now();
   const row =
-    await sql`SELECT g.id AS grantId,g.scope,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
+    await sql`SELECT g.id AS grantId,g.client_id AS clientId,g.scope,g.last_used_at,(SELECT name FROM oauth_clients WHERE id=g.client_id) AS label FROM oauth_tokens t JOIN oauth_grants g ON t.grant_id=g.id
  WHERE t.hash=${await sha256Hex(raw)} AND t.kind='access' AND t.expires_at>${now} AND g.expires_at>${now} AND g.resource=${origin + path} AND g.upstream_id IS ${upstreamId}`
       .prepare(db)
       .first<{
         last_used_at: number | null;
         scope: string;
         grantId: string;
+        clientId: string;
         label: string;
       }>();
   if (!row || !normalizeScope(row.scope)) return false;
@@ -43,7 +49,12 @@ export async function bearer(
     await sql`UPDATE oauth_grants SET last_used_at=${now} WHERE id=${row.grantId} AND (last_used_at IS NULL OR last_used_at<${now})`
       .prepare(db)
       .run();
-  return { kind: "oauth", grantId: row.grantId, label: row.label };
+  return {
+    kind: "oauth",
+    grantId: row.grantId,
+    clientId: row.clientId,
+    label: row.label,
+  };
 }
 export async function exchange(
   db: D1Database,

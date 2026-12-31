@@ -40,6 +40,8 @@ function summary(r: Row) {
     regression_of,
   } = r;
   return {
+    client_label: r.auth_label,
+    mcp_version: r.mcp_version ?? null,
     call_id,
     trace_id,
     seq,
@@ -119,6 +121,7 @@ export async function inspect(
     const row = await callDetails(db, ctx, q.call_id);
     if (!row) missing("未找到调用，请核对编号和入口");
     const { spans_json, overflow_files_json, ...metadata } = row;
+    const meta = JSON.parse(String(row.meta_json ?? "{}"));
     const discovery = await readSegment(db, ctx, {
       call_id: q.call_id,
       field: "discovery",
@@ -147,7 +150,10 @@ export async function inspect(
         failure_stage: row.failure_stage,
         upstream_status: row.upstream_status,
         upstream_code: row.upstream_code,
-        mcp_version: row.mcp_version,
+        client_id:
+          typeof meta?.client_id === "string" ? meta.client_id : undefined,
+        user_agent:
+          typeof meta?.user_agent === "string" ? meta.user_agent : undefined,
         has_payload: !!row.has_payload,
       },
     };

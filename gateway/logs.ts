@@ -26,6 +26,21 @@ import { callId, fingerprint } from "./observability/ids";
 import { Telemetry, flags, deliveries } from "./observability/telemetry";
 import { payload } from "./observability/payload";
 import { rotate } from "./observability/quota";
+export function clientText(value: unknown, limit: number) {
+  if (typeof value !== "string") return;
+  const text = value
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (
+    !text ||
+    /mcp_(?:oat|ort|oac)_[\w-]{43}|\b(?:bearer|basic)\s+[a-z0-9._~+/-]{16,}|(?:authorization|cookie|token|secret|api[-_]?key)\s*[:=]/i.test(
+      text,
+    )
+  )
+    return;
+  return Array.from(text).slice(0, limit).join("").trimEnd();
+}
 let cold = true;
 export function recorder(
   env: Env,
@@ -76,13 +91,21 @@ export function recorder(
     service: string,
     tool: string,
     args: unknown,
-    auth: { id: string; kind: string; label: string },
+    auth: {
+      id: string;
+      kind: string;
+      label: string;
+      clientId?: string;
+      userAgent?: string | undefined;
+    },
     parent: string | null = null,
     version?: string,
     id = callId(),
   ) {
     const t = new Telemetry(issued, parent ? Date.now() : started),
       time = t.started;
+    if (auth.clientId) t.details.client_id = auth.clientId;
+    if (auth.userAgent) t.details.user_agent = auth.userAgent;
     let committed = false;
     return {
       call_id: id,
@@ -90,11 +113,7 @@ export function recorder(
       telemetry: t,
       service,
       tool,
-      label:
-        /^[\p{L}\p{N} ._-]{1,64}$/u.test(auth.label) &&
-        !/(?:mcp_|bearer|cookie|token|[\w-]{32})/i.test(auth.label)
-          ? auth.label
-          : "—",
+      label: clientText(auth.label, 64) ?? "—",
       receipt() {
         return { call_id: id, trace_id: trace, duration_ms: Date.now() - time };
       },

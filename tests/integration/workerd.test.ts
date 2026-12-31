@@ -311,6 +311,91 @@ it("workerd: logging and compressed payload counters survive D1 triggers and cas
     await mf.dispose();
   }
 });
+it("workerd: inspect_calls exposes only the current request's client hints and reads older logs", async () => {
+  const { mf, rpc, oauth, db } = await fixture();
+  try {
+    const path = "/mcp/ai";
+    const client_label = "mcp_Desk/1 (Mac)";
+    const mcp_version = "2025-11-25";
+    await db
+      .prepare("UPDATE oauth_clients SET name=? WHERE id='client'")
+      .bind(client_label)
+      .run();
+    const init = await mf.dispatchFetch(origin + path, {
+      method: "POST",
+      headers: {
+        ...oauth(path),
+        "User-Agent": "Desk/1",
+        Cookie: "fixture=private",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: mcp_version,
+          capabilities: {},
+          clientInfo: {
+            name: "D\u0001esk",
+            version: "v".repeat(80),
+            extra: "private",
+          },
+        },
+      }),
+    });
+    expect(init.status).toBe(200);
+    const echo = await rpc(
+      path,
+      { "User-Agent": "A\tB" + "x".repeat(300) },
+      "echo",
+      { message: "hello" },
+    );
+    expect(echo.status).toBe(200);
+    const call_id = echo.headers.get("X-Call-Id");
+    const initId = init.headers.get("X-Call-Id");
+    await expect
+      .poll(() =>
+        db
+          .prepare("SELECT count(*) n FROM call_logs WHERE id IN (?,?)")
+          .bind(initId, call_id)
+          .first("n"),
+      )
+      .toBe(2);
+    const raw = await db
+      .prepare("SELECT meta_json FROM call_logs WHERE id=?")
+      .bind(initId)
+      .first<string>("meta_json");
+    expect(JSON.parse(raw!)).toMatchObject({
+      client_id: "client",
+      user_agent: "Desk/1",
+      client_info: { name: "Desk", version: "v".repeat(64) },
+    });
+    expect(raw?.includes(oauth(path).Authorization.slice(7))).toBe(false);
+    expect(raw).not.toMatch(/authorization|cookie|private/i);
+    const inspect = async (args: object) =>
+      JSON.parse(await (await rpc(path, {}, "inspect_calls", args)).text())
+        .result.structuredContent;
+    expect((await inspect({})).calls).toContainEqual(
+      expect.objectContaining({ call_id, client_label, mcp_version }),
+    );
+    const { call } = await inspect({ call_id });
+    const hints = { client_id: "client", user_agent: "AB" + "x".repeat(254) };
+    expect(call).toMatchObject({ client_label, mcp_version, ...hints });
+    const meta = JSON.parse(JSON.parse(call.metadata_json).meta_json);
+    expect(meta).toMatchObject(hints);
+    expect(meta).not.toHaveProperty("client_info");
+    await db
+      .prepare("UPDATE call_logs SET meta_json='{}' WHERE id=?")
+      .bind(call_id)
+      .run();
+    const legacy = (await inspect({ call_id })).call;
+    expect(legacy).toMatchObject({ client_label, mcp_version });
+    expect(legacy).not.toHaveProperty("client_id");
+    expect(legacy).not.toHaveProperty("user_agent");
+  } finally {
+    await mf.dispose();
+  }
+});
 it("workerd: andon receipts, isolated snapshots and sandbox history", async () => {
   const { mf, rpc, db } = await fixture();
   try {

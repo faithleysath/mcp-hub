@@ -66,6 +66,19 @@ function setup() {
     flush: () => Promise.all(waits.splice(0)),
   };
 }
+it.each([
+  ["  mcp_Desk/1   (Mac)\u0001  ", "mcp_Desk/1 (Mac)"],
+  ["机".repeat(65), "机".repeat(64)],
+  [" \t\u0001 ", "—"],
+])("stores a readable OAuth client label", async (label, expected) => {
+  const { log, flush, db } = setup();
+  const call = log().begin("hub", "ping", undefined, { ...principal, label });
+  call.commit(new Response(), 0, 0);
+  await flush();
+  expect(db.prepare("SELECT auth_label FROM call_logs").get()).toEqual({
+    auth_label: expected,
+  });
+});
 it("logs authenticated failures, control, discovery and swallowed failures only after OAuth", async () => {
   const { env, ctx, DB, flush } = setup();
   async function request(body: string, headers: Record<string, string>) {

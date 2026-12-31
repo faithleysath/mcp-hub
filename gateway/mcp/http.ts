@@ -4,7 +4,7 @@ import { traceId } from "../observability/ids";
 import { traced } from "../observability/telemetry";
 import type { Call } from "../codemode/errors";
 import { executePlatformTool } from "../observability/tools";
-import { recorder } from "../logs";
+import { clientText, recorder } from "../logs";
 import { runtimeCatalog, invokeExternal, type RuntimeEntry } from "./runtime";
 import { catalog } from "../../catalog";
 import { boundedBody, TooLarge } from "../../shared/crypto";
@@ -103,6 +103,8 @@ export async function rpc(
     }
     const auth = {
       label: principal.label,
+      clientId: principal.clientId,
+      userAgent: clientText(r.headers.get("User-Agent"), 256),
       kind: "oauth",
       id: principal.grantId,
     };
@@ -177,6 +179,13 @@ export async function rpc(
     )
       return finish(error(400, "请发送单个 JSON-RPC 请求", id));
     const method = data.method;
+    if (method === "initialize") {
+      const info = data.params?.clientInfo;
+      const name = clientText(info?.name, 128);
+      const version = clientText(info?.version, 64);
+      if (name || version)
+        root.telemetry.details.client_info = { name, version };
+    }
     const target =
       e.kind === "hub"
         ? undefined
