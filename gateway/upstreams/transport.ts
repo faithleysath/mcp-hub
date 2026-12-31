@@ -66,6 +66,7 @@ function send(
     h,
     JSON.stringify({ jsonrpc: "2.0", method, params, id }),
     signal,
+    method === "tools/call" ? 60000 : undefined,
   );
 }
 export async function challenge(url: string) {
@@ -185,6 +186,7 @@ export async function sync(env: Env, ctx: ExecutionContext, row: Row) {
         tools.push(tool);
         if (tools.length > 200) break;
       }
+      // 分页数组的括号和逗号有额外开销，留足余量再停抓，交给 preflight 拒绝超限快照。
       if (payloadBytes > 524288 + 600) break;
       cursor = page.nextCursor;
       if (cursor !== undefined) {

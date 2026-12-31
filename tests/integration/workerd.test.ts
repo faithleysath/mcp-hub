@@ -1552,8 +1552,8 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     expect(queued.structuredContent.value).toBe(4);
     for (const code of [
       "while(true){}",
-      "for(let i=0;i<17;i++)await hub.ai.echo({message:'ping'})",
-      "const f=hub.ai.echo;await Promise.allSettled(Array.from({length:17},()=>f({message:'ping'})))",
+      "for(let i=0;i<33;i++)await hub.ai.echo({message:'ping'})",
+      "const f=hub.ai.echo;await Promise.allSettled(Array.from({length:33},()=>f({message:'ping'})))",
     ]) {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
@@ -1561,8 +1561,8 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
       const { receipt } = JSON.parse(bad.content[0].text);
       if (code.startsWith("for"))
         expect(receipt).toMatchObject({
-          started: 16,
-          succeeded: 16,
+          started: 32,
+          succeeded: 32,
           failed: 0,
           unconfirmed: 0,
         });

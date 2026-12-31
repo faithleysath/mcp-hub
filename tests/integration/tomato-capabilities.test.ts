@@ -1062,15 +1062,15 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
       book_id: bookId,
       item_id: itemId,
       para_index: 6,
-      note_text: "想法批注内容",
+      note_text: "🌱".repeat(500),
     },
     ctx,
   );
   expect((addSpy.mock.calls[2]![0] as any).entries[0].notes).toBe(
-    "想法批注内容",
+    "🌱".repeat(500),
   );
   expect(n.mark?.kind).toBe("note");
-  expect(n.mark?.note_text).toBe("想法批注内容");
+  expect(n.mark?.note_text).toBe("🌱".repeat(500));
 
   // Zero local private rows written for remote scope.
   const localCount = await tdb
@@ -1164,16 +1164,20 @@ it("put_mark(scope=remote) creates and deletes cloud marks via hash lookup with 
 
   // Local scope put_mark never calls remote marksRemote.
   marksRemote.mockClear();
-  const localMark: any = await handlePutMark(
-    {
-      action: "upsert",
-      kind: "note",
-      book_id: bookId,
-      item_id: itemId,
-      note_text: "纯本地笔记",
-    },
-    ctx,
-  );
+  const input = tomatoTools.find((t) => t.name === "put_mark")!.inputSchemaObj;
+  const local = {
+    action: "upsert",
+    kind: "note",
+    book_id: bookId,
+    item_id: itemId,
+    note_text: "🌱".repeat(4000),
+  } as const;
+  input.parse(local);
+  expect(
+    input.safeParse({ ...local, note_text: local.note_text + "字" }).success,
+  ).toBe(false);
+  const localMark: any = await handlePutMark(local, ctx);
+  expect(localMark.mark?.note_text).toBe(local.note_text);
   await checkOutput("put_mark", localMark);
   expect(marksRemote).not.toHaveBeenCalled();
   expect(localMark.mark?.origin).toBe("local");

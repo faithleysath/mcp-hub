@@ -30,6 +30,7 @@ import {
   clientDocument,
 } from "../../gateway/upstreams/oauth";
 import { endpoint, custom, outbound } from "../../gateway/upstreams/network";
+import { call, probe, sync } from "../../gateway/upstreams/transport";
 import { valid } from "../../gateway/upstreams/schema";
 import {
   schedule,
@@ -64,7 +65,10 @@ const data = {
     },
   ],
 };
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 function setup() {
   const { db, DB } = fixture();
   const run = vi.fn(
@@ -228,6 +232,100 @@ it("preflights hostile or oversized snapshots without AI and applies conservativ
   ).toBe(true);
   expect(run).not.toHaveBeenCalled();
 });
+it("allows exactly 512 KiB of canonical snapshot and rejects one byte more", async () => {
+  const { env, ctx, row, seed, run } = setup();
+  seed();
+  const base = { ...data, instructions: "" };
+  const instructions = "a".repeat(
+    524288 - Buffer.byteLength(preflight(base).json),
+  );
+  expect(preflight({ ...data, instructions }).rejected).toBe(false);
+  await schedule(env, ctx, await row(), {
+    ...data,
+    instructions: instructions + "a",
+  });
+  expect(await row()).toMatchObject({
+    review_status: "rejected",
+    latest_snapshot_json: null,
+  });
+  expect(run).not.toHaveBeenCalled();
+});
+
+it.each([600, 601])(
+  "stops pagination only beyond the 600 byte allowance (%i)",
+  async (extra) => {
+    const { env, ctx, row, seed, run } = setup();
+    seed();
+    const tools = [{ ...data.tools[0], description: "" }];
+    tools[0]!.description = "a".repeat(
+      524288 + extra - Buffer.byteLength(JSON.stringify(tools)),
+    );
+    let pages = 0;
+    vi.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
+      const { id, method } = JSON.parse(String(init.body));
+      if (!id) return new Response(null, { status: 202 });
+      const result =
+        method === "initialize"
+          ? { serverInfo: data.serverInfo, protocolVersion: "2025-11-25" }
+          : ++pages === 1
+            ? { tools, nextCursor: "more" }
+            : { tools: [] };
+      return Response.json({ jsonrpc: "2.0", id, result });
+    });
+    await sync(env, ctx, await row());
+    expect(pages).toBe(extra === 600 ? 2 : 1);
+    expect(await row()).toMatchObject({
+      review_status: "rejected",
+      latest_snapshot_json: null,
+    });
+    expect(run).not.toHaveBeenCalled();
+  },
+);
+
+it("uses 14s for probe and sync, 60s for calls and forwards cancellation", async () => {
+  const { env, ctx, row, seed, drain, db } = setup();
+  seed();
+  const timers = vi.spyOn(AbortSignal, "timeout");
+  const parent = new AbortController();
+  const reason = new Error("caller cancelled");
+  const seen: [string, number | undefined][] = [];
+  vi.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
+    const { id, method } = JSON.parse(String(init.body));
+    seen.push([method, timers.mock.lastCall?.[0]]);
+    if (method === "tools/call") {
+      parent.abort(reason);
+      init.signal!.throwIfAborted();
+    }
+    if (!id) return new Response(null, { status: 202 });
+    const result =
+      method === "initialize"
+        ? { serverInfo: data.serverInfo, protocolVersion: "2025-11-25" }
+        : { tools: data.tools };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+  await probe(url);
+  await sync(env, ctx, await row());
+  await drain();
+  db.exec("UPDATE upstreams SET enabled=1");
+  const live = await row();
+  await expect(
+    call(
+      env,
+      { slug: live.slug, id: live.id, hash: live.approved_hash! },
+      "lookup",
+      {},
+      parent.signal,
+    ),
+  ).rejects.toBe(reason);
+  expect(seen).toEqual([
+    ["initialize", 14000],
+    ["initialize", 14000],
+    ["notifications/initialized", 14000],
+    ["tools/list", 14000],
+    ["tools/call", 60000],
+  ]);
+});
+
 it("counts distinct hashes atomically, promotes only current approved snapshots and permits free manual review", async () => {
   const { db, DB, env, ctx, run, drain, seed, row } = setup();
   seed();
@@ -330,6 +428,7 @@ it("binds discovery, CIMD, owner, issuer and single-use PKCE before single-fligh
   const { db, env, seed, row } = setup();
   seed();
   db.exec("UPDATE upstreams SET auth_kind='oauth2',auth_status='pending'");
+  const timers = vi.spyOn(AbortSignal, "timeout");
   let exchanges = 0,
     challenge = "";
   vi.stubGlobal("fetch", async (raw: URL, init: RequestInit) => {
@@ -384,6 +483,8 @@ it("binds discovery, CIMD, owner, issuer and single-use PKCE before single-fligh
     current(env, stale),
   ]);
   expect(exchanges).toBe(2);
+  expect(timers.mock.calls.length).toBeGreaterThan(2);
+  for (const args of timers.mock.calls) expect(args).toEqual([14000]);
   for (const r of refreshed) expect(credentials(env, r).bearer).toBe("token2");
 });
 it("keeps owner APIs private, routes approved tools through both entrances, and revokes deleted IDs", async () => {
@@ -426,6 +527,7 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
           id,
           result: {
             serverInfo: data.serverInfo,
+            instructions: "🌱".repeat(501),
             protocolVersion: "2025-11-25",
           },
         },
@@ -483,6 +585,10 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   const current = await row();
   expect(blocked(current)).toBeNull();
   const access = scope({}, await runtimeCatalog(DB));
+  const suffix = "…（指令已截断）";
+  expect(search({ service: "demo" }, access).service_instructions.demo).toBe(
+    "🌱".repeat(500 - [...suffix].length) + suffix,
+  );
   expect(search({ service: "demo" }, access).items[0]?.signature).toContain(
     "Promise<unknown>",
   );

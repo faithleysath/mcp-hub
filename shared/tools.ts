@@ -1,3 +1,4 @@
+import { codeMode } from "./policy";
 import { failureCodes } from "./failure";
 import { z } from "zod";
 export const searchArgs = z.strictObject({
@@ -160,7 +161,7 @@ export const tools = [
           description: "包括被代码捕获的子调用失败",
           type: "array",
           minItems: 1,
-          maxItems: 16,
+          maxItems: codeMode.calls,
           items: {
             type: "object",
             additionalProperties: false,
@@ -170,7 +171,7 @@ export const tools = [
                 description: "从一开始的子调用序号",
                 type: "integer",
                 minimum: 1,
-                maximum: 16,
+                maximum: codeMode.calls,
               },
               tool: { description: "失败子调用的工具标识", type: "string" },
               code: {

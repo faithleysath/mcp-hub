@@ -1634,7 +1634,14 @@ export const tools = [
         .optional()
         .describe("定位到段时填写段落号。"),
       quote_text: z.string().max(2000).optional().describe("摘录原文。"),
-      note_text: z.string().max(4000).optional().describe("个人批注。"),
+      note_text: z
+        .string()
+        .refine((text) => [...text].length <= 4000)
+        .meta({ maxLength: 4000 })
+        .optional()
+        .describe(
+          "个人批注。本地最多 4000 个 Unicode 码点，番茄云端笔记最多 500 个码点。",
+        ),
       tags: z
         .array(z.string().min(1).max(32))
         .max(10)

@@ -50,7 +50,17 @@ const ctx = {
   waitUntil: (p: Promise<unknown>) => waits.push(p),
 } as unknown as ExecutionContext;
 const run = (code: string) =>
-  quickjs.run(code, async () => "{}", AbortSignal.timeout(60000), { x: ["y"] });
+  quickjs.run(code, async () => "{}", AbortSignal.timeout(120000), {
+    x: ["y"],
+  });
+it("gives run_code a 120 second deadline", async () => {
+  const timer = vi.spyOn(AbortSignal, "timeout");
+  onTestFinished(() => {
+    timer.mockRestore();
+  });
+  await execute("return 1", async () => Response.json({}));
+  expect(timer).toHaveBeenCalledWith(120000);
+});
 it("isolates code, interrupts loops, bounds fanout and output", async () => {
   await expect(run("while(true){}")).rejects.toThrow("中断");
   await expect(
@@ -66,8 +76,8 @@ it("isolates code, interrupts loops, bounds fanout and output", async () => {
   await expect(
     run("print('x'.repeat(17000));return 'y'.repeat(17000)"),
   ).rejects.toThrow("32 KiB");
-  await expect(run("for(let i=0;i<17;i++)await hub.x.y()")).rejects.toThrow(
-    "上限为 16 次",
+  await expect(run("for(let i=0;i<33;i++)await hub.x.y()")).rejects.toThrow(
+    "上限为 32 次",
   );
 
   await expect(
@@ -1118,9 +1128,9 @@ it("discovers only scoped tools synchronously without spending business calls", 
   ]);
   expect(invoke).not.toHaveBeenCalled();
   await script(
-    "for(let i=0;i<20;i++)hub.api();for(let i=0;i<16;i++)await hub.tomato_novel.search_books()",
+    "for(let i=0;i<20;i++)hub.api();for(let i=0;i<32;i++)await hub.tomato_novel.search_books()",
   );
-  expect(invoke).toHaveBeenCalledTimes(16);
+  expect(invoke).toHaveBeenCalledTimes(32);
   await expect(
     script("try{for(let i=0;i<21;i++)hub.api()}catch{}"),
   ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
@@ -1429,8 +1439,8 @@ it("never lets guest catches swallow policy failures, interrupts or cancellation
   });
   for (const js of [
     "while(true){}",
-    "for(let i=0;i<17;i++)await hub.x.y()",
-    "await Promise.allSettled(Array.from({length:17},()=>hub.x.y()))",
+    "for(let i=0;i<33;i++)await hub.x.y()",
+    "await Promise.allSettled(Array.from({length:33},()=>hub.x.y()))",
   ]) {
     await expect(run("try{" + js + "}catch{}return 1")).rejects.toThrow(
       /上限|中断/,

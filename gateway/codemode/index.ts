@@ -1,5 +1,6 @@
 import { accountHint, writeWarning } from "../adapters/failures";
 import { failureCode, reasons } from "../../shared/failure";
+import { codeMode } from "../../shared/policy";
 import { toolPolicy } from "../../shared/mcp";
 import {
   jsonBytes,
@@ -180,8 +181,8 @@ export const searchServices = new Map<
     },
   ]),
 );
-function serviceGuide(slug: Entry["slug"]) {
-  const base = [...(meta[slug].instructions ?? "")];
+function serviceGuide(instructions: string) {
+  const base = [...instructions];
   const suffix = "…（指令已截断）";
   return base.length <= 500
     ? base.join("")
@@ -291,7 +292,7 @@ export function search(
   const external = new Map(
     (access.entries ?? []).flatMap((e) =>
       e.kind === "upstream"
-        ? [[e.slug, e.instructions.slice(0, 500)] as const]
+        ? [[e.slug, serviceGuide(e.instructions)] as const]
         : [],
     ),
   );
@@ -300,7 +301,8 @@ export function search(
     const service_instructions = Object.fromEntries(
       [...new Set(selected.map((t) => t.service))].map((slug) => [
         slug,
-        external.get(slug) ?? serviceGuide(slug as Entry["slug"]),
+        external.get(slug) ??
+          serviceGuide(meta[slug as Entry["slug"]].instructions ?? ""),
       ]),
     );
     const { notice: warning, ...content } = renderTools(
@@ -485,7 +487,7 @@ export async function run(
   let readOnly = true;
   const stop = new AbortController();
   const signal = AbortSignal.any([
-    AbortSignal.timeout(60000),
+    AbortSignal.timeout(codeMode.timeoutMs),
     stop.signal,
     ...(parent ? [parent] : []),
   ]);

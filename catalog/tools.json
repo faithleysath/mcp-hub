@@ -4755,7 +4755,7 @@
           "maxLength": 2000
         },
         "note_text": {
-          "description": "个人批注。",
+          "description": "个人批注。本地最多 4000 个 Unicode 码点，番茄云端笔记最多 500 个码点。",
           "type": "string",
           "maxLength": 4000
         },

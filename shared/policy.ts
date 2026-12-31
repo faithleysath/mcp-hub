@@ -1,6 +1,6 @@
 import type { ServiceSlug } from "./services.ts";
 export const neteasePlaybackEnabled: boolean = true;
-export const codeMode = { calls: 16, parallel: 4 };
+export const codeMode = { calls: 32, parallel: 4, timeoutMs: 120000 };
 export type Config = {
   services: Partial<Record<ServiceSlug, { enabled: boolean }>>;
   upstreams: { r2?: boolean };

@@ -108,7 +108,7 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 聚合入口支持按需查找工具并组合调用。
 
 - **`search_tools`**：按关键词或服务查找可用工具与参数签名，支持分页和完整定义查询。
-- **`run_code`**：在受限的异步脚本环境中串联多次调用（例如 `return await hub.bilibili.echo({ message: "ping" })`），并可通过 `hub.api()` 查阅工具目录、在返回值中保留需要预览的图片文件对象。单次最多调用 16 次、并发 4 次、运行 60 秒。用 `file_id` 跨工具引用文件。本次生成或显式预览的图片按编号去重，最多附带 8 张、共 2 MiB。
+- **`run_code`**：在受限的异步脚本环境中串联多次调用（例如 `return await hub.bilibili.echo({ message: "ping" })`），并可通过 `hub.api()` 查阅工具目录、在返回值中保留需要预览的图片文件对象。单次最多调用 32 次、并发 4 次、运行 120 秒。用 `file_id` 跨工具引用文件。本次生成或显式预览的图片按编号去重，最多附带 8 张、共 2 MiB。
 
 ---
 

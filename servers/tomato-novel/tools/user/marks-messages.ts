@@ -444,10 +444,11 @@ async function upsertRemoteMarks(
   const stmts: D1PreparedStatement[] = [];
   for (const x of list) {
     const quote = cleanText(x?.para_content ?? x?.content ?? x?.text, 2000);
-    const note = cleanText(
-      x?.notes ?? x?.note ?? x?.note_text ?? x?.comment,
-      500,
-    );
+    const note = Array.from(
+      cleanText(x?.notes ?? x?.note ?? x?.note_text ?? x?.comment, 1000),
+    )
+      .slice(0, 500)
+      .join("");
     const modified = timestampMs(x.modify_time);
     const id = remoteMarkLocalId(bookId, String(x.bookmark_id));
     const kind =

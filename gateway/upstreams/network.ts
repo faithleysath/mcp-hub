@@ -29,16 +29,18 @@ export async function outbound(
   headers: Headers,
   body?: string,
   signal?: AbortSignal,
+  timeoutMs = 14000,
 ) {
   let url = endpoint(raw);
-  const timeout = AbortSignal.timeout(14000);
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
   for (let i = 0; i < 4; i++) {
     const res = await fetch(url, {
       headers,
       method: body === undefined ? "GET" : "POST",
       body: body ?? null,
       redirect: "manual",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      signal: deadline,
     });
     if (res.status < 300 || res.status >= 400) return res;
     await res.body?.cancel();
