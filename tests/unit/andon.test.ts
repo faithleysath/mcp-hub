@@ -291,6 +291,137 @@ it("derives private friction hints in read-only mode without flagging ordinary p
   db.close();
 });
 
+it.each([true, false])(
+  "aggregates only leaf costs and bounded private diagnostics (trigger=%s)",
+  async (trigger) => {
+    const { db } = fixture();
+    const marker = "MUSIC_U=sentinel Bearer sentinel";
+    const log =
+      db.prepare(`INSERT INTO call_logs(id,seq,parent_id,trace_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,duration_ms,req_bytes,res_bytes,created_at,d1_rows_read,delivery_status,flags,upstream_code,meta_json)
+  VALUES(?,?,?,'t','tomato-novel',?,'/mcp','oauth','g','test','ok',200,10,0,?,?,?,'ok',?,?,?)`);
+    const payload = db.prepare(
+      "INSERT INTO call_payloads(call_id,seq,spans_json,overflow_files_json,sizes_json,stored_bytes,created_at) VALUES(?,?,?,'[]','{}',1,1)",
+    );
+    let seq = 0;
+    for (let i = 0; i < 3; i++) {
+      const active = trigger || i < 2;
+      for (const parent of [true, false]) {
+        const id = (parent ? "root" : "leaf") + i;
+        const drift = [
+          { endpoint: marker, outcome: "shape" },
+          {
+            endpoint: "API-089",
+            outcome: trigger ? "shape" : "rejected",
+            [marker]: marker,
+          },
+        ];
+        log.run(
+          id,
+          ++seq,
+          parent ? null : "root" + i,
+          marker,
+          0,
+          i * 1000,
+          trigger ? 4000 : 2000,
+          active ? 8 : 0,
+          active ? "110001" : "301",
+          JSON.stringify({ drift }),
+        );
+        payload.run(
+          id,
+          seq,
+          JSON.stringify(active ? [{ stage: "tomato.device.register" }] : []),
+        );
+      }
+      log.run(
+        "page" + i,
+        ++seq,
+        null,
+        "page",
+        active ? 125000 : 100,
+        i * 1000,
+        0,
+        0,
+        null,
+        "{}",
+      );
+      log.run(
+        "slow" + i,
+        ++seq,
+        null,
+        "slow",
+        0,
+        500000 + i * 300001,
+        4000,
+        0,
+        "-460",
+        "{}",
+      );
+    }
+    db.exec("PRAGMA query_only=ON");
+    const { output } = await runAndon(
+      parseArgs(["friction", "--local"]),
+      (sql, local) => {
+        expect(local).toBe(true);
+        return db.prepare(sql).all() as Record<string, unknown>[];
+      },
+    );
+    db.close();
+    expect(output).not.toMatch(/sentinel|MUSIC_U|root|110001|slow/);
+    const hints = JSON.parse(output).hints;
+    if (!trigger) return expect(hints).toEqual([]);
+    const leaves = ["leaf0", "leaf1", "leaf2"];
+    expect(hints).toHaveLength(6);
+    expect(hints).toEqual(
+      expect.arrayContaining([
+        ...["do_cold_register", "degraded_spike", "upstream_code_cluster"].map(
+          (signal) => ({ signal, count: 3, call_ids: leaves }),
+        ),
+        {
+          signal: "contract_drift",
+          endpoint: "API-089",
+          count: 3,
+          call_ids: leaves,
+        },
+        {
+          signal: "pagination_thrash",
+          confidence: "possible",
+          count: 3,
+          value: 12000,
+          call_ids: leaves,
+        },
+        {
+          signal: "pagination_thrash",
+          confidence: "possible",
+          count: 3,
+          value: 0,
+          call_ids: ["page0", "page1", "page2"],
+        },
+      ]),
+    );
+  },
+);
+
+it("keeps the largest pagination read despite later cheap and zero-read calls", async () => {
+  const { friction } = await import("../../gateway/observability/friction");
+  const rows = [9000, 1000, 500, 2, 1, 1, 0, 0, 0, 0, 0].map(
+    (d1_rows_read, i) => ({
+      id: "page" + i,
+      service: "tomato-novel",
+      tool: "get_directory",
+      created_at: i * 1000,
+      d1_rows_read,
+    }),
+  );
+  const { hints } = await friction(rows);
+  expect(hints).toEqual([
+    expect.objectContaining({
+      signal: "pagination_thrash",
+      call_ids: expect.arrayContaining(["page0", "page1", "page2"]),
+    }),
+  ]);
+});
+
 it("links root-only spills to child ranges and distinguishes text recovery from metadata", async () => {
   const { db, DB } = fixture();
   const { payload } = await import("../../gateway/observability/payload");

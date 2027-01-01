@@ -1,3 +1,4 @@
+import { interpret } from "../../../shared/drift";
 import { endpoints } from "../protocol/endpoints";
 import { MusicError } from "../errors";
 import { createHash } from "node:crypto";
@@ -41,7 +42,15 @@ export async function trackDetails(c: NeteaseContext, ids: string[]) {
     { c: JSON.stringify(ids.map((id) => ({ id }))) },
     c.signal,
   );
-  return endpoints.tracks.contract.decode(raw, ids);
+  const contract = endpoints.tracks.contract;
+  return interpret(
+    c.anon.observe,
+    "tracks",
+    contract.wire,
+    raw,
+    () => contract.decode(raw, ids),
+    (rows) => !rows.length,
+  );
 }
 function privateDetail(c: NeteaseContext, id: string, signal: AbortSignal) {
   return user(c).api.request(
@@ -56,7 +65,17 @@ export async function checkOwner(
   signal: AbortSignal,
 ) {
   const raw = await privateDetail(c, id, signal);
-  if (endpoints.privatePlaylist.contract.decodeOwner(raw, id) !== user(c).id)
+  const contract = endpoints.privatePlaylist.contract;
+  if (
+    interpret(
+      user(c).api.observe,
+      "privatePlaylist",
+      contract.ownerWire,
+      raw,
+      () => contract.decodeOwner(raw, id),
+      () => false,
+    ) !== user(c).id
+  )
     throw new MusicError("NOT_OWNER");
 }
 async function playlistResponse(
@@ -68,9 +87,14 @@ async function playlistResponse(
   const raw = personal
     ? await privateDetail(c, id, signal)
     : await c.anon.request("playlist", { id, n: 100000, s: 0 }, signal);
+  const endpoint: "privatePlaylist" | "playlist" = personal
+    ? "privatePlaylist"
+    : "playlist";
   return {
     raw,
-    contract: endpoints[personal ? "privatePlaylist" : "playlist"].contract,
+    endpoint,
+    sink: personal ? user(c).api.observe : c.anon.observe,
+    contract: endpoints[endpoint].contract,
   };
 }
 export async function playlist(
@@ -79,12 +103,35 @@ export async function playlist(
   personal: boolean,
   signal = c.signal,
 ) {
-  const { raw, contract } = await playlistResponse(c, id, personal, signal);
-  return contract.decode(raw, id);
+  const { raw, contract, endpoint, sink } = await playlistResponse(
+    c,
+    id,
+    personal,
+    signal,
+  );
+  return interpret(
+    sink,
+    endpoint,
+    contract.wire,
+    raw,
+    () => contract.decode(raw, id),
+    (p) => !p.rows.length,
+  );
 }
 async function metadata(c: NeteaseContext, id: string, personal: boolean) {
-  const { raw, contract } = await playlistResponse(c, id, personal);
-  return contract.decodeMetadata(raw, id);
+  const { raw, contract, endpoint, sink } = await playlistResponse(
+    c,
+    id,
+    personal,
+  );
+  return interpret(
+    sink,
+    endpoint,
+    contract.metadataWire,
+    raw,
+    () => contract.decodeMetadata(raw, id),
+    (p) => !p.trackCount,
+  );
 }
 export async function owned(
   c: NeteaseContext,
@@ -216,8 +263,15 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
       },
       c.signal,
     );
-    const items = endpoints.intelligence.contract
-      .decode(data)
+    const contract = endpoints.intelligence.contract;
+    const items = interpret(
+      user(c).api.observe,
+      "intelligence",
+      contract.wire,
+      data,
+      () => contract.decode(data),
+      (rows) => !rows.length,
+    )
       .slice(0, limit)
       .map(({ song, recommended }) => ({
         ...card(song),

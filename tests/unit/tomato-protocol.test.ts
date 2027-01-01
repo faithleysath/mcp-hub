@@ -569,6 +569,57 @@ it("uses the fallback only on failure and keeps raw integer tokens through the d
     { item_id, summary: "乙" },
   ]);
 });
+it("retains summary and shelf diagnostics before consumers handle failure", async () => {
+  const replies = [
+    { code: 0, data: [{ item_id: 3, summary: "sentinel" }] },
+    { code: 0, data: {} },
+    { code: 0, data: { detail_list: [{ book_id: 8, book_name: "sentinel" }] } },
+  ];
+  const { ports } = mockPorts(
+    () => makeTrRes(200, JSON.stringify(replies.shift())),
+    { userJar: { sessionid: "fixture" } },
+  );
+  const events: unknown[] = [];
+  const engine = new TomatoProtocolEngine(
+    { ...ports, observe: (event) => events.push(event) },
+    AbortSignal.timeout(5000),
+  );
+  await expect(engine.pub.summaries("7", ["1"])).rejects.toThrow();
+  await engine.usr.shelfList("shelf", {});
+  await engine.usr.shelfList("enrich", { books: [{ book_id: "7" }] });
+  expect(events).toEqual([
+    { endpoint: "API-092", outcome: "semantic" },
+    { endpoint: "API-123", outcome: "shape" },
+    { endpoint: "API-130", outcome: "semantic" },
+  ]);
+});
+it("isolates throwing observers from valid and recovered reads", async () => {
+  const queue = [
+    { code: 0, data: { item_data_list: [] } },
+    { code: null },
+    { code: 0, data: { item_list: [] } },
+  ];
+  const { ports } = mockPorts(() =>
+    makeTrRes(200, JSON.stringify(queue.shift())),
+  );
+  let attempts = 0;
+  const pub = new TomatoProtocolEngine(
+    {
+      ...ports,
+      observe() {
+        attempts++;
+        throw Error("sentinel");
+      },
+    },
+    AbortSignal.timeout(5000),
+  ).pub;
+  expect((await pub.directory("7")).items).toEqual([]);
+  expect(await pub.directory("7")).toMatchObject({
+    viaFallback: true,
+    items: [],
+  });
+  expect(attempts).toBe(3);
+});
 it("preserves direct API-092 summary arrays", async () => {
   const data = [{ item_id: "777", summary: "example" }];
   const { ports } = mockPorts(() =>

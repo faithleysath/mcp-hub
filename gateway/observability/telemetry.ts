@@ -1,8 +1,10 @@
+import { collectDrift, type Drift } from "../../shared/drift";
 import type { Env } from "../env";
 export const flags = { swallowed: 1, retry: 2, limit: 4, degraded: 8 };
 export const deliveries = new WeakMap<Response, Telemetry>();
 export class Telemetry {
   details: Record<string, unknown> & {
+    drift?: Drift[];
     resources?: {
       r2_ops: number;
       class_a: number;
@@ -14,6 +16,7 @@ export class Telemetry {
       ai_tokens?: number;
     };
   } = {};
+  readonly observe = collectDrift(this.details);
   spans: {
     stage: string;
     offset_ms: number;

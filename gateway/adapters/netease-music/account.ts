@@ -29,7 +29,11 @@ export function account(env: Env) {
   })();
   const state = stateStore(env.NETEASE_DB);
   async function protocol() {
-    return createProtocol(new DirectFetchTransport(), await state.device());
+    return createProtocol(
+      new DirectFetchTransport(),
+      await state.device(),
+      env.trace?.telemetry?.observe,
+    );
   }
   async function workflow(signal: AbortSignal) {
     return accountWorkflow((await protocol()).account, signal);

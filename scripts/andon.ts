@@ -630,14 +630,20 @@ export async function runAndon(
   run: D1Runner = runWranglerD1,
   now = Date.now(),
 ): Promise<{ output: string; exported?: string }> {
-  if (cmd.kind === "friction")
-    return {
-      output: JSON.stringify(
-        await friction(run(frictionSql, cmd.local)),
-        null,
-        2,
-      ),
-    };
+  if (cmd.kind === "friction") {
+    const { notice, hints } = await friction(run(frictionSql, cmd.local));
+    const safe = hints.map(
+      ({ signal, call_ids, value, count, endpoint, confidence }) => ({
+        signal,
+        call_ids,
+        value,
+        count,
+        endpoint,
+        confidence,
+      }),
+    );
+    return { output: JSON.stringify({ notice, hints: safe }, null, 2) };
+  }
   if (cmd.kind === "list") {
     const rows = run(buildListSql(cmd.status, cmd.limit), cmd.local);
     return { output: JSON.stringify(rows, null, 2) };

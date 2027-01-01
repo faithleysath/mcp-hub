@@ -90,6 +90,22 @@ it.each([
   ]);
   expect(plan.tasks.flat()).toContain("tests/unit/codemode");
 });
+it("runs private export checks for both contract suites and maps offline scripts", () => {
+  for (const file of [
+    "servers/netease-music/protocol/contracts.ts",
+    "servers/tomato-novel/protocol/contracts.ts",
+    "tests/unit/openapi-export.test.ts",
+    "shared/drift.ts",
+  ])
+    expect(select([], [file]).tasks.flat()).toContain(
+      "tests/unit/openapi-export",
+    );
+  for (const file of ["scripts/export-openapi.ts", "scripts/andon.ts"]) {
+    const plan = select([], [file]);
+    expect(plan.full).toBe(true);
+    expect(plan.journeys.some((j) => j.paths.includes(file))).toBe(true);
+  }
+});
 it("keeps single-service selection narrow and the named journey complete", () => {
   for (const [file, suite] of [
     ["tests/fixtures/tomato/new.json", "tomato"],

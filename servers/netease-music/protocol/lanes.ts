@@ -1,3 +1,4 @@
+import { observe, type Observer } from "../../../shared/drift";
 import { MusicError } from "../errors";
 import { z } from "zod";
 import { decodeEnvelope, envelope } from "./contracts";
@@ -44,7 +45,11 @@ export function readCookies(lines: string[], guest = false) {
 // Tool calls create separate protocol instances. Only anonymous registration is shared.
 let guest:
   { deviceId: string; until: number; session: Promise<Visitor> } | undefined;
-export function createProtocol(transport: HttpTransport, device: Device) {
+export function createProtocol(
+  transport: HttpTransport,
+  device: Device,
+  sink?: Observer,
+) {
   async function send(
     endpoint: Endpoint,
     args: Input,
@@ -88,21 +93,46 @@ export function createProtocol(transport: HttpTransport, device: Device) {
           })
         : weapi(body);
     signal.throwIfAborted();
-    const reply = await transport.send(
-      {
+    let reply;
+    try {
+      reply = await transport.send(
+        {
+          endpoint,
+          id,
+          body: new URLSearchParams(payload).toString(),
+          cookie: recognition ? "" : cookie,
+        },
+        signal,
+      );
+    } catch (error) {
+      observe(
+        sink,
         endpoint,
-        id,
-        body: new URLSearchParams(payload).toString(),
-        cookie: recognition ? "" : cookie,
-      },
-      signal,
-    );
-    const data = decodeEnvelope(
-      "contract" in spec ? spec.contract.envelope : envelope,
-      reply.data,
-      endpoint === "qrPoll",
-    );
-    return { data, cookies: reply.cookies };
+        error instanceof MusicError &&
+          error.code === "INVALID_RESPONSE" &&
+          error.upstreamCode === undefined
+          ? "decode"
+          : "transport",
+      );
+      throw error;
+    }
+    try {
+      const data = decodeEnvelope(
+        "contract" in spec ? spec.contract.envelope : envelope,
+        reply.data,
+        endpoint === "qrPoll",
+      );
+      return { data, cookies: reply.cookies };
+    } catch (error) {
+      observe(
+        sink,
+        endpoint,
+        error instanceof MusicError && error.upstreamCode !== undefined
+          ? "rejected"
+          : "shape",
+      );
+      throw error;
+    }
   }
   async function register(): Promise<Visitor> {
     const { cookies } = await send(
@@ -116,6 +146,7 @@ export function createProtocol(transport: HttpTransport, device: Device) {
     return { MUSIC_A, ...(NMTID ? { NMTID } : {}) };
   }
   const anon: MusicApi<"anon"> = {
+    ...(sink ? { observe: sink } : {}),
     async request(endpoint, input, signal) {
       if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
       signal.throwIfAborted();
@@ -161,6 +192,7 @@ export function createProtocol(transport: HttpTransport, device: Device) {
     beforeWrite: (signal: AbortSignal) => Promise<void>,
   ): MusicApi<"user"> {
     return {
+      ...(sink ? { observe: sink } : {}),
       async request(endpoint, input, signal) {
         if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
         if (endpoint === "playback_url") {

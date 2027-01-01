@@ -1,6 +1,10 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { run } from "../../gateway/codemode";
+import { Telemetry } from "../../gateway/observability/telemetry";
+import { observedEndpoints, observe } from "../../shared/drift";
+import { MusicError } from "../../servers/netease-music/errors";
+import { trackDetails } from "../../servers/netease-music/tools/playlist";
 import { createProtocol } from "../../servers/netease-music/protocol/lanes";
 import { DirectFetchTransport } from "../../servers/netease-music/protocol/transport";
 import { createLeasePort } from "../../gateway/policy/leases";
@@ -876,6 +880,96 @@ it("reads the synthetic public and private playlists through protocol and handle
         ctx,
       ),
     ).toMatchObject({ lane: "user", items: [{ id, recommended: true }] });
+  } finally {
+    db.close();
+  }
+});
+it("tracks public and private playlist semantics and legal empty intelligence", async () => {
+  const { ctx, db } = setup();
+  const t = new Telemetry();
+  const protocol = createProtocol(
+    {
+      async send({ endpoint }) {
+        if (endpoint === "register")
+          return { data: { code: 200 }, cookies: ["MUSIC_A=fixture"] };
+        return {
+          data:
+            endpoint === "intelligence"
+              ? { code: "200", data: [] }
+              : { code: 200, playlist: { id: 8, trackCount: 0, trackIds: [] } },
+          cookies: [],
+        };
+      },
+    },
+    { deviceId: "drift-playlist", sDeviceId: "drift-playlist" },
+    t.observe,
+  );
+  ctx.anon = protocol.anon;
+  ctx.user!.api = protocol.user({ MUSIC_U: "fixture" }, async () => {});
+  try {
+    for (const personal of [false, true])
+      await expect(
+        handlers.get_playlist(
+          { playlist_id: "7", private: personal, view: "tracks" },
+          ctx,
+        ),
+      ).rejects.toThrow("INVALID_RESPONSE");
+    await handlers.get_playlist(
+      { playlist_id: "7", view: "intelligence", track_id: "1" },
+      ctx,
+    );
+    expect(t.details.drift).toEqual([
+      { endpoint: "playlist", outcome: "semantic" },
+      { endpoint: "privatePlaylist", outcome: "semantic" },
+      { endpoint: "intelligence", outcome: "empty" },
+    ]);
+  } finally {
+    db.close();
+  }
+});
+it("classifies transport, decoding, refusal, shape, semantics and empty without upstream values", async () => {
+  const { ctx, db } = setup();
+  const marker = "Cookie: MUSIC_U=sentinel Bearer sentinel";
+  const telemetry = new Telemetry();
+  const queue = [
+    new Error(marker),
+    new MusicError("INVALID_RESPONSE"),
+    { code: 250, message: marker },
+    { code: 200, songs: [{ [marker]: marker }] },
+    { code: 200, songs: [{ id: 2 }] },
+    { code: 200, songs: [] },
+  ];
+  ctx.anon = createProtocol(
+    {
+      async send({ endpoint }) {
+        if (endpoint === "register")
+          return { data: { code: 200 }, cookies: ["MUSIC_A=fixture"] };
+        const data = queue.shift();
+        if (data instanceof Error) throw data;
+        return { data, cookies: [] };
+      },
+    },
+    { deviceId: "drift", sDeviceId: "drift" },
+    telemetry.observe,
+  ).anon;
+  try {
+    for (let i = 0; i < 5; i++)
+      await expect(trackDetails(ctx, ["1"])).rejects.toThrow();
+    expect(await trackDetails(ctx, ["1"])).toEqual([]);
+    expect(telemetry.details.drift).toEqual(
+      ["transport", "decode", "rejected", "shape", "semantic", "empty"].map(
+        (outcome) => ({ endpoint: "tracks", outcome }),
+      ),
+    );
+    observe(telemetry.observe, marker, "shape");
+    for (const id of observedEndpoints) {
+      observe(telemetry.observe, id, "empty");
+      observe(telemetry.observe, id, "shape");
+    }
+    expect(telemetry.details.drift).toHaveLength(12);
+    expect(JSON.stringify(telemetry.details)).not.toMatch(
+      /sentinel|Cookie|Bearer|MUSIC_U/,
+    );
   } finally {
     db.close();
   }

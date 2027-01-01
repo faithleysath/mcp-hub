@@ -86,6 +86,9 @@ const codes = new Map<number, string>([
   [8821, "VERIFICATION_REQUIRED"],
   [250, "RISK_REJECTED"],
 ]);
+export function refusalCodes() {
+  return [...codes.keys()];
+}
 export function classify(http: number, code: number, reason?: string | number) {
   if (http === 429) return "RATE_LIMITED";
   if (http === 401) return "AUTH_EXPIRED";

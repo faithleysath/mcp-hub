@@ -5,6 +5,7 @@ import {
   decodeSummaries,
   requireJson,
 } from "./contracts";
+import { interpret, type Observer } from "../../../shared/drift";
 import { fetchProfile, type ProfileQuery } from "./profile";
 import { TomatoError, TomatoInputError } from "../errors";
 import {
@@ -84,6 +85,10 @@ function hasFulltextResults(tabs: unknown): boolean {
   });
 }
 
+function successObserver(sink: Observer | undefined, json: unknown) {
+  const code = asRecord(json).code;
+  return Number.isSafeInteger(code) && code !== 0 ? undefined : sink;
+}
 export class PublicRecipes extends BaseEngine {
   async search(
     mode: "search" | "suggest" | "hot" | "cue" | "character",
@@ -819,10 +824,15 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      const { data } = consume(
-        contracts["API-089"].wire,
-        requireJson(r, trace),
-        trace,
+      const json = requireJson(r, trace);
+      const wire = contracts["API-089"].wire;
+      const { data } = interpret(
+        successObserver(this.ports.observe, json),
+        "API-089",
+        wire,
+        json,
+        () => consume(wire, json, trace),
+        (value) => !value.data.item_data_list.length,
       );
       return {
         items: normalizeToc(data.item_data_list),
@@ -844,7 +854,15 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    const list = decodeFallback(requireJson(r2, trace), trace);
+    const json = requireJson(r2, trace);
+    const list = interpret(
+      successObserver(this.ports.observe, json),
+      "API-157",
+      contracts["API-157"].wire,
+      json,
+      () => decodeFallback(json, trace),
+      (rows) => !rows.length,
+    );
     return {
       items: normalizeToc(list),
       tocMd5: "",
@@ -890,7 +908,15 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    const data = decodeSummaries(requireJson(r, trace), itemIds, trace);
+    const json = requireJson(r, trace);
+    const data = interpret(
+      successObserver(this.ports.observe, json),
+      "API-092",
+      contracts["API-092"].wire,
+      json,
+      () => decodeSummaries(json, itemIds, trace),
+      (rows) => !rows.length,
+    );
     return { data, trace };
   }
 

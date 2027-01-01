@@ -232,7 +232,20 @@ export default {
           const html = `<p idx="0">${CHAPTER_SENTENCE}第一段内容足够长用于正文验收。</p><p idx="4">第二段带精确段落索引的正文宁姚在此。</p>`;
           return Response.json({ code: 0, data: { content: html } });
         }
+        if (p.includes("/directory/list/v1/"))
+          return Response.json({
+            code: 0,
+            data: { item_list: [{ id: "731", item_title: "fallback" }] },
+          });
         if (p.includes("/directory/all_items/v")) {
+          if (u.searchParams.get("book_id") === "7000000000000000001") {
+            const marker = "MUSIC_U=sentinel Bearer sentinel";
+            return Response.json({
+              code: 0,
+              data: { [marker]: marker, item_data_list: marker },
+              message: marker,
+            });
+          }
           const items = Array.from({ length: 6 }, (_, i) => ({
             item_id: String(9500000000000000000n + BigInt(i)),
             title: `归档章${i + 1}`,
@@ -647,6 +660,34 @@ it("runs QR start/poll/confirm over real DO RPC with encrypted jar and clean log
   expect(((await del2.json()) as any).upstream_logout).toBe("confirmed");
   expect(state.logoutCalls).toBe(1);
 }, 45_000);
+
+it("keeps a masked directory failure private across the DO boundary", async () => {
+  const { json, res } = await mcpCall(
+    "get_directory",
+    { book_id: "7000000000000000001" },
+    false,
+    true,
+  );
+  expect(json.result.structuredContent.chapters).toMatchObject([
+    { item_id: "731" },
+  ]);
+  expect(json.result._meta["dev.isok/tomato"]).toBeDefined();
+  expect(JSON.stringify(json)).not.toMatch(
+    /sentinel|MUSIC_U|drift|doTelemetry|"shape"/,
+  );
+  const id = res.headers.get("X-Call-Id");
+  const read = () =>
+    mainDb
+      .prepare("SELECT meta_json FROM call_logs WHERE id=?")
+      .bind(id)
+      .first<string>("meta_json");
+  await expect.poll(read).toBeTruthy();
+  const meta = (await read())!;
+  expect(JSON.parse(meta).drift).toEqual([
+    { endpoint: "API-089", outcome: "shape" },
+  ]);
+  expect(meta).not.toMatch(/sentinel|MUSIC_U|Bearer/);
+});
 
 it("serves MCP tools with versioned _meta, immutable R2 caching, FTS search and Code Mode bridge", async () => {
   const toolsList = await mf.dispatchFetch(origin + "/mcp/tomato-novel", {

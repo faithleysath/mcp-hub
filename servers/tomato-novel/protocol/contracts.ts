@@ -36,7 +36,8 @@ const summaries = z.union([
   z.array(entry),
   z
     .looseRecord(decimal, entry)
-    .refine((map) => !Object.hasOwn(map, "summary_item_data")),
+    .refine((map) => !Object.hasOwn(map, "summary_item_data"))
+    .meta({ not: { required: ["summary_item_data"] } }),
 ]);
 const book = z.looseObject({ book_id: id });
 const serialCount = z.union([z.int(), z.string()]).nullish();

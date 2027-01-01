@@ -30,6 +30,7 @@ export const suites = {
     "tests/unit/tomato-vault-qr",
   ],
   netease: [
+    "tests/unit/openapi-export",
     "tests/unit/fixture-hygiene",
     "tests/unit/migrations",
     "tests/integration/netease-workerd",
@@ -39,6 +40,7 @@ export const suites = {
     "tests/unit/codemode",
   ],
   tomato: [
+    "tests/unit/openapi-export",
     "tests/unit/fixture-hygiene",
     "tests/unit/codemode",
     "tests/integration/tomato-accounts",

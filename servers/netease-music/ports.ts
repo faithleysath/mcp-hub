@@ -2,6 +2,7 @@ import type { BusinessEndpoint, Input } from "./protocol/endpoints";
 import type { musicCache } from "./storage/cache";
 import type { snapshotStore } from "./storage/snapshots";
 export type MusicApi<L extends "anon" | "user"> = {
+  observe?: import("../../shared/drift").Observer;
   request(
     endpoint: BusinessEndpoint<L>,
     input: Input,

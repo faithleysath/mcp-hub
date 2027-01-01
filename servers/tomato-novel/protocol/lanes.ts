@@ -1,3 +1,5 @@
+import { observe, interpret, type Observer } from "../../../shared/drift";
+import { contracts, decodeShelf, decodeDetails } from "./contracts";
 import { TomatoError } from "../errors";
 import { asRecord } from "./json";
 import { b64decode } from "./crypto";
@@ -107,6 +109,7 @@ export type LaneReply = {
 };
 
 export type LaneRuntimePorts = {
+  observe?: Observer;
   transport: HttpTransport;
   getDevice: (
     kind: "maicy" | "j3",
@@ -363,6 +366,40 @@ async function runOnLane(
         : typeof record.code_i32 === "number"
           ? record.code_i32
           : null;
+    if (ports.observe && Object.hasOwn(contracts, spec.apiId)) {
+      const id = spec.apiId;
+      if (r.status !== 200) observe(ports.observe, id, "transport");
+      else if (json == null) observe(ports.observe, id, "decode");
+      else if (
+        (typeof code === "number" &&
+          Number.isSafeInteger(code) &&
+          code !== 0) ||
+        code === "103006"
+      )
+        observe(ports.observe, id, "rejected");
+      else if (id === "API-123" || id === "API-130") {
+        // Shelf consumers run outside the DO. Check here before returning the raw reply.
+        try {
+          interpret(
+            ports.observe,
+            id,
+            contracts[id].wire,
+            json,
+            () => {
+              if (id === "API-123") return decodeShelf(json, []);
+              const books = asRecord(spec.bodyObj).books;
+              const ids = Array.isArray(books)
+                ? books.map((book) => String(asRecord(book).book_id))
+                : [];
+              return decodeDetails(json, ids, []);
+            },
+            (rows) => !rows.length,
+          );
+        } catch {
+          /* The consumer owns fallback and error handling. */
+        }
+      }
+    }
     if (lane.kind === "user" && (r.status === 401 || Number(code) === 103006)) {
       if (ports.markUserExpired)
         await ports.markUserExpired(
@@ -403,6 +440,8 @@ async function runOnLane(
         )
       : await doHttp();
   } catch (e) {
+    if (!(e instanceof TomatoError && e.opts.reason === "expired"))
+      observe(ports.observe, spec.apiId, "transport");
     if (e instanceof TomatoError) {
       e.opts.trace = [...(e.opts.trace ?? []), `${spec.apiId}:${e.code}`];
       throw e;
