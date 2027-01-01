@@ -1155,7 +1155,7 @@ it("partitions upstream API IDs disjointly and keeps tool contracts strict", () 
   }
 
   const exclusive = Object.values(TOOL_API_IDS).flat();
-  const sets = [
+  const sets: ReadonlySet<(typeof ALL_UPSTREAM_IDS)[number]>[] = [
     new Set(exclusive),
     new Set(MODAL_API_IDS),
     new Set(PROTOCOL_API_IDS),

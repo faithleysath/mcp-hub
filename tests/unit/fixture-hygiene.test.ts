@@ -34,13 +34,7 @@ const paths = [
   ...tomato.map((k) => `tomato/contracts/${k}.json`),
   ...music.map((k) => `netease/${k}.json`),
 ];
-function unsafe(s: string) {
-  return (
-    /cookie|authorization|bearer\s|token|password|secret|session[_-]?id|music_[au]\b|csrf|api[_-]?key|private[_ -]?key|[\w.+-]+@[\w.-]+\.|\b1[3-9]\d{9}\b|\beyJ[\w-]+\.[\w-]+\.|[A-Za-z0-9+/=_-]{80,}/i.test(
-      s,
-    ) || /https?:\/\/(?!cdn\.example\.invalid\/\d+(?:["\s]|$))/i.test(s)
-  );
-}
+import { unsafe } from "../../scripts/contracts/hygiene";
 it("scans every fixture, including escaped values and unregistered files", () => {
   const files = readdirSync(root, { recursive: true, withFileTypes: true });
   const golden = [];

@@ -5,192 +5,213 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { observedEndpoints } from "../shared/drift";
 import { resourceId } from "../shared/contracts";
-import { ALL_UPSTREAM_IDS } from "../servers/tomato-novel/protocol/catalog-ids";
-import { contracts } from "../servers/tomato-novel/protocol/contracts";
 import { endpoints } from "../servers/netease-music/protocol/endpoints";
-import { channels, refusalCodes } from "../servers/netease-music/constants";
-
+import { refusalCodes } from "../servers/netease-music/constants";
+import {
+  variants,
+  contractKey,
+  describe,
+  type Service,
+  type Variant,
+} from "./contracts/registry";
 const dialect = "https://json-schema.org/draft/2020-12/schema";
-const playlist = z.looseObject({ id: resourceId, n: z.int(), s: z.int() });
-const requests = {
-  playlist,
-  privatePlaylist: playlist,
-  tracks: z.looseObject({
-    c: z.string().describe("JSON-encoded song ID records"),
-  }),
-  intelligence: z.looseObject({
-    type: z.literal("fromPlayOne"),
-    playlistId: resourceId,
-    songId: resourceId,
-    startMusicId: resourceId,
-    count: z.int(),
-  }),
-};
-const reasons = refusalCodes();
+const codes = refusalCodes();
 const refusalReason = {
   required: ["reason"],
-  properties: {
-    reason: { enum: ["captcha", ...reasons, ...reasons.map(String)] },
-  },
+  properties: { reason: { enum: ["captcha", ...codes, ...codes.map(String)] } },
 };
-const tested = [
-  "API-089",
-  "API-092",
-  "API-123",
-  "API-130",
-  "API-157",
-  "playlist",
-  "privatePlaylist",
-  "tracks",
-  "intelligence",
-];
-function schema(value: z.ZodType) {
-  return z.toJSONSchema(value, { io: "input", target: "draft-2020-12" });
-}
-function ref(id: string) {
-  return { $ref: `#/components/schemas/${id}` };
-}
 function sorted(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sorted);
   if (!value || typeof value !== "object") return value;
-  const obj = value as Record<string, unknown>;
   return Object.fromEntries(
-    Object.keys(obj)
-      .sort()
-      .map((k) => [k, sorted(obj[k])]),
+    Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => [k, sorted(v)]),
   );
 }
-export function route(path: string) {
-  const template = path.replace(/:(\w+)/g, "{$1}");
-  const parameters = Array.from(template.matchAll(/\{(\w+)\}/g), (m) => ({
-    in: "path",
-    name: m[1],
-    required: true,
-    schema: { type: "string", pattern: "^\\d{1,24}$" },
-  }));
+const ref = (id: string) => ({ $ref: `#/components/schemas/${id}` });
+const schema = (s: z.ZodType) =>
+  z.toJSONSchema(s, { io: "input", target: "draft-2020-12" });
+const atom = schema(resourceId);
+function component(s: z.ZodType) {
+  return JSON.parse(
+    JSON.stringify(schema(s), (key, value) =>
+      key === "$schema"
+        ? undefined
+        : value &&
+            typeof value === "object" &&
+            "anyOf" in value &&
+            JSON.stringify(value.anyOf) === JSON.stringify(atom.anyOf) &&
+            Object.keys(value).length === 1
+          ? ref("ResourceId")
+          : value,
+    ),
+  );
+}
+export function route(path: string, slots: readonly string[] = []) {
+  const template = path
+    .split("/")
+    .map((s) =>
+      s.startsWith(":") && slots.includes(s.slice(1)) ? `{${s.slice(1)}}` : s,
+    )
+    .join("/");
+  const parameters = slots.map((name) => {
+    if (!template.includes(`{${name}}`)) throw Error("Unknown path slot");
+    return {
+      in: "path",
+      name,
+      required: true,
+      schema: {
+        type: "string",
+        pattern: name === "userId" ? "^(?:2_)?\\d{1,24}$" : "^\\d{1,24}$",
+      },
+    };
+  });
   return { template, parameters };
 }
-type Entry = {
-  id: string;
-  path: string;
-  host: string;
-  method: string;
-  lane: string;
-  wire: z.ZodType;
-  encrypted: boolean;
-};
-export const entries: Entry[] = [
-  ...Object.values(contracts).map(({ route: r, wire }) => ({
-    id: r.apiId,
-    ...r,
-    wire,
-    encrypted: false,
-  })),
-  ...Object.entries(endpoints).flatMap(([id, e]) =>
-    "contract" in e
-      ? [
-          {
-            id,
-            path: `/${e.channel}/${e.path}`,
-            host: channels[e.channel],
-            method: "POST",
-            lane: e.lane,
-            wire: e.contract.wire,
-            encrypted: true,
-          },
-        ]
-      : [],
-  ),
-];
-export function document(reads = entries) {
-  const schemas: Record<string, unknown> = {};
+export const entries = variants.flatMap((v) =>
+  v.wire ? [{ ...v, wire: v.wire, encrypted: !!v.channel }] : [],
+);
+const key = (v: Variant) => [v.service, v.id, v.variant, v.lane].join("_");
+function coverage(selected: Variant[], exported: Variant[]) {
+  const ids = (vs: Variant[]) => [...new Set(vs.map((v) => v.id))].sort();
+  const live_verification: Record<string, number | Record<string, number>> = {
+    live_captured: 0,
+    live_empty_only: 0,
+    live_non_vip_tier: 0,
+    static_from_parser: 0,
+  };
+  const blockedReason: Record<string, number> = {};
+  for (const v of selected) {
+    const e = describe(v).evidence;
+    live_verification[e.status] = Number(live_verification[e.status]) + 1;
+    if (e.status === "static_from_parser")
+      blockedReason[e.blockedReason] =
+        (blockedReason[e.blockedReason] ?? 0) + 1;
+  }
+  return {
+    registered: ids(variants),
+    included: ids(selected),
+    excluded: ids(variants).filter((id) => !selected.some((v) => v.id === id)),
+    shaped: ids(selected.filter((v) => v.wire)),
+    runtime_enforced: ids(selected.filter((v) => v.decoder)),
+    fixture_tested: ids(selected.filter((v) => describe(v).fixture_tested)),
+    observed: ids(
+      selected.filter((v) => observedEndpoints.some((id) => id === v.id)),
+    ),
+    live_verification: { ...live_verification, blockedReason, unit: "variant" },
+    exported: ids(exported),
+    unresolved: ids(selected.filter((v) => !v.path)),
+    "observed-definition": "Passive instrumentation only.",
+  };
+}
+export function document(reads: Variant[] = variants) {
+  const schemas: Record<string, unknown> = {
+    ResourceId: atom,
+    TomatoEnvelope: schema(z.looseObject({ code: z.int() })),
+  };
   const paths: Record<string, Record<string, unknown>> = {};
-  const groups = new Map<string, Entry[]>();
-  const exported = new Set<string>();
-  for (const entry of [...reads].sort((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  const groups = new Map<string, Variant[]>();
+  const seen = new Set<string>();
+  for (const v of [...reads].sort((a, b) =>
+    key(a).localeCompare(key(b), "en"),
   )) {
-    const { id, method, path, wire, encrypted } = entry;
-    const key = method.toLowerCase() + " " + route(path).template;
-    const group = groups.get(key) ?? [];
+    if (!v.path || !v.method || !v.host) continue;
+    const k = v.method.toLowerCase() + " " + route(v.path, v.slots).template;
+    const group = groups.get(k) ?? [];
     if (
-      exported.has(id) ||
+      seen.has(key(v)) ||
       group.some(
-        (other) =>
-          other.lane === entry.lane ||
-          other.host !== entry.host ||
-          !encrypted ||
-          !other.encrypted ||
-          other.path !== path,
+        (x) =>
+          x.path !== v.path ||
+          x.channel !== v.channel ||
+          x.service !== v.service ||
+          (x.lane === v.lane && (x.variant === v.variant || x.id !== v.id)) ||
+          (x.host !== v.host && x.id !== v.id),
       )
     )
-      throw Error("OpenAPI route conflict: " + key);
-    group.push(entry);
-    groups.set(key, group);
-    exported.add(id);
-    const success = schema(wire);
-    schemas[id + "Success"] = success;
-    const envelope = encrypted
-      ? schema(endpoints[id as keyof typeof requests].contract.envelope)
-      : schema(z.looseObject({ code: z.int() }));
-    const refusedCode = {
-      not: { properties: { code: success.properties!.code } },
-    };
-    schemas[id + "Refusal"] = {
-      ...envelope,
-      anyOf: encrypted ? [refusedCode, refusalReason] : [refusedCode],
-    };
-    if (encrypted)
-      schemas[id + "Request"] = schema(requests[id as keyof typeof requests]);
+      throw Error("OpenAPI route conflict: " + k);
+    seen.add(key(v));
+    group.push(v);
+    groups.set(k, group);
   }
   for (const group of groups.values()) {
     const first = group[0]!;
-    const { template, parameters } = route(first.path);
-    const encrypted = first.encrypted;
-    const lanes = group.map(({ id, lane }) => {
+    const { template, parameters } = route(first.path!, first.slots);
+    const lanes = group.map((v) => {
+      const { id, lane, variant, wire, envelope, request } = v;
+      const base = {
+        id,
+        lane,
+        variant,
+        host: v.host,
+        state: describe(v).state,
+      };
+      const componentId = contractKey(v);
+      const views: Record<string, unknown> = {};
+      if (request) schemas[componentId + "Request"] = component(request);
+      const input = request
+        ? { "x-decoded-request": ref(componentId + "Request") }
+        : {};
+      if (!wire) return { ...base, ...input };
+      const success = component(wire);
+      schemas[componentId + "Success"] = success;
+      const refused = {
+        not: { properties: { code: success.properties.code } },
+      };
+      schemas[componentId + "Refusal"] = {
+        ...(envelope ? component(envelope) : ref("TomatoEnvelope")),
+        anyOf: envelope ? [refused, refusalReason] : [refused],
+      };
       const response = {
         oneOf: [
           {
-            ...ref(id + "Success"),
-            ...(encrypted ? { not: refusalReason } : {}),
+            ...ref(componentId + "Success"),
+            ...(envelope ? { not: refusalReason } : {}),
           },
-          ref(id + "Refusal"),
+          ref(componentId + "Refusal"),
         ],
       };
-      const variants: Record<string, unknown> = {};
       if (id === "playlist" || id === "privatePlaylist") {
-        schemas[id + "Metadata"] = schema(endpoints[id].contract.metadataWire);
-        variants.metadata = ref(id + "Metadata");
+        schemas[componentId + "Metadata"] = component(
+          endpoints[id].contract.metadataWire,
+        );
+        views.metadata = ref(componentId + "Metadata");
         if (id === "privatePlaylist") {
-          schemas[id + "Owner"] = schema(
-            endpoints.privatePlaylist.contract.ownerWire,
+          schemas[componentId + "Owner"] = component(
+            endpoints[id].contract.ownerWire,
           );
-          variants.owner = ref(id + "Owner");
+          views.owner = ref(componentId + "Owner");
         }
       }
       return {
-        id,
-        lane,
-        ...(encrypted
-          ? {
-              "x-decoded-request": ref(id + "Request"),
-              "x-decoded-response": response,
-              "x-consumer-views": variants,
-            }
+        ...base,
+        ...input,
+        ...(v.channel
+          ? { "x-decoded-response": response, "x-consumer-views": views }
           : { response }),
       };
     });
-    const response = "response" in lanes[0]! ? lanes[0].response : undefined;
-    const operation = {
-      operationId: group.map((e) => e.id).join("_"),
-      servers: [{ url: first.host }],
+    const responses = lanes.flatMap((l) =>
+      "response" in l && l.response
+        ? [l.response]
+        : "x-decoded-response" in l && l["x-decoded-response"]
+          ? [l["x-decoded-response"]]
+          : [],
+    );
+    const weapi = first.channel === "weapi";
+    const form = weapi
+      ? { params: { type: "string" }, encSecKey: { type: "string" } }
+      : { params: { type: "string", pattern: "^[0-9A-F]+$" } };
+    const encoded =
+      first.channel && first.id !== "fingerprint" && first.id !== "unifymatch";
+    (paths[template] ??= {})[first.method!.toLowerCase()] = {
+      operationId: group.map(key).join("__"),
+      servers: [...new Set(group.map((v) => v.host))].map((url) => ({ url })),
       parameters,
       "x-lanes": lanes,
       "x-direct-call": false,
-      description: encrypted
-        ? "Encrypted EAPI. Decoded business fields omit session and device headers. Success schemas cover structure only. Runtime checks identity, completeness and refusal reasons."
-        : "Read-only reference. Required signing or session context is omitted.",
-      ...(encrypted
+      ...(encoded
         ? {
             requestBody: {
               required: true,
@@ -198,10 +219,8 @@ export function document(reads = entries) {
                 "application/x-www-form-urlencoded": {
                   schema: {
                     type: "object",
-                    required: ["params"],
-                    properties: {
-                      params: { type: "string", pattern: "^[0-9A-F]+$" },
-                    },
+                    required: Object.keys(form),
+                    properties: form,
                   },
                 },
               },
@@ -210,76 +229,91 @@ export function document(reads = entries) {
         : {}),
       responses: {
         "200": {
-          description:
-            "Business success or refusal after decoding. Refusal takes precedence over success payload fields.",
-          content: encrypted
+          description: responses.length
+            ? "Decoded business payload. Refusal takes precedence."
+            : "Pending response contract.",
+          ...(responses.length
             ? {
-                "application/octet-stream": {
-                  schema: { type: "string", format: "binary" },
-                },
-                "application/json": {
-                  schema: {
-                    anyOf: lanes.map((lane) =>
-                      "x-decoded-response" in lane
-                        ? lane["x-decoded-response"]
-                        : lane.response,
-                    ),
-                  },
+                content: {
+                  ...(first.channel === "eapi"
+                    ? {
+                        "application/octet-stream": {
+                          schema: { type: "string", format: "binary" },
+                        },
+                      }
+                    : {}),
+                  "application/json": { schema: { anyOf: responses } },
                 },
               }
-            : { "application/json": { schema: response } },
+            : {}),
         },
       },
     };
-    (paths[template] ??= {})[first.method.toLowerCase()] = operation;
   }
-  const registered = [
-    ...new Set([...ALL_UPSTREAM_IDS, ...Object.keys(endpoints)]),
-  ].sort();
-  const shaped = entries.map((e) => e.id).sort();
-  const coverage = {
-    registered,
-    shaped,
-    "fixture-tested": [...tested].sort(),
-    observed: [...observedEndpoints].sort(),
-    exported: [...exported].sort(),
-    "observed-definition":
-      "Passive instrumentation installed, not evidence of live traffic.",
-    uncovered: registered
-      .filter((id) => !exported.has(id))
-      .map((id) => ({
-        id,
-        reason: shaped.includes(id) ? "not_exported" : "no_read_contract",
-      })),
-  };
   const body = {
     openapi: "3.1.0",
     jsonSchemaDialect: dialect,
     paths,
     components: { schemas },
-    "x-coverage": coverage,
+    "x-coverage": coverage(reads, [...groups.values()].flat()),
   };
-  const version = createHash("sha256")
-    .update(JSON.stringify(sorted(body)))
-    .digest("hex");
   return {
     ...body,
-    info: { title: "Private upstream read contracts", version },
+    info: {
+      title: "Private upstream contracts",
+      version: createHash("sha256")
+        .update(JSON.stringify(sorted(body)))
+        .digest("hex"),
+    },
   };
 }
-export function render() {
-  return JSON.stringify(sorted(document()), null, 2) + "\n";
+export function render(
+  format: "openapi" | "index" = "openapi",
+  service: Service | "all" = "all",
+) {
+  const selected = variants.filter(
+    (v) => service === "all" || service === v.service,
+  );
+  return (
+    JSON.stringify(
+      sorted(
+        format === "index"
+          ? {
+              variants: selected.map(describe),
+              "x-coverage": coverage(selected, selected),
+            }
+          : document(selected),
+      ),
+      null,
+      2,
+    ) + "\n"
+  );
 }
 if (import.meta.main) {
   const {
-    values: { out },
-  } = parseArgs({ options: { out: { type: "string" } } });
-  if (out === undefined) process.stdout.write(render());
+    values: { out, format = "openapi", service = "all" },
+  } = parseArgs({
+    options: {
+      out: { type: "string" },
+      format: { type: "string" },
+      service: { type: "string" },
+    },
+  });
+  if (
+    (format !== "openapi" && format !== "index") ||
+    (service !== "tomato" && service !== "netease" && service !== "all")
+  )
+    throw Error("Invalid format or service");
+  const data = render(format, service);
+  if (out === undefined) process.stdout.write(data);
   else {
     const path = resolve(out);
     const dest = join(realpathSync(dirname(path)), basename(path));
-    if (!dest.startsWith(realpathSync("/tmp") + "/"))
+    if (
+      !dest.startsWith(realpathSync("/tmp") + "/") ||
+      dest.startsWith(realpathSync(".") + "/")
+    )
       throw Error("--out requires a new file under /tmp/");
-    writeFileSync(dest, render(), { flag: "wx", mode: 0o600 });
+    writeFileSync(dest, data, { flag: "wx", mode: 0o600 });
   }
 }

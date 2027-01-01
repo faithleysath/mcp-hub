@@ -100,6 +100,10 @@
       "shared/d1.ts",
       "shared/drift.ts",
       "scripts/export-openapi.ts",
+      "scripts/contracts/",
+      "scripts/lib/alt-session.ts",
+      "scripts/alt-probe.ts",
+      "tests/unit/alt-tooling.test.ts",
       "tests/unit/openapi-export.test.ts",
       "tests/unit/fixture-hygiene.test.ts",
       "tests/unit/migrations.test.ts"

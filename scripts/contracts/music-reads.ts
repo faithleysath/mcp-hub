@@ -1,0 +1,62 @@
+import type {
+  BusinessEndpoint,
+  Input,
+} from "../../servers/netease-music/protocol/endpoints";
+export function musicReads(uid: string, song: string) {
+  const page = { limit: 5, offset: 0 };
+  const mine = { ...page, uid, id: uid };
+  const query = "钢琴";
+  return {
+    myProfile: { id: uid },
+    library: { uid, ...page },
+    level: {},
+    subcount: {},
+    vip: { userId: uid },
+    savedArtists: mine,
+    savedAlbums: mine,
+    savedMvs: { ...page, total: true },
+    savedPodcasts: mine,
+    cloud: page,
+    unread: {},
+    checkLiked: { trackIds: JSON.stringify([song]) },
+    follows: mine,
+    followers: { ...mine, userId: uid, time: "0", getcounts: "true" },
+    history: { uid, type: 1 },
+    recentTracks: { limit: 5 },
+    recentPlaylists: { limit: 5 },
+    recentAlbums: { limit: 5 },
+    recentPodcasts: { limit: 5 },
+    hot: { type: 1111 },
+    hotDetail: { id: 1 },
+    suggestions: { s: query },
+    suggest: { s: query, type: "1" },
+    search: { s: query, type: 1, ...page, total: true },
+    tracks: { c: JSON.stringify([{ id: song }]) },
+    lyrics: { id: song, lv: -1, kv: -1, tv: -1, rv: -1, yv: -1 },
+    charts: {},
+    playlist: { id: "3778678", n: 100000, s: 0 },
+    playlistDynamic: { id: "3778678" },
+    playlists: { ...page, cat: "全部", order: "hot", total: true },
+    highQuality: { cat: "全部", limit: 5, lasttime: 0 },
+    artists: { ...page, type: -1, area: -1, initial: -1 },
+    topArtists: { ...page, total: true },
+    artist: { id: "6452" },
+    artistBio: { id: "6452" },
+    artistAlbums: { ...page, id: "6452", total: true },
+    artistMvs: { ...page, artistId: "6452", total: true },
+    artistSongs: { ...page, id: "6452", order: "hot" },
+    newAlbums: { ...page, area: "ALL", total: true },
+    newSongs: { areaId: 0 },
+    styles: {},
+    podcastCategories: {},
+    podcasts: page,
+    topPodcasts: { ...page, type: 0 },
+    topPrograms: page,
+    topMvs: { ...page, area: "", total: true },
+    firstMvs: { area: "", limit: 5 },
+    publicUser: { id: uid },
+    publicPlaylists: { uid, ...page },
+  } satisfies Partial<
+    Record<BusinessEndpoint<"anon"> | BusinessEndpoint<"user">, Input>
+  >;
+}

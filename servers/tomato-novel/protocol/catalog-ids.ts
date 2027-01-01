@@ -1,4 +1,4 @@
-export const TOOL_API_IDS: Record<string, readonly string[]> = {
+const tools = {
   search_books: ["API-070", "API-071", "API-072", "API-073", "API-087"],
   discover_catalog: [
     "API-077",
@@ -62,7 +62,10 @@ export const TOOL_API_IDS: Record<string, readonly string[]> = {
   put_progress: ["API-142"],
   put_mark: ["API-168", "API-169"],
   manage_library: [],
-} as const;
+} as const satisfies Record<string, readonly string[]>;
+type ToolId = (typeof tools)[keyof typeof tools][number];
+export const TOOL_API_IDS: typeof tools & Record<string, readonly ToolId[]> =
+  tools;
 
 export const MODAL_API_IDS = [
   "API-146",
@@ -85,7 +88,9 @@ export const PROTOCOL_API_IDS = [
   "API-160",
 ] as const;
 
-export const ALL_UPSTREAM_IDS: readonly string[] = [
+export type TomatoId =
+  ToolId | (typeof MODAL_API_IDS)[number] | (typeof PROTOCOL_API_IDS)[number];
+export const ALL_UPSTREAM_IDS: readonly TomatoId[] = [
   ...Object.values(TOOL_API_IDS).flat(),
   ...MODAL_API_IDS,
   ...PROTOCOL_API_IDS,

@@ -1,0 +1,568 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  allowHost,
+  exclusive,
+  readSession,
+  SendGate,
+  WriteGuard,
+} from "../../scripts/lib/alt-session";
+import { observeShape, synthesize } from "../../scripts/contracts/synthesize";
+import { variants, fixture, describe } from "../../scripts/contracts/registry";
+import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
+import { DirectFetchTransport } from "../../servers/netease-music/protocol/transport";
+import { main } from "../../scripts/alt-probe";
+import * as local from "../../scripts/lib/alt-session";
+const canary = "SENSITIVE_CANARY_91";
+function offline() {
+  vi.stubEnv("CI", undefined);
+  vi.stubEnv("GITHUB_ACTIONS", undefined);
+}
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+it.each(variants.filter((v) => v.wire && describe(v).fixture_tested))(
+  "synthesizes the four cases from $id structure only",
+  (v) => {
+    const rows = parseBigIntJson(readFileSync(fixture(v), "utf8")) as unknown[];
+    expect(() => synthesize(observeShape(rows[1]), v)).toThrow(
+      "No full member evidence",
+    );
+    const json = synthesize(observeShape(rows[0]), v);
+    expect(json).toContain("9007199254740993");
+    expect(JSON.parse(json)).toHaveLength(4);
+  },
+);
+it("does not use playlist tags as full track evidence", () => {
+  const v = variants.find((v) => v.id === "privatePlaylist")!;
+  expect(() =>
+    synthesize(
+      observeShape({
+        code: 200,
+        playlist: { id: "1", trackCount: 0, trackIds: [], tags: ["x"] },
+      }),
+      v,
+    ),
+  ).toThrow("No full member evidence");
+});
+it("canonicalizes heterogeneous summary maps before choosing a representative", () => {
+  const v = variants.find((v) => v.id === "API-092")!;
+  const make = (data: unknown) => {
+    const shape = observeShape({ code: 0, data });
+    return JSON.stringify({ shape, json: synthesize(shape, v) });
+  };
+  expect(make({ 1001: { summary: "a" }, 2002: { content: "b" } })).toBe(
+    make({ 9999: { summary: "a" }, 1111: { content: "b" } }),
+  );
+});
+it("requires both write switches before reading local state", async () => {
+  offline();
+  for (const extra of [
+    ["--mode", "write-roundtrip"],
+    ["--allow-alt-write"],
+    ["--mode", "unknown"],
+  ])
+    await expect(main(["--service", "tomato", ...extra])).rejects.toThrow(
+      "precondition",
+    );
+});
+it("refuses CI before opening a file or sending", async () => {
+  const read = vi.spyOn(local, "readSession");
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(Error());
+  for (const [env, value] of [
+    ["CI", "1"],
+    ["CI", "true"],
+    ["GITHUB_ACTIONS", "1"],
+  ] as const) {
+    offline();
+    vi.stubEnv(env, value);
+    await expect(main(["--service", "tomato"])).rejects.toThrow("local only");
+    expect(read).not.toHaveBeenCalled();
+    expect(network).not.toHaveBeenCalled();
+    expect(() => readSession("tomato")).toThrow("local only");
+    const send = vi.fn();
+    await expect(
+      new SendGate("netease").send("https://music.163.com", send, vi.fn()),
+    ).rejects.toThrow("local only");
+    expect(send).not.toHaveBeenCalled();
+    read.mockClear();
+  }
+  offline();
+  expect(() => local.localOnly()).not.toThrow();
+});
+it("rejects unexpected origins even inside another recipe", async () => {
+  offline();
+  allowHost("tomato", "https://fanqienovel.com");
+  allowHost("netease", "https://music.163.com");
+  for (const host of [
+    "mcp.isok.dev",
+    "abc.workers.dev",
+    "api.cloudflare.com",
+    "evil.invalid",
+    "music.163.com.evil.invalid",
+    "music.163.com:8443",
+  ])
+    for (const service of ["netease", "tomato"] as const)
+      expect(() => allowHost(service, "https://" + host)).toThrow();
+  await exclusive(async () => {
+    await expect(exclusive(async () => {})).rejects.toThrow("busy");
+  });
+});
+it("accepts only private untracked regular files inside a private real directory", () => {
+  offline();
+  const cwd = process.cwd();
+  const repo = mkdtempSync(join(tmpdir(), "alt-test-"));
+  try {
+    process.chdir(repo);
+    execFileSync("git", ["init", "-q"]);
+    const dir = ".local/alt-sessions",
+      file = dir + "/tomato-session.json";
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const make = () => writeFileSync(file, "{}", { mode: 0o600 });
+    make();
+    expect(readSession("tomato")).toEqual({});
+    for (const path of [dir, file]) {
+      chmodSync(path, 0o777);
+      expect(() => readSession("tomato")).toThrow();
+      chmodSync(path, path === dir ? 0o700 : 0o600);
+    }
+    rmSync(file);
+    symlinkSync("/dev/null", file);
+    expect(() => readSession("tomato")).toThrow();
+    rmSync(file);
+    make();
+    execFileSync("git", ["add", "-f", file]);
+    expect(() => readSession("tomato")).toThrow();
+  } finally {
+    process.chdir(cwd);
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+it("blocks zero-iid shelf writes without acquiring a second lock or sending shelf traffic", async () => {
+  offline();
+  const exit = process.exitCode;
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const begin = vi.fn(),
+    end = vi.fn();
+  let report: any;
+  vi.spyOn(local, "capture").mockReturnValue({
+    run: "offline",
+    pending: () => false,
+    begin,
+    end,
+    save(name, data) {
+      if (name === "report") report = data;
+    },
+  });
+  vi.spyOn(local, "readSession").mockReturnValue({
+    jar: { sessionid: canary },
+    devices: { maicy: { device_id: "11", install_id: "12" } },
+  });
+  let clock = 1700000000000;
+  vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+  const mark = {
+    book_id: "11",
+    item_id: "22",
+    bookmark_id: "33",
+    is_public: false,
+  };
+  let present = false;
+  const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/search/tab/v"))
+      return Response.json({
+        code: 0,
+        data: [{ book_id: "11", book_name: "合成" }],
+      });
+    if (path.endsWith("/all_items/v"))
+      return Response.json({
+        code: 0,
+        data: { item_data_list: [{ item_id: "22", version: "v3" }] },
+      });
+    if (path.endsWith("/bookmark/add/")) present = true;
+    if (path.endsWith("/bookmark/del/")) present = false;
+    return Response.json({
+      code: 0,
+      data: { bookmark_data: present ? [mark] : [], del_count: 1 },
+    });
+  });
+  const args = ["--service", "tomato", "--mode", "write-roundtrip"];
+  try {
+    await main([...args, "--plan"]);
+    const plan = JSON.parse(String(stdout.mock.calls[0]![0]));
+    expect(begin).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    await main([...args, "--allow-alt-write"]);
+    for (const id of ["API-134", "API-135"]) {
+      expect(plan).toContainEqual(
+        expect.objectContaining({
+          id,
+          policy: "blocked(zero_device_placeholder)",
+        }),
+      );
+      expect(report.events).toContainEqual(
+        expect.objectContaining({
+          id,
+          status: "blocked(zero_device_placeholder)",
+        }),
+      );
+    }
+    expect(report.verified).toEqual(["bookmark"]);
+    expect(report.cleanup_pending).toBe(0);
+    expect(begin).toHaveBeenCalledTimes(1);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(
+      send.mock.calls
+        .map(([u]) => new URL(String(u)).pathname)
+        .filter(
+          (path) =>
+            path.includes("bookshelf") ||
+            path.includes("chase_book") ||
+            path.includes("read_history"),
+        ),
+    ).toEqual([]);
+  } finally {
+    process.exitCode = exit;
+  }
+});
+it("blocks missing or zero device context before signed and appRpc calls", async () => {
+  offline();
+  const saved: unknown[] = [];
+  let clock = 1700000000000;
+  vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(local, "capture").mockReturnValue({
+    run: "offline",
+    pending() {
+      throw Error("must not touch write lock");
+    },
+    begin() {
+      throw Error();
+    },
+    end() {
+      throw Error();
+    },
+    save(_, data) {
+      saved.push(data);
+    },
+  });
+  vi.spyOn(local, "readSession").mockReturnValue({
+    jar: { sessionid: canary },
+    devices: { maicy: { device_id: "0", install_id: "1" } },
+  });
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => Response.json({ code: 0, data: [] }));
+  await main(["--service", "tomato"]);
+  expect(send.mock.calls.map(([u]) => new URL(String(u)).pathname)).toEqual([
+    "/reading/ugc/feed/cell_data/v",
+  ]);
+  expect(JSON.stringify(saved)).toContain("blocked(missing_device_context)");
+});
+it("keeps the actual CLI report, errors and both streams independent of session and response values", async () => {
+  offline();
+  const exit = process.exitCode;
+  const saved: unknown[] = [];
+  const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  vi.spyOn(local, "capture").mockReturnValue({
+    run: "offline",
+    pending: () => false,
+    begin() {
+      throw Error("unexpected write");
+    },
+    end() {},
+    save(name, data) {
+      saved.push([name, data]);
+    },
+  });
+  const read = vi.spyOn(local, "readSession");
+  const fetch = vi.spyOn(globalThis, "fetch");
+  async function drive(value: string) {
+    saved.length = 0;
+    out.mockClear();
+    err.mockClear();
+    read.mockReturnValue({
+      jar: { sessionid: value },
+      devices: { maicy: { device_id: "11", install_id: "12" } },
+    });
+    fetch.mockClear();
+    fetch.mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/search/tab/v"))
+        return Response.json({
+          code: 0,
+          data: [{ book_id: "11", book_name: value }],
+        });
+      if (path.endsWith("/bookapi/detail/v"))
+        return Response.json({ code: 0, data: { book_name: value } });
+      if (path.endsWith("/all_items/v"))
+        return Response.json({
+          code: 0,
+          data: { item_data_list: [{ item_id: "22" }] },
+        });
+      if (path.endsWith("/all_infos/v"))
+        return Response.json({
+          code: 0,
+          data: [{ item_id: "22", version: "v3" }],
+        });
+      if (path.endsWith("/item_summary/mget/v"))
+        return Response.json({ code: 0, data: [] });
+      if (path.endsWith("/excerpt/list/v"))
+        return Response.json({ code: 0, data: { excerpt_data: [] } });
+      if (path === "/reading/bookapi/bookshelf/list/v1/")
+        return Response.json({
+          code: 0,
+          data: { [value]: value },
+          message: value,
+        });
+      return Response.json({ code: 0, data: {}, message: value });
+    });
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      clock += 2000;
+      return clock;
+    });
+    let clock = 1700000000000;
+    await main(["--service", "tomato"]);
+    const paths = fetch.mock.calls.map(([u]) => new URL(String(u)).pathname);
+    expect(paths[0]).toBe("/reading/ugc/feed/cell_data/v");
+    expect(paths.some((p) => p.includes("/highlight/"))).toBe(false);
+    expect(JSON.stringify(saved)).toContain("blocked(fallback_not_taken)");
+    const urge = fetch.mock.calls.find(([u]) =>
+      String(u).includes("/urge_update/"),
+    )!;
+    expect(new URL(String(urge[0])).searchParams.get("item_id")).toBe("22");
+    const counts = fetch.mock.calls.find(([u]) =>
+      String(u).includes("/idea/list/22/"),
+    )!;
+    expect(
+      JSON.parse(new TextDecoder().decode(counts[1]?.body as Uint8Array)),
+    ).toMatchObject({ item_version: "v3", item_id: "22" });
+    expect(paths.at(-1)).toBe("/reading/bookapi/bookshelf/list/v1/");
+    expect(paths.filter((p) => p === paths.at(-1))).toHaveLength(1);
+    return JSON.stringify([saved, out.mock.calls, err.mock.calls]);
+  }
+  try {
+    const first = await drive(canary);
+    expect(first).not.toContain(canary);
+    expect(first).toContain("WIRE_DRIFT");
+    expect(first).toBe(await drive("another_private_value"));
+    expect(fetch.mock.calls.length).toBeGreaterThan(1);
+  } finally {
+    process.exitCode = exit;
+  }
+});
+it.each([
+  [{ code: 200, reason: 8821 }, false],
+  [{ code: 200, body: { code: 999 } }, false],
+  [{ code: 200, body: { code: 502, message: "歌曲已存在" } }, true],
+  [
+    { code: 200, body: { code: 502, message: "歌曲已存在", reason: 8821 } },
+    false,
+  ],
+] as const)(
+  "limits cleanup after a protocol refusal %j",
+  async (data, allowed) => {
+    offline();
+    const exit = process.exitCode;
+    let locked = false;
+    let clock = 1700000000000;
+    vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+    const events: string[] = [];
+    let report: any;
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    vi.spyOn(local, "capture").mockReturnValue({
+      run: "offline",
+      pending: () => locked,
+      begin() {
+        locked = true;
+      },
+      end() {
+        locked = false;
+      },
+      save(name, value) {
+        if (name === "report") report = value;
+      },
+    });
+    vi.spyOn(local, "readSession").mockReturnValue({
+      account_id: "1",
+      credentials: { MUSIC_U: "synthetic" },
+      device: { deviceId: "test", sDeviceId: "test" },
+    });
+    const random = vi
+      .spyOn(crypto, "randomUUID")
+      .mockReturnValue("11111111-1111-1111-1111-111111111111");
+    vi.spyOn(DirectFetchTransport.prototype, "send").mockImplementation(
+      async (req) => {
+        const id = req.endpoint;
+        events.push(id);
+        const name = "私密验证-11111111";
+        const playlist = {
+          id: 2,
+          userId: 1,
+          privacy: 10,
+          trackCount: 0,
+          trackIds: [],
+          name: events.includes("rename") ? name + "-2" : name,
+          description: name,
+          tags: ["华语"],
+        };
+        const reply =
+          id === "editTracks"
+            ? data
+            : id === "library"
+              ? {
+                  code: 200,
+                  more: false,
+                  playlist: [{ specialType: 5, userId: 1, id: 3 }],
+                }
+              : { code: 200, profile: { userId: 1 }, playlist };
+        return { data: reply, cookies: [] };
+      },
+    );
+    try {
+      await main([
+        "--service",
+        "netease",
+        "--mode",
+        "write-roundtrip",
+        "--allow-alt-write",
+      ]);
+      expect(events).toEqual([
+        "myProfile",
+        "library",
+        "create",
+        "privatePlaylist",
+        "rename",
+        "description",
+        "tags",
+        "privatePlaylist",
+        "editTracks",
+        ...(allowed ? ["removePlaylist", "library"] : []),
+      ]);
+      expect(locked).toBe(!allowed);
+      expect(report.cleanup_pending).toBe(Number(!allowed));
+      expect(report.events.find((e: any) => e.id === "editTracks").status).toBe(
+        "refused",
+      );
+      expect(process.exitCode).toBe(1);
+    } finally {
+      random.mockRestore();
+      process.exitCode = exit;
+    }
+  },
+);
+it("trips before a caught failure can issue fallback traffic", async () => {
+  offline();
+  for (const code of [
+    103006, 301, -460, -462, 250, 405, 412, 429, 110001, 999,
+  ]) {
+    const gate = new SendGate("netease");
+    const send = vi.fn(async () => ({ code }));
+    const run = () =>
+      gate.send("https://music.163.com", send, (data) => ({
+        status: 200,
+        data,
+      }));
+    await expect(run().catch(run)).rejects.toThrow("circuit_broken");
+    expect(send).toHaveBeenCalledTimes(1);
+  }
+});
+it("reverses owned writes and latches unknown outcomes", async () => {
+  const order: string[] = [];
+  const guard = new WriteGuard({ begin() {}, end() {} });
+  const step = (name: string) => async () => {
+    order.push(name);
+  };
+  const spec = {
+    initial: step("initial"),
+    create: async () => {
+      order.push("create");
+      return "1";
+    },
+    owned: step("owned"),
+    exercise: async (_: string, defer: (undo: () => Promise<void>) => void) => {
+      defer(step("undo"));
+    },
+    remove: step("remove"),
+    verify: step("verify"),
+  };
+  const prior = new WriteGuard({ begin() {}, end() {}, pending: () => true });
+  await expect(prior.withOwnedResource(spec)).rejects.toThrow(
+    "cleanup_pending",
+  );
+  expect(order).toHaveLength(0);
+  await guard.withOwnedResource(spec);
+  expect(order).toEqual([
+    "initial",
+    "create",
+    "owned",
+    "undo",
+    "remove",
+    "verify",
+  ]);
+  await expect(
+    guard.withOwnedResource({
+      ...spec,
+      remove: async () => {
+        throw Error(canary);
+      },
+    }),
+  ).rejects.toThrow("cleanup_pending");
+  await expect(guard.withOwnedResource(spec)).rejects.toThrow(
+    "cleanup_pending",
+  );
+  expect(order.filter((x) => x === "create")).toHaveLength(2);
+});
+it("does not carry private values or dynamic keys into shapes, errors or fixtures", async () => {
+  offline();
+  const stdout = vi.spyOn(process.stdout, "write"),
+    stderr = vi.spyOn(process.stderr, "write");
+  const v = variants.find((v) => v.id === "API-089")!;
+  const run = (s: string) => {
+    const shape = observeShape({
+      code: 0,
+      data: {
+        item_data_list: [
+          { item_id: s, title: s, author: null, modify_time: 100 },
+          { item_id: s },
+          { item_id: s },
+        ],
+        [s]: s,
+      },
+    });
+    return JSON.stringify({ shape, fixture: synthesize(shape, v) });
+  };
+  const result = run(canary);
+  expect(result).toBe(run("another_private_value"));
+  expect(result).toContain("9007199254740993");
+  expect(result).toContain("1700000000");
+  expect(result).not.toContain(canary);
+  expect(() => synthesize(observeShape({ code: 0 }), v)).toThrow(
+    "Fixture validation",
+  );
+  const error = await new SendGate("tomato")
+    .send(
+      "https://fanqienovel.com",
+      async () => {
+        throw Error(canary);
+      },
+      vi.fn(),
+    )
+    .catch(String);
+  expect(
+    JSON.stringify([error, stdout.mock.calls, stderr.mock.calls]),
+  ).not.toContain(canary);
+});
