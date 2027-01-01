@@ -1294,7 +1294,8 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
   const marker = "synthetic-media-marker";
   let writes = 0,
     business = 0,
-    plays = 0;
+    plays = 0,
+    sdkMode: "normal" | "malformed" | "timeout" = "normal";
   const { mf, rpc, db, oauth } = await fixture(async (r) => {
     const path = new URL(r.url).pathname;
     business++;
@@ -1317,7 +1318,7 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
       });
     }
     if (path === "/weapi/msg/private/history")
-      return Response.json({
+      return Response.json(sdkMode === "malformed" ? { code: 200, msgs: {} } : {
         code: 200,
         more: false,
         msgs: [
@@ -1333,6 +1334,8 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
       return Response.json({ code: 400, data: false });
     if (path === "/weapi/playlist/create") {
       writes++;
+      if (sdkMode === "timeout")
+        return new Response(null, { status: 504, headers: { "Retry-After": "3" } });
       return new Response("invalid");
     }
     throw Error("unexpected upstream");
@@ -1549,6 +1552,75 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
     await expect.poll(()=>db.prepare("SELECT count(*) n FROM call_logs l JOIN call_payloads p ON l.id=p.call_id WHERE tool='manage_playlist' AND spans_json LIKE '%music.lock.acquired%'").first("n")).toBe(2);
     expect(plays).toBe(2);
     expect(writes).toBe(2);
+    const cases = [
+      {
+        slug: "tomato-novel", read: "search_books", write: "post_community",
+        args: { query: "sdk", limit: 3 },
+        expected: { books: ["7422707296066604000", "7422707296066604001", "7422707296066604002"].map(book_id => ({ book_id })) },
+      },
+      {
+        slug: service, read: "get_track", write: "manage_playlist", args: input,
+        expected: { playback: [{ id: "5" }, { id: "7", status: "missing" }] },
+      },
+    ];
+    for (const route of ["/mcp", ...cases.map(c => "/mcp/" + c.slug)]) {
+      const root = route === "/mcp";
+      const client = new Client({ name: "business", version: "1" });
+      let retry: string | null | undefined;
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(origin + route), {
+          requestInit: { headers: oauth(route) },
+          fetch: async (url, init) => {
+            const response = await mf.dispatchFetch(String(url), init as any);
+            retry = response.headers.get("Retry-After");
+            return response as any;
+          },
+        }));
+        const { tools } = await client.listTools();
+        const check = (name: string, readOnlyHint: boolean) =>
+          expect(tools.find(t => t.name === name)?.annotations).toMatchObject({ readOnlyHint });
+        if (root) {
+          check("search_tools", true);
+          check("run_code", false);
+        }
+        const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+        await expect(call("unknown_business_tool", {})).rejects.toMatchObject({ code: -32602 });
+        for (const { slug, read, write, args, expected } of cases) {
+          if (root) {
+            const page = await call("search_tools", { service: slug, tool: read, detail: true });
+            expect(page.structuredContent).toMatchObject({ items: [{ id: slug + "." + read }] });
+          } else if (route === "/mcp/" + slug) {
+            check(read, true);
+            check(write, false);
+            expect((await rpc(route, oauth("/mcp"), read, args)).status).toBe(401);
+            expect((await rpc("/mcp", oauth(route))).status).toBe(401);
+          } else continue;
+          const result = root ? await call("run_code", {
+            code: `return await hub.call("${slug}","${read}",${JSON.stringify(args)})`,
+          }) : await call(read, args);
+          expect(result.isError).not.toBe(true);
+          expect(result.structuredContent).toMatchObject(root ? { value: expected } : expected);
+        }
+        if (route !== path) continue;
+        sdkMode = "malformed";
+        const malformed = await call("list_messages", { view: "private_history", uid: "6" });
+        expect(malformed.isError).toBe(true);
+        expect(malformed.structuredContent).toBeUndefined();
+        sdkMode = "timeout";
+        const before = business;
+        const invalid = await call("manage_playlist", { action: "delete", playlist_id: "123" });
+        expect(invalid.isError).toBe(true);
+        expect(business - before).toBe(0);
+        const uncertain = await call("manage_playlist", { action: "create", name: "fixture" });
+        expect(uncertain.isError).toBe(true);
+        expect(business - before).toBe(1);
+        expect(writes).toBe(3);
+        expect(retry).toBeNull();
+        expect(JSON.stringify(uncertain.content)).toContain("写入结果未确认");
+      } finally {
+        await client.close();
+      }
+    }
     for (const [database, tables] of [
       [
         music,

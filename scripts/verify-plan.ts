@@ -2,10 +2,15 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { URL } from "node:url";
 
+const codeMode = [
+  "tests/unit/codemode.test.ts",
+  "tests/unit/codemode-eval.test.ts",
+  "tests/unit/codemode-model.test.ts",
+];
 export const suites = {
   discovery: [
     "tests/unit/discovery-contracts",
-    "tests/unit/codemode",
+    ...codeMode,
     "tests/unit/prompt-localization",
     "tests/unit/phase2",
     "tests/unit/protocol",
@@ -39,13 +44,13 @@ export const suites = {
     "tests/unit/netease-music",
     "tests/unit/netease-cache-epoch-model",
     "tests/integration/netease-accounts",
-    "tests/unit/codemode",
+    ...codeMode,
   ],
   tomato: [
     "tests/unit/alt-tooling",
     "tests/unit/openapi-export",
     "tests/unit/fixture-hygiene",
-    "tests/unit/codemode",
+    ...codeMode,
     "tests/integration/tomato-accounts",
     "tests/integration/tomato-capabilities",
     "tests/integration/tomato-handlers",
@@ -71,7 +76,7 @@ export const suites = {
   files: [
     "tests/unit/tool-effects",
     "tests/unit/netease-music",
-    "tests/unit/codemode",
+    ...codeMode,
     "tests/unit/files",
     "tests/unit/fetch-file",
     "tests/unit/http",

@@ -25,6 +25,8 @@ description: 验证 MCP Hub 的 Worker、OAuth、单挂服务、存储与门户�
 
 门户改动另执行 `npm run build`，用 `python3 -m http.server 0 --bind 127.0.0.1 --directory dist` 在独立终端启动，只使用该进程打印的回环端口。静态预览检查 `/`、`/servers/`、`/servers/tomato-novel.html`、`/account.html`，生产路由见索引。核对 dist 实际文件名。桌面与窄屏检查布局、键盘焦点、控制台和资源加载。详情点 `#open-account`，等待 `#manage[open]` 和可见状态，关闭后等 open 消失。静态服务缺少 API 和无扩展名路由，需用隔离浏览器模拟本人接口或单独运行账号集成组，不能据静态页宣称登录成功。不用固定睡眠，不复用本人会话。
 
+仅本机可选，永不进 CI。另获联网授权后，用 `.local/alt-sessions/` 中的专用测试账号执行 `node_modules/.bin/tsx scripts/alt-probe.ts --service tomato --mode readonly`，网易云改用 `--service netease`。绝不使用生产主号。存在未解决的清理锁时停止，不碰锁、不运行探针。离线全验无需会话。
+
 ## Evidence
 
 将命令、退出码、命中规则和未覆盖项记在 `/tmp`。发现旅程在 workerd 内分别断言 JSON-RPC 响应与结构化页字节数。按旅程另存动作前后状态码、模拟写入和隔库比对结果、视口与脱敏截图。只留白名单，禁止请求体、Cookie、令牌、签名链接、个人资料和原始库内容。

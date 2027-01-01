@@ -20,6 +20,7 @@
       "servers/files/manifest.ts",
       "tests/unit/codemode.test.ts",
       "tests/unit/codemode-eval.test.ts",
+      "tests/unit/codemode-model.test.ts",
       "tests/unit/phase2.test.ts",
       "tests/unit/prompt-localization.test.ts",
       "tests/unit/protocol.test.ts",
@@ -28,7 +29,7 @@
       "tests/unit/discovery-contracts.test.ts"
     ],
     "entry": "/mcp",
-    "drive": "列工具，逐页 search_tools，用 run_code 调 ai.echo，与 /mcp/ai 短名对照。在网易云单挂逐一调用伴随的六个文件工具，验证同一配额、跨资源拒绝、番茄隔离和根目录无重复。在 workerd 中按网易云音乐筛选紧凑页，遍历详情页并逐项查详情。核对听歌识曲、文字搜歌、消息与云盘工具的发现结果、关键词、读写注解、单挂解析链接、结构化页和完整响应字节数。通过根入口与单挂读取模拟私信，确认摘要脱敏且绕过缓存。核对六档协议的调用编号、响应头、现代元数据与图片顺序。用沙箱读取调用历史，关联异常及绕路编号上报，跨入口读取应被拒绝，普通日志轮转后仍可分段查看冻结原文",
+    "drive": "列工具，逐页 search_tools，用 run_code 调 ai.echo，与 /mcp/ai 短名对照。用官方 SDK 比对根与单挂的番茄书目和网易云播放顺序，核对溢出、写入与重放边界。在网易云单挂逐一调用伴随的六个文件工具，验证同一配额、跨资源拒绝、番茄隔离和根目录无重复。在 workerd 中按网易云音乐筛选紧凑页，遍历详情页并逐项查详情。核对听歌识曲、文字搜歌、消息与云盘工具的发现结果、关键词、读写注解、单挂解析链接、结构化页和完整响应字节数。通过根入口与单挂读取模拟私信，确认摘要脱敏且绕过缓存。核对六档协议的调用编号、响应头、现代元数据与图片顺序。用沙箱读取调用历史，关联异常及绕路编号上报，跨入口读取应被拒绝，普通日志轮转后仍可分段查看冻结原文",
     "expect": "根依次列出 search_tools、run_code、inspect_calls、report_andon，单挂末尾有两个平台工具，翻至末页无重漏，回显业务字段相同，停用项不可见",
     "checks": [
       "discovery",
@@ -99,6 +100,8 @@
     "paths": [
       "shared/d1.ts",
       "shared/drift.ts",
+      "tests/support/model-check.ts",
+      "tests/integration/harness.ts",
       "scripts/export-openapi.ts",
       "scripts/contracts/",
       "scripts/lib/alt-session.ts",
@@ -109,7 +112,7 @@
       "tests/unit/migrations.test.ts"
     ],
     "entry": "/mcp/tomato-novel · /mcp/netease-music · inspect_calls · report_andon",
-    "drive": "用固定种子合成 454 本书架、500 至 2,000 章目录和 2,000 首歌单，核对完整翻页、冷热行读写、换绑隔离和设备恢复。读取目录、跨批取章并归档，再查询书库和写入回执。用储物柜录音检查识曲选段、引擎、无 Cookie 请求和无匹配结果。在 /mcp/netease-music 模拟两千首歌单过滤、缓存迟到回填、双实例锁、写前快照失败、外部编辑拒撤、批删确认和写后超时。用模拟数据检查六种消息视图的分页、脱敏与零缓存，核对云盘匹配和取消、删除确认及上限、本人私密歌单公开确认与缓存失效。模拟私密建单、红心归属和日推负反馈。仅用夹具从储物柜读取图片和音频，核对封面归属、头像与上传确认、上传失败中止、无自动外链和单集点赞风控拒绝后不重放。核对三个库的哨兵和定时清理独立执行。核对安灯冻结、调用分段与交付回执。在迁移后的合成私库只读执行 friction，验证嵌套调用去重和回退前漂移。离线导出私有 OpenAPI 并用双校验器核对九条契约",
+    "drive": "用固定种子合成 454 本书架、500 至 2,000 章目录和 2,000 首歌单，核对完整翻页、冷热行读写、换绑隔离和设备恢复。读取目录、跨批取章并归档，再查询书库和写入回执。用储物柜录音检查识曲选段、引擎、无 Cookie 请求和无匹配结果。在 /mcp/netease-music 模拟两千首歌单过滤、缓存迟到回填、双实例锁、写前快照失败、外部编辑拒撤、批删确认和写后超时。用模拟数据检查六种消息视图的分页、脱敏与零缓存，核对云盘匹配和取消、删除确认及上限、本人私密歌单公开确认与缓存失效。模拟私密建单、红心归属和日推负反馈。仅用夹具从储物柜读取图片和音频，核对封面归属、头像与上传确认、上传失败中止、无自动外链和单集点赞风控拒绝后不重放。核对三个库的哨兵和定时清理独立执行。核对安灯冻结、调用分段与交付回执。在迁移后的合成私库只读执行 friction，验证嵌套调用去重和回退前漂移。核对 Index 的 224 个编号，按注册表分列未解析项和经 Zod 与 Ajv 校验的 OpenAPI 契约与夹具，单列 Tier-1 运行时覆盖",
     "expect": "结果有序，断连后核对写入，隔库哨兵不变",
     "checks": [
       "tomato",
@@ -128,7 +131,6 @@
         "tests/unit/tomato-do.test.ts",
         "tests/unit/tomato-do-model.test.ts",
         "tests/unit/tomato-cache-epoch-model.test.ts",
-        "tests/support/model-check.ts",
         "tests/support/tomato-device.ts",
         "tests/unit/tomato-expansion.test.ts",
         "tests/unit/tomato-golden-parsers.test.ts",

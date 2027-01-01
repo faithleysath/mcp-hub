@@ -2,6 +2,8 @@ import { it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  readdirSync,
+  readFileSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -88,7 +90,12 @@ it.each([
   expect(plan.journeys.filter((j) => j.selected).map((j) => j.id)).toEqual([
     id,
   ]);
-  expect(plan.tasks.flat()).toContain("tests/unit/codemode");
+  expect(plan.tasks.flat()).toEqual(
+    expect.arrayContaining([
+      "tests/unit/codemode.test.ts",
+      "tests/unit/codemode-model.test.ts",
+    ]),
+  );
 });
 it("runs private export checks for both contract suites and maps offline scripts", () => {
   for (const file of [
@@ -104,6 +111,49 @@ it("runs private export checks for both contract suites and maps offline scripts
     const plan = select([], [file]);
     expect(plan.full).toBe(true);
     expect(plan.journeys.some((j) => j.paths.includes(file))).toBe(true);
+  }
+});
+it("maps every offline contract and fixture and keeps the journey index in sync", () => {
+  const root = ".agents/skills/verify-mcp-hub/features";
+  const ids = mapping.map((f) => f.id).sort();
+  const files = readdirSync(root).filter(
+    (f) => f.endsWith(".md") && f !== "README.md",
+  );
+  expect(files.sort()).toEqual(ids.map((id) => id + ".md"));
+  const index = readFileSync(join(root, "README.md"), "utf8");
+  expect(
+    [...index.matchAll(/\]\(([^)]+\.md)\)/g)].map((m) => m[1]).sort(),
+  ).toEqual(files);
+  const paths = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      "scripts/contracts",
+      "tests/fixtures",
+      "tests/support/model-check.ts",
+      "tests/support/tomato-device.ts",
+      "scripts/alt-probe.ts",
+      "scripts/lib/alt-session.ts",
+    ],
+    { encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(Boolean);
+  for (const file of paths) {
+    const plan = select([], [file]);
+    expect(
+      plan.journeys.find((j) => j.id === "business-persistence")?.paths.length,
+      file,
+    ).toBeGreaterThan(0);
+    if (file.startsWith("tests/fixtures/")) {
+      expect(plan.checks, file).toEqual([file.split("/")[2]]);
+      expect(plan.tasks.flat(), file).toContain("tests/unit/openapi-export");
+    } else expect(plan.full, file).toBe(true);
   }
 });
 it("keeps single-service selection narrow and the named journey complete", () => {

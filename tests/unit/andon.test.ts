@@ -10,6 +10,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fixture } from "./db";
+import { recorder } from "../../gateway/logs";
+import type { Env } from "../../gateway/env";
+import { TomatoProtocolEngine } from "../../servers/tomato-novel/protocol/engine";
+import { makeDeviceProfile } from "../../servers/tomato-novel/protocol/device";
+import { trRes } from "../support/tomato-device";
 import { pack } from "../../gateway/observability/gzip";
 import {
   buildCloseSql,
@@ -209,6 +214,120 @@ it("builds safe SQL literals and wrangler CLI invocations", () => {
   expect(() => parseD1Json('[{"success":false,"error":"boom"}]')).toThrow(
     /boom/,
   );
+});
+
+it("retains only structural and semantic drift after successful recovery through the private recorder", async () => {
+  const { db, DB } = fixture();
+  const pending: Promise<unknown>[] = [];
+  const ctx = {
+    waitUntil: (p: Promise<unknown>) => pending.push(p),
+  } as unknown as ExecutionContext;
+  const device = {
+    ...makeDeviceProfile(),
+    device_id: "1",
+    install_id: "2",
+    keyBytes: new Uint8Array(16),
+    keyver: 1,
+  };
+  const ids: string[] = [];
+  try {
+    for (const scenario of ["shape", "semantic", "refusal", "empty", "throw"]) {
+      const log = recorder({ DB } as Env, ctx, "/mcp", scenario);
+      const call = log.begin(
+        "tomato-novel",
+        "get_book",
+        {},
+        { id: "g", kind: "oauth", label: "test" },
+      );
+      ids.push(call.call_id);
+      const fallback = {
+        code: 0,
+        data: { item_list: [{ id: 9, item_title: "chapter" }] },
+      };
+      const replies =
+        scenario === "semantic"
+          ? [
+              { code: 0, data: [{ item_id: 3, summary: "wrong chapter" }] },
+              {
+                code: 0,
+                data: { item_data_list: [{ item_id: 9, title: "chapter" }] },
+              },
+            ]
+          : scenario === "empty"
+            ? [{ code: 0, data: { item_data_list: [] } }]
+            : [
+                scenario === "refusal"
+                  ? { code: 110001 }
+                  : { code: 0, data: {} },
+                fallback,
+              ];
+      let observed = 0;
+      const { pub } = new TomatoProtocolEngine(
+        {
+          transport: {
+            async send() {
+              return trRes(200, JSON.stringify(replies.shift()));
+            },
+          },
+          getDevice: async () => device,
+          getUserSession: async () => ({
+            status: "unbound",
+            jar: {},
+            epoch: 1,
+          }),
+          saveUserJar: async () => {},
+          observe(event) {
+            observed++;
+            if (scenario === "throw") throw Error("observer");
+            call.telemetry.observe(event);
+          },
+        },
+        AbortSignal.timeout(5000),
+      );
+      if (scenario === "semantic")
+        await expect(pub.summaries("7", ["9"])).rejects.toThrow();
+      const result = await pub.directory("7");
+      expect(result.items.map((i) => i.item_id)).toEqual(
+        scenario === "empty" ? [] : ["9"],
+      );
+      if (["shape", "throw", "refusal"].includes(scenario))
+        expect(result.viaFallback).toBe(true);
+      if (scenario === "throw") expect(observed).toBe(1);
+      if (scenario === "semantic")
+        expect(call.telemetry.details.drift).toEqual([
+          { endpoint: "API-092", outcome: "semantic" },
+        ]);
+      call.commit(Response.json(result), 0, 0, undefined, false, result);
+      await Promise.all(pending.splice(0));
+    }
+    db.exec("PRAGMA query_only=ON");
+    expect(
+      db.prepare("SELECT count(*) n FROM call_logs WHERE status='ok'").get()?.n,
+    ).toBe(5);
+    const { output } = await runAndon(
+      parseArgs(["friction", "--local"]),
+      (sql, local) => {
+        expect(local).toBe(true);
+        return db.prepare(sql).all() as Record<string, unknown>[];
+      },
+    );
+    expect(JSON.parse(output).hints).toEqual([
+      {
+        signal: "contract_drift",
+        endpoint: "API-089",
+        count: 1,
+        call_ids: [ids[0]],
+      },
+      {
+        signal: "contract_drift",
+        endpoint: "API-092",
+        count: 1,
+        call_ids: [ids[1]],
+      },
+    ]);
+  } finally {
+    db.close();
+  }
 });
 
 it("derives private friction hints in read-only mode without flagging ordinary pages or a single typo", async () => {
