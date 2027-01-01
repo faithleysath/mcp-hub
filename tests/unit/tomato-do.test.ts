@@ -55,6 +55,8 @@ vi.mock("../../gateway/policy/library", () => ({
 
 import { TomatoRuntimeDO } from "../../gateway/adapters/tomato/runtime-do";
 import {
+  executeLaneCall,
+  makePublicLane,
   executeUserLaneCall,
   type LaneRuntimePorts,
 } from "../../servers/tomato-novel/protocol/lanes";
@@ -215,7 +217,7 @@ function makeHarness() {
   const fakeT = buildFakeTransport();
   const runtime = new TomatoRuntimeDO(
     ctx as unknown as DurableObjectState,
-    { TOMATO_DB: env.TOMATO_DB, LIBRARY: env.LIBRARY } as any,
+    env as any,
   );
   (runtime as any).transport = fakeT;
   const getAlarm = () => alarm;
@@ -235,6 +237,80 @@ function scanDoTables(doDb: DatabaseSync): string {
     .map((t) => JSON.stringify(doDb.prepare(`SELECT * FROM ${t.name}`).all()))
     .join("\n");
 }
+
+function restart(h: ReturnType<typeof makeHarness>, rotate = false) {
+  const env = rotate
+    ? { ...h.env, CREDENTIAL_ENC_KEY: Buffer.alloc(32, 7).toString("base64") }
+    : h.env;
+  const runtime = new TomatoRuntimeDO(h.ctx as any, env as any);
+  const transport = buildFakeTransport();
+  (runtime as any).transport = transport;
+  const send = vi.spyOn(transport, "send");
+  return {
+    runtime,
+    registrations: () => send.mock.calls.filter(([r]) => r.url.includes("device_register")).length,
+  };
+}
+
+it("restores a sealed device after restart without registering or disclosing its identity", async () => {
+  const h = makeHarness();
+  const req = {
+    target: "pub" as const, method: "readChapter",
+    args: ["7422707296066604094", "7777777777777777777"],
+    trace: { trace_id: "t", call_id: "c" },
+  };
+  expect((await h.runtime.invokeMethod(req)).ok).toBe(true);
+  const cold = restart(h);
+  const result = await cold.runtime.invokeMethod(req);
+  expect(result.ok).toBe(true);
+  expect(cold.registrations()).toBe(0);
+  const phases = result.doTelemetry!.phases;
+  expect(phases).toContainEqual(expect.objectContaining({ stage: "device.lookup", memory_hit: false }));
+  expect(phases).toContainEqual(expect.objectContaining({ stage: "device.restore", duration_ms: expect.any(Number) }));
+  expect(phases.map(p => p.stage)).not.toContain("device.register");
+  const dev = await (cold.runtime as any).getDevice("j3", AbortSignal.timeout(5000));
+  const evidence = scanDoTables(h.doDb) + JSON.stringify(result.doTelemetry);
+  for (const needle of [dev.device_id, dev.install_id, dev.cdid, dev.openudid, dev.clientudid,
+    JSON.stringify(Array.from(dev.keyBytes)), "0123456789abcdef", KEY_B64, "keyBytes", "install_id"])
+    expect(evidence).not.toContain(needle);
+}, 15000);
+
+it.each(["expired", "corrupt", "rotated", "moved"])("replaces a %s device once and reuses the replacement", async (reason) => {
+  const h = makeHarness();
+  const device = (rt: TomatoRuntimeDO) => (rt as any).getDevice("maicy", AbortSignal.timeout(8000));
+  await device(h.runtime);
+  if (reason === "corrupt") h.doDb.exec("UPDATE devices SET device_enc=substr(device_enc,1,2)||CASE substr(device_enc,3,1) WHEN 'A' THEN 'B' ELSE 'A' END||substr(device_enc,4)");
+  if (reason === "moved") h.doDb.exec("UPDATE devices SET slot=1");
+  if (reason === "expired") vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(Date.now() + 86400001);
+  try {
+    const cold = restart(h, reason === "rotated");
+    const [a, b] = await Promise.all([device(cold.runtime), device(cold.runtime)]);
+    expect(a).toMatchObject({ device_id: b.device_id, cdid: b.cdid, slot: b.slot });
+    expect(cold.registrations()).toBe(1);
+    const next = restart(h, reason === "rotated");
+    expect((await device(next.runtime)).cdid).toBe(a.cdid);
+    expect(next.registrations()).toBe(0);
+  } finally {
+    if (reason === "expired") vi.useRealTimers();
+  }
+}, 15000);
+
+it("clears a restored device on upstream rejection and registers on the other slot", async () => {
+  const h = makeHarness();
+  const signal = AbortSignal.timeout(10000);
+  await (h.runtime as any).getDevice("maicy", signal);
+  const cold = restart(h);
+  const rt = cold.runtime as any;
+  await executeLaneCall(
+    { apiId: "test", lane: "public", host: "example.test", path: "/", sign: "none" },
+    { ...rt.lanePorts, transport: { send: async () => trRes(200, '{"code":110001}') } },
+    signal, makePublicLane("maicy", "none"),
+  );
+  expect(h.doDb.prepare("SELECT status, device_enc FROM devices WHERE slot=0").get())
+    .toMatchObject({ status: "cooldown", device_enc: null });
+  expect((await rt.getDevice("maicy", signal)).slot).toBe(1);
+  expect(cold.registrations()).toBe(1);
+}, 15000);
 
 it("keeps device keys and chapter text out of DO SQLite", async () => {
   const h = makeHarness();
@@ -890,6 +966,54 @@ it("recovers an expired cooldown slot and refreshes API-153 key in place", async
   expect(again.slot).toBe(0);
   expect(String(again.keyver)).toBe("1");
 });
+
+it.each([
+  ["maicy", 403, {}],
+  ["maicy", 200, { code: 110001 }],
+  ["j3", 200, { code: "110001" }],
+] as const)("evicts a restored %s slot on key rejection %i %j", async (kind, status, body) => {
+  const h = makeHarness();
+  const signal = AbortSignal.timeout(10000);
+  await (h.runtime as any).getDevice(kind, signal);
+  const cold = restart(h);
+  const rt = cold.runtime as any;
+  const dev = await rt.getDevice(kind, signal);
+  expect(cold.registrations()).toBe(0);
+  rt.transport.send.mockResolvedValueOnce(trRes(status, JSON.stringify(body)));
+  await expect(dev.refreshKey()).rejects.toMatchObject({ opts: { httpStatus: status } });
+  expect(h.doDb.prepare("SELECT status, device_enc FROM devices WHERE slot=0").get())
+    .toMatchObject({ status: "cooldown", device_enc: null });
+  const replacement = await rt.getDevice(kind, signal);
+  expect(replacement.slot).toBe(1);
+  expect(cold.registrations()).toBe(1);
+  const next = restart(h);
+  expect(await (next.runtime as any).getDevice(kind, signal))
+    .toMatchObject({ slot: 1, cdid: replacement.cdid });
+  expect(next.registrations()).toBe(0);
+}, 15000);
+
+it.each(["maicy", "j3"])("keeps %s after temporary renewal errors and restores its new key version", async (kind) => {
+  const h = makeHarness();
+  const signal = AbortSignal.timeout(10000);
+  const rt = restart(h).runtime as any;
+  const dev = await rt.getDevice(kind, signal);
+  rt.transport.send.mockResolvedValueOnce(trRes(200, '{"code":0,"data":{}}'))
+    .mockRejectedValueOnce(new Error("network"));
+  for (let i = 0; i < 2; i++) {
+    await expect(dev.refreshKey()).rejects.toThrow();
+    expect((await rt.getDevice(kind, signal)).cdid).toBe(dev.cdid);
+    expect(h.doDb.prepare("SELECT status, device_enc FROM devices WHERE slot=0").get())
+      .toMatchObject({ status: "active", device_enc: expect.any(String) });
+  }
+  rt.transport.send.mockResolvedValueOnce(trRes(200, JSON.stringify({
+    code: 0, data: { key: KEY_B64, keyver: 2 },
+  })));
+  await dev.refreshKey();
+  const next = restart(h);
+  expect(await (next.runtime as any).getDevice(kind, signal))
+    .toMatchObject({ cdid: dev.cdid, slot: 0, keyver: 2 });
+  expect(next.registrations()).toBe(0);
+}, 15000);
 
 it("marks a failed open slot cooldown for 10min and stops when all slots cool", async () => {
   const h = makeHarness();

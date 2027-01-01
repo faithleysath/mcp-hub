@@ -1,4 +1,6 @@
 import { sql } from "../../../shared/d1";
+import { z } from "zod";
+import { upstreamVault } from "../../policy/app-accounts";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../../env";
 import { Telemetry } from "../../observability/telemetry";
@@ -40,6 +42,37 @@ type DeviceSqlRow = SqlRow & {
   status: string;
   cooldown_until: number;
 };
+const deviceTtl = 24 * 60 * 60_000;
+const storedDevice = z.object({
+  device_id: z.string().min(1),
+  install_id: z.string().min(1),
+  cdid: z.string(),
+  openudid: z.string(),
+  clientudid: z.string().optional(),
+  channel: z.string(),
+  version_code: z.string(),
+  version_name: z.string(),
+  device_type: z.string(),
+  device_brand: z.string(),
+  os_api: z.string(),
+  os_version: z.string(),
+  resolution: z.string(),
+  dpi: z.string(),
+  host_abi: z.string().optional(),
+  rom_version: z.string().optional(),
+  keyBytes: z.array(z.int().min(0).max(255)).length(16),
+  keyver: z.union([z.number(), z.string()]),
+});
+
+function deviceVault(env: Env) {
+  try {
+    return upstreamVault(env, "tomato-novel/device", storedDevice);
+  } catch {
+    // Public reads can still use ephemeral devices without a configured vault.
+    return undefined;
+  }
+}
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
@@ -53,7 +86,11 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     public: new LaneScheduler({ maxConcurrency: 3, queueLimit: 16 }),
     user: new LaneScheduler({ maxConcurrency: 2, queueLimit: 16 }),
   };
-  private deviceMem = new Map<string, RuntimeDevice>();
+  private readonly vault: ReturnType<typeof deviceVault>;
+  private deviceMem = new Map<
+    string,
+    { dev: RuntimeDevice; created: number }
+  >();
   private deviceMutex: Promise<void> = Promise.resolve();
   private archiveChain: Promise<unknown> = Promise.resolve();
   private alarmRunning = false;
@@ -62,6 +99,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, { TOMATO_DB: env.TOMATO_DB });
+    this.vault = deviceVault(env);
     this.library = libraryStore(env);
     this.tracedLibrary = (ids) =>
       libraryStore({ ...env, trace: { ...ids, telemetry: new Telemetry() } });
@@ -76,11 +114,10 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (profile_kind, slot)
       )`);
-    if (
-      this.rows(sql`PRAGMA table_info(devices)`).some(
-        (row) => row.name === "payload_cipher",
-      )
-    )
+    const columns = this.rows(sql`PRAGMA table_info(devices)`);
+    if (!columns.some((row) => row.name === "device_enc"))
+      this.rows(sql`ALTER TABLE devices ADD COLUMN device_enc TEXT`);
+    if (columns.some((row) => row.name === "payload_cipher"))
       this.rows(sql`ALTER TABLE devices DROP COLUMN payload_cipher`);
     this.rows(sql`CREATE TABLE IF NOT EXISTS runtime_state (
         k TEXT PRIMARY KEY,
@@ -146,6 +183,58 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     }
   }
 
+  private liveDevice(id: string) {
+    const entry = this.deviceMem.get(id);
+    if (entry && Date.now() < entry.created + deviceTtl) return entry;
+    this.deviceMem.delete(id);
+    return undefined;
+  }
+
+  private sealDevice(
+    kind: string,
+    slot: number,
+    dev: RuntimeDevice,
+    created: number,
+  ) {
+    return (
+      this.vault?.seal(
+        { ...dev, keyBytes: Array.from(dev.keyBytes) },
+        kind,
+        slot,
+        created,
+      ) ?? null
+    );
+  }
+
+  private restoreDevice(kind: "maicy" | "j3") {
+    const rows = this.rows<
+      DeviceSqlRow & { device_enc: string; created_at: number }
+    >(
+      sql`SELECT slot, created_at, device_enc FROM devices
+          WHERE profile_kind=${kind} AND status='active' AND slot IN (0,1)
+          AND device_enc IS NOT NULL ORDER BY slot`,
+    );
+    for (const { slot, device_enc, created_at: created } of rows) {
+      if (this.vault && Date.now() < created + deviceTtl) {
+        try {
+          const data = this.vault.open(device_enc, kind, slot, created);
+          const dev = this.attachDeviceSlot(kind, slot, {
+            ...data,
+            keyBytes: Uint8Array.from(data.keyBytes),
+          });
+          this.deviceMem.set(`${kind}:${slot}`, { dev, created });
+          return dev;
+        } catch {
+          // A rotated key or invalid payload requires a fresh registration.
+        }
+      }
+      this.rows(
+        sql`UPDATE devices SET device_enc=NULL WHERE profile_kind=${kind} AND slot=${slot}`,
+      );
+    }
+    return undefined;
+  }
+
   private attachDeviceSlot(
     kind: "maicy" | "j3",
     slot: number,
@@ -166,7 +255,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     this
       .rows(sql`INSERT INTO devices (profile_kind, slot, status, cooldown_until, created_at, updated_at)
        VALUES (${kind},${slot},'cooldown',${until},${now},${now})
-       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='cooldown', cooldown_until=excluded.cooldown_until, updated_at=excluded.updated_at`);
+       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='cooldown', device_enc=NULL, cooldown_until=excluded.cooldown_until, updated_at=excluded.updated_at`);
     this.deviceMem.delete(`${kind}:${slot}`);
   }
 
@@ -174,7 +263,8 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     kind: "maicy" | "j3",
     signal: AbortSignal,
     record?: (
-      stage: "device.lock" | "device.register" | "device.lookup",
+      stage:
+        "device.lock" | "device.register" | "device.restore" | "device.lookup",
       start: number,
       hit?: boolean,
     ) => void,
@@ -186,7 +276,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     if (signal?.aborted) throw cancelledError();
     const lookup = Date.now();
     for (const slot of [0, 1]) {
-      const dev = this.deviceMem.get(`${kind}:${slot}`);
+      const dev = this.liveDevice(`${kind}:${slot}`)?.dev;
       if (dev) {
         record?.("device.lookup", lookup, true);
         return dev;
@@ -196,10 +286,20 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     const queued = Date.now();
     return this.withDeviceLock(async () => {
       record?.("device.lock", queued);
+      const recheck = Date.now();
       if (signal?.aborted) throw cancelledError();
       for (const slot of [0, 1]) {
-        const dev = this.deviceMem.get(`${kind}:${slot}`);
-        if (dev) return dev;
+        const dev = this.liveDevice(`${kind}:${slot}`)?.dev;
+        if (dev) {
+          record?.("device.lookup", recheck, true);
+          return dev;
+        }
+      }
+      const beganRestore = Date.now();
+      const restored = this.restoreDevice(kind);
+      if (restored) {
+        record?.("device.restore", beganRestore);
+        return restored;
       }
       if (signal?.aborted) throw cancelledError();
       const listRows = () =>
@@ -281,28 +381,41 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     dev.keyver = keyRes.keyver;
     const now = Date.now();
     this
-      .rows(sql`INSERT INTO devices (profile_kind, slot, status, cooldown_until, created_at, updated_at)
-       VALUES (${kind},${slot},'active',0,${now},${now})
-       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='active', cooldown_until=0, updated_at=excluded.updated_at`);
+      .rows(sql`INSERT INTO devices (profile_kind, slot, status, cooldown_until, created_at, updated_at, device_enc)
+       VALUES (${kind},${slot},'active',0,${now},${now},${this.sealDevice(kind, slot, dev, now)})
+       ON CONFLICT(profile_kind, slot) DO UPDATE SET status='active', cooldown_until=0,
+       created_at=excluded.created_at, updated_at=excluded.updated_at, device_enc=excluded.device_enc`);
     const out = this.attachDeviceSlot(kind, slot, dev);
-    this.deviceMem.set(`${kind}:${slot}`, out);
+    this.deviceMem.set(`${kind}:${slot}`, { dev: out, created: now });
     return out;
   }
 
   private async refreshDeviceKey(kind: "maicy" | "j3", slot: number) {
     return this.withDeviceLock(async () => {
-      const dev = this.deviceMem.get(`${kind}:${slot}`);
-      if (!dev)
+      const entry = this.liveDevice(`${kind}:${slot}`);
+      if (!entry)
         throw new TomatoError("RATE_LIMITED", "Device slot is cooling down", {
           retryable: true,
         });
+      const { dev, created } = entry;
       const signal = AbortSignal.timeout(30_000);
-      const keyRes =
-        kind === "j3"
-          ? await j3RegisterKey(this.transport, dev, signal)
-          : await maicyRegisterKey(this.transport, dev, signal);
+      const register = kind === "j3" ? j3RegisterKey : maicyRegisterKey;
+      const keyRes = await register(this.transport, dev, signal).catch(
+        async (error) => {
+          if (
+            error instanceof TomatoError &&
+            (error.opts.upstreamCode === 110001 ||
+              [401, 403, 412, 429].includes(error.opts.httpStatus ?? 0))
+          )
+            await this.rotateDevice(kind, slot);
+          throw error;
+        },
+      );
       dev.keyBytes = keyRes.keyBytes;
       dev.keyver = keyRes.keyver;
+      this
+        .rows(sql`UPDATE devices SET device_enc=${this.sealDevice(kind, slot, dev, created)}
+        WHERE profile_kind=${kind} AND slot=${slot} AND status='active' AND created_at=${created}`);
       return keyRes;
     });
   }
@@ -314,7 +427,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   ) {
     const now = Date.now();
     this.rows(
-      sql`UPDATE devices SET status = 'cooldown', cooldown_until = ${now + 300_000}, updated_at = ${now} WHERE profile_kind = ${kind} AND slot = ${slot} AND status = 'active'`,
+      sql`UPDATE devices SET status = 'cooldown', device_enc=NULL, cooldown_until = ${now + 300_000}, updated_at = ${now} WHERE profile_kind = ${kind} AND slot = ${slot} AND status = 'active'`,
     );
     this.deviceMem.delete(`${kind}:${slot}`);
   }
@@ -484,13 +597,13 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       maicy_ready: rows.filter(
         (r) =>
           r.profile_kind === "maicy" &&
-          this.deviceMem.has(`${r.profile_kind}:${r.slot}`) &&
+          this.liveDevice(`${r.profile_kind}:${r.slot}`) &&
           Number(r.cooldown_until) <= now,
       ).length,
       j3_ready: rows.filter(
         (r) =>
           r.profile_kind === "j3" &&
-          this.deviceMem.has(`${r.profile_kind}:${r.slot}`) &&
+          this.liveDevice(`${r.profile_kind}:${r.slot}`) &&
           Number(r.cooldown_until) <= now,
       ).length,
       cooling_down: rows.filter((r) => Number(r.cooldown_until) > now).length,

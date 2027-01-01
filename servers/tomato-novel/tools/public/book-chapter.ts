@@ -611,7 +611,7 @@ export async function handleGetDirectory(
   if (anchor !== undefined) {
     const page = await sql`WITH members AS (
       SELECT key AS position, value AS chapter_id FROM json_each((SELECT toc_item_ids FROM tomato_books WHERE book_id=${bookId}))
-    ) SELECT c.* FROM members m JOIN tomato_chapters c ON c.item_id=m.chapter_id
+    ) SELECT c.* FROM members m CROSS JOIN tomato_chapters c ON c.item_id=m.chapter_id
       WHERE c.book_id=${bookId} AND m.position >= (SELECT position FROM members WHERE chapter_id=${anchor})
       ORDER BY m.position LIMIT ${limit + 2}`
       .prepare(ctx.db)

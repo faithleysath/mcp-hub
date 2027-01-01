@@ -476,6 +476,23 @@ export async function activatePrivilege(
   });
 }
 
+function parseDeviceKey(r: TransportResponse) {
+  const reply = asRecord(safeJson(r));
+  const { key, keyver } = asRecord(reply.data);
+  const code = reply.code ?? reply.code_i32;
+  const rejected = code === 110001 || code === "110001";
+  if (rejected || !key)
+    throw new TomatoError("MAINTENANCE", "Key negotiation failed", {
+      retryable: true,
+      httpStatus: r.status,
+      ...(rejected ? { upstreamCode: 110001 } : {}),
+    });
+  return {
+    raw: b64decode(String(key)),
+    keyver: typeof keyver === "string" || typeof keyver === "number" ? keyver : 0,
+  };
+}
+
 export async function j3RegisterKey(
   transport: HttpTransport,
   d: RuntimeDevice,
@@ -506,19 +523,9 @@ export async function j3RegisterKey(
     timeoutMs: 25000,
     signal,
   });
-  const keyB64 = asRecord(asRecord(safeJson(r)).data).key;
-  if (!keyB64)
-    throw new TomatoError("MAINTENANCE", "Key negotiation failed", {
-      retryable: true,
-      httpStatus: r.status,
-    });
-  const raw = b64decode(String(keyB64));
+  const { raw, keyver } = parseDeviceKey(r);
   const keyBytes = aesDecrypt(raw.slice(16), masterHex, raw.slice(0, 16), true);
-  const keyver = asRecord(asRecord(safeJson(r)).data).keyver;
-  return {
-    keyBytes,
-    keyver: typeof keyver === "string" || typeof keyver === "number" ? keyver : 0,
-  };
+  return { keyBytes, keyver };
 }
 
 export async function maicyRegisterKey(
@@ -564,18 +571,11 @@ export async function maicyRegisterKey(
     body: gz,
     signal,
   });
-  const keyB64 = asRecord(asRecord(safeJson(r)).data).key;
-  if (!keyB64)
-    throw new TomatoError("MAINTENANCE", "Key negotiation failed", {
-      retryable: true,
-      httpStatus: r.status,
-    });
-  const raw = b64decode(String(keyB64));
+  const { raw, keyver } = parseDeviceKey(r);
   const keyBytes = pkcs7Unpad(
     aesDecrypt(raw.slice(16), REGISTER_KEY_MASTER, raw.slice(0, 16), false),
   );
-  const keyver = asRecord(asRecord(safeJson(r)).data).keyver;
-  return { keyBytes, keyver: typeof keyver === "string" || typeof keyver === "number" ? keyver : 0 };
+  return { keyBytes, keyver };
 }
 
 function safeJson(r: TransportResponse): unknown {

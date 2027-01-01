@@ -14,7 +14,12 @@ export type MethodRpcResult = {
   doTelemetry?: {
     duration_ms: number;
     phases: {
-      stage: "device.lock" | "device.register" | "device.lookup" | "session";
+      stage:
+        | "device.lock"
+        | "device.register"
+        | "device.restore"
+        | "device.lookup"
+        | "session";
       offset_ms: number;
       duration_ms: number;
       memory_hit?: boolean;

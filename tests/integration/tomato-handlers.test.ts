@@ -144,6 +144,43 @@ function makeCtx(opts: {
   };
 }
 
+it.each([142, 2000])("bounds summary pagination reads for %i chapters", async (n) => {
+  const book_id = bookId();
+  const ids = Array.from({ length: n }, (_, i) => String(n * 10000 + i));
+  await tdb.prepare(
+    "INSERT INTO tomato_books(book_id,toc_item_ids,toc_fetched_at,created_at,updated_at) VALUES(?,?,?,1,1)",
+  ).bind(book_id, JSON.stringify(ids), baseNow).run();
+  await tdb.prepare(
+    "INSERT INTO tomato_chapters(book_id,item_id,chapter_order,updated_at) SELECT ?,value,?-key,1 FROM json_each(?)",
+  ).bind(book_id, n, JSON.stringify(ids)).run();
+  const { Telemetry, traced } = await import("../../gateway/observability/telemetry");
+  const telemetry = new Telemetry();
+  const db = traced({ TOMATO_DB: tdb } as any, {
+    call_id: "c", trace_id: "t", telemetry,
+  }).TOMATO_DB;
+  const summaries = async (_book: string, requested: string[]) => ({
+    data: requested.map((item_id) => ({ item_id, summary: "摘" })),
+    trace: [],
+  });
+  const ctx = makeCtx({ db, pub: { summaries } });
+  for (const index of [0, n - 4, n - 1]) {
+    telemetry.read = 0;
+    const page = await handleGetDirectory({
+      mode: "summaries", book_id, after_item_id: ids[index]!, limit: 50,
+    }, ctx);
+    const expected = ids.slice(index + 1, index + 51);
+    expect(page).toMatchObject({
+      chapters: expected.map((item_id) => ({ item_id, summary: "摘" })),
+      returned: expected.length,
+      has_more: index === 0,
+      next_after_item_id: index === 0 ? ids[50] : null,
+    });
+    if (!index) console.info({ n, summaryReads: telemetry.read });
+    expect(telemetry.read).toBeGreaterThan(0);
+    expect(telemetry.read).toBeLessThan(5 * n + 200);
+  }
+});
+
 it("bounds shelf and published toc reads on a 500-book shelf", async () => {
   const db = (await mf.getD1Database("PERF")) as unknown as D1Database;
   const { migrations } = await import("../migrations");
