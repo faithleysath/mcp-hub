@@ -1,7 +1,6 @@
 import { it, expect, vi, beforeAll, afterAll } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { compatibility } from "./harness";
-import { buildSync } from "esbuild";
+import { compatibility, tomatoModule, tomatoDb } from "./harness";
 import { meter } from "../support/d1";
 import {
   mixed,
@@ -21,19 +20,7 @@ beforeAll(async () => {
   mf = new Miniflare(
     convertV4MiniflareOptions({
       ...compatibility,
-      modules: [
-        {
-          type: "ESModule",
-          path: "cold.mjs",
-          contents: buildSync({
-            entryPoints: ["tests/integration/tomato-cold.ts"],
-            platform: "node",
-            bundle: true,
-            format: "esm",
-            write: false,
-          }).outputFiles[0]!.text,
-        },
-      ],
+      modules: [await tomatoModule()],
       d1Databases: ["SCALE", "N500", "N1000", "N2000"],
     }),
   );
@@ -58,7 +45,7 @@ function makeCtx({
 }
 
 it("scale shelf traverses 454 books twice across 69 time buckets", async () => {
-  const base = (await mf.getD1Database("SCALE")) as unknown as D1Database;
+  const base = await tomatoDb(mf, "SCALE");
   await migrate(base, "TOMATO_DB");
   const rows = shelfRows();
   const expected = rows
@@ -127,7 +114,7 @@ it("scale directory measures cold sync and full published journeys", async () =>
       book_id = String(9000000000000000000n + BigInt(n));
     const why = (step: number, category: string, limit: number) =>
       evidence("scale directory", n, step, category, limit);
-    const base = (await mf.getD1Database("N" + n)) as unknown as D1Database;
+    const base = await tomatoDb(mf, "N" + n);
     await migrate(base, "TOMATO_DB");
     const m = meter(base, why(0, "SCAN", 0), ["tomato_chapters"]);
     const directory = vi.fn(async () => {

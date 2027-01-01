@@ -1,7 +1,7 @@
 import { migrate } from "../migrations";
 import { it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { compatibility } from "./harness";
+import { compatibility, tomatoModule, tomatoDb } from "./harness";
 import { libraryStore } from "../../gateway/policy/library";
 import type { Env } from "../../gateway/env";
 import {
@@ -71,14 +71,7 @@ beforeAll(async () => {
   mf = new Miniflare(
     convertV4MiniflareOptions({
       ...compatibility,
-      modules: [
-        {
-          type: "ESModule",
-          path: "noop.mjs",
-          contents:
-            "export default { async fetch() { return new Response('ok'); } }",
-        },
-      ],
+      modules: [await tomatoModule()],
       d1Databases: ["DB", "TOMATO_DB", "OTHER_DB"],
       r2Buckets: ["LIBRARY"],
     }),
@@ -99,7 +92,7 @@ beforeAll(async () => {
       .run();
   }
   baseline = await sentinels();
-  tdb = (await mf.getD1Database("TOMATO_DB")) as unknown as D1Database;
+  tdb = await tomatoDb(mf, "TOMATO_DB");
   await migrate(tdb, "TOMATO_DB");
   const r2 = await mf.getR2Bucket("LIBRARY");
   const mem = new Map<string, Uint8Array>();

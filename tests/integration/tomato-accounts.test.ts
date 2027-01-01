@@ -53,8 +53,10 @@ beforeAll(async () => {
   const bundle = await build({
     stdin: {
       contents: `
-import gateway, { TomatoRuntimeDO } from "./gateway/worker";
-export { TomatoRuntimeDO };
+import gateway, { TomatoRuntimeDO as Runtime } from "./gateway/worker";
+export class TomatoRuntimeDO extends Runtime {
+  constructor(ctx, env) { super(ctx, env, async () => {}); }
+}
 export default {
   async fetch(r, env, ctx) {
     return gateway.fetch(r, { ...env, AUTH_PERIMETER: { limit: async () => ({ success: true }) } }, ctx);
@@ -66,6 +68,28 @@ export default {
     platform: "node",
     external: ["cloudflare:*"],
     plugins: [
+      {
+        // Advance only the lane clock. Session expiry and QR throttling use real time.
+        name: "lane-clock",
+        setup(b) {
+          b.onResolve({ filter: /^\.\/lane-scheduler$/ }, ({ path }) => ({
+            path,
+            namespace: "lane-clock",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "lane-clock" }, () => ({
+            resolveDir: process.cwd(),
+            contents: `
+import { LaneScheduler as Scheduler } from "./gateway/adapters/tomato/lane-scheduler";
+export class LaneScheduler extends Scheduler {
+  constructor(options) {
+    let now = Date.now();
+    super({ ...options, now: () => now, setTimer: (run, ms) =>
+      setTimeout(() => { now += ms; run(); }, 0) });
+  }
+}`,
+          }));
+        },
+      },
       {
         name: "quickjs",
         setup(b) {

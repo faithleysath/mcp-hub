@@ -9,7 +9,7 @@ import { measureSearchPage, searchPageBudget } from "../../shared/search-budget"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { compatibility } from "../integration/harness";
-import { it, expect, beforeAll } from "vitest";
+import { it, expect, beforeAll, afterAll, describe } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -148,28 +148,33 @@ async function fixture(
   );
   try {
     const db = await mf.getD1Database("DB");
-    for (const binding of bindings)
-      await migrate(await mf.getD1Database(binding), binding);
+    await Promise.all(
+      bindings.map(async (binding) =>
+        migrate(await mf.getD1Database(binding), binding),
+      ),
+    );
     await db.exec(
       "INSERT INTO oauth_clients VALUES('client',0,'test','[]','none',NULL,0)",
     );
     const tokens = new Map<string, string>();
+    const grants = [];
     for (const path of ["/mcp", ...catalog.map((e) => "/mcp/" + e.slug)]) {
       const token = "mcp_oat_" + randomBytes(32).toString("base64url");
       tokens.set(path, token);
-      await db
-        .prepare(
-          "INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at,last_used_at) VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
-        )
-        .bind(path, origin + path)
-        .run();
-      await db
-        .prepare(
-          "INSERT INTO oauth_tokens VALUES(?,?,'access',9999999999999,NULL)",
-        )
-        .bind(sha(token), path)
-        .run();
+      grants.push(
+        db
+          .prepare(
+            "INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at,last_used_at) VALUES(?,'client',?,'mcp:use','','',0,9999999999999,NULL)",
+          )
+          .bind(path, origin + path),
+        db
+          .prepare(
+            "INSERT INTO oauth_tokens VALUES(?,?,'access',9999999999999,NULL)",
+          )
+          .bind(sha(token), path),
+      );
     }
+    await db.batch(grants);
     const oauth = (path: string) => ({
       Authorization: "Bearer " + tokens.get(path),
     });
@@ -308,7 +313,7 @@ it("workerd: separates authenticated probes, script errors, child validation and
   }
 });
 
-it.each(["tomato-novel", "files", "ai", "bilibili", "netease-music"])("workerd: %s discovery detail pages stay within the structured budget", async (service) => {
+it.concurrent.each(["tomato-novel", "files", "ai", "bilibili", "netease-music"])("workerd: %s discovery detail pages stay within the structured budget", async (service) => {
   const { mf, rpc } = await fixture();
   try {
     const expected = catalog
@@ -749,6 +754,7 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
       message: "ping",
     });
     expect(mismatch.status).toBe(401);
+    await mismatch.arrayBuffer();
     const defaultWire = await (await rpc("/mcp")).arrayBuffer();
     const defaultPage = JSON.parse(new TextDecoder().decode(defaultWire)).result
       .structuredContent;
@@ -778,11 +784,13 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
       catalog.flatMap((e) => e.tools.map((t) => e.slug + "." + t.name)).sort(),
     );
     const direct = await rpc("/mcp/ai", {}, "echo", { message: "ping" });
+    // Miniflare rewraps Undici's stream. Read it before another await lets GC cancel it.
+    expect(direct.status).toBe(200);
+    const result = JSON.parse(await direct.text()).result.structuredContent;
     const root = await rpc("/mcp", {}, "run_code", {
       code: 'return await hub.ai.echo({message:"ping"})',
     });
-    expect([direct.status, root.status]).toEqual([200, 200]);
-    const result = JSON.parse(await direct.text()).result.structuredContent;
+    expect(root.status).toBe(200);
     expect(result).toMatchObject({ echo: "ping", service: "ai" });
     const viaRoot = JSON.parse(await root.text()).result.structuredContent
       .value;
@@ -804,63 +812,69 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
   }
 });
 import { catalog, meta, toolCount } from "../../catalog";
-it("workerd: netease-music recognition sends only the chosen window without cookies", async () => {
-  const path = "/mcp/netease-music";
+describe("workerd: netease-music recognition", () => {
+  let runtime: Awaited<ReturnType<typeof fixture>>;
   const sent: {
     url: string;
     cookie: boolean;
     zip: (string | null)[];
     body: Buffer;
   }[] = [];
-  const { mf, rpc, oauth, db } = await fixture(async (r) => {
-    sent.push({
-      url: r.url,
-      cookie: r.headers.has("cookie"),
-      zip: ["content-encoding", "x-mg-zip", "x-aeapi"].map((k) =>
-        r.headers.get(k),
-      ),
-      body: Buffer.from(await r.arrayBuffer()),
-    });
-    return Response.json({
-      code: 200,
-      data: {
-        result: [
-          {
-            song: {
-              id: 123,
-              name: "录音",
-              artists: [{ name: "甲" }],
-              album: { name: "专辑" },
-              private: "opaque",
+  beforeAll(async () => {
+    runtime = await fixture(async (r) => {
+      sent.push({
+        url: r.url,
+        cookie: r.headers.has("cookie"),
+        zip: ["content-encoding", "x-mg-zip", "x-aeapi"].map((k) =>
+          r.headers.get(k),
+        ),
+        body: Buffer.from(await r.arrayBuffer()),
+      });
+      return Response.json({
+        code: 200,
+        data: {
+          result: [
+            {
+              song: {
+                id: 123,
+                name: "录音",
+                artists: [{ name: "甲" }],
+                album: { name: "专辑" },
+                private: "opaque",
+              },
+              startTime: 3123,
             },
-            startTime: 3123,
-          },
-        ],
-      },
+          ],
+        },
+      });
     });
   });
-  const call = async (name: string, args: object) =>
-    JSON.parse(await (await rpc(path, {}, name, args)).text()).result;
-  const put = async (name: string, bytes: Buffer) =>
-    (
-      await call("put_file", {
-        name,
-        content: bytes.toString("base64"),
-        encoding: "base64",
-      })
-    ).structuredContent.file.file_id;
-  const recognize = (file_id: string, engine = "auto") =>
-    call("recognize_track", {
-      file_id,
-      engine,
-      duration_sec: 2,
-      offset_sec: 1,
-    });
-  const decrypt = (bytes: Buffer, key: string) => {
-    const cipher = createDecipheriv("aes-128-ecb", Buffer.from(key), null);
-    return Buffer.concat([cipher.update(bytes), cipher.final()]);
-  };
-  try {
+  afterAll(async () => runtime?.mf.dispose());
+
+  it("sends only the chosen window without cookies", async () => {
+    const { rpc, oauth, db } = runtime;
+    const path = "/mcp/netease-music";
+    const call = async (name: string, args: object) =>
+      JSON.parse(await (await rpc(path, {}, name, args)).text()).result;
+    const put = async (name: string, bytes: Buffer) =>
+      (
+        await call("put_file", {
+          name,
+          content: bytes.toString("base64"),
+          encoding: "base64",
+        })
+      ).structuredContent.file.file_id;
+    const recognize = (file_id: string, engine = "auto") =>
+      call("recognize_track", {
+        file_id,
+        engine,
+        duration_sec: 2,
+        offset_sec: 1,
+      });
+    const decrypt = (bytes: Buffer, key: string) => {
+      const cipher = createDecipheriv("aes-128-ecb", Buffer.from(key), null);
+      return Buffer.concat([cipher.update(bytes), cipher.final()]);
+    };
     // Two alternating 625 Hz MPEG-2 Layer III frames, 16 kHz mono, 24 kb/s, reservoir disabled.
     const frame = Buffer.alloc(108);
     frame.write(
@@ -997,9 +1011,7 @@ it("workerd: netease-music recognition sends only the chosen window without cook
     const large = await recognize(audio);
     expect(JSON.parse(large.content[0].text).code).toBe("LIMIT_EXCEEDED");
     expect(sent).toHaveLength(0);
-  } finally {
-    await mf.dispose();
-  }
+  });
 });
 
 it("workerd: netease-music companion files share storage, quota and resource boundaries", async () => {
@@ -1571,7 +1583,7 @@ it("workerd: netease-music discovery-execution, playback privacy and uncertain w
 const placeholders = catalog
   .filter((e) => e.tools.map((t) => t.name).join() === "echo")
   .map((e) => e.slug);
-it.each(placeholders)(
+it.concurrent.each(placeholders)(
   "workerd: %s echoes exact text and rejects invalid arguments",
   async (service) => {
     const { mf, rpc } = await fixture();
@@ -1637,7 +1649,7 @@ for (const e of catalog) {
     routes.push([path, "echo", { message: "ping" }]);
   else routes.push([path, "", {}]);
 }
-it.each(routes)(
+it.concurrent.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
   async (path, name, args) => {
     const entry = catalog.find((e) => e.slug === path.slice(5));

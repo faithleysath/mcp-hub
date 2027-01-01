@@ -19,7 +19,7 @@ vi.mock("../../gateway/codemode/wasm", () => ({
 }));
 import { it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { compatibility } from "./harness";
+import { compatibility, tomatoModule, tomatoDb } from "./harness";
 import {
   saveChapterBody,
   syncDirectoryRows,
@@ -83,19 +83,12 @@ beforeAll(async () => {
   mf = new Miniflare(
     convertV4MiniflareOptions({
       ...compatibility,
-      modules: [
-        {
-          type: "ESModule",
-          path: "noop.mjs",
-          contents:
-            "export default { async fetch() { return new Response('ok'); } }",
-        },
-      ],
+      modules: [await tomatoModule()],
       d1Databases: ["TOMATO_DB","LEGACY","PERF"],
       r2Buckets: ["LIBRARY"],
     }),
   );
-  tdb = (await mf.getD1Database("TOMATO_DB")) as unknown as D1Database;
+  tdb = await tomatoDb(mf, "TOMATO_DB");
   await migrate(tdb, "TOMATO_DB");
   store = {
     async put(key, body, opts) {
