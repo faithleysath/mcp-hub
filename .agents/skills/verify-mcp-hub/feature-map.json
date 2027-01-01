@@ -23,6 +23,7 @@
       "tests/unit/phase2.test.ts",
       "tests/unit/prompt-localization.test.ts",
       "tests/unit/protocol.test.ts",
+      "tests/unit/catalog.test.ts",
       "tests/integration/workerd.test.ts"
     ],
     "entry": "/mcp",
@@ -95,6 +96,8 @@
     "paths": [
       "gateway/observability/",
       "tests/unit/d1-observability.test.ts",
+      "tests/unit/andon.test.ts",
+      "tests/unit/tool-effects.test.ts",
       "gateway/migrations-tomato/",
       "gateway/adapters/tomato/",
       "gateway/adapters/tomato.ts",

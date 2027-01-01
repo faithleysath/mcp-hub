@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import map from "../.agents/skills/verify-mcp-hub/feature-map.json" with { type: "json" };
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 
 export const suites = {
   discovery: [
@@ -7,6 +8,7 @@ export const suites = {
     "tests/unit/prompt-localization",
     "tests/unit/phase2",
     "tests/unit/protocol",
+    "tests/unit/catalog",
   ],
   worker: ["tests/integration/workerd"],
   auth: [
@@ -42,10 +44,13 @@ export const suites = {
     "tests/unit/tomato-model",
     "tests/unit/tomato-protocol",
     "tests/unit/tomato-vault-qr",
+    "tests/unit/andon",
+    "tests/unit/tool-effects",
     "tests/unit/d1",
     "tests/unit/migrations",
   ],
   files: [
+    "tests/unit/tool-effects",
     "tests/unit/netease-music",
     "tests/unit/codemode",
     "tests/unit/files",
@@ -61,18 +66,34 @@ export const suites = {
     "tests/unit/app-account-page",
   ],
 };
-export const toolingPattern =
-  /^(service-manifests\.ts$|scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:gates\/|verify|security-lint|agents|prompt-review))/;
-export const features = map.map((f) => {
-  if (
-    !/^[a-z]+(?:-[a-z]+)+$/.test(f.id) ||
-    !f.paths.length ||
-    !f.checks.length ||
-    !f.checks.every((k) => Object.hasOwn(suites, k))
-  )
-    throw Error("Invalid feature map");
-  return { ...f, checks: f.checks as (keyof typeof suites)[] };
-});
+const toolingPattern =
+  /^(service-manifests\.ts$|scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:gates\/|verify|security-lint))/;
+type Feature = { id: string; paths: string[]; checks: string[] };
+function readFeatures(): Feature[] {
+  try {
+    const file = new URL(
+      "../.agents/skills/verify-mcp-hub/feature-map.json",
+      import.meta.url,
+    );
+    const rows: Feature[] = JSON.parse(readFileSync(file, "utf8"));
+    if (
+      rows.every(
+        (f) =>
+          typeof f.id === "string" &&
+          Array.isArray(f.paths) &&
+          f.paths.every((p) => typeof p === "string") &&
+          Array.isArray(f.checks),
+      )
+    )
+      return rows;
+  } catch {
+    // A missing or unreadable map cannot safely narrow the test run.
+  }
+  return [];
+}
+const mapping = readFeatures();
+const isSuite = (name: string): name is keyof typeof suites =>
+  Object.hasOwn(suites, name);
 export function changedPaths(cwd = ".") {
   const git = (...args: string[]) =>
     execFileSync("git", args, {
@@ -96,10 +117,15 @@ export function changedPaths(cwd = ".") {
     return null;
   }
 }
-export function select(ids: string[], paths?: string[] | null) {
-  if (ids.some((id) => !features.some((f) => f.id === id)))
+export function select(
+  ids: string[],
+  paths?: string[] | null,
+  features = mapping,
+) {
+  if (features.length && ids.some((id) => !features.some((f) => f.id === id)))
     throw Error("Unknown feature");
   const reasons = new Set<string>();
+  if (!features.length) reasons.add("missing mapping");
   if (paths === null) reasons.add("baseline unavailable");
   if (paths?.length === 0) reasons.add("empty diff");
   if (paths === undefined && !ids.length) reasons.add("default");
@@ -119,6 +145,12 @@ export function select(ids: string[], paths?: string[] | null) {
   }
   if ([...hits.values()].filter((s) => s.size).length > 1)
     reasons.add("multiple risk domains");
+  if (
+    features.some(
+      (f) => !f.paths.length || !f.checks.length || !f.checks.every(isSuite),
+    )
+  )
+    reasons.add("incomplete mapping");
   const full = reasons.size > 0;
   const journeys = features.map((f) => ({
     id: f.id,
@@ -130,8 +162,9 @@ export function select(ids: string[], paths?: string[] | null) {
     journeys.some((j) => j.id === f.id && j.selected),
   );
   const checks = [...new Set(selected.flatMap((f) => f.checks))];
-  if (!checks.length) throw Error("Empty plan");
-  const filters = [...new Set(checks.flatMap((k) => suites[k]))];
+  const filters = [
+    ...new Set(checks.filter(isSuite).flatMap((k) => suites[k])),
+  ];
   const tasks = [
     ...(full || checks.includes("portal") ? [["run", "build"]] : []),
     ["run", "lint"],
@@ -149,4 +182,3 @@ export function select(ids: string[], paths?: string[] | null) {
     );
   return { full, reasons: [...reasons], journeys, checks, tasks, uncovered };
 }
-export type Plan = ReturnType<typeof select>;

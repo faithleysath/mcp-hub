@@ -5,12 +5,10 @@ import type { AppAccountProvider } from "../apps/provider";
 import { musicAccount } from "./netease-music/account";
 import { TomatoAccountProvider } from "./tomato-account";
 
-export const appAccountProviders: {
-  [S in AccountSlug]: AppAccountProvider & { slug: S };
-} = {
+export const appAccountProviders = {
   "netease-music": musicAccount,
   "tomato-novel": new TomatoAccountProvider(),
-};
+} satisfies { [S in AccountSlug]: AppAccountProvider & { slug: S } };
 
 export function appAccountRoute(
   r: Request,

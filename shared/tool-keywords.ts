@@ -1,4 +1,6 @@
-export const keywords: Record<string, string> = {
+import type { ServiceSlug } from "./services";
+
+const labels = {
   "tomato-novel.search_books":
     "搜索小说 搜小说 搜书 找小说 书名 作者 热搜 联想词 角色 novel search books hot suggest character",
   "tomato-novel.discover_catalog":
@@ -82,4 +84,6 @@ export const keywords: Record<string, string> = {
   "netease-music.update_library": "喜欢 取消 收藏 红心 订阅 修改头像 更换 头像",
   "netease-music.post_feedback": "反馈 不喜欢 垃圾桶 点赞 取消赞 播客 单集",
   "ai.echo": "模型与算法 占位 回显 连通性 测试 ping",
-};
+} satisfies Record<`${ServiceSlug}.${string}`, string>;
+export type ToolId = keyof typeof labels;
+export const keywords: Readonly<Record<string, string>> = labels;

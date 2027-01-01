@@ -142,7 +142,7 @@ function adapter(
 ) {
   return Object.assign(invoke, { ready, placeholder });
 }
-export const adapters: Record<ServiceSlug, ReturnType<typeof adapter>> = {
+export const adapters = {
   files: adapter((c) => inline(c, "files", fileTools, fileHandlers), hasBucket),
   "tomato-novel": adapter(
     tomato,
@@ -158,7 +158,7 @@ export const adapters: Record<ServiceSlug, ReturnType<typeof adapter>> = {
     netease,
     (env) => !!env.NETEASE_DB && vaultConfigured(env),
   ),
-};
+} satisfies Record<ServiceSlug, ReturnType<typeof adapter>>;
 export function ready(slug: ServiceSlug, env: Env) {
   return !!env.DB && adapters[slug].ready(env);
 }

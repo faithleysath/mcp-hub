@@ -5,9 +5,9 @@ description: 验证 MCP Hub 的 Worker、OAuth、单挂服务、存储与门户�
 
 ## Launch
 
-在仓库根用 Node 24。首次执行 `npm ci --ignore-scripts`，它跳过 prepare，须显式执行 `git config core.hooksPath .githooks`。检查 `node -v`、`git config --get core.hooksPath` 和 `test -x .githooks/pre-commit`。不要读取 .env 或连接生产。
+在仓库根使用 Node 24。首次安装执行 `npm ci --ignore-scripts`，本地开发再运行 `npm run prepare` 启用仓库钩子。不要读取 .env 或连接生产。
 
-运行 `proof=$(mktemp -d /tmp/mcp-verify-XXXXXX)`，然后执行 `npm run verify-mcp-hub -- --feature discovery-execution --report "$proof/report"`。这条命令包含下述 Doctor、Drive 和自动清理。每次 npm test 的 pretest 都生成授权页。`tests/integration/workerd.test.ts` 用 esbuild 打包当前 Worker 和 QuickJS，启动自有 Miniflare，经 `tests/migrations.ts` 给各空库按序迁移，注入模拟客户端和每资源授权。D1、R2、DO 只在该实例内使用。出站请求由模拟上游响应，未知地址报错。请求走 dispatchFetch，URL 中的域名仅用于 Worker 路由。无需共享端口。构建产物共用，勿在同一工作树并发构建。
+运行 `npm run verify-mcp-hub -- --feature discovery-execution`。这条命令包含下述 Doctor、Drive 和自动清理。每次 npm test 的 pretest 都生成授权页。`tests/integration/workerd.test.ts` 用 esbuild 打包当前 Worker 和 QuickJS，启动自有 Miniflare，经 `tests/migrations.ts` 给各空库按序迁移，注入模拟客户端和每资源授权。D1、R2、DO 只在该实例内使用。出站请求由模拟上游响应，未知地址报错。请求走 dispatchFetch，URL 中的域名仅用于 Worker 路由。无需共享端口。构建产物共用，勿在同一工作树并发构建。
 
 ## Doctor
 
@@ -27,23 +27,24 @@ description: 验证 MCP Hub 的 Worker、OAuth、单挂服务、存储与门户�
 
 ## Evidence
 
-`--report "$proof/report"` 生成 report.md 和 report.json。记录命令、退出码、命中规则、未覆盖项，发现卡取真实 JSON-RPC 响应与结构化页分别计字节。无同口径对照写 unavailable。契约卡标出需审阅的字段组，发布卡只预演迁移。按旅程另存动作前后状态码、模拟写入和隔库比对结果、视口与脱敏截图。只留白名单，禁止请求体、Cookie、令牌、签名链接、个人资料和原始库内容。
+将命令、退出码、命中规则和未覆盖项记在 `/tmp`。发现旅程在 workerd 内分别断言 JSON-RPC 响应与结构化页字节数。按旅程另存动作前后状态码、模拟写入和隔库比对结果、视口与脱敏截图。只留白名单，禁止请求体、Cookie、令牌、签名链接、个人资料和原始库内容。
 
 ## Cleanup
 
-每次成功或失败都由 finally dispose 自建实例并丢弃临时模拟数据，CLI 删除自建测量目录。静态服务只在原终端 Ctrl-C，关闭自建浏览器上下文。确认服务已退出，并执行 `test -s "$proof/report.md" && test -s "$proof/report.json"`，核对发现卡 disposed 和验证状态。保留 /tmp 证据。
+workerd 在 finally 中释放实例和模拟数据，验证 CLI 自动清理临时构建目录。静态预览只在原终端 Ctrl-C，关闭自建浏览器上下文。确认服务已退出，只保留脱敏证据。
 
 ## Helpers 与增量选择
 
 - `npm run verify-mcp-hub -- --plan --changed` 只列计划。`--changed` 合并暂存、工作树和未跟踪路径，改名按删加计。未知、空集、跨域、工具链或缺基线全验。`--feature auth-revocation,app-account-connect` 可重复，与差异取并集。
-- `feature-map.json` 的 paths 为精确路径或以斜线结尾的目录，checks 只引用 `scripts/verify-plan.ts` 的固定套件。`scripts/verify.ts` 以 argv 调用 npm。`--report` 接文件名前缀。CI 通过 VERIFY_REPORT 给无参全验指定前缀。
-- 工具、instructions 或服务契约变化执行 `npm run catalog`，审阅 catalog/tools.json 和 catalog/meta.json。新增服务核对清单、适配器、策略、关键词、门户、状态、账号能力、迁移和专测。提交获批后，钩子按暂存输入做离线检查和本机 magpie 独立审稿，CI 不替代审稿。
+- `feature-map.json` 的 paths 为精确路径或以斜线结尾的目录，checks 只引用 `scripts/verify-plan.ts` 的固定套件。`scripts/verify.ts` 以 argv 调用 npm。缺少映射时全验。
+- 工具、instructions 或服务契约变化执行 `npm run catalog`，审阅 catalog/tools.json 和 catalog/meta.json。新增服务核对清单、适配器、策略、关键词、门户、状态、账号能力、迁移和专测。提交前用 `node_modules/.bin/tsx scripts/audit-diff.ts --staged` 检查敏感路径与测试净变化。
+- CORE 和 NORMAL 须分开提交、分批推送。钩子用 HEAD 的策略校验暂存区，运行类型检查、目录校验、lint 和差异审计。推送前用远端基线的 `scripts/gate-policy.mjs` 校验整个区间。
 
 ## 终验与发布前核对
 
 依次执行 `npm run verify-mcp-hub`、`git diff --check`、`gitleaks dir --redact .` 和 `gitleaks git --redact --log-opts=--all`。全验依次跑 build、lint、typecheck、catalog:check、test、dry，遇失败即停。审阅代码、视觉证据、契约语义与未覆盖项。
 
-推送 main 自动发布，先核对明确授权、目标 SHA、可信基线、`node_modules/.bin/tsx scripts/migrations.ts` 的计划、绑定、认证配置、域名和关闭的预览开关。记录上一可回退 Worker 版本，确认兼容新表结构，回退代码不会撤销已应用迁移。CI 逐库处理待执行项，失败核对已生效范围。部署后由 release 执行 `node scripts/smoke.ts`，仅证明公开页面、下载隔离与匿名挑战。失败单列已部署未验收，不推断已回滚。普通本地验证禁止运行线上 smoke。
+推送 main 会触发 CI。发布任务只允许远端 main 最新提交执行迁移和部署。相对最近成功部署只有已知非运行时改动时跳过，历史不足或上次失败时保守部署。先核对明确授权、目标 SHA、可信基线、`node_modules/.bin/tsx scripts/migrations.ts` 的计划、绑定、认证配置、域名和关闭的预览开关。记录上一可回退 Worker 版本，确认兼容新表结构，回退代码不会撤销已应用迁移。CI 逐库处理待执行项，失败核对已生效范围。部署后由 release 执行 `node scripts/smoke.ts`，仅证明公开页面、下载隔离与匿名挑战。失败单列已部署未验收，不推断已回滚。普通本地验证禁止运行线上 smoke。
 
 ## 维护
 

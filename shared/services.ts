@@ -2,7 +2,6 @@ type Registration = {
   slug: string;
   fileIO?: true;
   account?: { appName: string };
-  icon: string;
   name: string;
   summary: string;
   tags: readonly string[];
@@ -12,7 +11,6 @@ export const services = [
   {
     slug: "tomato-novel",
     account: { appName: "番茄小说" },
-    icon: "🍅",
     name: "番茄阅读",
     summary: "搜书找榜、追更读正文、管理书架进度与本地永久书库。",
     tags: ["小说", "书架", "永久书库"],
@@ -20,7 +18,6 @@ export const services = [
   },
   {
     slug: "bilibili",
-    icon: "📺",
     name: "哔哩哔哩",
     kind: "inline",
     summary: "占位服务，目前仅提供 echo 连通性测试。",
@@ -29,7 +26,6 @@ export const services = [
   {
     slug: "netease-music",
     fileIO: true,
-    icon: "🎵",
     name: "网易云音乐",
     account: { appName: "网易云音乐" },
     summary:
@@ -39,7 +35,6 @@ export const services = [
   },
   {
     slug: "files",
-    icon: "📦",
     name: "临时储物柜",
     summary: "暂存文件，按需分享可撤销的下载短链。",
     tags: ["文件", "短链", "上传"],
@@ -47,7 +42,6 @@ export const services = [
   },
   {
     slug: "ai",
-    icon: "🐈",
     name: "模型与算法",
     summary: "占位服务，目前仅提供 echo 连通性测试。",
     tags: ["占位", "连通性测试"],

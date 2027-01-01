@@ -610,9 +610,7 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
 });
 it("workerd: discovery-execution via 2025-11-25", async () => {
   const { mf, rpc, oauth, db } = await fixture();
-  const pages = [];
   const limit = 5;
-  const status = { resourceMismatch: 0, direct: 0, runCode: 0 };
   try {
     for (const path of ["/mcp", "/mcp/ai"]) {
       expect(
@@ -637,7 +635,6 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
     const mismatch = await rpc("/mcp/ai", oauth("/mcp"), "echo", {
       message: "ping",
     });
-    status.resourceMismatch = mismatch.status;
     expect(mismatch.status).toBe(401);
     const defaultWire = await (await rpc("/mcp")).arrayBuffer();
     const defaultPage = JSON.parse(new TextDecoder().decode(defaultWire)).result
@@ -659,7 +656,6 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
       const size = measureSearchPage(page, wire);
       expect(size.wireBytes).toBeGreaterThan(size.pageBytes);
       expect(size.remainingBytes).toBeGreaterThanOrEqual(0);
-      pages.push(size);
       expect(page.items.length).toBeGreaterThan(0);
       ids.push(...page.items.map((item: { id: string }) => item.id));
       cursor = page.next_cursor;
@@ -672,8 +668,6 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
     const root = await rpc("/mcp", {}, "run_code", {
       code: 'return await hub.ai.echo({message:"ping"})',
     });
-    status.direct = direct.status;
-    status.runCode = root.status;
     expect([direct.status, root.status]).toEqual([200, 200]);
     const result = JSON.parse(await direct.text()).result.structuredContent;
     expect(result).toMatchObject({ echo: "ping", service: "ai" });
@@ -695,21 +689,6 @@ it("workerd: discovery-execution via 2025-11-25", async () => {
   } finally {
     await mf.dispose();
   }
-  if (process.env.VERIFY_CAPTURE)
-    writeFileSync(
-      process.env.VERIFY_CAPTURE,
-      JSON.stringify({
-        pages,
-        limit,
-        ...status,
-        disposed: true,
-        echoMatch: true,
-        cursor: "passed",
-      }),
-      {
-        flag: "wx",
-      },
-    );
 });
 import { catalog, meta, toolCount } from "../../catalog";
 it("workerd: netease-music recognition sends only the chosen window without cookies", async () => {

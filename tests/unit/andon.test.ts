@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "../unit/db";
+import { fixture } from "./db";
 import { pack } from "../../gateway/observability/gzip";
 import {
   buildCloseSql,

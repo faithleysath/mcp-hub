@@ -1,4 +1,6 @@
-export const toolTitles: Record<string, string> = {
+import type { ToolId } from "../../shared/tool-keywords";
+
+export const toolTitles: Readonly<Record<string, string>> = {
   "tomato-novel.search_books": "搜索与热搜",
   "tomato-novel.discover_catalog": "分类与书城",
   "tomato-novel.get_book": "书籍详情",
@@ -50,4 +52,4 @@ export const toolTitles: Record<string, string> = {
   "netease-music.update_library": "红心、收藏与头像管理",
   "netease-music.post_feedback": "推荐负反馈与评论点赞",
   "ai.echo": "测试连通性",
-};
+} satisfies Record<ToolId, string>;
