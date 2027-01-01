@@ -3,11 +3,8 @@ import { z } from "zod";
 import { resourceId } from "../../shared/contracts";
 import type { TomatoId } from "../../servers/tomato-novel/protocol/catalog-ids";
 import { tomatoVariants } from "./tomato";
-import {
-  endpoints,
-  type Endpoint,
-} from "../../servers/netease-music/protocol/endpoints";
-import { channels } from "../../servers/netease-music/constants";
+import { neteaseVariants } from "./netease";
+import { type Endpoint } from "../../servers/netease-music/protocol/endpoints";
 export type Service = "tomato" | "netease";
 export type Reason =
   | "non_vip_only"
@@ -50,91 +47,7 @@ export type Variant = (
   resolution?: string;
   quirkRefs?: string[];
 };
-const playlist = z.looseObject({ id: resourceId, n: z.int(), s: z.int() });
-const inputs = {
-  playlist,
-  privatePlaylist: playlist,
-  tracks: z.looseObject({
-    c: z.string().describe("JSON-encoded song ID records"),
-  }),
-  intelligence: z.looseObject({
-    type: z.literal("fromPlayOne"),
-    playlistId: resourceId,
-    songId: resourceId,
-    startMusicId: resourceId,
-    count: z.int(),
-  }),
-  create: z.looseObject({
-    name: z.string(),
-    privacy: z.literal(10),
-    type: z.literal("NORMAL"),
-  }),
-  library: z.looseObject({ uid: resourceId, limit: z.int(), offset: z.int() }),
-} satisfies Partial<Record<Endpoint, z.ZodType>>;
-function music(id: Endpoint): Variant[] {
-  const e = endpoints[id];
-  const channel = e.channel;
-  const effect = e.auth ? "auth" : e.write ? "write" : "read";
-  const reason: Reason | undefined = [
-    "dailyTracks",
-    "dailyPlaylists",
-    "fm",
-    "intelligence",
-    "pickedSongs",
-    "pickedMvs",
-    "pickedPrograms",
-    "pickedPlaylists",
-    "recommendedPodcasts",
-  ].includes(id)
-    ? "recommendation"
-    : ["fingerprint", "unifymatch", "cloudCheck", "msgPrivateHistory"].includes(
-          id,
-        )
-      ? "upstream_restricted"
-      : id === "refresh"
-        ? "anti_logout"
-        : e.auth
-          ? "auth_primitive"
-          : id === "playback_url" || id === "vip"
-            ? "non_vip_only"
-            : e.write
-              ? /like|follow|subscribe/i.test(id)
-                ? "anti_stranger_spam"
-                : "unsafe_write"
-              : undefined;
-  return [
-    {
-      service: "netease",
-      id,
-      variant: id === "create" ? "synthetic_private" : channel,
-      lane: e.lane,
-      effect,
-      channel,
-      host:
-        id === "unifymatch"
-          ? "https://interface3.music.163.com"
-          : channels[e.android || id === "fingerprint" ? "android" : channel],
-      method: "POST",
-      path: `/${id === "fingerprint" ? "api" : channel}/${e.path}`,
-      slots: e.path.includes(":id") ? ["id"] : [],
-      ...(reason ? { reason } : {}),
-      ...("contract" in e
-        ? {
-            wire: e.contract.wire,
-            envelope: e.contract.envelope,
-            decoder: e.contract.decode,
-          }
-        : {}),
-      ...(Object.hasOwn(inputs, id)
-        ? { request: inputs[id as keyof typeof inputs] }
-        : {}),
-    },
-  ];
-}
-export const variants = [
-  ...tomatoVariants,
-  ...(Object.keys(endpoints) as Endpoint[]).flatMap(music),
-];
+export const variants = [...tomatoVariants, ...neteaseVariants];
 const counts = new Map<string, number>();
 for (const { id } of variants) counts.set(id, (counts.get(id) ?? 0) + 1);
 export function contractKey(v: Variant) {
@@ -143,17 +56,70 @@ export function contractKey(v: Variant) {
     : v.id;
 }
 export function grouped(v: Variant) {
-  return v.service === "tomato" && !!v.group && !v.decoder;
+  return !!v.group && !v.decoder;
 }
 export function fixture(v: Variant) {
   if (grouped(v))
     return (
-      "tests/fixtures/tomato/specs/" +
-      (v.group === "shelf" && v.variant === "web" ? "shelf-web" : v.group) +
+      `tests/fixtures/${v.service}/specs/` +
+      (v.service === "tomato" && v.group === "shelf" && v.variant === "web"
+        ? "shelf-web"
+        : v.group) +
       ".json"
     );
   return `tests/fixtures/${v.service === "tomato" ? "tomato/contracts" : "netease"}/${contractKey(v)}.json`;
 }
+// Tomato live verification using protocol-registered non-zero maicy/j3 devices (summary-02).
+const tomatoEvidence: Record<
+  string,
+  Exclude<Evidence["status"], "static_from_parser">
+> = {
+  "API-086": "live_captured",
+  "API-102": "live_captured",
+  "API-070": "live_captured",
+  "API-071": "live_captured",
+  "API-072": "live_captured",
+  "API-073": "live_captured",
+  "API-077": "live_captured",
+  "API-079": "live_captured",
+  "API-081": "live_captured",
+  "API-085": "live_captured",
+  "API-088": "live_captured",
+  "API-089": "live_captured",
+  "API-090": "live_captured",
+  "API-092": "live_captured",
+  "API-100": "live_captured",
+  "API-101": "live_captured",
+  "API-105": "live_captured",
+  "API-163": "live_captured",
+  "API-110": "live_captured",
+  "API-111": "live_captured",
+  "API-118": "live_captured",
+  "API-116": "live_captured",
+  "API-176": "live_captured",
+  "API-133_app_user": "live_captured",
+  "API-128": "live_captured",
+  "API-129": "live_captured",
+  "API-181": "live_captured",
+  "API-165": "live_captured",
+  "API-130": "live_captured",
+  "API-175": "live_captured",
+  "API-113": "live_empty_only",
+  "API-109": "live_empty_only",
+  "API-112_signed_public": "live_empty_only",
+  "API-115": "live_empty_only",
+  "API-177": "live_empty_only",
+  "API-117_signed_public": "live_empty_only",
+  "API-178": "live_empty_only",
+  "API-179": "live_empty_only",
+  "API-170": "live_empty_only",
+  "API-126": "live_empty_only",
+  "API-137": "live_empty_only",
+  "API-180": "live_empty_only",
+  "API-145": "live_empty_only",
+  "API-164": "live_empty_only",
+  "API-140": "live_empty_only",
+};
 // Offline evidence is endpoint status only. Empty playlist reads do not prove track shape.
 const musicEvidence: Partial<
   Record<Endpoint, Exclude<Evidence["status"], "static_from_parser">>
@@ -249,12 +215,46 @@ const singleResult = new Set<TomatoId>([
   "API-176",
   "API-178",
 ]);
+const musicSingleResult = new Set<Endpoint>([
+  "register",
+  "qrStart",
+  "verify",
+  "refresh",
+  "myProfile",
+  "publicUser",
+  "level",
+  "subcount",
+  "vip",
+  "unread",
+  "playlistDynamic",
+  "artist",
+  "podcast",
+  "episode",
+  "mv",
+  "qualitySpecs",
+  "lyrics",
+  "voiceLyric",
+  "mvPlayback",
+  "styleHead",
+  "cloudCheck",
+  "cloudInfo",
+  "cloudMatch",
+  "cloudDelete",
+  "nosAlloc",
+  "create",
+]);
 function caseNames(v: Variant) {
   const negative = ["rejected", "invalid"];
+  if (v.id === "nosAlloc") return ["image", "audio", ...negative];
+  if (v.id === "qrPoll")
+    return ["expired", "waiting", "scanned", "confirmed", ...negative];
   if (v.id === "API-147")
     return ["success", "confirmed", "new", "scanned", "expired", ...negative];
   if (v.scenario) return [v.scenario, ...negative];
-  if (v.service === "tomato" && singleResult.has(v.id))
+  if (
+    (v.service === "tomato" && singleResult.has(v.id)) ||
+    (v.service === "netease" && musicSingleResult.has(v.id))
+  )
     return ["full", ...negative];
   return ["full", "empty", ...negative];
 }
@@ -275,9 +275,7 @@ export function describe(v: Variant) {
   const status =
     v.service === "netease"
       ? musicEvidence[v.id]
-      : v.id === "API-086"
-        ? "live_captured"
-        : undefined;
+      : tomatoEvidence[contractKey(v)];
   const evidence: Evidence = status
     ? { status }
     : {

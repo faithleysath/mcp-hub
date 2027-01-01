@@ -81,7 +81,7 @@
         "tab_list": [
           {
             "tab_type": 1,
-            "tab_name": "合成标题"
+            "name": "合成标题"
           }
         ]
       }

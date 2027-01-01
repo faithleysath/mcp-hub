@@ -1,0 +1,407 @@
+{
+  "cloudMatch": {
+    "full": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "cloudDelete": {
+    "full": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "playlistPublic": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "nosAlloc": {
+    "image": {
+      "code": 200,
+      "result": {
+        "objectKey": "合成内容",
+        "docId": "9007199254740993"
+      }
+    },
+    "audio": {
+      "code": 200,
+      "result": {
+        "objectKey": "合成内容",
+        "resourceId": "9007199254740993"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "result": null
+    }
+  },
+  "cover": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "avatar": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "cloudInfo": {
+    "full": {
+      "code": 200,
+      "songId": "9007199254740993"
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "songId": null
+    }
+  },
+  "cloudPublish": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "likeResource": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unlikeResource": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "create": {
+    "full": {
+      "code": 200,
+      "playlist": {
+        "id": "1",
+        "name": "合成标题",
+        "trackCount": 1
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "playlist": null
+    }
+  },
+  "rename": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "description": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "tags": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "removePlaylist": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "recover": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "order": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "editTracks": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "like": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "subscribePlaylist": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unsubscribePlaylist": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "followUser": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unfollowUser": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "subscribeArtist": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unsubscribeArtist": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "subscribeAlbum": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unsubscribeAlbum": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "subscribeMv": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unsubscribeMv": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "subscribePodcast": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unsubscribePodcast": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "dislike": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "trash": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "likeComment": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "unlikeComment": {
+    "acknowledged": {
+      "code": 200
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": null
+    }
+  }
+}

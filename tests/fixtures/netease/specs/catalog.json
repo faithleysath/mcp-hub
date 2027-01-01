@@ -1,0 +1,562 @@
+{
+  "fingerprint": {
+    "full": {
+      "code": 200,
+      "data": {
+        "result": [
+          {
+            "song": {
+              "id": "1",
+              "name": "合成标题",
+              "artists": [
+                {
+                  "name": "合成标题"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": {
+        "result": []
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "unifymatch": {
+    "full": {
+      "code": 200,
+      "data": {
+        "result": [
+          {
+            "song": {
+              "id": "1",
+              "name": "合成标题",
+              "artists": [
+                {
+                  "name": "合成标题"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": {
+        "result": []
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "publicUser": {
+    "full": {
+      "code": 200,
+      "profile": {
+        "userId": "9007199254740993",
+        "nickname": "合成标题"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "profile": null
+    }
+  },
+  "publicPlaylists": {
+    "full": {
+      "code": 200,
+      "playlist": [
+        {
+          "id": "1",
+          "name": "合成标题",
+          "trackCount": 1
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "playlist": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "playlist": null,
+      "more": false
+    }
+  },
+  "artistBio": {
+    "full": {
+      "code": 200,
+      "introduction": [
+        {
+          "ti": "合成内容",
+          "txt": "合成内容"
+        }
+      ]
+    },
+    "empty": {
+      "code": 200,
+      "introduction": []
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "introduction": null
+    }
+  },
+  "artistMvs": {
+    "full": {
+      "code": 200,
+      "mvs": [
+        {
+          "id": "1",
+          "name": "合成标题"
+        }
+      ],
+      "hasMore": false
+    },
+    "empty": {
+      "code": 200,
+      "mvs": [],
+      "hasMore": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "mvs": null,
+      "hasMore": false
+    }
+  },
+  "voiceLyric": {
+    "full": {
+      "code": 200,
+      "data": {}
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "userEvents": {
+    "full": {
+      "code": 200,
+      "events": [
+        {
+          "id": "1"
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "events": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "events": null,
+      "more": false
+    }
+  },
+  "playlistDynamic": {
+    "full": {
+      "code": 200,
+      "commentCount": 1,
+      "playCount": 1,
+      "shareCount": 1
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "commentCount": null,
+      "playCount": 1,
+      "shareCount": 1
+    }
+  },
+  "qualitySpecs": {
+    "full": {
+      "code": 200,
+      "data": {
+        "songId": "9007199254740993"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "lyrics": {
+    "full": {
+      "code": 200,
+      "lrc": {
+        "lyric": "合成内容"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "lrc": null
+    }
+  },
+  "relations": {
+    "full": {
+      "code": 200,
+      "data": {
+        "blocks": [
+          {
+            "rnData": {
+              "simSongs": [
+                {
+                  "id": "1",
+                  "name": "合成标题"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": {
+        "blocks": []
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "wiki": {
+    "full": {
+      "code": 200,
+      "data": {
+        "blocks": [
+          {
+            "creatives": [
+              {
+                "resources": [
+                  {
+                    "resourceId": "9007199254740993",
+                    "resourceType": "SONG"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": {
+        "blocks": []
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "similar": {
+    "full": {
+      "code": 200,
+      "songs": [
+        {
+          "id": "1",
+          "name": "合成标题"
+        }
+      ]
+    },
+    "empty": {
+      "code": 200,
+      "songs": []
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "songs": null
+    }
+  },
+  "artist": {
+    "full": {
+      "code": 200,
+      "artist": {
+        "id": "1",
+        "name": "合成标题"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "artist": null
+    }
+  },
+  "artistSongs": {
+    "full": {
+      "code": 200,
+      "songs": [
+        {
+          "id": "1",
+          "name": "合成标题"
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "songs": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "songs": null,
+      "more": false
+    }
+  },
+  "artistAlbums": {
+    "full": {
+      "code": 200,
+      "hotAlbums": [
+        {
+          "id": "1",
+          "name": "合成标题"
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "hotAlbums": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "hotAlbums": null,
+      "more": false
+    }
+  },
+  "album": {
+    "full": {
+      "code": 200,
+      "album": {
+        "id": "1",
+        "name": "合成标题"
+      },
+      "songs": [
+        {
+          "id": "1",
+          "name": "合成标题"
+        }
+      ]
+    },
+    "empty": {
+      "code": 200,
+      "album": {
+        "id": "1",
+        "name": "合成标题"
+      },
+      "songs": []
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "album": null,
+      "songs": [
+        {
+          "id": "1",
+          "name": "合成标题"
+        }
+      ]
+    }
+  },
+  "podcast": {
+    "full": {
+      "code": 200,
+      "data": {
+        "id": "1",
+        "name": "合成标题"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "programs": {
+    "full": {
+      "code": 200,
+      "programs": [
+        {
+          "id": "1",
+          "name": "合成标题"
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "programs": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "programs": null,
+      "more": false
+    }
+  },
+  "episode": {
+    "full": {
+      "code": 200,
+      "program": {
+        "id": "1",
+        "name": "合成标题"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "program": null
+    }
+  },
+  "mv": {
+    "full": {
+      "code": 200,
+      "data": {
+        "id": "1",
+        "name": "合成标题"
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "comments": {
+    "full": {
+      "code": 200,
+      "data": {
+        "comments": [
+          {
+            "commentId": "9007199254740993",
+            "content": "合成内容",
+            "time": 1
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": {
+        "comments": [],
+        "hasMore": false
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "replies": {
+    "full": {
+      "code": 200,
+      "data": {
+        "comments": [
+          {
+            "commentId": "9007199254740993",
+            "content": "合成内容",
+            "time": 1
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": {
+        "comments": [],
+        "hasMore": false
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  }
+}

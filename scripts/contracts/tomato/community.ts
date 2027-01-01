@@ -42,7 +42,7 @@ const variants = (bullet: boolean) =>
       }),
       bullet
         ? o({ comments: list(o({ comment })) })
-        : o({ comment: list(comment) }),
+        : o({ comment: list(comment).nullable() }),
       signed
         ? { variant: "signed" }
         : { variant: "unsigned", host: sdk, reason: "fallback_not_taken" },
@@ -110,7 +110,7 @@ export const community = [
         o({ item_id: id, highlight_paras: list(o({ content: text })) }),
       ),
     }),
-    { host: sdk, reason: "circuit_broken" },
+    { host: sdk, reason: "fallback_not_taken" },
   ),
   read(
     "API-115",
@@ -155,10 +155,13 @@ export const community = [
     "API-177",
     "/reading/ugc/novel_comment/topic/v1/",
     o({ ...topic, ...page, sort: z.enum(["create_time", "smart_hot"]) }),
-    o({ comment: list(comment) }),
+    o({ comment: list(comment).nullable() }),
   ),
   read("API-178", "/reading/ugc/praise/status/v/", o(book), null, {
-    root: { praise_total_num: n },
+    wire: z.union([
+      o({ code: lit(0), praise_total_num: n }),
+      o({ code: lit(0), data: z.null() }),
+    ]),
   }),
   read(
     "API-179",

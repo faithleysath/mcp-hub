@@ -67,7 +67,7 @@ export const shelfSpecs = [
     "/reading/distribution/bookshelf_folder/detail/v1/",
     o({ folder_id: id, offset: n, limit: lit(50), has_detail: lit(true) }),
     o({ book_list: list(bookRef) }),
-    { post: true },
+    { post: true, reason: "requires_target" },
   ),
   shelf(
     "API-128",
@@ -82,7 +82,14 @@ export const shelfSpecs = [
     "API-129",
     "/reading/bookapi/bookshelf/tab/v1/",
     o({ session_data: lit("") }),
-    o({ tab_list: list(o({ tab_type: n, tab_name: text })) }),
+    o({
+      tab_list: list(
+        z.union([
+          o({ tab_type: n, name: text }),
+          o({ tab_type: n, tab_name: text }),
+        ]),
+      ),
+    }),
   ),
   tier(
     "API-130",
@@ -140,7 +147,7 @@ export const shelfSpecs = [
     "API-170",
     "/reading/bookapi/chase_book/list/v1/",
     o({ aid: lit("1967") }),
-    o({ data_list: list(card) }),
+    o({ data_list: list(card).nullable() }),
   ),
   shelf(
     "API-171",

@@ -36,19 +36,19 @@ function privateDirectory(path: string) {
       realpathSync(path) === path,
   );
 }
-export function readSession(service: Service): unknown {
+export function readPrivateJsonFile(
+  path: string,
+  requireUntracked = true,
+): unknown {
   localOnly();
-  check(service === "tomato" || service === "netease");
-  const dir = resolve(".local/alt-sessions");
-  privateDirectory(dir);
-  const path = join(dir, service + "-session.json");
   const st = lstatSync(path);
   check(st.isFile() && realpathSync(path) === path);
-  check(
-    !execFileSync("git", ["ls-files", "-z", "--", path], {
-      stdio: ["ignore", "pipe", "ignore"],
-    }).length,
-  );
+  if (requireUntracked)
+    check(
+      !execFileSync("git", ["ls-files", "-z", "--", path], {
+        stdio: ["ignore", "pipe", "ignore"],
+      }).length,
+    );
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const opened = fstatSync(fd);
@@ -69,9 +69,14 @@ export function readSession(service: Service): unknown {
     closeSync(fd);
   }
 }
-export function capture(service: Service) {
+export function readSession(service: Service): unknown {
   localOnly();
   check(service === "tomato" || service === "netease");
+  const dir = resolve(".local/alt-sessions");
+  privateDirectory(dir);
+  return readPrivateJsonFile(join(dir, service + "-session.json"), true);
+}
+function ensureCaptureRoot() {
   const root = join(realpathSync("/tmp"), "alt-capture");
   const repo = realpathSync(".");
   check(root !== repo && !root.startsWith(repo + "/"));
@@ -81,6 +86,30 @@ export function capture(service: Service) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
   privateDirectory(root);
+  return root;
+}
+export function tomatoDevicePath() {
+  return join(realpathSync("/tmp"), "alt-capture", "tomato-device.json");
+}
+export function readTomatoDevice(path = tomatoDevicePath()): unknown {
+  localOnly();
+  const dir = resolve(path, "..");
+  if (!lstatSync(dir, { throwIfNoEntry: false })) return undefined;
+  privateDirectory(dir);
+  if (!lstatSync(path, { throwIfNoEntry: false })) return undefined;
+  return readPrivateJsonFile(path, false);
+}
+export function writeTomatoDevice(data: unknown) {
+  localOnly();
+  const root = ensureCaptureRoot();
+  const path = join(root, "tomato-device.json");
+  writeFileSync(path, JSON.stringify(data), { flag: "wx", mode: 0o600 });
+  return path;
+}
+export function capture(service: Service) {
+  localOnly();
+  check(service === "tomato" || service === "netease");
+  const root = ensureCaptureRoot();
   const run = service + "-" + crypto.randomUUID();
   const dir = join(root, run);
   mkdirSync(dir, { mode: 0o700 });

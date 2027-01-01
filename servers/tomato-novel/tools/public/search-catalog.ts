@@ -131,7 +131,7 @@ export async function handleSearchBooks(
         count = (payload.hot_terms as unknown[]).length;
       } else if (mode === "cue") {
         const cueData = asRecord(j.data);
-        const cues = asArray(cueData.data_v1)
+        const cues = asArray(j.data_v1)
           .map(asRecord)
           .map((x) => ({
             text: cleanText(x.text, 200),

@@ -157,6 +157,7 @@
         "servers/netease-music/errors.ts",
         "tests/unit/netease-foundation.test.ts",
         "tests/unit/netease-music.test.ts",
+        "tests/unit/netease-cache-epoch-model.test.ts",
         "servers/netease-music/cards.ts",
         "tests/integration/netease-workerd.test.ts"
       ],

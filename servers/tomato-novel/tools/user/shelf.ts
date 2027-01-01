@@ -265,8 +265,10 @@ export async function handleListShelf(
       return {
         book_id: cleanText(x.book_id ?? b.book_id, 24) || undefined,
         title:
-          cleanText(x.book_name ?? b.book_name ?? x.tab_name ?? x.title, 120) ||
-          undefined,
+          cleanText(
+            x.book_name ?? b.book_name ?? (x.tab_name || x.name || x.title),
+            120,
+          ) || undefined,
         tab_type: optionalInt(x.tab_type),
         item_id: cleanText(x.item_id, 24) || undefined,
         chapter_title: cleanText(x.item_title, 120) || undefined,

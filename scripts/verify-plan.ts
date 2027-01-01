@@ -37,6 +37,7 @@ export const suites = {
     "tests/integration/netease-workerd",
     "tests/unit/netease-foundation",
     "tests/unit/netease-music",
+    "tests/unit/netease-cache-epoch-model",
     "tests/integration/netease-accounts",
     "tests/unit/codemode",
   ],

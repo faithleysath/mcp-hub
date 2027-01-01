@@ -40,7 +40,12 @@ const mall = (personal: boolean) =>
         o({
           tab_type: n,
           title: text,
-          cell_data: list(o({ cell_id: id, title: text })).optional(),
+          cell_data: list(
+            z.union([
+              o({ cell_id: id, cell_name: text }),
+              o({ cell_id: id, title: text }),
+            ]),
+          ).optional(),
         }),
       ),
     }),
@@ -84,13 +89,27 @@ export const catalog = [
     "API-073",
     "/reading/bookapi/search/cue/v",
     o({ cue_type: lit("0"), bookstore_tab: lit("2") }),
-    o({ data_v1: list(o({ text, book_id: id.optional() })) }),
+    null,
+    {
+      root: {
+        data: o({ text, book_id: id.optional() }).optional(),
+        data_v1: list(o({ text, book_id: id.optional() })),
+      },
+    },
   ),
   get(
     "API-077",
     "/reading/bookapi/new_category/front/v",
     o({ category_tab: z.enum(["1", "2"]), need_hot: lit("0") }),
-    o({ down_category: list(o({ category_id: id, category_name: text })) }),
+    z.union([
+      o({ down_category: list(o({ category_id: id, category_name: text })) }),
+      o({
+        category_tab_data: o({
+          cell_data: list(o({ cell_name: str })),
+          tab_name: str,
+        }),
+      }),
+    ]),
   ),
   get(
     "API-079",
@@ -101,7 +120,7 @@ export const catalog = [
       selected_items: str.optional(),
       sort_by: dec.optional(),
     }),
-    o({ book_list: list(card) }),
+    z.union([o({ book_info: list(card) }), o({ book_list: list(card) })]),
   ),
   mall(false),
   mall(true),
@@ -109,7 +128,16 @@ export const catalog = [
     "API-085",
     "/reading/bookapi/bookmall/cell/change/v1/",
     o({ cell_id: dec, algo_type: dec, tab_type: dec, ...limit }),
-    o({ cell_view: o({ cell_data: list(card) }) }),
+    o({
+      cell_view: o({
+        cell_data: list(
+          z.union([
+            o({ cell_id: id, cell_name: str, book_data: list(card) }),
+            card,
+          ]),
+        ),
+      }),
+    }),
   ),
   get(
     "API-086",
@@ -180,6 +208,7 @@ export const catalog = [
       user_name: text,
       author_book_info: list(card).optional(),
     }),
+    { reason: "requires_target" },
   ),
   get(
     "API-097",

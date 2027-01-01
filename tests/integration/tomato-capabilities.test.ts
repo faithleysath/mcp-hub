@@ -390,7 +390,7 @@ it("selects only the requested shelf and community fields", async () => {
   };
   const shelfData: Record<string, object> = {
     topping: { data_version: 0 },
-    tabs: { tab_list: [{ tab_name: "书架", tab_type: 7 }] },
+    tabs: { tab_list: [{ tab_name: "", name: "书架", tab_type: 7 }] },
     subscriptions: {
       subscribe_items: [{ book_info: { book_id: "11", book_name: "上新" } }],
       has_more: true,
@@ -504,12 +504,16 @@ it("keeps all rotating prompts and maps grouped characters and short story previ
   const ctx = makeCtx({
     pub: {
       search: async (mode: string) => ({
-        json: {
-          code: 0,
-          data:
-            mode === "cue"
-              ? { data_v1: [{ text: "甲" }, { text: "乙" }] }
-              : {
+        json:
+          mode === "cue"
+            ? {
+                code: 0,
+                data: { text: "甲" },
+                data_v1: [{ text: "甲" }, { text: "乙" }],
+              }
+            : {
+                code: 0,
+                data: {
                   character_groups: [
                     {
                       book_id: "9",
@@ -518,7 +522,7 @@ it("keeps all rotating prompts and maps grouped characters and short story previ
                     },
                   ],
                 },
-        },
+              },
         trace: [],
       }),
       discover: async () => ({

@@ -1,0 +1,199 @@
+{
+  "unread": {
+    "full": {
+      "code": 200,
+      "comment": 1,
+      "forward": 1,
+      "notice": 1,
+      "msg": 1
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "comment": null,
+      "forward": 1,
+      "notice": 1,
+      "msg": 1
+    }
+  },
+  "commentHistory": {
+    "full": {
+      "code": 200,
+      "data": {
+        "comments": [
+          {
+            "commentId": "9007199254740993",
+            "content": "合成内容",
+            "time": 1
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": {
+        "comments": []
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "data": null
+    }
+  },
+  "msgComments": {
+    "full": {
+      "code": 200,
+      "comments": [
+        {
+          "commentId": "9007199254740993",
+          "content": "合成内容",
+          "time": 1
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "comments": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "comments": null,
+      "more": false
+    }
+  },
+  "msgForwards": {
+    "full": {
+      "code": 200,
+      "forwards": [
+        {
+          "id": "1",
+          "time": 1
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "forwards": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "forwards": null,
+      "more": false
+    }
+  },
+  "msgNotices": {
+    "full": {
+      "code": 200,
+      "notices": [
+        {
+          "id": "1",
+          "time": 1
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "notices": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "notices": null,
+      "more": false
+    }
+  },
+  "msgPrivateUsers": {
+    "full": {
+      "code": 200,
+      "msgs": [
+        {
+          "user": {
+            "id": "1"
+          }
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "msgs": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "msgs": null,
+      "more": false
+    }
+  },
+  "msgPrivateHistory": {
+    "full": {
+      "code": 200,
+      "msgs": [
+        {
+          "id": "1",
+          "time": 1
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "msgs": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "msgs": null,
+      "more": false
+    }
+  },
+  "events": {
+    "full": {
+      "code": 200,
+      "event": [
+        {
+          "id": "1"
+        }
+      ],
+      "more": false
+    },
+    "empty": {
+      "code": 200,
+      "event": [],
+      "more": false
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "event": null,
+      "more": false
+    }
+  }
+}

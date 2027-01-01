@@ -46,6 +46,10 @@ function compile(name: string) {
   return ajv.getSchema("urn:hub:contracts#/components/schemas/" + name)!;
 }
 const quirks = readFileSync("servers/tomato-novel/protocol/QUIRKS.md", "utf8");
+const neteaseQuirks = readFileSync(
+  "servers/netease-music/protocol/QUIRKS.md",
+  "utf8",
+);
 const groupedFiles = new Map<
   string,
   Record<string, Record<string, Record<string, unknown>>>
@@ -335,6 +339,350 @@ it("accounts for all numbered routes and documented exceptions", () => {
     expect(v.quirkRefs?.length).toBeGreaterThan(0);
     for (const q of v.quirkRefs!) expect(quirks).toContain("**" + q + "**");
   }
+});
+it("accounts for all 135 NetEase endpoints, NQ anchors, lane splits and special channels", async () => {
+  const all = variants.filter((v) => v.service === "netease");
+  expect(all).toHaveLength(135);
+  expect(new Set(all.map(contractKey)).size).toBe(135);
+  expect(all.filter((v) => v.effect === "read" && v.lane === "anon")).toHaveLength(61);
+  expect(all.filter((v) => v.effect === "read" && v.lane === "user")).toHaveLength(34);
+  expect(all.filter((v) => v.effect === "write")).toHaveLength(35);
+  expect(all.filter((v) => v.effect === "auth")).toHaveLength(5);
+  for (const v of all) {
+    expect(describe(v).state, v.id).toBe("complete");
+    expect(describe(v).fixture_tested, v.id).toBe(true);
+    expect(v.quirkRefs?.length, v.id).toBeGreaterThan(0);
+    for (const q of v.quirkRefs!)
+      expect(neteaseQuirks, `${v.id} -> ${q}`).toContain("**" + q + "**");
+    const operation =
+      doc.paths[route(v.path!, v.slots).template][v.method!.toLowerCase()];
+    const lane = operation["x-lanes"].find(
+      (x: Variant) =>
+        x.id === v.id && x.lane === v.lane && x.variant === v.variant,
+    );
+    const prefix = "#/components/schemas/" + contractKey(v);
+    expect(lane["x-decoded-request"].$ref).toBe(prefix + "Request");
+    expect(lane["x-decoded-response"].oneOf.map((x: { $ref: string }) => x.$ref)).toEqual([
+      prefix + "Success",
+      prefix + "Refusal",
+    ]);
+    const request = compile(contractKey(v) + "Request");
+    const input = declaredExample(v.request!);
+    for (const x of [input, {}, null]) {
+      // Endpoints whose request schema accepts an empty object (e.g. level, subcount, styles).
+      const emptyValid = v.request!.safeParse({}).success;
+      const expected = x === input || (emptyValid && x !== null);
+      expect(request(x), v.id).toBe(expected);
+      expect(v.request!.safeParse(x).success, v.id).toBe(expected);
+    }
+  }
+  // Dual-lane same-path splits.
+  for (const [path, ids, lanes] of [
+    ["/eapi/v6/playlist/detail", ["playlist", "privatePlaylist"], ["anon", "user"]],
+    ["/weapi/v1/user/detail/{id}", ["myProfile", "publicUser"], ["user", "anon"]],
+    ["/weapi/user/playlist", ["library", "publicPlaylists"], ["user", "anon"]],
+  ] as const) {
+    const got = doc.paths[path].post["x-lanes"];
+    expect(got.map((x: { id: string }) => x.id)).toEqual(ids);
+    expect(got.map((x: { lane: string }) => x.lane)).toEqual(lanes);
+  }
+  // Special recognition & Android channels.
+  expect(doc.paths["/api/music/audio/match"].post.requestBody).toBeUndefined();
+  expect(
+    doc.paths["/eapi/music/hum/audio/unifymatch"].post.servers[0].url,
+  ).toBe("https://interface3.music.163.com");
+  expect(
+    doc.paths["/eapi/music/hum/audio/unifymatch"].post.requestBody,
+  ).toBeUndefined();
+  expect(doc.paths["/eapi/song/like"].post.servers[0].url).toBe(
+    "https://interface.music.163.com",
+  );
+  // msgComments path slot, numeric page-2 cursor, and tags whitelist max(3).
+  expect(doc.paths["/weapi/v1/user/comments/{id}"].post.parameters).toEqual([
+    expect.objectContaining({ in: "path", name: "id", required: true }),
+  ]);
+  const msgCommentsReq = all.find((v) => v.id === "msgComments")!.request!;
+  expect(
+    msgCommentsReq.safeParse({
+      id: "7",
+      uid: "7",
+      beforeTime: "-1",
+      limit: 20,
+      total: "true",
+    }).success,
+  ).toBe(true);
+  expect(
+    msgCommentsReq.safeParse({
+      id: "7",
+      uid: "7",
+      beforeTime: 1700000000000,
+      limit: 20,
+      total: "true",
+    }).success,
+  ).toBe(true);
+  const tagsReq = all.find((v) => v.id === "tags")!.request!;
+  expect(tagsReq.safeParse({ id: "1", tags: ["华语", "流行", "摇滚"] }).success).toBe(
+    true,
+  );
+  expect(
+    tagsReq.safeParse({ id: "1", tags: ["华语", "流行", "摇滚", "民谣"] }).success,
+  ).toBe(false);
+  expect(tagsReq.safeParse({ id: "1", tags: ["a", "b", "c"] }).success).toBe(false);
+  // Default discovery calls, playback_url bounds/qualities, create privacy 0/10, and JSON examples.
+  for (const [id, sample] of [
+    ["playlists", { offset: 0, limit: 20, order: "hot" }],
+    ["newAlbums", { offset: 0, limit: 20, area: "ALL" }],
+    ["topPrograms", { limit: 100 }],
+    ["topPodcasts", { limit: 100, type: 1 }],
+    ["firstMvs", { limit: 30 }],
+    ["topMvs", { offset: 0, limit: 20 }],
+  ] as const)
+    expect(all.find((v) => v.id === id)!.request!.safeParse(sample).success, id).toBe(
+      true,
+    );
+  const playReq = all.find((v) => v.id === "playback_url")!.request!;
+  for (const level of ["higher", "dolby", "vivid"] as const)
+    expect(
+      playReq.safeParse({ ids: ["1"], level, encodeType: "flac" }).success,
+      level,
+    ).toBe(true);
+  for (const ids of [[], ["1", "2", "3", "4", "5", "6"], "[\"1\"]"])
+    expect(
+      playReq.safeParse({ ids, level: "standard", encodeType: "flac" }).success,
+    ).toBe(false);
+  const createReq = all.find((v) => v.id === "create")!.request!;
+  for (const privacy of [0, 10])
+    expect(
+      createReq.safeParse({ name: "歌单", privacy, type: "NORMAL" }).success,
+    ).toBe(true);
+  expect(
+    createReq.safeParse({ name: "歌单", privacy: 1, type: "NORMAL" }).success,
+  ).toBe(false);
+  expect(() =>
+    JSON.parse(String(declaredExample(all.find((v) => v.id === "tracks")!.request!).c)),
+  ).not.toThrow();
+  expect(() =>
+    JSON.parse(String(declaredExample(all.find((v) => v.id === "mvs")!.request!).tags)),
+  ).not.toThrow();
+  // Transport encoding checks (JSON ids, ';'-joined tags, msgComments path :id stripped from body).
+  const { createProtocol } = await import("../../servers/netease-music/protocol/lanes");
+  const { createDecipheriv } = await import("node:crypto");
+  const { vi } = await import("vitest");
+  const cryptoWeapi = await import("../../servers/netease-music/protocol/crypto-weapi");
+  const weapiSpy = vi.spyOn(cryptoWeapi, "weapi");
+  const captured: Array<{ endpoint: string; id: string; body: string }> = [];
+  const proto = createProtocol(
+    {
+      send: async (req) => {
+        captured.push({ endpoint: req.endpoint, id: req.id ?? "", body: req.body });
+        return { data: { code: 200 }, cookies: [] };
+      },
+    },
+    { deviceId: "DEV", sDeviceId: "SDEV" },
+  );
+  try {
+    const uapi = proto.user({ MUSIC_U: "synthetic" }, async () => {});
+    await uapi.request(
+      "playback_url",
+      { ids: ["1", "2"], level: "higher", encodeType: "flac" },
+      new AbortController().signal,
+    );
+    await uapi.request(
+      "tags",
+      { id: "9", tags: ["华语", "流行"] },
+      new AbortController().signal,
+    );
+    await uapi.request(
+      "msgComments",
+      { id: "9", uid: "9", beforeTime: 1700000000000, limit: 20, total: "true" },
+      new AbortController().signal,
+    );
+    const playParams = new URLSearchParams(captured[0]!.body).get("params")!;
+    const dec = createDecipheriv("aes-128-ecb", Buffer.from("e82ckenh8dichen8"), null);
+    const plain = Buffer.concat([
+      dec.update(Buffer.from(playParams, "hex")),
+      dec.final(),
+    ]).toString("utf8");
+    expect(JSON.parse(plain.split("-36cd479b6b5-")[1]!)).toMatchObject({
+      ids: '["1","2"]',
+      level: "higher",
+    });
+    expect(weapiSpy.mock.calls[0]?.[0]).toMatchObject({
+      id: "9",
+      tags: "华语;流行",
+    });
+    expect(weapiSpy.mock.calls[1]?.[0]).toMatchObject({
+      uid: "9",
+      beforeTime: 1700000000000,
+    });
+    expect(weapiSpy.mock.calls[1]?.[0]).not.toHaveProperty("id");
+    expect(captured[2]!.id).toBe("9");
+  } finally {
+    weapiSpy.mockRestore();
+  }
+  // qrPoll multi-state 800-803 + rejection codes and reason.
+  const qrSuccess = compile("qrPollSuccess");
+  const qrRefusal = compile("qrPollRefusal");
+  const qrRows = JSON.parse(
+    readFileSync("tests/fixtures/netease/specs/auth.json", "utf8"),
+  ).qrPoll;
+  for (const [name, code] of [
+    ["expired", 800],
+    ["waiting", 801],
+    ["scanned", 802],
+    ["confirmed", 803],
+  ] as const) {
+    expect(qrRows[name]).toEqual({ code });
+    expect(qrSuccess({ code })).toBe(true);
+    expect(qrRefusal({ code })).toBe(false);
+  }
+  for (const bad of [{ code: 200 }, { code: 200, reason: "captcha" }, { code: 803, reason: 8821 }, { code: 301 }]) {
+    expect(qrSuccess(bad)).toBe(false);
+    expect(qrRefusal(bad)).toBe(true);
+  }
+  // Replay qrPoll through real accountWorkflow.pollQr.
+  const { accountWorkflow } = await import(
+    "../../servers/netease-music/account/workflow"
+  );
+  for (const [code, expected] of [
+    [800, "expired"],
+    [801, "new"],
+    [802, "scanned"],
+    [200, "failed"],
+  ] as const) {
+    const wf = accountWorkflow(
+      async () => ({ data: { code }, cookies: [] }),
+      new AbortController().signal,
+    );
+    expect(await wf.pollQr({ key: "k" })).toEqual({ status: expected });
+  }
+  // intelligence string code special case.
+  expect(
+    endpoints.intelligence.contract.wire.safeParse({ code: "0200", data: [] })
+      .success,
+  ).toBe(true);
+  expect(
+    all
+      .find((v) => v.id === "library")!
+      .wire!.safeParse({ code: "200", playlist: [], more: false }).success,
+  ).toBe(false);
+  // Replay NetEase grouped fixtures through real consumers (P1-1 coverage).
+  const { search_music } = await import("../../servers/netease-music/tools/search");
+  const { list_library, get_listening_history } = await import(
+    "../../servers/netease-music/tools/personal"
+  );
+  const { get_catalog_entity, get_track } = await import(
+    "../../servers/netease-music/tools/catalog"
+  );
+  const { list_messages } = await import(
+    "../../servers/netease-music/tools/messages"
+  );
+  const { sendObject } = await import(
+    "../../servers/netease-music/protocol/nos"
+  );
+  const disc = JSON.parse(readFileSync("tests/fixtures/netease/specs/discovery.json", "utf8"));
+  const lib = JSON.parse(readFileSync("tests/fixtures/netease/specs/library.json", "utf8"));
+  const cat = JSON.parse(readFileSync("tests/fixtures/netease/specs/catalog.json", "utf8"));
+  const msg = JSON.parse(readFileSync("tests/fixtures/netease/specs/messages.json", "utf8"));
+  const mut = JSON.parse(readFileSync("tests/fixtures/netease/specs/mutations.json", "utf8"));
+  const sig = new AbortController().signal;
+  const sOut = await search_music(
+    { mode: "tracks", query: "q" },
+    { anon: { request: async () => disc.search.full }, signal: sig } as never,
+  );
+  expect(sOut.items).toHaveLength(1);
+  const lOut = await list_library(
+    { view: "playlists" },
+    { user: { id: "7", api: { request: async () => lib.library.full } }, signal: sig } as never,
+  );
+  expect(lOut.items).toHaveLength(1);
+  const pOut = await get_catalog_entity(
+    { view: "podcast", id: "9007199254740993" },
+    { anon: { request: async () => cat.podcast.full }, signal: sig } as never,
+  );
+  expect(pOut.entity?.id).toBe(String(cat.podcast.full.data.id));
+  const bioOut = await get_catalog_entity(
+    { view: "artist_intro", id: "1" },
+    { anon: { request: async () => cat.artistBio.full }, signal: sig } as never,
+  );
+  expect(bioOut.introduction!.length).toBeGreaterThan(0);
+  expect(
+    all.find((v) => v.id === "artistBio")!.wire!.safeParse({ code: 200 }).success,
+  ).toBe(false);
+  const wikiOut = await get_track(
+    { view: "wiki", track_id: "1" },
+    { anon: { request: async () => cat.wiki.full }, signal: sig } as never,
+  );
+  expect(wikiOut.relations!.length).toBeGreaterThan(0);
+  await expect(
+    get_track(
+      { view: "wiki", track_id: "1" },
+      { anon: { request: async () => cat.wiki.empty }, signal: sig } as never,
+    ),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  const relOut = await get_track(
+    { view: "relations", track_id: "1" },
+    { anon: { request: async () => cat.relations.full }, signal: sig } as never,
+  );
+  expect(relOut.relations!.length).toBeGreaterThan(0);
+  const lyrOut = await get_track(
+    { view: "lyrics", track_id: "1" },
+    {
+      anon: { request: async () => cat.lyrics.full },
+      publicCache: {
+        lookup: async () => ({ hit: false, fill: async () => true }),
+      },
+      signal: sig,
+    } as never,
+  );
+  expect(lyrOut.lyrics!.lrc.length).toBeGreaterThan(0);
+  expect(
+    all.find((v) => v.id === "lyrics")!.wire!.safeParse({ code: 200 }).success,
+  ).toBe(false);
+  expect(
+    all
+      .find((v) => v.id === "lyrics")!
+      .wire!.safeParse({ code: 200, pureMusic: true }).success,
+  ).toBe(true);
+  for (const [view, key] of [
+    ["recent_tracks", "recentTracks"],
+    ["recent_playlists", "recentPlaylists"],
+    ["recent_albums", "recentAlbums"],
+    ["recent_podcasts", "recentPodcasts"],
+  ] as const) {
+    const out = await get_listening_history(
+      { view },
+      { user: { id: "7", api: { request: async () => lib[key].full } }, signal: sig } as never,
+    );
+    expect(out.items, view).toHaveLength(1);
+    expect(
+      all
+        .find((v) => v.id === key)!
+        .wire!.safeParse({ code: 200, data: { list: [{ playTime: 1 }], total: 1 } })
+        .success,
+      view,
+    ).toBe(false);
+  }
+  const privOut = await list_messages(
+    { view: "private_users" },
+    { user: { id: "7", api: { request: async () => msg.msgPrivateUsers.full } }, signal: sig } as never,
+  );
+  expect(privOut.items[0]?.id).toBe(String(msg.msgPrivateUsers.full.msgs[0].user.id));
+  expect(
+    all
+      .find((v) => v.id === "msgPrivateUsers")!
+      .wire!.safeParse({ code: 200, msgs: [{ lastMsgTime: 1 }], more: false })
+      .success,
+  ).toBe(false);
+  // nosAlloc image/audio samples pass schema without credential fields; missing credential fails sendObject.
+  expect(mut.nosAlloc.image.result.docId).toBeTruthy();
+  expect(mut.nosAlloc.audio.result.resourceId).toBeTruthy();
+  await expect(
+    sendObject(mut.nosAlloc.image.result, new Uint8Array([1]) as Uint8Array<ArrayBuffer>, "image/png", sig),
+  ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(
+    sendObject(mut.nosAlloc.audio.result, new Uint8Array([1]) as Uint8Array<ArrayBuffer>, "audio/mpeg", sig, "md5"),
+  ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 it("replays nested 086 posts and respects the explicit end of a full page", async () => {
   const sql = new DatabaseSync(":memory:");

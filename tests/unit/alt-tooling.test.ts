@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   readFileSync,
   symlinkSync,
@@ -162,6 +163,7 @@ it("blocks zero-iid shelf writes without acquiring a second lock or sending shel
   const begin = vi.fn(),
     end = vi.fn();
   let report: any;
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
   vi.spyOn(local, "capture").mockReturnValue({
     run: "offline",
     pending: () => false,
@@ -262,6 +264,7 @@ it("blocks missing or zero device context before signed and appRpc calls", async
   let clock = 1700000000000;
   vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
   vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
   vi.spyOn(local, "capture").mockReturnValue({
     run: "offline",
     pending() {
@@ -277,6 +280,7 @@ it("blocks missing or zero device context before signed and appRpc calls", async
       saved.push(data);
     },
   });
+  vi.spyOn(local, "readTomatoDevice").mockReturnValue(undefined);
   vi.spyOn(local, "readSession").mockReturnValue({
     jar: { sessionid: canary },
     devices: { maicy: { device_id: "0", install_id: "1" } },
@@ -293,6 +297,287 @@ it("blocks missing or zero device context before signed and appRpc calls", async
   ]);
   expect(JSON.stringify(saved)).toContain("blocked(missing_device_context)");
 });
+it("classifies API-170 null/empty, API-177 null, and API-126 folder_count=0 as live_empty_only while rejecting missing API-170 data_list", async () => {
+  offline();
+  const exit = process.exitCode;
+  for (const mode of ["null", "empty", "missing"] as const) {
+    let clock = 1700000000000;
+    vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    let report: any;
+    vi.spyOn(local, "capture").mockReturnValue({
+      run: "offline",
+      pending: () => false,
+      begin() {
+        throw Error("unexpected write");
+      },
+      end() {},
+      save(name, data) {
+        if (name === "report") report = data;
+      },
+    });
+    vi.spyOn(local, "readTomatoDevice").mockReturnValue(undefined);
+    vi.spyOn(local, "readSession").mockReturnValue({
+      jar: { sessionid: canary },
+      devices: { maicy: { device_id: "11", install_id: "12" } },
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/search/tab/v"))
+        return Response.json({
+          code: 0,
+          data: [{ book_id: "11", book_name: "合成" }],
+        });
+      if (path.endsWith("/bookapi/detail/v"))
+        return Response.json({ code: 0, data: { book_name: "合成" } });
+      if (path.endsWith("/all_items/v"))
+        return Response.json({
+          code: 0,
+          data: { item_data_list: [{ item_id: "22" }] },
+        });
+      if (path.endsWith("/all_infos/v"))
+        return Response.json({
+          code: 0,
+          data: [{ item_id: "22", version: "v3" }],
+        });
+      if (path.endsWith("/item_summary/mget/v"))
+        return Response.json({ code: 0, data: [] });
+      if (path.endsWith("/excerpt/list/v"))
+        return Response.json({ code: 0, data: { excerpt_data: [] } });
+      if (path.endsWith("/chase_book/list/v1/"))
+        return Response.json({
+          code: 0,
+          data:
+            mode === "missing"
+              ? {}
+              : { data_list: mode === "null" ? null : [] },
+        });
+      if (path.endsWith("/novel_comment/topic/v1/"))
+        return Response.json({ code: 0, data: { comment: null } });
+      if (path.endsWith("/bookshelf_folder/list/v1/"))
+        return Response.json({ code: 0, data: { folder_count: 0 } });
+      if (path === "/api/bookshelf/multidetail")
+        return Response.json({
+          code: 0,
+          data: { detail_list: [{ book_id: "11", book_name: "合成" }] },
+        });
+      if (path === "/reading/bookapi/bookshelf/list/v1/")
+        return Response.json({ code: 0, data: {} });
+      if (path.endsWith("/bookmall/tab/v"))
+        return Response.json({
+          code: 0,
+          data: {
+            tab_item: [
+              {
+                tab_type: 2,
+                title: "频道",
+                cell_data: [{ cell_id: "11", title: "榜单" }],
+              },
+            ],
+          },
+        });
+      const spec = variants.find(
+        (v) =>
+          grouped(v) &&
+          v.path?.replace(/\/:\w+/g, "/:id") ===
+            path.replace(/\/\d+(?=\/)/g, "/:id"),
+      );
+      if (!spec) throw Error("unmodeled mock route " + path);
+      const samples = JSON.parse(readFileSync(fixture(spec), "utf8"))[
+        contractKey(spec)
+      ];
+      return Response.json(
+        spec.id === "API-116" ? samples.full : (samples.empty ?? samples.full),
+      );
+    });
+    try {
+      await main(["--service", "tomato"]);
+      const ev = (id: string) => report.events.find((e: any) => e.id === id);
+      if (mode === "missing") {
+        expect(ev("API-170").issue).toContain("WIRE_DRIFT");
+        expect(ev("API-133")).toBeUndefined();
+      } else {
+        expect(ev("API-170").status).toBe("live_empty_only");
+        expect(ev("API-177").status).toBe("live_empty_only");
+        expect(ev("API-126").status).toBe("live_empty_only");
+        expect(ev("API-133")).toBeDefined();
+        expect(ev("API-123").issue).toContain("WIRE_DRIFT");
+      }
+    } finally {
+      process.exitCode = exit;
+      vi.restoreAllMocks();
+    }
+  }
+});
+it("refuses --init-tomato-device in CI, on invalid flags, and never registers when omitted", async () => {
+  offline();
+  const writeDev = vi.spyOn(local, "writeTomatoDevice");
+  const readDev = vi.spyOn(local, "readTomatoDevice").mockReturnValue(undefined);
+  const readSess = vi.spyOn(local, "readSession").mockReturnValue({ jar: {} });
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(local, "capture").mockReturnValue({
+    run: "offline",
+    pending: () => false,
+    begin() {},
+    end() {},
+    save() {},
+  });
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({
+      code: 0,
+      data: { cell_view: { cell_data: [] }, has_more: false, next_offset: 0 },
+    }),
+  );
+  for (const args of [
+    ["--service", "netease", "--init-tomato-device"],
+    ["--service", "tomato", "--mode", "write-roundtrip", "--allow-alt-write", "--init-tomato-device"],
+    ["--service", "tomato", "--allow-alt-write", "--init-tomato-device"],
+  ])
+    await expect(main(args)).rejects.toThrow("precondition");
+  vi.stubEnv("CI", "1");
+  await expect(
+    main(["--service", "tomato", "--init-tomato-device"]),
+  ).rejects.toThrow("local only");
+  expect(readSess).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  offline();
+  await main(["--service", "tomato"]);
+  expect(
+    fetch.mock.calls.some(([u]) => String(u).includes("device_register")),
+  ).toBe(false);
+  expect(writeDev).not.toHaveBeenCalled();
+  expect(readDev).toHaveBeenCalled();
+});
+it("registers maicy and j3 once via --init-tomato-device without leaking secrets or retrying on risk codes", async () => {
+  offline();
+  const exit = process.exitCode;
+  let clock = 1700000000000;
+  vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+  const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  let stored: unknown;
+  vi.spyOn(local, "readTomatoDevice").mockReturnValue(undefined);
+  const writeDev = vi
+    .spyOn(local, "writeTomatoDevice")
+    .mockImplementation((data) => {
+      stored = data;
+      return "/tmp/alt-capture/tomato-device.json";
+    });
+  vi.spyOn(local, "readSession").mockReturnValue({
+    jar: { sessionid: canary },
+  });
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(local, "capture").mockReturnValue({
+    run: "offline",
+    pending: () => false,
+    begin() {},
+    end() {},
+    save() {},
+  });
+  const keyB64 = Buffer.alloc(16, 7).toString("base64");
+  const { aesEncrypt, pkcs7Pad, concatU8, b64encode, randomBytesU8 } =
+    await import("../../servers/tomato-novel/protocol/crypto");
+  const { REGISTER_KEY_MASTER } =
+    await import("../../servers/tomato-novel/protocol/device");
+  const encryptKey = (hexMaster?: string) => {
+    const iv = randomBytesU8(16);
+    const plain = hexMaster
+      ? Buffer.alloc(16, 7)
+      : pkcs7Pad(Buffer.alloc(16, 7), 16);
+    const ct = aesEncrypt(
+      plain,
+      hexMaster ?? REGISTER_KEY_MASTER,
+      iv,
+      Boolean(hexMaster),
+    );
+    return b64encode(concatU8(iv, ct));
+  };
+  let regCount = 0;
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.includes("/device_register/")) {
+      regCount++;
+      return Response.json({
+        device_id_str: String(100000000 + regCount),
+        install_id_str: String(200000000 + regCount),
+      });
+    }
+    if (u.pathname.includes("/crypt/registerkey")) {
+      const isJ3 = u.hostname.includes("api5-normal-sinfonlinea");
+      return Response.json({
+        code: 0,
+        data: {
+          key: encryptKey(
+            isJ3 ? "ac25c67ddd8f38c1b37a2348828e222e" : undefined,
+          ),
+          keyver: regCount,
+        },
+      });
+    }
+    if (u.pathname.includes("app_alert_check") || u.pathname.includes("privilege"))
+      return Response.json({ code: 0 });
+    return Response.json({
+      code: 0,
+      data: { cell_view: { cell_data: [] }, has_more: false, next_offset: 0 },
+    });
+  });
+  // Abort readonly after API-086 by returning invalid shape on API-102/API-070
+  try {
+    await main(["--service", "tomato", "--init-tomato-device"]);
+    expect(regCount).toBe(2);
+    expect(writeDev).toHaveBeenCalledTimes(1);
+    const devDoc = stored as {
+      version: number;
+      devices: Record<string, { device_id: string; install_id: string; key_b64: string }>;
+    };
+    expect(devDoc.version).toBe(1);
+    expect(devDoc.devices.maicy?.device_id).toBe("100000001");
+    expect(devDoc.devices.j3?.device_id).toBe("100000002");
+    expect(devDoc.devices.maicy?.key_b64).toBe(keyB64);
+    expect(devDoc.devices.j3?.key_b64).toBe(keyB64);
+    const cliText = JSON.stringify([out.mock.calls, err.mock.calls]);
+    for (const secret of [canary, keyB64, "100000001", "100000002"])
+      expect(cliText).not.toContain(secret);
+    // Risk code 110001 / 429 aborts device init without retry or persisting partial device file.
+    writeDev.mockClear();
+    fetch.mockReset();
+    let riskCalls = 0;
+    fetch.mockImplementation(async () => {
+      riskCalls++;
+      return new Response(JSON.stringify({ code: 110001 }), { status: 429 });
+    });
+    await expect(
+      main(["--service", "tomato", "--init-tomato-device"]),
+    ).rejects.toThrow();
+    expect(riskCalls).toBe(1);
+    expect(writeDev).not.toHaveBeenCalled();
+  } finally {
+    process.exitCode = exit;
+  }
+});
+it("enforces 0600 regular file inside 0700 dir when reading tomato device file", () => {
+  offline();
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "alt-dev-")));
+  try {
+    const sub = join(dir, "alt-capture");
+    mkdirSync(sub, { mode: 0o700 });
+    const file = join(sub, "tomato-device.json");
+    expect(local.readTomatoDevice(file)).toBeUndefined();
+    writeFileSync(file, '{"version":1}', { mode: 0o600 });
+    expect(local.readTomatoDevice(file)).toEqual({ version: 1 });
+    chmodSync(file, 0o644);
+    expect(() => local.readTomatoDevice(file)).toThrow();
+    chmodSync(file, 0o600);
+    chmodSync(sub, 0o755);
+    expect(() => local.readTomatoDevice(file)).toThrow();
+    chmodSync(sub, 0o700);
+    rmSync(file);
+    symlinkSync("/dev/null", file);
+    expect(() => local.readTomatoDevice(file)).toThrow();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 it.each(["empty", "full"] as const)(
   "classifies %s nested rank and story cells and keeps CLI output independent of private values",
   async (scenario) => {
@@ -302,7 +587,8 @@ it.each(["empty", "full"] as const)(
     let events: unknown;
     const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
     const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-    vi.spyOn(local, "capture").mockReturnValue({
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(local, "capture").mockReturnValue({
       run: "offline",
       pending: () => false,
       begin() {
@@ -348,6 +634,11 @@ it.each(["empty", "full"] as const)(
           return Response.json({ code: 0, data: [] });
         if (path.endsWith("/excerpt/list/v"))
           return Response.json({ code: 0, data: { excerpt_data: [] } });
+        if (path === "/api/bookshelf/multidetail")
+          return Response.json({
+            code: 0,
+            data: { detail_list: [{ book_id: "11", book_name: value }] },
+          });
         if (path === "/reading/bookapi/bookshelf/list/v1/")
           return Response.json({
             code: 0,
@@ -448,7 +739,8 @@ it.each([
     const events: string[] = [];
     let report: any;
     vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    vi.spyOn(local, "capture").mockReturnValue({
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(local, "capture").mockReturnValue({
       run: "offline",
       pending: () => locked,
       begin() {
@@ -491,9 +783,11 @@ it.each([
               ? {
                   code: 200,
                   more: false,
-                  playlist: [{ specialType: 5, userId: 1, id: 3 }],
+                  playlist: [
+                    { specialType: 5, userId: 1, id: 3, name: "合成", trackCount: 0 },
+                  ],
                 }
-              : { code: 200, profile: { userId: 1 }, playlist };
+              : { code: 200, profile: { userId: 1, nickname: "合成" }, playlist };
         return { data: reply, cookies: [] };
       },
     );

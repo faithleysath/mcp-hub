@@ -7,24 +7,37 @@ import {
   parseParaCounts,
 } from "../servers/tomato-novel/tools/parsers";
 import { musicReads } from "./contracts/music-reads";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { variants, type Service, type Variant } from "./contracts/registry";
 import { observeShape, knownField } from "./contracts/synthesize";
 import {
+  allowHost,
   capture,
   exclusive,
   localOnly,
   readSession,
+  readTomatoDevice,
   SendGate,
+  writeTomatoDevice,
   WriteGuard,
 } from "./lib/alt-session";
 import { TomatoProtocolEngine } from "../servers/tomato-novel/protocol/engine";
-import { DirectHttpTransport } from "../servers/tomato-novel/protocol/transport";
 import {
+  DirectHttpTransport,
+  type HttpTransport,
+} from "../servers/tomato-novel/protocol/transport";
+import {
+  activatePrivilege,
+  appAlertCheck,
+  j3RegisterKey,
+  maicyRegisterKey,
   makeDeviceProfile,
+  registerDevice,
   type RuntimeDevice,
 } from "../servers/tomato-novel/protocol/device";
+import { b64decode, b64encode } from "../servers/tomato-novel/protocol/crypto";
 import {
   decodeShelf,
   decodeDetails,
@@ -92,6 +105,14 @@ function empty(id: string, data: unknown) {
     return list(obj(obj(d.data).cell_view).cell_data).length === 0;
   if (id === "API-115")
     return listOrEmpty(obj(d.data).excerpt_data ?? obj(d.data).list);
+  if (id === "API-170") return listOrEmpty(obj(d.data).data_list);
+  if (id === "API-177") return listOrEmpty(obj(d.data).comment);
+  if (id === "API-126") {
+    const o = obj(d.data);
+    return Array.isArray(o.folder_list)
+      ? o.folder_list.length === 0
+      : o.folder_count === 0;
+  }
   const payload = Object.hasOwn(d, "data")
     ? d.data
     : (d.playlist ?? d.songs ?? d);
@@ -204,6 +225,140 @@ function lookup(service: Service, id: string) {
   requireOk(v);
   return v;
 }
+const storedDeviceSchema = z.object({
+  device_id: z.string().regex(/^[1-9]\d{0,23}$/),
+  install_id: z.string().regex(/^[1-9]\d{0,23}$/),
+  cdid: z.string().min(1).optional(),
+  openudid: z.string().min(1).optional(),
+  clientudid: z.string().min(1).optional(),
+  channel: z.string().min(1).optional(),
+  version_code: z.string().min(1).optional(),
+  version_name: z.string().min(1).optional(),
+  device_type: z.string().min(1).optional(),
+  device_brand: z.string().min(1).optional(),
+  os_api: z.string().min(1).optional(),
+  os_version: z.string().min(1).optional(),
+  resolution: z.string().min(1).optional(),
+  dpi: z.string().min(1).optional(),
+  host_abi: z.string().min(1).optional(),
+  rom_version: z.string().min(1).optional(),
+  key_b64: z.string().optional(),
+  keyver: z.union([z.number(), z.string()]).optional(),
+});
+const tomatoDeviceFileSchema = z.object({
+  version: z.literal(1),
+  devices: z.object({
+    maicy: storedDeviceSchema,
+    j3: storedDeviceSchema,
+  }),
+});
+const tomatoProfileOverrides = {
+  j3: {
+    device_type: "23127PN0CC",
+    device_brand: "Xiaomi",
+    os_version: "14",
+    os_api: "34",
+    version_code: "61732",
+    version_name: "6.1.7.32",
+    channel: "xiaomi_1967_64",
+    resolution: "1200*2670",
+    dpi: "460",
+  },
+  maicy: {
+    device_type: "25053RT47C",
+    device_brand: "Redmi",
+    os_version: "16",
+    os_api: "36",
+    version_code: "72432",
+    version_name: "7.2.4.32",
+    channel: "xiaomi_1967_64",
+    resolution: "1280*2620",
+    dpi: "520",
+  },
+} as const;
+const riskCodes = new Set<unknown>([110001, 103006, "110001", "103006"]);
+async function initTomatoDevices() {
+  localOnly();
+  const direct = new DirectHttpTransport();
+  const signal = new AbortController().signal;
+  let last = 0;
+  let stopped = false;
+  const transport: HttpTransport = {
+    async send(req) {
+      localOnly();
+      if (stopped) throw Error("circuit_broken");
+      allowHost("tomato", req.url);
+      const wait = last + 1500 - Date.now();
+      if (wait > 0) await delay(wait);
+      last = Date.now();
+      const res = await direct.send(req);
+      if (res.status === 412 || res.status === 429) {
+        stopped = true;
+        throw Error("rate_limited");
+      }
+      let json: unknown = null;
+      try {
+        json = res.json();
+      } catch {
+        json = null;
+      }
+      const d = obj(json);
+      if (riskCodes.has(d.code) || riskCodes.has(d.code_i32)) {
+        stopped = true;
+        throw Error("risk_rejected");
+      }
+      return res;
+    },
+  };
+  const registerOne = async (kind: "maicy" | "j3") => {
+    const base = await registerDevice(transport, signal);
+    const dev: RuntimeDevice = {
+      ...base,
+      ...tomatoProfileOverrides[kind],
+      keyBytes: new Uint8Array(16),
+      keyver: 0,
+    };
+    try {
+      await appAlertCheck(transport, dev, signal);
+    } catch {
+      if (stopped) throw Error("device_init_blocked");
+    }
+    try {
+      await activatePrivilege(transport, dev, signal);
+    } catch {
+      if (stopped) throw Error("device_init_blocked");
+    }
+    const keyRes =
+      kind === "j3"
+        ? await j3RegisterKey(transport, dev, signal)
+        : await maicyRegisterKey(transport, dev, signal);
+    const device_id = decimal(dev.device_id);
+    const install_id = decimal(dev.install_id);
+    return {
+      device_id,
+      install_id,
+      cdid: dev.cdid,
+      openudid: dev.openudid,
+      ...(dev.clientudid ? { clientudid: dev.clientudid } : {}),
+      channel: dev.channel,
+      version_code: dev.version_code,
+      version_name: dev.version_name,
+      device_type: dev.device_type,
+      device_brand: dev.device_brand,
+      os_api: dev.os_api,
+      os_version: dev.os_version,
+      resolution: dev.resolution,
+      dpi: dev.dpi,
+      ...(dev.host_abi ? { host_abi: dev.host_abi } : {}),
+      ...(dev.rom_version ? { rom_version: dev.rom_version } : {}),
+      key_b64: b64encode(keyRes.keyBytes),
+      keyver: keyRes.keyver,
+    };
+  };
+  const maicy = await registerOne("maicy");
+  const j3 = await registerOne("j3");
+  return { version: 1 as const, devices: { maicy, j3 } };
+}
 function tomato(rec?: Recorder, raw?: unknown) {
   const signal = new AbortController().signal;
   const direct = new DirectHttpTransport();
@@ -215,14 +370,36 @@ function tomato(rec?: Recorder, raw?: unknown) {
     const fields = obj(obj(obj(raw).devices)[kind]);
     const device_id = target(fields.device_id),
       install_id = target(fields.install_id);
-    if (device_id && install_id)
-      devices.set(kind, {
-        ...makeDeviceProfile(),
+    if (device_id && install_id) {
+      const parsed = storedDeviceSchema.safeParse({
+        ...fields,
         device_id,
         install_id,
-        keyBytes: new Uint8Array(),
-        keyver: 0,
       });
+      const base = makeDeviceProfile();
+      const s = parsed.success ? parsed.data : undefined;
+      devices.set(kind, {
+        ...base,
+        device_id,
+        install_id,
+        ...(s?.cdid ? { cdid: s.cdid } : {}),
+        ...(s?.openudid ? { openudid: s.openudid } : {}),
+        ...(s?.clientudid ? { clientudid: s.clientudid } : {}),
+        ...(s?.channel ? { channel: s.channel } : {}),
+        ...(s?.version_code ? { version_code: s.version_code } : {}),
+        ...(s?.version_name ? { version_name: s.version_name } : {}),
+        ...(s?.device_type ? { device_type: s.device_type } : {}),
+        ...(s?.device_brand ? { device_brand: s.device_brand } : {}),
+        ...(s?.os_api ? { os_api: s.os_api } : {}),
+        ...(s?.os_version ? { os_version: s.os_version } : {}),
+        ...(s?.resolution ? { resolution: s.resolution } : {}),
+        ...(s?.dpi ? { dpi: s.dpi } : {}),
+        ...(s?.host_abi ? { host_abi: s.host_abi } : {}),
+        ...(s?.rom_version ? { rom_version: s.rom_version } : {}),
+        keyBytes: s?.key_b64 ? b64decode(s.key_b64) : new Uint8Array(),
+        keyver: s?.keyver ?? 0,
+      });
+    }
   }
   // The production lane asks for a profile even on unsigned routes with no device parameters.
   const unsigned = {
@@ -319,11 +496,7 @@ function tomato(rec?: Recorder, raw?: unknown) {
       (await call("API-123", () => usr.shelfList("shelf", {}))).json,
       [],
     );
-  const chase = async () =>
-    list(
-      obj((await call("API-170", () => usr.shelfList("chase", {}))).json.data)
-        .data_list,
-    );
+  const chase = async () => call("API-170", () => usr.shelfList("chase", {}));
   const history = async () =>
     obj((await call("API-133", () => usr.shelfList("history", {}))).json.data);
   let book = "";
@@ -493,7 +666,6 @@ function tomato(rec?: Recorder, raw?: unknown) {
     ["API-178", () => community("praise_status"), hasBook],
     ["API-179", () => community("praise_list"), hasBook],
     ["API-144", () => usr.marksRemote("books", page)],
-    ["API-123", shelf],
     ["API-170", chase],
     ["API-133", history],
     [
@@ -509,7 +681,10 @@ function tomato(rec?: Recorder, raw?: unknown) {
     ["API-128", () => usr.shelfList("topping", {})],
     ["API-129", () => usr.shelfList("tabs", {})],
     ["API-180", () => usr.shelfList("subscriptions", page)],
-    ["API-181", () => usr.shelfList("panel_info", {})],
+    [
+      "API-181",
+      () => usr.shelfList("panel_info", book ? { book_ids: [book] } : {}),
+    ],
     ["API-165", () => usr.messages("summary", page)],
     [
       "API-130",
@@ -529,6 +704,7 @@ function tomato(rec?: Recorder, raw?: unknown) {
       () => usr.progressList("read_chapters", { book_id: book }),
       hasBook,
     ],
+    ["API-123", shelf],
   ];
   return {
     reads: reads.map(([id]) => id),
@@ -904,7 +1080,13 @@ function music(rec?: Recorder, raw?: unknown) {
 export async function main(args: string[]) {
   localOnly();
   const {
-    values: { service, mode = "readonly", plan, "allow-alt-write": allow },
+    values: {
+      service,
+      mode = "readonly",
+      plan,
+      "allow-alt-write": allow,
+      "init-tomato-device": initDevice,
+    },
   } = parseArgs({
     args,
     options: {
@@ -912,12 +1094,14 @@ export async function main(args: string[]) {
       mode: { type: "string" },
       plan: { type: "boolean" },
       "allow-alt-write": { type: "boolean" },
+      "init-tomato-device": { type: "boolean" },
     },
   });
   requireOk(service === "tomato" || service === "netease");
   const factory = service === "tomato" ? tomato : music;
   const write = mode === "write-roundtrip";
   requireOk((mode === "readonly" && !allow) || (write && (allow || plan)));
+  if (initDevice) requireOk(service === "tomato" && !write && !allow);
   const reads = factory().reads;
   const rows = variants
     .filter((v) => v.service === service)
@@ -940,7 +1124,20 @@ export async function main(args: string[]) {
     return;
   }
   return exclusive(async () => {
-    const session = readSession(service);
+    let session = readSession(service);
+    if (service === "tomato") {
+      const existing = readTomatoDevice();
+      const valid = existing
+        ? tomatoDeviceFileSchema.safeParse(existing)
+        : undefined;
+      if (initDevice && !valid?.success) {
+        const created = await initTomatoDevices();
+        writeTomatoDevice(created);
+        session = { ...obj(session), devices: created.devices };
+      } else if (valid?.success && !obj(session).devices) {
+        session = { ...obj(session), devices: valid.data.devices };
+      }
+    }
     const output = capture(service);
     const rec = new Recorder(service, output, write);
     let status = "complete";

@@ -590,7 +590,7 @@ export const get_catalog_entity: MusicHandlers["get_catalog_entity"] = async (
             podcast_name: str(obj(obj(d.program).radio).name) || null,
           }
         : endpoint === "podcast"
-          ? podcastStatus(obj(d.djRadio))
+          ? podcastStatus(obj(d.djRadio ?? d.data))
           : {}),
       ...entity({
         ...obj(d.djRadio ?? d.program ?? d.data),
