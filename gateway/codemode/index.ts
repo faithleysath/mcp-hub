@@ -200,13 +200,22 @@ export function search(
       undefined,
       "INVALID_ARGUMENTS",
     );
+  const intent = terms.join("").replaceAll("_", "");
+  const feedback =
+    /^(?:安灯|投诉|工具(?:故障|问题)|摩擦|缺少能力|能力缺口|(?:report)?(?:bug|andon))$/.test(
+      intent,
+    );
   const notice = platform
     ? platform.name + " 已是顶层工具，可直接调用。"
-    : !found.length && access.allowed.size
-      ? `未找到工具，请选择 service 枚举中的服务并省略 query 浏览。 当前可用服务：${serviceList(access)}。`
-      : !access.allowed.size && (a.query || a.tool || a.service)
-        ? "未找到工具，请核对入口授权。 当前可用服务：无。"
-        : "";
+    : feedback
+      ? "记录本平台工具问题或改进建议可用顶层 report_andon，查调用用 inspect_calls。"
+      : intent === "反馈" && !a.service
+        ? "音乐推荐反馈与平台工具问题不同，后者由顶层 report_andon 记录。"
+        : !found.length && access.allowed.size
+          ? `未找到工具，请选择 service 枚举中的服务并省略 query 浏览。 当前可用服务：${serviceList(access)}。`
+          : !access.allowed.size && (a.query || a.tool || a.service)
+            ? "未找到工具，请核对入口授权。 当前可用服务：无。"
+            : "";
   const limit = a.limit ?? 20;
   const candidates = found.slice(offset, offset + limit).map(({ t }) => t);
   const external = new Map(

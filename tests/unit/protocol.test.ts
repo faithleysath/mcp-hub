@@ -1,5 +1,6 @@
 import { it, expect } from "vitest";
 import { catalog } from "../../catalog";
+import { directInstructions } from "../../shared/wire-catalog";
 import { hub } from "../../shared/tools";
 import { makePlatformTools } from "../../shared/platform-tools";
 import type { External } from "../../gateway/mcp/runtime";
@@ -98,6 +99,25 @@ it("keeps endpoint scope, file order and external output contracts on tools/list
     ],
   };
   const access = scope([...catalog, external]);
+  const feedback = directInstructions("inline", " ");
+  expect(feedback).toContain("report_andon");
+  expect(directInstructions("upstream", "\t")).toBe(feedback);
+  const original = "  approved\ntext ";
+  expect(directInstructions("inline", original)).toBe(
+    original + "\n" + feedback,
+  );
+  for (const [version, method] of [
+    ["2025-11-25", "initialize"],
+    ["2026-07-28", "server/discover"],
+  ] as const) {
+    const upstream = protocol({ ...external, instructions: original }, version);
+    expect(upstream.control(method, access)).toMatchObject({
+      instructions: feedback + "\n上游服务说明\n" + original,
+    });
+    expect(protocol(service, version).control(method, access)).toMatchObject({
+      instructions: expect.stringContaining("\n" + feedback),
+    });
+  }
   function list(entry: Parameters<typeof protocol>[0]) {
     return (
       protocol(entry, "2025-11-25").control("tools/list", access) as {

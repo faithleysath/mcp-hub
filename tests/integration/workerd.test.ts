@@ -316,7 +316,22 @@ it("workerd: logging and compressed payload counters survive D1 triggers and cas
     await mf.dispose();
   }
 });
-it("workerd: inspect_calls exposes only the current request's client hints and reads older logs", async () => {
+async function ownerReader(mf: Miniflare) {
+  const db = await mf.getD1Database("DB");
+  const sid = randomBytes(32).toString("hex");
+  await db
+    .prepare("INSERT INTO web_sessions VALUES(?,'tester',?)")
+    .bind(sha(sid), Date.now() + 60000)
+    .run();
+  return async (path: string) => {
+    const response = await mf.dispatchFetch(origin + "/api/me/" + path, {
+      headers: { Cookie: "__Host-hub=" + sid },
+    });
+    expect(response.status).toBe(200);
+    return JSON.parse(await response.text());
+  };
+}
+it("workerd: owner logs expose only the current request's client hints and read older logs", async () => {
   const { mf, rpc, oauth, db } = await fixture();
   try {
     const path = "/mcp/ai";
@@ -377,13 +392,11 @@ it("workerd: inspect_calls exposes only the current request's client hints and r
     });
     expect(raw?.includes(oauth(path).Authorization.slice(7))).toBe(false);
     expect(raw).not.toMatch(/authorization|cookie|private/i);
-    const inspect = async (args: object) =>
-      JSON.parse(await (await rpc(path, {}, "inspect_calls", args)).text())
-        .result.structuredContent;
-    expect((await inspect({})).calls).toContainEqual(
+    const owner = await ownerReader(mf);
+    expect((await owner("logs")).calls).toContainEqual(
       expect.objectContaining({ call_id, client_label, mcp_version }),
     );
-    const { call } = await inspect({ call_id });
+    const { call } = await owner("logs/" + call_id);
     const hints = { client_id: "client", user_agent: "AB" + "x".repeat(254) };
     expect(call).toMatchObject({ client_label, mcp_version, ...hints });
     const meta = JSON.parse(JSON.parse(call.metadata_json).meta_json);
@@ -393,7 +406,7 @@ it("workerd: inspect_calls exposes only the current request's client hints and r
       .prepare("UPDATE call_logs SET meta_json='{}' WHERE id=?")
       .bind(call_id)
       .run();
-    const legacy = (await inspect({ call_id })).call;
+    const legacy = (await owner("logs/" + call_id)).call;
     expect(legacy).toMatchObject({ client_label, mcp_version });
     expect(legacy).not.toHaveProperty("client_id");
     expect(legacy).not.toHaveProperty("user_agent");
@@ -445,7 +458,21 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
       .toBe(3);
     const inspect = (args: object, path = root) =>
       call(path, "inspect_calls", args);
-    const detail = await inspect({ call_id: search.call_meta.call_id });
+    const owner = await ownerReader(mf);
+    const searchId = search.call_meta.call_id;
+    const visible = (await inspect({ call_id: searchId })).call;
+    expect(Object.keys(visible)).toHaveLength(20);
+    expect(visible.sections.sort()).toEqual(["args", "result"]);
+    for (const section of visible.sections)
+      expect(
+        (await inspect({ call_id: searchId, section })).segment.total,
+      ).toBeGreaterThan(0);
+    const detail = await owner("logs/" + searchId);
+    expect(
+      JSON.parse(
+        (await owner("logs/" + searchId + "?section=discovery")).segment.text,
+      ),
+    ).toEqual(detail.call.discovery);
     expect(detail.call.discovery).toMatchObject({
       stage: "full",
       candidates: expect.any(Array),
@@ -454,7 +481,7 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
       expect.arrayContaining([expect.objectContaining({ stage: "oauth" })]),
     );
     expect(
-      (await inspect({ call_id: bad.call_id }, ai)).call.occurrences_24h,
+      (await owner("logs/" + bad.call_id)).call.occurrences_24h,
     ).toBeGreaterThan(0);
     const report = {
       title: "回显",
@@ -474,12 +501,9 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
       workaround_call_ids: [],
     });
     expect(related.open_matches).toMatchObject([{ andon_id }]);
-    expect((await inspect({ resource: "andon" }, ai)).reports).toHaveLength(2);
-    const first = await inspect({ resource: "andon", limit: 1 }, ai);
-    const second = await inspect(
-      { resource: "andon", limit: 1, offset: first.next_offset },
-      ai,
-    );
+    expect((await owner("andon")).reports).toHaveLength(2);
+    const first = await owner("andon?limit=1");
+    const second = await owner("andon?limit=1&offset=" + first.next_offset);
     expect(first.reports).toHaveLength(1);
     expect(second.next_offset).toBeNull();
     expect(second.reports[0].andon_id).not.toBe(first.reports[0].andon_id);
@@ -492,22 +516,27 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
     });
     expect(caught.value).toEqual(["INVALID_ARGUMENTS", "INVALID_ARGUMENTS"]);
     expect(
-      (await inspect({ resource: "andon" }, "/mcp/files")).reports,
+      (await inspect({ trace_id: good.call_meta.trace_id }, "/mcp/files"))
+        .calls,
     ).toEqual([]);
-    expect(
-      (await inspect({ trace_id: good.call_meta.trace_id }, ai)).calls,
-    ).toMatchObject([{ call_id }]);
-    for (const query of [
-      { call_id },
-      { andon_id },
-      { call_id, section: "args" },
-      { call_id, andon_id, section: "args" },
-    ])
+    const { calls } = await inspect({ trace_id: good.call_meta.trace_id }, ai);
+    expect(calls).toMatchObject([{ call_id, parent_id: null }]);
+    expect(Object.keys(calls[0])).toHaveLength(13);
+    for (const query of [{ call_id }, { call_id, section: "args" }])
       expect((await inspect(query, "/mcp/files")).code).toBe("NOT_FOUND");
+    for (const query of [
+      { resource: "calls" },
+      { andon_id },
+      { call_id, andon_id, section: "args" },
+      { error_fingerprint: "x" },
+      { call_id, section: "discovery" },
+      { offset: 1 },
+    ])
+      expect((await inspect(query)).code).toBe("INVALID_ARGUMENTS");
     expect((await call("/mcp/files", "report_andon", report)).code).toBe(
       "INVALID_ARGUMENTS",
     );
-    expect((await inspect({ andon_id })).andon).toMatchObject({
+    expect((await owner("andon/" + andon_id)).andon).toMatchObject({
       evidence: expect.arrayContaining([
         expect.objectContaining({ call: expect.objectContaining({ call_id }) }),
       ]),
@@ -540,7 +569,7 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
       "hub.inspect_calls",
       "hub.report_andon",
     ]);
-    const snapshot = (await inspect({ andon_id: run.value[6] })).andon;
+    const snapshot = (await owner("andon/" + run.value[6])).andon;
     expect(snapshot.evidence.map((e: any) => e.call.call_id).sort()).toEqual(
       sub
         .slice(0, 3)
@@ -564,7 +593,9 @@ it("workerd: andon receipts, isolated snapshots and sandbox history", async () =
       .slice(0, 3);
     expect(many.call_meta.sub_calls).toEqual(expect.arrayContaining(slowest));
     await db.prepare("DELETE FROM call_logs WHERE id=?").bind(call_id).run();
-    const frozen = await inspect({ andon_id, call_id, section: "args" });
+    const frozen = await owner(
+      "andon/" + andon_id + "?call_id=" + call_id + "&section=args",
+    );
     expect(JSON.parse(frozen.segment.text)).toEqual({ message: good.echo });
     expect(
       await db

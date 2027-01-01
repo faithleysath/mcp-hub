@@ -3,6 +3,7 @@ import index from "../../catalog/tools.json";
 import { hub, wireInputs } from "../../shared/tools";
 import {
   HUB_INSTRUCTIONS,
+  directInstructions,
   projectDirect,
   wireTool,
 } from "../../shared/wire-catalog";
@@ -136,7 +137,7 @@ export function negotiate(
 }
 
 export function protocol(e: Endpoint, version: string) {
-  const { serverInfo, instructions } =
+  const { serverInfo, instructions: serviceText } =
     e.kind === "hub"
       ? {
           serverInfo: { name: "mcp-hub", version: "3" },
@@ -145,6 +146,10 @@ export function protocol(e: Endpoint, version: string) {
       : e.kind === "upstream"
         ? e
         : meta[e.slug];
+  const instructions =
+    e.kind === "hub"
+      ? serviceText
+      : directInstructions(e.kind, serviceText ?? "");
   const capabilities = { tools: {} };
   const current = version === modern;
   const structured = version >= "2025-06-18";

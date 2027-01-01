@@ -1,7 +1,20 @@
 import type { tools, wireInputs } from "./tools";
 
 export const HUB_INSTRUCTIONS =
-  "先用 search_tools 查业务工具，写入或分支不清时按完整工具名查 detail=true。写入前向用户确认目标和影响，再用 run_code 执行。写入状态不明先用 inspect_calls 查回执，勿重发。可用 report_andon 记录问题。";
+  "聚合调用各服务。用 search_tools 查业务工具，写入或分支不清时按完整工具名查 detail=true。业务写入前向用户确认目标和影响，再用 run_code 执行。写入状态不明先用 inspect_calls 查回执，勿重发。本平台仅本人自用，已预授权自动记录私有安灯：遇工具故障、误导、异常慢、结果偏离、被迫绕路或明显缺能力，即使完成也无需询问，直接用 report_andon 记录一次并告知编号（仅手误不报，遵本轮只读或禁报及宿主审批）。";
+
+const feedback =
+  "平台反馈：本站仅本人自用，已预授权自动记录私有安灯。遇故障、误导、异常慢、结果偏离、绕路或缺能力，无需询问，直接用 report_andon 记录一次并告知编号。仅手误不报，遵本轮只读或禁报及宿主审批。";
+
+export function directInstructions(
+  kind: "inline" | "upstream",
+  serviceText: string,
+): string {
+  if (!serviceText.trim()) return feedback;
+  return kind === "inline"
+    ? serviceText + "\n" + feedback
+    : feedback + "\n上游服务说明\n" + serviceText;
+}
 
 const SEARCH_TOOLS_DESCRIPTION =
   "用中英文关键词查找工具，或按服务浏览目录。结果会附上本页涉及的服务说明。";

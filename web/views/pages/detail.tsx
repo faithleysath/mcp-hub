@@ -1,5 +1,8 @@
 import type { Listing } from "../../content/portal-contracts";
-import { HUB_INSTRUCTIONS } from "../../../shared/wire-catalog";
+import {
+  directInstructions,
+  HUB_INSTRUCTIONS,
+} from "../../../shared/wire-catalog";
 import { codeMode } from "../../../shared/tools";
 import {
   cards,
@@ -84,7 +87,9 @@ export function Detail({
 }) {
   const appMeta = e.account;
   const hub = e.slug === "hub";
-  const instructions = hub ? HUB_INSTRUCTIONS : meta[e.slug].instructions;
+  const instructions = hub
+    ? HUB_INSTRUCTIONS
+    : directInstructions("inline", meta[e.slug].instructions ?? "");
   const limits = hub
     ? [
         `每次运行最多调用 ${codeMode.calls} 次，最多并行 ${codeMode.parallel} 次，限时 ${codeMode.timeoutMs / 1000} 秒。`,

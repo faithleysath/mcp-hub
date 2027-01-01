@@ -1,4 +1,4 @@
-import { inspect } from "../observability/tools";
+import { ownerInspect } from "../observability/tools";
 import { updateReport } from "../observability/store";
 import { MetaError } from "../codemode/errors";
 import { authError } from "../oauth/error";
@@ -75,7 +75,7 @@ async function route(r: Request, env: Env, ctx?: ExecutionContext) {
         if (query[key] !== undefined)
           Object.assign(args, { [key]: Number(query[key]) });
       try {
-        return Response.json(await inspect(db, { scopeEndpoint: null }, args));
+        return Response.json(await ownerInspect(db, args));
       } catch (err) {
         if (err instanceof MetaError)
           return deny(err.code === "NOT_FOUND" ? 404 : 400);

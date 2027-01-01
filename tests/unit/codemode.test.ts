@@ -827,6 +827,21 @@ it("keeps direct matches narrow and suggests visible services on a miss", () => 
   );
   expect(search({ tool: "ai.echo" }).items[0]?.signature).toContain("message:");
 });
+it("points feedback searches to platform tools without changing business matches", () => {
+  for (const query of ["安灯", "投诉", "工具故障", "工具问题", "摩擦", "缺少能力", "能力缺口", "BUG", "andon", "report   andon", "report-bug"]) {
+    const page = search({ query });
+    expect(page.notice).toContain("report_andon");
+    expect(page.notice).toContain("inspect_calls");
+    expect(page.items.some((t) => t.id.startsWith("hub."))).toBe(false);
+  }
+  const global = search({ query: "反馈" });
+  const music = search({ query: "反馈", service: "netease-music" });
+  expect(global.notice).toContain("report_andon");
+  expect(music.notice).toBeUndefined();
+  expect(music.items.map((t) => t.id)).toContain("netease-music.post_feedback");
+  expect(global.items.filter((t) => t.id.startsWith("netease-music."))).toEqual(music.items);
+  expect(search({ query: "echo" }).notice).toBeUndefined();
+});
 it("renders nullable JSON Schema type arrays as unions", () => {
   const rank = search({ tool: "get_directory", detail: true }).items[0]?.output;
   expect(rank).toMatch(/next_offset:(int|number)\|null/);

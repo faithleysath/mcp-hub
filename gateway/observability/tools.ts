@@ -1,4 +1,9 @@
-import { inspectArgs, reportArgs } from "../../shared/platform-tools";
+import { z } from "zod";
+import {
+  callSections,
+  inspectArgs,
+  reportArgs,
+} from "../../shared/platform-tools";
 import { MetaError } from "../codemode/errors";
 import { flags } from "./telemetry";
 import { redact } from "./redact";
@@ -57,10 +62,13 @@ function summary(r: Row) {
     execution_status: r.execution_status ?? "unknown",
     delivery_status: r.delivery_status ?? "unknown",
     write_effect: r.write_effect ?? "unknown",
-    flags: Object.entries(flags)
-      .filter(([, bit]) => Number(r.flags) & bit)
-      .map(([name]) => name),
+    flags: signalNames(r),
   };
+}
+function signalNames(r: Row) {
+  return Object.entries(flags)
+    .filter(([, bit]) => Number(r.flags) & bit)
+    .map(([name]) => name);
 }
 function missing(message: string): never {
   throw new MetaError(message, undefined, "NOT_FOUND");
@@ -68,12 +76,78 @@ function missing(message: string): never {
 function invalid(message: string): never {
   throw new MetaError(message, undefined, "INVALID_ARGUMENTS");
 }
-export async function inspect(
+function callSummary(r: Row) {
+  return {
+    call_id: r.id,
+    trace_id: r.trace_id,
+    parent_id: r.parent_id,
+    service: r.service,
+    tool: r.tool,
+    status: r.status,
+    duration_ms: r.duration_ms,
+    seq: r.seq,
+    created_at: r.created_at,
+    error_code: r.error_code,
+    execution_status: r.execution_status ?? "unknown",
+    delivery_status: r.delivery_status ?? "unknown",
+    write_effect: r.write_effect ?? "unknown",
+  };
+}
+
+async function inspect(
   db: D1Database,
   ctx: { scopeEndpoint: string | null },
   args: unknown,
 ) {
   const parsed = inspectArgs.safeParse(args);
+  if (!parsed.success) invalid("请核对查询参数与分段名称");
+  const q = parsed.data;
+  if (q.offset !== undefined && !q.section)
+    invalid("offset 仅配合 section 使用");
+  if (q.section) {
+    if (!q.call_id) invalid("读取原文需要调用编号");
+    const segment = await readSegment(db, ctx, {
+      ...q,
+      call_id: q.call_id,
+      field: q.section,
+    });
+    if (!segment) missing("未找到该原文分段，请核对调用编号与分段名");
+    return { segment };
+  }
+  if (!q.call_id)
+    return { calls: (await listCalls(db, ctx, q)).map(callSummary) };
+  const row = await callDetails(db, ctx, q.call_id);
+  if (!row) missing("未找到调用，请核对编号和入口");
+  const sizes = JSON.parse(String(row.sizes_json ?? "{}"));
+  return {
+    call: {
+      ...callSummary(row),
+      endpoint: row.endpoint,
+      flags: signalNames(row),
+      failure_stage: row.failure_stage,
+      upstream_status: row.upstream_status,
+      upstream_code: row.upstream_code,
+      overflow_file_ids: JSON.parse(String(row.overflow_files_json ?? "[]")),
+      sections: callSections.filter((key) => Object.hasOwn(sizes, key)),
+    },
+  };
+}
+
+const ownerId = z.string().min(1).optional();
+const ownerArgs = z.strictObject({
+  resource: z.enum(["calls", "andon"]),
+  call_id: ownerId,
+  trace_id: ownerId,
+  andon_id: ownerId,
+  error_fingerprint: ownerId,
+  section: z.enum([...callSections, "discovery"]).optional(),
+  before: z.int().positive().optional(),
+  offset: z.int().nonnegative().optional(),
+  limit: z.int().min(1).max(32768).optional(),
+});
+export async function ownerInspect(db: D1Database, args: unknown) {
+  const ctx = { scopeEndpoint: null };
+  const parsed = ownerArgs.safeParse(args);
   if (!parsed.success) invalid("请核对查询参数与分段名称");
   const q = parsed.data;
   if (

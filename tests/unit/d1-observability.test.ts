@@ -381,31 +381,32 @@ it("links a root report to the original direct failure across builds without dis
     const call_id = await fail();
     expect((await api("logs/" + call_id)).call.regression_of).toBe(andon_id);
     expect(
-      (await rpc(root, "inspect_calls", { call_id })).call.regression_of,
-    ).toBe(andon_id);
+      (await rpc(root, "inspect_calls", { call_id })).call,
+    ).not.toHaveProperty("regression_of");
     expect((await api(path)).andon.regression_call_ids).toEqual([call_id]);
     expect(
-      (await rpc(root, "inspect_calls", { andon_id })).andon
-        .regression_call_ids,
-    ).toEqual([call_id]);
+      (await api("logs?error_fingerprint=" + resolved.error_fingerprint)).calls,
+    ).toContainEqual(
+      expect.objectContaining({ call_id, regression_of: andon_id }),
+    );
     const local = await rpc(ai, "report_andon", {
       ...report,
       call_ids: [call_id],
     });
     expect(local.andon_id).toMatch(/^a_/);
+    const view = await rpc(ai, "inspect_calls", { call_id });
+    expect(view.call.call_id).toBe(call_id);
+    expect(JSON.stringify(view)).not.toContain(andon_id);
     for (const query of [
-      { call_id },
       { error_fingerprint: resolved.error_fingerprint },
       { andon_id: local.andon_id },
       { resource: "andon" },
-    ]) {
-      const view = await rpc(ai, "inspect_calls", query);
-      expect(view.code).toBeUndefined();
-      expect(JSON.stringify(view)).not.toContain(andon_id);
-    }
-    expect((await rpc(ai, "inspect_calls", { andon_id })).code).toBe(
-      "NOT_FOUND",
-    );
+      { call_id, section: "discovery" },
+      { offset: 0 },
+    ])
+      expect((await rpc(ai, "inspect_calls", query)).code).toBe(
+        "INVALID_ARGUMENTS",
+      );
     expect(
       (await listCalls(DB, { scopeEndpoint: ai }, { id: call_id }))[0]
         ?.regression_of,

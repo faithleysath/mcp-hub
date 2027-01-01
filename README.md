@@ -109,8 +109,8 @@ codex mcp add hub --url "https://mcp.isok.dev/mcp"
 
 - **`search_tools`**：按关键词或服务查找可用工具与参数签名，支持分页和完整定义查询。
 - **`run_code`**：在受限的异步脚本环境中串联多次调用（例如 `return await hub.bilibili.echo({ message: "ping" })`），并可通过 `hub.api()` 查阅工具目录、在返回值中保留需要预览的图片文件对象。单次最多调用 32 次、并发 4 次、运行 120 秒。用 `file_id` 跨工具引用文件。本次生成或显式预览的图片按编号去重，最多附带 8 张、共 2 MiB。
-- **`inspect_calls`** 可查近期调用、按 `call_id` 查看耗时与交付结果，或用 `section` 和 `offset` 分段读原文。传 `resource: "andon"` 浏览安灯，传 `andon_id` 读取冻结证据。
-- **`report_andon`** 用 `title`、`summary` 和 `outcome`（`blocked`、`degraded`、`worked_around` 或 `suggestion`）记录问题或建议。可用 `call_ids` 和 `workaround_call_ids` 对照异常与成功绕路。五分钟内同锚点合并计数，关联的转存文件续期十四天。
+- **`inspect_calls`** 浏览近期调用或按 `trace_id` 筛选同链步骤，用 `call_id` 核对执行、交付与写入状态。按详情的 `sections` 选择 `section` 读取原文，用返回的 `next_offset` 作为下一次的字符偏移 `offset`。安灯与冻结证据仅供本人通过站长接口查阅。
+- **`report_andon`** 记录故障、误导、异常慢、结果偏离或能力缺口。本站仅本人自用，已预授权客户端自动记录私有安灯，无需逐次询问，仍遵守本轮只读、禁报要求与宿主审批。绕路完成也可报，仅手误不报。每个问题报一次并告知编号，不贴原文或凭证。用 `title`、`summary` 和 `outcome`（`blocked`、`degraded`、`worked_around` 或 `suggestion`）记录问题或建议。可用 `call_ids` 和 `workaround_call_ids` 对照异常与成功绕路。关联时冻结整链已有记录，五分钟内同锚点只合并计数，关联的转存文件续期十四天。
 
 两个平台工具也可在各单挂入口使用，范围限当前入口。内置结果的 `call_meta`、外部工具末尾的 `[call]` 文本和响应头 `X-Call-Id`、`X-Trace-Id` 提供查询编号。脚本可用 `hub.calls()`、`hub.trace_id` 和 `ToolError.call_id` 查编号，通过 `hub.inspect_calls()`、`hub.report_andon()` 查询或上报。
 

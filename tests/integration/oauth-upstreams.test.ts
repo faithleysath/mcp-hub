@@ -1101,9 +1101,12 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     call_id,
   });
   expect(
-    JSON.parse(await inspected.text()).result.structuredContent.call
-      .approved_hash,
-  ).toBe(current.approved_hash);
+    JSON.parse(await inspected.text()).result.structuredContent.call,
+  ).not.toHaveProperty("approved_hash");
+  const ownerLog = await send("/api/me/logs/" + call_id, { headers });
+  expect(JSON.parse(await ownerLog.text()).call.approved_hash).toBe(
+    current.approved_hash,
+  );
   const cross = await rpc("/mcp/demo", direct, "inspect_calls", {
     call_id: called.headers.get("X-Call-Id"),
   });
