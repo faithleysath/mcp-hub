@@ -13,7 +13,7 @@
 
 ## 真相源
 
-服务及文件能力见 `shared/services.ts`，平台工具见 `shared/platform-tools.ts`，装配见 `gateway/adapters/index.ts`，日志与安灯见 `gateway/observability/`，资源与迁移见 `gateway/wrangler.jsonc`。上游调研与排查报告放根目录 `.local/`，不提交。
+服务及文件能力见 `shared/services.ts`，平台工具见 `shared/platform-tools.ts`，装配见 `gateway/adapters/index.ts`，日志与安灯见 `gateway/observability/`，资源与迁移见 `gateway/wrangler.jsonc`。涉及第三方协议的服务，上游溯源与变更雷达放 `servers/<service>/protocol/SOURCES.md`，运行时消费暗坑放 `servers/<service>/protocol/QUIRKS.md`；临时排查报告放 `/tmp`，`.local/` 仅留本机测试会话（不提交）。
 
 ## 交付约定
 
