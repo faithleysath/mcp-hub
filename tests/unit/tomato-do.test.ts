@@ -12,7 +12,7 @@ import { handleListMarks } from "../../servers/tomato-novel/tools/user/marks-mes
 import { readWithSnapshot } from "../../servers/tomato-novel/freshness/coordinator";
 import { handleGetBook } from "../../servers/tomato-novel/tools/public/book-chapter";
 import { DatabaseSync } from "node:sqlite";
-import { createCipheriv } from "node:crypto";
+import { makeDoSql, trRes, KEY_B64, scanDoTables } from "../support/tomato-device";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -76,51 +76,6 @@ beforeEach(() => {
   const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + elapsed);
   return () => clock.mockRestore();
 });
-
-function makeDoSql(db: DatabaseSync) {
-  return {
-    exec(query: string, ...params: unknown[]) {
-      const clean = query.trim().toUpperCase();
-      const rows =
-        clean.startsWith("SELECT") || clean.startsWith("PRAGMA")
-          ? db.prepare(query).all(...(params as any[]))
-          : (db.prepare(query).run(...(params as any[])), []);
-      return { toArray: () => rows };
-    },
-  };
-}
-
-function trRes(
-  status: number,
-  bodyText: string,
-  headers: Record<string, string> = {},
-): TransportResponse {
-  const bytes = new TextEncoder().encode(bodyText);
-  const h = new Headers(headers);
-  return {
-    status,
-    headers: h,
-    setCookies: h.getSetCookie(),
-    body: bytes,
-    json() {
-      return JSON.parse(bodyText);
-    },
-    text() {
-      return bodyText;
-    },
-  };
-}
-
-const KEY_B64 = (() => {
-  const master = Buffer.from("ac25c67ddd8f38c1b37a2348828e222e", "hex");
-  const iv = Buffer.alloc(16, 5);
-  const c = createCipheriv("aes-128-cbc", master, iv);
-  return Buffer.concat([
-    iv,
-    c.update(Buffer.from("0123456789abcdef")),
-    c.final(),
-  ]).toString("base64");
-})();
 
 const CHAPTER_MARK = "秘密章节暗号句落霞与孤鹜齐飞秋水共长天一色神秘标记";
 
@@ -198,17 +153,6 @@ function makeHarness() {
     alarm = v;
   };
   return { runtime, env, doDb, libDb, accounts, db, ctx, getAlarm, setAlarm };
-}
-
-function scanDoTables(doDb: DatabaseSync): string {
-  const tables = doDb
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-    )
-    .all() as { name: string }[];
-  return tables
-    .map((t) => JSON.stringify(doDb.prepare(`SELECT * FROM ${t.name}`).all()))
-    .join("\n");
 }
 
 function restart(h: ReturnType<typeof makeHarness>, rotate = false) {

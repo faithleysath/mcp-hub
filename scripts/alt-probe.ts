@@ -86,8 +86,12 @@ const writes = new Set<string>([...writeSets.tomato, ...writeSets.netease]);
 function listOrEmpty(value: unknown) {
   return value == null || (Array.isArray(value) && value.length === 0);
 }
-function empty(data: unknown) {
+function empty(id: string, data: unknown) {
   const d = obj(data);
+  if (id === "API-085" || id === "API-086")
+    return list(obj(obj(d.data).cell_view).cell_data).length === 0;
+  if (id === "API-115")
+    return listOrEmpty(obj(d.data).excerpt_data ?? obj(d.data).list);
   const payload = Object.hasOwn(d, "data")
     ? d.data
     : (d.playlist ?? d.songs ?? d);
@@ -181,12 +185,7 @@ class Recorder {
         throw Error("wire");
       }
       event.status =
-        v.effect === "read" &&
-        (v.id === "API-115"
-          ? listOrEmpty(
-              obj(obj(data).data).excerpt_data ?? obj(obj(data).data).list,
-            )
-          : empty(data))
+        v.effect === "read" && empty(v.id, data)
           ? "live_empty_only"
           : v.reason === "non_vip_only"
             ? "live_non_vip_tier"
@@ -280,8 +279,19 @@ function tomato(rec?: Recorder, raw?: unknown) {
               ? path === writePath[v.id] && req.method === "POST"
               : !Object.values(writePath).includes(path),
           );
-          if (v.path)
-            requireOk(v.path === path && v.host === new URL(req.url).origin);
+          if (v.path) {
+            const segments = path.split("/");
+            const template = v.path.split("/");
+            requireOk(
+              v.host === new URL(req.url).origin &&
+                template.length === segments.length &&
+                template.every((part, i) =>
+                  part.startsWith(":") && v.slots?.includes(part.slice(1))
+                    ? /^\d{1,24}$/.test(segments[i]!)
+                    : part === segments[i],
+                ),
+            );
+          }
           return rec.record(
             v,
             req.url,
@@ -340,7 +350,7 @@ function tomato(rec?: Recorder, raw?: unknown) {
         .json.data,
     );
     const rows = list(data.bookmark_data);
-    requireOk(!data.has_more && rows.length < 100);
+    requireOk(data.has_more === false && rows.length < 100);
     return rows;
   };
   let selection: Record<string, string> | undefined;

@@ -53,6 +53,8 @@ export const suites = {
     "tests/integration/tomato-upstream-contract",
     "tests/unit/tomato-delivery-regressions",
     "tests/unit/tomato-do",
+    "tests/unit/tomato-do-model",
+    "tests/unit/tomato-cache-epoch-model",
     "tests/unit/tomato-expansion",
     "tests/unit/tomato-golden-parsers",
     "tests/unit/tomato-model",

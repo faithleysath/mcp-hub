@@ -14,6 +14,10 @@
 
 单独复现成本用 `npm test -- tests/integration/tomato-scale tests/integration/netease-workerd -t "scale " --reporter=verbose`。固定种子见 `tests/support/scale.ts`。番茄用 454 本、69 个时间桶翻两轮，按时间降序、同时间按字符串 ID 升序核对。对 500、1,000、2,000 章分别在空库冷同步，再错开发布、存储和进度编号，跨书移走一章，逐页核对目录与冷暖摘要。网易云对同一热歌单比较关键词和无关键词完整翻页。按页、全程和规模核对 Miniflare 的读写行数，造数、计划与证据查询不计入。冷同步、深翻累计读和暖筛选是现状上限，不保证线性。
 
+用 `npm test -- tests/unit/tomato-do-model tests/unit/tomato-cache-epoch-model` 先跑必达交错，再验证种子序列。检查设备恢复与冷却截止、续钥晚到、换绑隔离、空书架保护、摘要失效、章节移书分页和单飞取消。失败时按输出设置 `MODEL_SEED` 复现并核对缩减动作。
+
+用 `npm test -- tests/unit/openapi-export tests/unit/fixture-hygiene tests/unit/alt-tooling` 核对番茄离线契约、分域合成样本、拒码和解析器回放。按注册表检查未映射的认证编号，确认 123 缺数组不能清架、086 末页没有续页。禁止使用真实会话。
+
 `tomato-do` 以可推进时钟检查重启恢复、110001 续钥拒绝和备用槽，保留真实调度哨兵。核对热镜像刷新失败、负缓存、换绑后迟到写入及版本变更失效。目录、摘要、发现、音乐卡片和 Code Mode 内联或转存均按 UTF-8 字节验收。断连后核对写入，隔库哨兵不变。
 
 在 /mcp/netease-music 用 put_file 暂存测试录音，调用 recognize_track。核对 workerd 静态加载 MP3 解码器、WAV 选段与真实频谱峰、M4A 的 AAC 帧截取、手选引擎及拒绝不兼容组合。解包模拟上游请求，核对无 Cookie、签名路径、压缩、每次独立查询编号及无外链。检查超限、过短与无匹配响应。

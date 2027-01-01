@@ -266,7 +266,7 @@ export async function handleDiscoverCatalog(
       ...filters,
       offset: args.offset ?? 0,
       limit: args.limit ?? 15,
-      pv: 5,
+      pv: mode === "short_stories" ? 6 : 5,
     },
     tier: isCat ? "F1" : "F4",
     windowSec,
@@ -320,7 +320,7 @@ export async function handleDiscoverCatalog(
         const raw =
           asRecord(dig(j, "data", "cell_view")).cell_data ?? j.data ?? [];
         const list = Array.isArray(raw) ? raw : [];
-        payload.short_stories = list
+        const stories = list
           .map((x: unknown) => {
             const record = asRecord(x);
             const post = asRecord(dig(record, "mixed_data", "post_data"));
@@ -341,13 +341,14 @@ export async function handleDiscoverCatalog(
               ),
             };
           })
-          .filter((x) => x.post_id)
-          .slice(0, args.limit ?? 15);
+          .filter((x) => x.post_id);
+        moreCards = stories.length > (args.limit ?? 15);
+        payload.short_stories = stories.slice(0, args.limit ?? 15);
         count = (payload.short_stories as unknown[]).length;
         meaningful = count > 0;
       }
       const upstreamMore =
-        mode === "category_books"
+        mode === "category_books" || mode === "short_stories"
           ? dig(j, "data", "has_more")
           : mode === "rank"
             ? dig(j, "data", "cell_view", "has_more")

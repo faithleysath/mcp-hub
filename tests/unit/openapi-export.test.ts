@@ -6,6 +6,8 @@ import { contracts } from "../../servers/tomato-novel/protocol/contracts";
 import { existsSync } from "node:fs";
 import {
   variants,
+  type Variant,
+  grouped,
   fixture,
   contractKey,
   describe,
@@ -18,17 +20,363 @@ import { ALL_UPSTREAM_IDS } from "../../servers/tomato-novel/protocol/catalog-id
 import { endpoints } from "../../servers/netease-music/protocol/endpoints";
 import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 
+import { declaredExample } from "../../scripts/contracts/synthesize";
+import {
+  parseComments,
+  parseHotTerms,
+  parseHighlights,
+  parseSuggestions,
+  parseSearchBooks,
+  parseMessageItems,
+  parseTopics,
+  parseParaCounts,
+} from "../../servers/tomato-novel/tools/parsers";
+import { DatabaseSync } from "node:sqlite";
+import { migrations } from "../migrations";
+import { sqliteD1 } from "../support/d1";
+import { handleDiscoverCatalog } from "../../servers/tomato-novel/tools/public/search-catalog";
+
+import { PublicRecipes } from "../../servers/tomato-novel/protocol/engine-public";
+import { UserRecipes } from "../../servers/tomato-novel/protocol/engine-user";
+import { handleListMarks } from "../../servers/tomato-novel/tools/user/marks-messages";
 const doc = JSON.parse(render());
 const schemas = doc.components.schemas;
 const ajv = new Ajv2020({ strict: false });
 function compile(name: string) {
-  return ajv.compile({
-    components: { schemas },
-    $ref: "#/components/schemas/" + name,
-  });
+  return ajv.getSchema("urn:hub:contracts#/components/schemas/" + name)!;
 }
+const quirks = readFileSync("servers/tomato-novel/protocol/QUIRKS.md", "utf8");
+const groupedFiles = new Map<
+  string,
+  Record<string, Record<string, Record<string, unknown>>>
+>();
+ajv.addSchema({ components: { schemas } }, "urn:hub:contracts");
+it.each(entries.filter(grouped))(
+  "checks declared $id $variant cases against exported schemas",
+  (v) => {
+    const path = fixture(v),
+      k = contractKey(v);
+    if (!groupedFiles.has(path))
+      groupedFiles.set(path, JSON.parse(readFileSync(path, "utf8")));
+    const file = groupedFiles.get(path)!;
+    expect(Object.keys(file).sort()).toEqual(
+      entries
+        .filter((x) => fixture(x) === path)
+        .map(contractKey)
+        .sort(),
+    );
+    const rows = file[k]!;
+    expect(Object.keys(rows).sort()).toEqual(
+      describe(v)
+        .cases.map((c) => c.name)
+        .sort(),
+    );
+    if (v.id === "API-147")
+      for (const state of ["new", "scanned", "confirmed", "success", "expired"])
+        expect(rows[state]).toMatchObject({ data: { status: state } });
+    const success = compile(k + "Success"),
+      refused = compile(k + "Refusal");
+    for (const [name, x] of Object.entries(rows)) {
+      const valid = name !== "rejected" && name !== "invalid";
+      expect(success(x)).toBe(valid);
+      expect(v.wire.safeParse(x).success).toBe(valid);
+      expect(refused(x)).toBe(name === "rejected");
+      if (name !== "invalid")
+        expect(v.envelope!.safeParse(x).success).toBe(true);
+    }
+    if (v.id === "API-153") {
+      const alt = { code_i32: 0, data: rows.full!.data };
+      expect(success(alt) && v.wire.safeParse(alt).success).toBe(true);
+      expect(refused(alt)).toBe(false);
+      expect(refused({ code_i32: 110001 })).toBe(true);
+      expect(refused({ ...alt, code: 110001 })).toBe(true);
+    }
+    const replay: Record<string, (x: unknown) => unknown[]> = {
+      "API-070": parseSearchBooks,
+      "API-071": parseSuggestions,
+      "API-072": parseHotTerms,
+      "API-110": parseParaCounts,
+      "API-114": (x) => parseHighlights(x, false),
+      "API-115": (x) => parseHighlights(x, true),
+      "API-116": parseTopics,
+      "API-166": (x) => parseMessageItems("notifications", x).items,
+      "API-167": (x) => parseMessageItems("comments", x).items,
+    };
+    const consume =
+      replay[v.id] ??
+      ([
+        "API-105",
+        "API-106",
+        "API-109",
+        "API-111",
+        "API-112",
+        "API-113",
+        "API-117",
+        "API-159",
+        "API-177",
+      ].includes(v.id)
+        ? (x: unknown) => parseComments(x, { lane: "public" }).comments
+        : undefined);
+    if (consume) {
+      expect(consume(rows.full)).toHaveLength(1);
+      expect(consume(rows.empty)).toHaveLength(0);
+    }
+  },
+);
+function checkBoth(
+  id: string,
+  value: unknown,
+  expected: boolean,
+  side: "Request" | "Success" = "Success",
+) {
+  const v = entries.find((x) => x.id === id)!;
+  const zod = side === "Request" ? v.request! : v.wire;
+  expect(zod.safeParse(value).success, id).toBe(expected);
+  expect(compile(id + side)(value), id).toBe(expected);
+}
+const big = "9007199254740993";
+it.each(["070", "072"])(
+  "accepts stored search %s but rejects malformed members",
+  (number) => {
+    const name = number === "070" ? "search_070_tab5" : "search_072_hot";
+    const wire = JSON.parse(
+      readFileSync("tests/fixtures/tomato/" + name + ".json", "utf8"),
+    );
+    const id = "API-" + number;
+    checkBoth(id, wire, true);
+    if (number === "070") {
+      wire.search_tabs.push({ tab_type: 3, title: "旁支" });
+      checkBoth(id, wire, true);
+      delete wire.search_tabs[0].data[0].book_data[0].book_id;
+    } else {
+      delete wire.data[0].search_tag_data[0].tag_id;
+      checkBoth(id, wire, true);
+      delete wire.data[0].search_tag_data[0].tag_title;
+    }
+    checkBoth(id, wire, false);
+  },
+);
+it("checks actual shelf add placement and redirect resolution", async () => {
+  const recipe = new PublicRecipes({} as never, new AbortController().signal);
+  const redirect = JSON.parse(
+    readFileSync("tests/fixtures/tomato/specs/catalog.json", "utf8"),
+  )["API-103"].confirmed;
+  let location = redirect.location;
+  let body: unknown;
+  recipe.run = async (spec) => {
+    body = spec.bodyObj;
+    return {
+      headers: new Headers({ location }),
+      status: spec.apiId === "API-103" ? redirect.status : 200,
+      code: 0,
+      json: { code: 0 },
+    } as never;
+  };
+  const resolve = () => recipe.resolveLink("https://changdunovel.com/t/sample");
+  expect(await resolve()).toMatchObject({ book_id: big, live: true });
+  location = "plain-text";
+  checkBoth("API-103", { ...redirect, location }, false);
+  await expect(resolve()).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await new UserRecipes(recipe).shelfWrite("add", [big], {
+    now: 1700000000000,
+  });
+  checkBoth("API-134", body, true, "Request");
+  const { identify_data } = body as { identify_data: object[] };
+  checkBoth(
+    "API-134",
+    { identify_data: [{ ...identify_data[0], add_book_source: 0 }] },
+    false,
+    "Request",
+  );
+});
+it("checks folder omissions, panel identities and message dialects", () => {
+  const data = (n: number, data: unknown, valid = true) =>
+    checkBoth("API-" + n, { code: 0, data }, valid);
+  data(126, { folder_count: 0 });
+  data(126, { folder_count: 1 }, false);
+  data(126, {}, false);
+  data(126, { folder_count: 0, folder_list: null }, false);
+  for (const item of [{ book_id: big }, {}]) {
+    data(127, { book_list: [item] }, "book_id" in item);
+    data(181, [item], "book_id" in item);
+  }
+  data(
+    145,
+    { has_more: false, bookmark_data: [{ bookmark_id: big, item_id: big }] },
+    false,
+  );
+  data(147, { status: "confirmed" });
+  data(147, { status: "bogus" }, false);
+  data(165, {
+    comment_and_at_me_count: "1",
+    im_digg_count: "1",
+    notification_count: "1",
+  });
+  data(
+    165,
+    {
+      comment_and_at_me_count: "bad",
+      im_digg_count: "1",
+      notification_count: "1",
+    },
+    false,
+  );
+  const notification = {
+    MsgId: "m1",
+    CreateTime: "1700000000",
+    Content: { title: "标题", content: "通知" },
+  };
+  const reply = {
+    msg: {
+      msg_id: "u1",
+      create_time: "1700000000",
+      ugc_msg_content: { content: { body: "回复" } },
+    },
+  };
+  data(166, { data: [notification] });
+  data(167, { messages: [reply] });
+  data(166, { data: [reply] }, false);
+  data(167, { messages: [notification] }, false);
+  for (const n of [145, 168])
+    for (const bookmark_id of [
+      0,
+      "0",
+      "9223372036854775808",
+      "9223372036854775807",
+      1,
+    ]) {
+      data(
+        n,
+        {
+          has_more: false,
+          bookmark_data: [{ bookmark_id, book_id: big, item_id: big }],
+        },
+        bookmark_id === 1 || bookmark_id === "9223372036854775807",
+      );
+    }
+});
+it("replays 145 through remote marks including malformed and cross-book pages", async () => {
+  const full = JSON.parse(
+    readFileSync("tests/fixtures/tomato/specs/activity.json", "utf8"),
+  )["API-145"].full;
+  const row = full.data.bookmark_data[0];
+  for (const [index, data] of [
+    full.data,
+    { bookmark_data: [row] },
+    { has_more: false, bookmark_data: [{ ...row, bookmark_id: 0 }] },
+    { has_more: false, bookmark_data: [{ ...row, book_id: "1" }] },
+  ].entries()) {
+    const sql = new DatabaseSync(":memory:");
+    try {
+      sql.exec(migrations("TOMATO_DB").join("\n"));
+      const json = { code: 0, data };
+      if (index !== 3) checkBoth("API-145", json, index === 0);
+      const ctx = {
+        db: sqliteD1(sql),
+        now: () => 1700000000000,
+        signal: new AbortController().signal,
+        api: {
+          usr: {
+            marksRemote: async () => ({
+              json,
+              trace: [],
+              status: 200,
+              code: 0,
+            }),
+          },
+        },
+      };
+      const page = await handleListMarks(
+        { origin: "remote", book_id: big, view: "items" },
+        ctx as never,
+      );
+      expect(page).toMatchObject({
+        degraded: index !== 0,
+        returned: index === 0 ? 1 : 0,
+      });
+    } finally {
+      sql.close();
+    }
+  }
+});
+it("accounts for all numbered routes and documented exceptions", () => {
+  const all = variants.filter((v) => v.service === "tomato");
+  expect(
+    all
+      .map((v) => v.id)
+      .filter((id, i, a) => a.indexOf(id) === i)
+      .sort(),
+  ).toEqual([...ALL_UPSTREAM_IDS].sort());
+  expect(new Set(all.map(contractKey)).size).toBe(93);
+  for (const v of all) {
+    if (!v.wire) {
+      expect(v.source && v.resolution).toBeTruthy();
+      continue;
+    }
+    const operation =
+      doc.paths[route(v.path!, v.slots).template][v.method!.toLowerCase()];
+    const lane = operation["x-lanes"].find(
+      (x: Variant) =>
+        x.id === v.id && x.lane === v.lane && x.variant === v.variant,
+    );
+    const prefix = "#/components/schemas/" + contractKey(v);
+    expect(lane["x-decoded-request"].$ref).toBe(prefix + "Request");
+    expect(lane.response.oneOf.map((x: { $ref: string }) => x.$ref)).toEqual([
+      prefix + "Success",
+      prefix + "Refusal",
+    ]);
+    const request = compile(contractKey(v) + "Request");
+    const input = declaredExample(v.request!);
+    for (const x of [input, {}, null]) {
+      expect(request(x), v.id).toBe(x === input);
+      expect(v.request!.safeParse(x).success, v.id).toBe(x === input);
+    }
+    expect(describe(v).fixture_tested).toBe(true);
+    expect(v.quirkRefs?.length).toBeGreaterThan(0);
+    for (const q of v.quirkRefs!) expect(quirks).toContain("**" + q + "**");
+  }
+});
+it("replays nested 086 posts and respects the explicit end of a full page", async () => {
+  const sql = new DatabaseSync(":memory:");
+  try {
+    sql.exec(migrations("TOMATO_DB").join("\n"));
+    const v = entries.find((x) => x.id === "API-086")!;
+    const json = JSON.parse(readFileSync(fixture(v), "utf8"))[v.id].full;
+    const ctx = {
+      db: sqliteD1(sql),
+      now: () => 1700000000000,
+      signal: new AbortController().signal,
+      api: {
+        pub: { discover: async () => ({ json, trace: [], lane: "public" }) },
+      },
+    };
+    const page = await handleDiscoverCatalog(
+      { mode: "short_stories", limit: 1 },
+      ctx as never,
+    );
+    expect(page).toMatchObject({
+      short_stories: [{ post_id: "9007199254740993" }],
+      has_more: false,
+      next_offset: null,
+    });
+    const cells = json.data.cell_view.cell_data;
+    cells.push({
+      mixed_data: {
+        post_data: { ...cells[0].mixed_data.post_data, post_id: "1" },
+      },
+    });
+    expect(
+      await handleDiscoverCatalog(
+        { mode: "short_stories", limit: 1, force_refresh: true },
+        ctx as never,
+      ),
+    ).toMatchObject({ has_more: true, next_offset: 1 });
+  } finally {
+    sql.close();
+  }
+});
 const marker = "Cookie: MUSIC_U=sentinel Bearer sentinel";
-it.each(entries.filter((v) => describe(v).fixture_tested))(
+it.each(entries.filter((v) => !grouped(v) && describe(v).fixture_tested))(
   "agrees on decoded $id successes, extensions, refusals and malformed lists",
   (entry) => {
     const { wire, id, encrypted } = entry;
@@ -149,7 +497,13 @@ it("exports only the covered private reads with resolvable components and distin
           .filter(
             (v) =>
               existsSync(fixture(v)) &&
-              JSON.parse(readFileSync(fixture(v), "utf8")).length >= 4,
+              (grouped(v)
+                ? Object.keys(
+                    JSON.parse(readFileSync(fixture(v), "utf8"))[
+                      contractKey(v)
+                    ],
+                  ).length >= 3
+                : JSON.parse(readFileSync(fixture(v), "utf8")).length >= 4),
           )
           .map((v) => v.id),
       ),

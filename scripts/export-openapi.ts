@@ -63,7 +63,12 @@ export function route(path: string, slots: readonly string[] = []) {
       required: true,
       schema: {
         type: "string",
-        pattern: name === "userId" ? "^(?:2_)?\\d{1,24}$" : "^\\d{1,24}$",
+        pattern:
+          name === "slug"
+            ? "^[A-Za-z0-9_-]+$"
+            : name === "userId"
+              ? "^(?:2_)?\\d{1,24}$"
+              : "^\\d{1,24}$",
       },
     };
   });
@@ -126,7 +131,10 @@ export function document(reads: Variant[] = variants) {
           x.path !== v.path ||
           x.channel !== v.channel ||
           x.service !== v.service ||
-          (x.lane === v.lane && (x.variant === v.variant || x.id !== v.id)) ||
+          (x.lane === v.lane &&
+            (x.variant === v.variant ||
+              (x.id !== v.id &&
+                !(x.id === "API-105" && v.id === "API-111")))) ||
           (x.host !== v.host && x.id !== v.id),
       )
     )
@@ -156,18 +164,40 @@ export function document(reads: Variant[] = variants) {
       if (!wire) return { ...base, ...input };
       const success = component(wire);
       schemas[componentId + "Success"] = success;
+      const refusal = (branch: ReturnType<typeof component>) => {
+        const properties = branch.properties;
+        const field = properties.status
+          ? "status"
+          : properties.code_i32
+            ? "code_i32"
+            : "code";
+        return {
+          required: [field],
+          properties: { [field]: properties[field] },
+          ...(field === "code_i32"
+            ? {
+                not: {
+                  required: ["code"],
+                  properties: { code: { not: { type: "null" } } },
+                },
+              }
+            : {}),
+        };
+      };
       const refused = {
-        not: { properties: { code: success.properties.code } },
+        not: { anyOf: (success.anyOf ?? [success]).map(refusal) },
       };
       schemas[componentId + "Refusal"] = {
-        ...(envelope ? component(envelope) : ref("TomatoEnvelope")),
-        anyOf: envelope ? [refused, refusalReason] : [refused],
+        allOf: [
+          envelope ? component(envelope) : ref("TomatoEnvelope"),
+          v.channel && envelope ? { anyOf: [refused, refusalReason] } : refused,
+        ],
       };
       const response = {
         oneOf: [
           {
             ...ref(componentId + "Success"),
-            ...(envelope ? { not: refusalReason } : {}),
+            ...(v.channel && envelope ? { not: refusalReason } : {}),
           },
           ref(componentId + "Refusal"),
         ],

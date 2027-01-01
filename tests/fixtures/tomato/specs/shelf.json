@@ -1,0 +1,219 @@
+{
+  "API-126": {
+    "full": {
+      "code": 0,
+      "data": {
+        "folder_list": [
+          {
+            "folder_id": "9007199254740993"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "folder_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-127": {
+    "full": {
+      "code": 0,
+      "data": {
+        "book_list": [
+          {
+            "book_id": "9007199254740993"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "book_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-128": {
+    "full": {
+      "code": 0,
+      "data": {
+        "topping_list": [
+          {
+            "book_id": "9007199254740993"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "topping_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-129": {
+    "full": {
+      "code": 0,
+      "data": {
+        "tab_list": [
+          {
+            "tab_type": 1,
+            "tab_name": "合成标题"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "tab_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-133_app_user": {
+    "full": {
+      "code": 0,
+      "data": {
+        "data_list": [
+          {
+            "book_id": "9007199254740993",
+            "book_name": "合成标题"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "data_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-170": {
+    "full": {
+      "code": 0,
+      "data": {
+        "data_list": [
+          {
+            "book_id": "9007199254740993",
+            "book_name": "合成标题"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "data_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-171": {
+    "confirmed": {
+      "code": 0,
+      "data": {
+        "fail_bookids": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-180": {
+    "full": {
+      "code": 0,
+      "data": {
+        "subscribe_items": [
+          {
+            "book_info": {
+              "book_id": "9007199254740993",
+              "book_name": "合成标题"
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "subscribe_items": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-181": {
+    "full": {
+      "code": 0,
+      "data": [
+        {
+          "book_id": "9007199254740993"
+        }
+      ]
+    },
+    "empty": {
+      "code": 0,
+      "data": []
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  }
+}

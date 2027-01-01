@@ -1,19 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { resourceId } from "../../shared/contracts";
-import {
-  ALL_UPSTREAM_IDS,
-  type TomatoId,
-} from "../../servers/tomato-novel/protocol/catalog-ids";
-import {
-  contracts,
-  consume,
-  decodeDetails,
-  decodeFallback,
-  decodeShelf,
-  decodeSummaries,
-  H_SINF_B,
-} from "../../servers/tomato-novel/protocol/contracts";
+import type { TomatoId } from "../../servers/tomato-novel/protocol/catalog-ids";
+import { tomatoVariants } from "./tomato";
 import {
   endpoints,
   type Endpoint,
@@ -32,6 +21,9 @@ export type Reason =
   | "unresolved"
   | "wire_drift"
   | "circuit_broken"
+  | "missing_device_context"
+  | "zero_device_placeholder"
+  | "fallback_not_taken"
   | "not_run";
 export type Evidence =
   | { status: "live_captured" | "live_empty_only" | "live_non_vip_tier" }
@@ -52,14 +44,12 @@ export type Variant = (
   decoder?: unknown;
   channel?: "weapi" | "eapi";
   reason?: Reason;
+  group?: string;
+  scenario?: "acknowledged" | "confirmed" | "success";
+  source?: string;
+  resolution?: string;
+  quirkRefs?: string[];
 };
-const decoders = {
-  "API-089": consume,
-  "API-092": decodeSummaries,
-  "API-123": decodeShelf,
-  "API-130": decodeDetails,
-  "API-157": decodeFallback,
-} satisfies Record<keyof typeof contracts, unknown>;
 const playlist = z.looseObject({ id: resourceId, n: z.int(), s: z.int() });
 const inputs = {
   playlist,
@@ -141,204 +131,8 @@ function music(id: Endpoint): Variant[] {
     },
   ];
 }
-const web = "https://fanqienovel.com";
-function tomato(id: TomatoId): Variant[] {
-  const base = { service: "tomato", id, effect: "read" } as const;
-  if (Object.hasOwn(contracts, id)) {
-    const key = id as keyof typeof contracts;
-    const c = contracts[key];
-    return [
-      {
-        ...base,
-        ...c.route,
-        variant: c.variant,
-        wire: c.wire,
-        decoder: decoders[key],
-      },
-    ];
-  }
-  const route = (
-    variant: string,
-    lane: string,
-    path: string,
-    host: string = H_SINF_B,
-    method = "GET",
-  ): Variant => ({ ...base, variant, lane, path, host, method });
-  switch (id) {
-    case "API-081":
-    case "API-082":
-      return [
-        route(
-          "app",
-          id === "API-081" ? "public" : "user",
-          "/reading/bookapi/bookmall/tab/v",
-        ),
-      ];
-    case "API-133":
-      return [
-        route("app", "user", "/reading/bookapi/read_history/list/v1/"),
-        route(
-          "web",
-          "user",
-          "/reading/bookapi/read_history/list/v:version/",
-          web,
-        ),
-      ];
-    case "API-112":
-    case "API-117": {
-      const path = `/reading/ugc/${id === "API-112" ? "item/bullet" : "book/circle"}/comment/v:version/`;
-      return [
-        route("signed", "public", path),
-        route("unsigned", "public", path, "https://reading.snssdk.com"),
-      ];
-    }
-    case "API-174":
-      return ["public", "user"].map((lane) => ({
-        ...route(
-          lane,
-          lane,
-          "/novel/commentapi/user/profile/:userId/v1",
-          H_SINF_B,
-          "POST",
-        ),
-        slots: ["userId"],
-      }));
-    case "API-119":
-    case "API-120":
-    case "API-122":
-    case "API-172":
-    case "API-173":
-      return [
-        {
-          ...base,
-          variant: "app",
-          lane: "user",
-          effect: "write",
-          reason: "anti_stranger_spam",
-        },
-      ];
-    case "API-134":
-    case "API-135":
-    case "API-136":
-    case "API-142":
-    case "API-168":
-    case "API-169":
-    case "API-171":
-      return [
-        {
-          ...base,
-          variant: ["API-134", "API-135", "API-136"].includes(id)
-            ? "web"
-            : "app",
-          lane: "user",
-          effect: "write",
-          reason: "unsafe_write",
-        },
-      ];
-    case "API-146":
-    case "API-147":
-    case "API-148":
-    case "API-149":
-    case "API-150":
-    case "API-151":
-    case "API-152":
-    case "API-153":
-      return [
-        {
-          ...base,
-          variant: "unresolved",
-          lane: "unresolved",
-          effect: "auth",
-          reason: "auth_primitive",
-        },
-      ];
-    case "API-126":
-    case "API-127":
-    case "API-128":
-    case "API-129":
-    case "API-137":
-    case "API-140":
-    case "API-144":
-    case "API-145":
-    case "API-164":
-    case "API-165":
-    case "API-166":
-    case "API-167":
-    case "API-170":
-    case "API-175":
-    case "API-180":
-    case "API-181":
-    case "API-182":
-      return [
-        {
-          ...base,
-          variant: id === "API-140" || id === "API-144" ? "web" : "app",
-          lane: "user",
-        },
-      ];
-    case "API-104":
-    case "API-154":
-    case "API-155":
-    case "API-156":
-      return [
-        {
-          ...base,
-          variant: "unresolved",
-          lane: "public",
-          reason: "upstream_restricted",
-        },
-      ];
-    case "API-070":
-    case "API-071":
-    case "API-072":
-    case "API-073":
-    case "API-077":
-    case "API-079":
-    case "API-085":
-    case "API-086":
-    case "API-087":
-    case "API-088":
-    case "API-090":
-    case "API-094":
-    case "API-096":
-    case "API-097":
-    case "API-098":
-    case "API-099":
-    case "API-100":
-    case "API-101":
-    case "API-102":
-    case "API-103":
-    case "API-105":
-    case "API-106":
-    case "API-109":
-    case "API-110":
-    case "API-111":
-    case "API-113":
-    case "API-114":
-    case "API-115":
-    case "API-116":
-    case "API-118":
-
-    case "API-159":
-    case "API-160":
-    case "API-163":
-    case "API-176":
-    case "API-177":
-    case "API-178":
-    case "API-179":
-      return [{ ...base, variant: "unresolved", lane: "public" }];
-    case "API-089":
-    case "API-092":
-    case "API-123":
-    case "API-130":
-    case "API-157":
-      throw Error("Missing runtime contract");
-    default:
-      return id satisfies never;
-  }
-}
 export const variants = [
-  ...ALL_UPSTREAM_IDS.flatMap(tomato),
+  ...tomatoVariants,
   ...(Object.keys(endpoints) as Endpoint[]).flatMap(music),
 ];
 const counts = new Map<string, number>();
@@ -348,7 +142,16 @@ export function contractKey(v: Variant) {
     ? [v.id, v.variant, v.lane].join("_")
     : v.id;
 }
+export function grouped(v: Variant) {
+  return v.service === "tomato" && !!v.group && !v.decoder;
+}
 export function fixture(v: Variant) {
+  if (grouped(v))
+    return (
+      "tests/fixtures/tomato/specs/" +
+      (v.group === "shelf" && v.variant === "web" ? "shelf-web" : v.group) +
+      ".json"
+    );
   return `tests/fixtures/${v.service === "tomato" ? "tomato/contracts" : "netease"}/${contractKey(v)}.json`;
 }
 // Offline evidence is endpoint status only. Empty playlist reads do not prove track shape.
@@ -425,15 +228,49 @@ const musicEvidence: Partial<
   description: "live_captured",
   tags: "live_captured",
 };
+const singleResult = new Set<TomatoId>([
+  "API-088",
+  "API-096",
+  "API-098",
+  "API-099",
+  "API-100",
+  "API-102",
+  "API-104",
+  "API-118",
+  "API-119",
+  "API-120",
+  "API-153",
+  "API-154",
+  "API-163",
+  "API-165",
+  "API-168",
+  "API-169",
+  "API-175",
+  "API-176",
+  "API-178",
+]);
+function caseNames(v: Variant) {
+  const negative = ["rejected", "invalid"];
+  if (v.id === "API-147")
+    return ["success", "confirmed", "new", "scanned", "expired", ...negative];
+  if (v.scenario) return [v.scenario, ...negative];
+  if (v.service === "tomato" && singleResult.has(v.id))
+    return ["full", ...negative];
+  return ["full", "empty", ...negative];
+}
 export function describe(v: Variant) {
   const { wire, envelope, decoder, request, ...meta } = v;
   const path = fixture(v);
-  const samples: unknown =
+  const file =
     v.wire && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
-  const cases = ["full", "empty", "rejected", "invalid"].map((name, index) => ({
+  const samples = grouped(v) ? file[contractKey(v)] : file;
+  const names = caseNames(v);
+  const cases = names.map((name, index) => ({
     name,
     state: wire ? "shaped" : "pending",
-    fixture_tested: Array.isArray(samples) && Object.hasOwn(samples, index),
+    fixture_tested: grouped(v)
+      ? Boolean(samples && Object.hasOwn(samples, name))
+      : Array.isArray(samples) && Object.hasOwn(samples, index),
   }));
   const status =
     v.service === "netease"

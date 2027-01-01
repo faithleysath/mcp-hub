@@ -49,6 +49,88 @@ export function observeShape(raw: unknown, depth = 0): Shape {
   };
 }
 const big = "9007199254740993";
+// Offline declarations are trusted field lists. Never pass captured objects to this path.
+export function declaredExample(
+  schema: z.ZodType,
+  empty = false,
+): Record<string, unknown> {
+  function sample(node: z.core.JSONSchema.JSONSchema, key: string): unknown {
+    if (node.anyOf) return sample(node.anyOf[0]!, key);
+    if ("const" in node) return node.const;
+    if (node.enum) return node.enum[0];
+    if (node.type === "object")
+      return Object.fromEntries(
+        Object.entries(node.properties ?? {})
+          .filter(([k]) => node.required?.includes(k))
+          .map(([k, v]) => [k, sample(v as z.core.JSONSchema.JSONSchema, k)]),
+      );
+    if (node.type === "array")
+      return node.maxItems === 0 || (empty && !node.minItems)
+        ? []
+        : [sample(node.items as z.core.JSONSchema.JSONSchema, key)];
+    if (node.type === "boolean") return false;
+    if (node.type === "integer" || node.type === "number")
+      return key === "read_timestamp_ms" || key === "modify_time"
+        ? 1700000000000
+        : key === "create_time"
+          ? 1700000000
+          : Math.max(node.minimum ?? 0, 1);
+    if (node.type === "string") {
+      if (key === "location") return "/page/" + big;
+      if (key === "create_time") return "1700000000";
+      if (/(_id|_ids|Id|userid)$/.test(key)) return big;
+      if (node.pattern || key === "limit") return "1";
+      if (/title|name/.test(key)) return "合成标题";
+      return "合成内容";
+    }
+    throw Error("Unsupported static member " + key);
+  }
+  return sample(z.toJSONSchema(schema, { io: "input" }), "") as Record<
+    string,
+    unknown
+  >;
+}
+export function synthesizeDeclared(
+  v: Variant,
+): Record<string, Record<string, unknown>> {
+  if (!v.wire || !v.request || !v.envelope) throw Error("Incomplete " + v.id);
+  const full = declaredExample(v.wire),
+    empty = declaredExample(v.wire, true);
+  const http = "status" in full;
+  const rejected = http
+    ? { status: 403 }
+    : { code: v.lane === "user" ? 103006 : 110001 };
+  const invalid = {
+    ...full,
+    [Object.keys(full).find((k) => k !== "code" && k !== "status") ?? "code"]:
+      null,
+  };
+  const rows = {
+    ...(v.scenario ? { [v.scenario]: full } : { full }),
+    ...(v.id === "API-147"
+      ? Object.fromEntries(
+          ["confirmed", "new", "scanned", "expired"].map((status) => [
+            status,
+            { code: 0, data: { status } },
+          ]),
+        )
+      : {}),
+    ...(JSON.stringify(full) === JSON.stringify(empty) ? {} : { empty }),
+    rejected,
+    invalid,
+  };
+  const raw = JSON.stringify(rows);
+  if (
+    unsafe(raw) ||
+    /https?:\/\//i.test(raw) ||
+    !v.wire.safeParse(full).success ||
+    !v.wire.safeParse(empty).success ||
+    v.wire.safeParse(invalid).success ||
+    !v.envelope.safeParse(rejected).success
+  )
+    throw Error("Invalid declared examples " + v.id);
+  return rows;
+}
 function generate(s: Shape, k: string, empty: boolean, index = 0): unknown {
   if (s === "null") return null;
   if (s === "boolean") return false;

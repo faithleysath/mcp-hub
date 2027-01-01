@@ -382,6 +382,10 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       kind === "j3"
         ? await j3RegisterKey(this.transport, dev, signal)
         : await maicyRegisterKey(this.transport, dev, signal);
+    if (signal?.aborted)
+      throw new TomatoError("INTERRUPTED", "Request cancelled", {
+        retryable: true,
+      });
     dev.keyBytes = keyRes.keyBytes;
     dev.keyver = keyRes.keyver;
     const now = Date.now();

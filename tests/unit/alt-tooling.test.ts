@@ -19,7 +19,13 @@ import {
   WriteGuard,
 } from "../../scripts/lib/alt-session";
 import { observeShape, synthesize } from "../../scripts/contracts/synthesize";
-import { variants, fixture, describe } from "../../scripts/contracts/registry";
+import {
+  variants,
+  fixture,
+  describe,
+  grouped,
+  contractKey,
+} from "../../scripts/contracts/registry";
 import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 import { DirectFetchTransport } from "../../servers/netease-music/protocol/transport";
 import { main } from "../../scripts/alt-probe";
@@ -33,18 +39,17 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
-it.each(variants.filter((v) => v.wire && describe(v).fixture_tested))(
-  "synthesizes the four cases from $id structure only",
-  (v) => {
-    const rows = parseBigIntJson(readFileSync(fixture(v), "utf8")) as unknown[];
-    expect(() => synthesize(observeShape(rows[1]), v)).toThrow(
-      "No full member evidence",
-    );
-    const json = synthesize(observeShape(rows[0]), v);
-    expect(json).toContain("9007199254740993");
-    expect(JSON.parse(json)).toHaveLength(4);
-  },
-);
+it.each(
+  variants.filter((v) => !grouped(v) && v.wire && describe(v).fixture_tested),
+)("synthesizes the four cases from $id structure only", (v) => {
+  const rows = parseBigIntJson(readFileSync(fixture(v), "utf8")) as unknown[];
+  expect(() => synthesize(observeShape(rows[1]), v)).toThrow(
+    "No full member evidence",
+  );
+  const json = synthesize(observeShape(rows[0]), v);
+  expect(json).toContain("9007199254740993");
+  expect(JSON.parse(json)).toHaveLength(4);
+});
 it("does not use playlist tags as full track evidence", () => {
   const v = variants.find((v) => v.id === "privatePlaylist")!;
   expect(() =>
@@ -179,6 +184,7 @@ it("blocks zero-iid shelf writes without acquiring a second lock or sending shel
     is_public: false,
   };
   let present = false;
+  let pageEnd: boolean | undefined = false;
   const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
     const path = new URL(String(url)).pathname;
     if (path.endsWith("/search/tab/v"))
@@ -195,7 +201,11 @@ it("blocks zero-iid shelf writes without acquiring a second lock or sending shel
     if (path.endsWith("/bookmark/del/")) present = false;
     return Response.json({
       code: 0,
-      data: { bookmark_data: present ? [mark] : [], del_count: 1 },
+      data: {
+        bookmark_data: present ? [mark] : [],
+        del_count: 1,
+        has_more: pageEnd,
+      },
     });
   });
   const args = ["--service", "tomato", "--mode", "write-roundtrip"];
@@ -220,6 +230,15 @@ it("blocks zero-iid shelf writes without acquiring a second lock or sending shel
       );
     }
     expect(report.verified).toEqual(["bookmark"]);
+    for (pageEnd of [true, undefined]) {
+      send.mockClear();
+      await main([...args, "--allow-alt-write"]);
+      expect(report.verified).toEqual([]);
+      expect(report.status).not.toBe("complete");
+      expect(
+        send.mock.calls.some(([url]) => String(url).includes("/bookmark/add/")),
+      ).toBe(false);
+    }
     expect(report.cleanup_pending).toBe(0);
     expect(begin).toHaveBeenCalledTimes(1);
     expect(end).toHaveBeenCalledTimes(1);
@@ -262,108 +281,154 @@ it("blocks missing or zero device context before signed and appRpc calls", async
     jar: { sessionid: canary },
     devices: { maicy: { device_id: "0", install_id: "1" } },
   });
-  const send = vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(async () => Response.json({ code: 0, data: [] }));
+  const send = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({
+      code: 0,
+      data: { cell_view: { cell_data: [] }, has_more: false, next_offset: 0 },
+    }),
+  );
   await main(["--service", "tomato"]);
   expect(send.mock.calls.map(([u]) => new URL(String(u)).pathname)).toEqual([
     "/reading/ugc/feed/cell_data/v",
   ]);
   expect(JSON.stringify(saved)).toContain("blocked(missing_device_context)");
 });
-it("keeps the actual CLI report, errors and both streams independent of session and response values", async () => {
-  offline();
-  const exit = process.exitCode;
-  const saved: unknown[] = [];
-  const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-  const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-  vi.spyOn(local, "capture").mockReturnValue({
-    run: "offline",
-    pending: () => false,
-    begin() {
-      throw Error("unexpected write");
-    },
-    end() {},
-    save(name, data) {
-      saved.push([name, data]);
-    },
-  });
-  const read = vi.spyOn(local, "readSession");
-  const fetch = vi.spyOn(globalThis, "fetch");
-  async function drive(value: string) {
-    saved.length = 0;
-    out.mockClear();
-    err.mockClear();
-    read.mockReturnValue({
-      jar: { sessionid: value },
-      devices: { maicy: { device_id: "11", install_id: "12" } },
+it.each(["empty", "full"] as const)(
+  "classifies %s nested rank and story cells and keeps CLI output independent of private values",
+  async (scenario) => {
+    offline();
+    const exit = process.exitCode;
+    const saved: unknown[] = [];
+    let events: unknown;
+    const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    vi.spyOn(local, "capture").mockReturnValue({
+      run: "offline",
+      pending: () => false,
+      begin() {
+        throw Error("unexpected write");
+      },
+      end() {},
+      save(name, data) {
+        saved.push([name, data]);
+        if (name === "report") events = (data as { events: unknown }).events;
+      },
     });
-    fetch.mockClear();
-    fetch.mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
-      if (path.endsWith("/search/tab/v"))
+    const read = vi.spyOn(local, "readSession");
+    const fetch = vi.spyOn(globalThis, "fetch");
+    async function drive(value: string) {
+      saved.length = 0;
+      out.mockClear();
+      err.mockClear();
+      read.mockReturnValue({
+        jar: { sessionid: value },
+        devices: { maicy: { device_id: "11", install_id: "12" } },
+      });
+      fetch.mockClear();
+      fetch.mockImplementation(async (url) => {
+        const path = new URL(String(url)).pathname;
+        if (path.endsWith("/search/tab/v"))
+          return Response.json({
+            code: 0,
+            data: [{ book_id: "11", book_name: value }],
+          });
+        if (path.endsWith("/bookapi/detail/v"))
+          return Response.json({ code: 0, data: { book_name: value } });
+        if (path.endsWith("/all_items/v"))
+          return Response.json({
+            code: 0,
+            data: { item_data_list: [{ item_id: "22" }] },
+          });
+        if (path.endsWith("/all_infos/v"))
+          return Response.json({
+            code: 0,
+            data: [{ item_id: "22", version: "v3" }],
+          });
+        if (path.endsWith("/item_summary/mget/v"))
+          return Response.json({ code: 0, data: [] });
+        if (path.endsWith("/excerpt/list/v"))
+          return Response.json({ code: 0, data: { excerpt_data: [] } });
+        if (path === "/reading/bookapi/bookshelf/list/v1/")
+          return Response.json({
+            code: 0,
+            data: { [value]: value },
+            message: value,
+          });
+        if (path.endsWith("/bookmall/tab/v"))
+          return Response.json({
+            code: 0,
+            data: {
+              tab_item: [
+                {
+                  tab_type: 2,
+                  title: "频道",
+                  cell_data: [{ cell_id: "11", title: "榜单" }],
+                },
+              ],
+            },
+          });
+        const spec = variants.find(
+          (v) =>
+            grouped(v) &&
+            v.path?.replace(/\/:\w+/g, "/:id") ===
+              path.replace(/\/\d+(?=\/)/g, "/:id"),
+        );
+        if (!spec) throw Error("unmodeled mock route");
+        const samples = JSON.parse(readFileSync(fixture(spec), "utf8"))[
+          contractKey(spec)
+        ];
+        if (spec.id === "API-085" || spec.id === "API-086") {
+          const sample = samples[scenario];
+          sample.data.unrelated = [1];
+          return Response.json(sample);
+        }
         return Response.json({
-          code: 0,
-          data: [{ book_id: "11", book_name: value }],
-        });
-      if (path.endsWith("/bookapi/detail/v"))
-        return Response.json({ code: 0, data: { book_name: value } });
-      if (path.endsWith("/all_items/v"))
-        return Response.json({
-          code: 0,
-          data: { item_data_list: [{ item_id: "22" }] },
-        });
-      if (path.endsWith("/all_infos/v"))
-        return Response.json({
-          code: 0,
-          data: [{ item_id: "22", version: "v3" }],
-        });
-      if (path.endsWith("/item_summary/mget/v"))
-        return Response.json({ code: 0, data: [] });
-      if (path.endsWith("/excerpt/list/v"))
-        return Response.json({ code: 0, data: { excerpt_data: [] } });
-      if (path === "/reading/bookapi/bookshelf/list/v1/")
-        return Response.json({
-          code: 0,
-          data: { [value]: value },
+          ...(samples.empty ?? samples.full),
           message: value,
         });
-      return Response.json({ code: 0, data: {}, message: value });
-    });
-    vi.spyOn(Date, "now").mockImplementation(() => {
-      clock += 2000;
-      return clock;
-    });
-    let clock = 1700000000000;
-    await main(["--service", "tomato"]);
-    const paths = fetch.mock.calls.map(([u]) => new URL(String(u)).pathname);
-    expect(paths[0]).toBe("/reading/ugc/feed/cell_data/v");
-    expect(paths.some((p) => p.includes("/highlight/"))).toBe(false);
-    expect(JSON.stringify(saved)).toContain("blocked(fallback_not_taken)");
-    const urge = fetch.mock.calls.find(([u]) =>
-      String(u).includes("/urge_update/"),
-    )!;
-    expect(new URL(String(urge[0])).searchParams.get("item_id")).toBe("22");
-    const counts = fetch.mock.calls.find(([u]) =>
-      String(u).includes("/idea/list/22/"),
-    )!;
-    expect(
-      JSON.parse(new TextDecoder().decode(counts[1]?.body as Uint8Array)),
-    ).toMatchObject({ item_version: "v3", item_id: "22" });
-    expect(paths.at(-1)).toBe("/reading/bookapi/bookshelf/list/v1/");
-    expect(paths.filter((p) => p === paths.at(-1))).toHaveLength(1);
-    return JSON.stringify([saved, out.mock.calls, err.mock.calls]);
-  }
-  try {
-    const first = await drive(canary);
-    expect(first).not.toContain(canary);
-    expect(first).toContain("WIRE_DRIFT");
-    expect(first).toBe(await drive("another_private_value"));
-    expect(fetch.mock.calls.length).toBeGreaterThan(1);
-  } finally {
-    process.exitCode = exit;
-  }
-});
+      });
+      vi.spyOn(Date, "now").mockImplementation(() => {
+        clock += 2000;
+        return clock;
+      });
+      let clock = 1700000000000;
+      await main(["--service", "tomato"]);
+      const paths = fetch.mock.calls.map(([u]) => new URL(String(u)).pathname);
+      for (const id of ["API-085", "API-086"])
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            id,
+            status: scenario === "empty" ? "live_empty_only" : "live_captured",
+          }),
+        );
+      expect(paths[0]).toBe("/reading/ugc/feed/cell_data/v");
+      expect(paths.some((p) => p.includes("/highlight/"))).toBe(false);
+      expect(JSON.stringify(saved)).toContain("blocked(fallback_not_taken)");
+      const urge = fetch.mock.calls.find(([u]) =>
+        String(u).includes("/urge_update/"),
+      )!;
+      expect(new URL(String(urge[0])).searchParams.get("item_id")).toBe("22");
+      const counts = fetch.mock.calls.find(([u]) =>
+        String(u).includes("/idea/list/22/"),
+      )!;
+      expect(
+        JSON.parse(new TextDecoder().decode(counts[1]?.body as Uint8Array)),
+      ).toMatchObject({ item_version: "v3", item_id: "22" });
+      expect(paths.at(-1)).toBe("/reading/bookapi/bookshelf/list/v1/");
+      expect(paths.filter((p) => p === paths.at(-1))).toHaveLength(1);
+      return JSON.stringify([saved, out.mock.calls, err.mock.calls]);
+    }
+    try {
+      const first = await drive(canary);
+      expect(first).not.toContain(canary);
+      expect(first).toContain("WIRE_DRIFT");
+      expect(first).toBe(await drive("another_private_value"));
+      expect(fetch.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      process.exitCode = exit;
+    }
+  },
+);
 it.each([
   [{ code: 200, reason: 8821 }, false],
   [{ code: 200, body: { code: 999 } }, false],

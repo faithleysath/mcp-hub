@@ -30,7 +30,11 @@ const music = [
   "tracks",
   "intelligence",
 ] as const;
+import { variants, grouped, fixture } from "../../scripts/contracts/registry";
 const paths = [
+  ...new Set(
+    variants.filter(grouped).map((v) => fixture(v).slice(root.length)),
+  ),
   ...tomato.map((k) => `tomato/contracts/${k}.json`),
   ...music.map((k) => `netease/${k}.json`),
 ];

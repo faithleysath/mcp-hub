@@ -1,0 +1,61 @@
+{
+  "API-133_web_user": {
+    "full": {
+      "code": 0,
+      "data": {
+        "data_list": [
+          {
+            "book_id": "9007199254740993",
+            "book_name": "合成标题"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "data_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-134": {
+    "acknowledged": {
+      "code": 0
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "API-135": {
+    "acknowledged": {
+      "code": 0
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "API-136": {
+    "acknowledged": {
+      "code": 0
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": null
+    }
+  }
+}

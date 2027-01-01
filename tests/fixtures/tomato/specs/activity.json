@@ -1,0 +1,292 @@
+{
+  "API-137": {
+    "full": {
+      "code": 0,
+      "data": {
+        "data_list": [
+          {
+            "book_id": "9007199254740993",
+            "item_id": "9007199254740993",
+            "read_timestamp_ms": 1700000000000
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "data_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-140": {
+    "full": {
+      "code": 0,
+      "data": [
+        {
+          "item_id": "9007199254740993"
+        }
+      ]
+    },
+    "empty": {
+      "code": 0,
+      "data": []
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-142": {
+    "acknowledged": {
+      "code": 0
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": null
+    }
+  },
+  "API-144": {
+    "full": {
+      "code": 0,
+      "data": {
+        "personal_bookmark_data": [
+          {
+            "data": {
+              "book_id": "9007199254740993",
+              "book_name": "合成标题"
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "personal_bookmark_data": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-145": {
+    "full": {
+      "code": 0,
+      "data": {
+        "bookmark_data": [
+          {
+            "bookmark_id": "9007199254740993",
+            "item_id": "9007199254740993",
+            "book_id": "9007199254740993"
+          }
+        ],
+        "has_more": false
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "bookmark_data": [],
+        "has_more": false
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-164": {
+    "full": {
+      "code": 0,
+      "data": [
+        {
+          "book_id": "9007199254740993",
+          "item_id": "9007199254740993",
+          "read_timestamp_ms": 1700000000000
+        }
+      ]
+    },
+    "empty": {
+      "code": 0,
+      "data": []
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-165": {
+    "full": {
+      "code": 0,
+      "data": {
+        "comment_and_at_me_count": "1",
+        "im_digg_count": "1",
+        "notification_count": "1"
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-166": {
+    "full": {
+      "code": 0,
+      "data": {
+        "data": [
+          {
+            "msg_id": "9007199254740993",
+            "content": "合成内容",
+            "create_time": "1700000000"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "data": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-167": {
+    "full": {
+      "code": 0,
+      "data": {
+        "messages": [
+          {
+            "msg": {
+              "msg_id": "9007199254740993",
+              "create_time": "1700000000",
+              "ugc_msg_content": {
+                "content": "合成内容"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "messages": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-168": {
+    "full": {
+      "code": 0,
+      "data": {
+        "bookmark_data": [
+          {
+            "bookmark_id": "9007199254740993"
+          }
+        ]
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-169": {
+    "full": {
+      "code": 0,
+      "data": {
+        "del_count": 1
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-175": {
+    "full": {
+      "code": 0,
+      "data": {
+        "total_read_time": 1,
+        "word_num": 1,
+        "read_day": 1
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-182": {
+    "full": {
+      "code": 0,
+      "data": {
+        "item_progress_list": [
+          {
+            "item_id": "9007199254740993"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "item_progress_list": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  }
+}

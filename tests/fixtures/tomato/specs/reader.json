@@ -1,0 +1,149 @@
+{
+  "API-090": {
+    "full": {
+      "code": 0,
+      "data": [
+        {
+          "item_id": "9007199254740993",
+          "version": "合成内容"
+        }
+      ]
+    },
+    "empty": {
+      "code": 0,
+      "data": []
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-101": {
+    "full": {
+      "code": 0,
+      "data": {
+        "search_result": [
+          {
+            "item_id": "9007199254740993",
+            "chapter_title": "合成标题",
+            "search_high_light": [
+              {
+                "text": "合成内容"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "search_result": []
+      }
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-104": {
+    "full": {
+      "code": 0,
+      "data": {
+        "content": "合成内容"
+      }
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-153": {
+    "full": {
+      "code": 0,
+      "data": {
+        "key": "合成内容",
+        "keyver": "1"
+      }
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-154": {
+    "full": {
+      "code": 0,
+      "data": {
+        "content": "合成内容"
+      }
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-155": {
+    "full": {
+      "code": 0,
+      "data": [
+        {
+          "content": "合成内容"
+        }
+      ]
+    },
+    "empty": {
+      "code": 0,
+      "data": []
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  },
+  "API-156": {
+    "full": {
+      "code": 0,
+      "data": {
+        "item_infos": [
+          {
+            "item_id": "9007199254740993",
+            "key": "合成内容",
+            "content": "合成内容"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "item_infos": []
+      }
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
+    }
+  }
+}
