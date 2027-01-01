@@ -1,5 +1,12 @@
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { parseTopics, parseHighlights, parseParaCounts, rawCommunityListLength } from "../../servers/tomato-novel/tools/parsers";
+import { meter } from "../support/d1";
+import {
+  bytes,
+  mixed,
+  evidence,
+  within,
+} from "../support/scale";
 import { migrate } from "../migrations";
 import { readFileSync } from "node:fs";
 import { run as runCode } from "../../gateway/codemode";
@@ -153,10 +160,14 @@ it.each([142, 2000])("bounds summary pagination reads for %i chapters", async (n
   await tdb.prepare(
     "INSERT INTO tomato_chapters(book_id,item_id,chapter_order,updated_at) SELECT ?,value,?-key,1 FROM json_each(?)",
   ).bind(book_id, n, JSON.stringify(ids)).run();
-  const { Telemetry, traced } = await import("../../gateway/observability/telemetry");
+  const { Telemetry, traced } =
+    await import("../../gateway/observability/telemetry");
   const telemetry = new Telemetry();
-  const db = traced({ TOMATO_DB: tdb } as any, {
-    call_id: "c", trace_id: "t", telemetry,
+  const measured = meter(tdb, "bounds summary pagination");
+  const db = traced({ TOMATO_DB: measured.db } as any, {
+    call_id: "c",
+    trace_id: "t",
+    telemetry,
   }).TOMATO_DB;
   const summaries = async (_book: string, requested: string[]) => ({
     data: requested.map((item_id) => ({ item_id, summary: "摘" })),
@@ -165,9 +176,16 @@ it.each([142, 2000])("bounds summary pagination reads for %i chapters", async (n
   const ctx = makeCtx({ db, pub: { summaries } });
   for (const index of [0, n - 4, n - 1]) {
     telemetry.read = 0;
-    const page = await handleGetDirectory({
-      mode: "summaries", book_id, after_item_id: ids[index]!, limit: 50,
-    }, ctx);
+    const before = measured.cost.read;
+    const page = await handleGetDirectory(
+      {
+        mode: "summaries",
+        book_id,
+        after_item_id: ids[index]!,
+        limit: 50,
+      },
+      ctx,
+    );
     const expected = ids.slice(index + 1, index + 51);
     expect(page).toMatchObject({
       chapters: expected.map((item_id) => ({ item_id, summary: "摘" })),
@@ -178,6 +196,8 @@ it.each([142, 2000])("bounds summary pagination reads for %i chapters", async (n
     if (!index) console.info({ n, summaryReads: telemetry.read });
     expect(telemetry.read).toBeGreaterThan(0);
     expect(telemetry.read).toBeLessThan(5 * n + 200);
+    expect(measured.cost.read - before).toBe(telemetry.read);
+    expect(measured.cost.written).toBe(telemetry.written);
   }
 });
 
@@ -238,31 +258,12 @@ it("bounds shelf and published toc reads on a 500-book shelf", async () => {
     ])
   ).reduce((n, r) => n + r.meta.rows_read, 0);
   for (const s of sql.slice(2)) await apply(s);
-  const plans: D1PreparedStatement[] = [];
-  const { Telemetry, traced } =
-    await import("../../gateway/observability/telemetry");
-  const t = new Telemetry();
-  const measured = traced(
-    {
-      TOMATO_DB: {
-        prepare(query: string) {
-          const stmt = db.prepare(query);
-          if (!query.includes("tomato_shelf")) return stmt;
-          return {
-            bind(...values: unknown[]) {
-              plans.push(
-                db.prepare("EXPLAIN QUERY PLAN " + query).bind(...values),
-              );
-              return stmt.bind(...values);
-            },
-          };
-        },
-        batch: (stmts: D1PreparedStatement[]) => db.batch(stmts),
-      },
-    } as any,
-    { call_id: "c", trace_id: "t", telemetry: t },
-  ).TOMATO_DB;
-  const ctx = makeCtx({ db: measured, now: () => now });
+  const measured = meter(db, "500-book shelf", [
+    "tomato_chapters",
+    "tomato_shelf",
+  ]);
+  const t = measured.cost;
+  const ctx = makeCtx({ db: measured.db, now: () => now });
   const reads = [];
   for (const offset of [0, 450]) {
     t.read = 0;
@@ -274,9 +275,7 @@ it("bounds shelf and published toc reads on a 500-book shelf", async () => {
     });
     reads.push(t.read);
   }
-  const plan = (await db.batch<{ detail: string }>(plans))
-    .flatMap((p) => p.results.map((r) => r.detail))
-    .join("\n");
+  await measured.explain();
   t.read = 0;
   const toc = await handleGetDirectory(
     { mode: "toc", book_id: "10000", limit: 30 },
@@ -288,12 +287,13 @@ it("bounds shelf and published toc reads on a 500-book shelf", async () => {
     returned: 30,
   });
   console.info({ oldShelf, reads, oldToc, toc: t.read });
-  console.info(plan);
   expect(reads[0]!).toBeGreaterThan(0);
   expect(reads[1]!).toBeLessThan(2 * reads[0]!);
   expect(Math.max(...reads)).toBeLessThan(Math.min(...oldShelf) * 0.1);
   expect(t.read).toBeGreaterThan(0);
   expect(t.read).toBeLessThan(oldToc * 0.1);
+  expect(()=>within(oldToc,5*600+199,"old toc")).toThrow();
+  within(t.read,5*600+199,"published toc");
   await db
     .prepare(
       "UPDATE tomato_chapters SET book_id='10001' WHERE item_id='100000001'",
@@ -998,13 +998,13 @@ it("inlines 39 long-title summaries through Code Mode on both cold and warm read
   const book_id = bookId(),
     items = tocItems(40).map((c) => ({
       ...c,
-      title: "题".repeat(60),
+      title: mixed.repeat(60),
       volume_name: "卷".repeat(20),
     }));
   const summaries = vi.fn(async () => ({
     data: items
       .slice(1)
-      .map(({ item_id }) => ({ item_id, summary: "摘".repeat(600) })),
+      .map(({ item_id }) => ({ item_id, summary: mixed.repeat(600) })),
     trace: [],
   }));
   const ctx = makeCtx({
@@ -1021,6 +1021,11 @@ it("inlines 39 long-title summaries through Code Mode on both cold and warm read
   const spill = vi.fn(async () => ({ file_id: "unused", expires_at: 0 }));
   for (let pass = 0; pass < 2; pass++) {
     const page = await handleGetDirectory(args, ctx);
+    bytes(
+      { value: page, logs: [] },
+      30 * 1024,
+      evidence("39 long-title", 39, pass, "summary", 30720),
+    );
     const output = await runCode(
       "return await hub.tomato_novel.get_directory(" +
         JSON.stringify(args) +
@@ -1051,6 +1056,20 @@ it("inlines 39 long-title summaries through Code Mode on both cold and warm read
     expect(page.has_more).toBe(false);
   }
   expect(summaries).toHaveBeenCalledOnce();
+  const toc = await handleGetDirectory(
+    { mode: "toc", book_id, limit: 40 },
+    ctx,
+  );
+  bytes(toc.chapters, 18000, evidence("39 long-title", 40, 2, "toc", 18000));
+  expect(toc.next_offset).toBe(toc.returned);
+  expect(toc.returned).toBeLessThan(40);
+  const rest = await handleGetDirectory(
+    { mode: "toc", book_id, offset: toc.returned },
+    ctx,
+  );
+  expect([...toc.chapters, ...rest.chapters].map((c) => c.item_id)).toEqual(
+    items.map((c) => c.item_id),
+  );
 });
 
 it("keeps TOC bytes independent from summaries and pages strictly after the anchor", async () => {

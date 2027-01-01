@@ -2,6 +2,7 @@ import {
   measureSearchPage,
   searchPageBudget,
 } from "../../shared/search-budget";
+import { bytes, mixed, evidence } from "../support/scale";
 import definitions from "../../catalog/tools.json";
 import { adapters } from "../../gateway/adapters";
 import { fixture, auth, oauth } from "./db";
@@ -933,8 +934,16 @@ it("discovers compact definitions and limits attachments", () => {
   do {
     const page = search({ detail: true, limit: 50, cursor });
     expect(page.total).toBe(toolCount);
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+    bytes(
+      page,
       24 * 1024,
+      evidence(
+        "discovers compact",
+        toolCount,
+        found.length,
+        "discovery",
+        24576,
+      ),
     );
     expect(page.items.length).toBeGreaterThan(0);
     found.push(...page.items);
@@ -1401,6 +1410,44 @@ it.each([0, 40000])(
     expect(JSON.parse(read()).logs[0] === log).toBe(true);
   },
 );
+it("counts mixed UTF-8 exactly across discovery, child and final spill boundaries", async () => {
+  const text = (n: number) =>
+    mixed.repeat(Math.floor(n / 7)) + "x".repeat(n % 7);
+  for (const extra of [0, 1]) {
+    const page = { title: "" };
+    page.title = text(24576 - Buffer.byteLength(JSON.stringify(page)) + extra);
+    expect(measureSearchPage(page).remainingBytes).toBe(extra ? -1 : 0);
+    const child = { body: "" };
+    child.body = text(
+      131072 - Buffer.byteLength(JSON.stringify(child)) + extra,
+    );
+    const childSink = locker();
+    const result = await withSpill(
+      "try{return (await hub.ai.echo({})).body.length}catch(e){return e.code}",
+      childSink.spill,
+      child,
+    );
+    expect(result.structuredContent.value).toBe(
+      extra ? "RESULT_TOO_LARGE" : child.body.length,
+    );
+    if (extra) expect(childSink.read()).toBe(JSON.stringify(child));
+    else expect(childSink.spill).not.toHaveBeenCalled();
+    const n =
+      32768 -
+      Buffer.byteLength(JSON.stringify({ value: "", logs: [] })) +
+      extra;
+    const final = locker();
+    const out = await withSpill(
+      `return '${mixed}'.repeat(${Math.floor(n / 7)})+'x'.repeat(${n % 7})`,
+      final.spill,
+    );
+    if (extra) expect(out.structuredContent).toMatchObject({ truncated: true });
+    else expect(final.spill).not.toHaveBeenCalled();
+    const json = extra ? final.read() : JSON.stringify(out.structuredContent);
+    expect(Buffer.byteLength(json)).toBe(32768 + extra);
+    expect(JSON.parse(json).value).toBe(text(n));
+  }
+});
 it.each([32768, 2097152])(
   "counts encoded NUL logs and value exactly at %i bytes",
   async (limit) => {

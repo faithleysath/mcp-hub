@@ -1,9 +1,15 @@
 import { it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  renameSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedPaths, select } from "../scripts/verify-plan";
+import { changedPaths, mapping, select, suites } from "../scripts/verify-plan";
 
 const sample = [
   { id: "auth-revocation", paths: ["web/client/connect.ts"], checks: ["auth"] },
@@ -53,16 +59,20 @@ it.each([
   ["gateway/apps/provider.ts", "accounts"],
   ["gateway/adapters/netease-music/account.ts", "accounts"],
   ["servers/netease-music/tools.ts", "discovery"],
-  ["servers/netease-music/tools/mutations.ts", "business"],
-  ["gateway/migrations-netease/0001_init.sql", "business"],
+  ["servers/netease-music/tools/mutations.ts", "netease"],
+  ["gateway/migrations-netease/0001_init.sql", "netease"],
   ["gateway/policy/app-accounts.ts", "accounts"],
-  ["tests/unit/netease-music.test.ts", "business"],
+  ["tests/unit/netease-music.test.ts", "netease"],
   ["tests/integration/netease-accounts.test.ts", "accounts"],
   ["tests/unit/status.test.ts", "files"],
   ["gateway/codemode/prompts.ts", "discovery"],
-  ["gateway/migrations-tomato/0002_extra.sql", "business"],
-  ["gateway/adapters/tomato/runtime-do.ts", "business"],
+  ["gateway/migrations-tomato/0002_extra.sql", "tomato"],
+  ["gateway/adapters/tomato/runtime-do.ts", "tomato"],
   ["web/styles/garden.css", "portal"],
+  ["tests/unit/discovery-contracts.test.ts", "discovery"],
+  ["tests/fixtures/tomato/search_070_tab5.json", "tomato"],
+  ["servers/netease-music/cards.ts", "netease"],
+  ["gateway/observability/store.ts", "observability"],
 ] as const)("targets %s", (file, check) => {
   const plan = select([], [file]);
   if (checkFallback(plan)) return;
@@ -80,6 +90,91 @@ it.each([
   ]);
   expect(plan.tasks.flat()).toContain("tests/unit/codemode");
 });
+it("keeps single-service selection narrow and the named journey complete", () => {
+  for (const [file, suite] of [
+    ["tests/fixtures/tomato/new.json", "tomato"],
+    ["servers/netease-music/cards.ts", "netease"],
+    ["gateway/observability/store.ts", "observability"],
+  ] as const) {
+    const plan = select([], [file]);
+    expect(plan.full).toBe(false);
+    expect(plan.checks).toEqual([suite]);
+  }
+  const migration = select([], ["gateway/migrations-netease/0001_init.sql"]);
+  expect(migration.full).toBe(false);
+  expect(migration.tasks.flat()).toContain("tests/unit/migrations");
+  expect(select(["business-persistence"]).checks).toEqual([
+    "tomato",
+    "netease",
+    "observability",
+    "worker",
+  ]);
+});
+
+function mappingIssues(files: string[], features = mapping) {
+  const issues: string[] = [];
+  for (const f of features) {
+    for (const path of [...f.paths, ...Object.values(f.bySuite ?? {}).flat()]) {
+      if (!existsSync(path))
+        issues.push("remove or update feature-map.json path " + path);
+    }
+    for (const suite of f.checks)
+      if (!Object.hasOwn(suites, suite))
+        issues.push("fix feature-map.json check " + suite);
+  }
+  for (const [suite, filters] of Object.entries(suites))
+    for (const filter of filters)
+      if (!files.some((p) => p.startsWith(filter)))
+        issues.push(
+          "update scripts/verify-plan.ts " + suite + " filter " + filter,
+        );
+  for (const file of files) {
+    if (
+      /^tests\/(gates\/|security-lint\.test\.ts$|verify\.test\.ts$)/.test(file)
+    )
+      continue;
+    const plan = select([], [file], features);
+    if (!plan.journeys.some((j) => j.paths.length))
+      issues.push("add " + file + " to feature-map.json");
+    else if (
+      !plan.full &&
+      !plan.tasks
+        .find(([task]) => task === "test")
+        ?.slice(2)
+        .some((filter) => file.startsWith(filter))
+    )
+      issues.push(
+        "add " +
+          file +
+          " to scripts/verify-plan.ts suite " +
+          plan.checks.join(","),
+      );
+  }
+  return issues;
+}
+it("maps every product test to a runnable filter and rejects stale paths", () => {
+  const files = execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { encoding: "utf8" },
+  )
+    .split("\0")
+    .filter((p) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(p) && existsSync(p))
+    .sort();
+  expect(mappingIssues(files)).toEqual([]);
+  const stale = {
+    id: "removed",
+    paths: ["tests/unit/removed.test.ts"],
+    checks: ["tomato"],
+  };
+  expect(
+    mappingIssues([...files, "tests/unit/orphan.test.ts"], [...mapping, stale]),
+  ).toEqual([
+    "remove or update feature-map.json path tests/unit/removed.test.ts",
+    "add tests/unit/orphan.test.ts to feature-map.json",
+  ]);
+});
+
 it("falls back to the full ordered gate", () => {
   for (const paths of [
     undefined,
@@ -87,6 +182,9 @@ it("falls back to the full ordered gate", () => {
     [],
     ["gateway/migrations-new/0001_init.sql"],
     ["tests/unit/new.test.ts"],
+    ["tests/support/d1.ts"],
+    ["tests/unit/db.ts"],
+    ["shared/d1.ts"],
     ["gateway/apps/http.ts", "unknown"],
     ["gateway/oauth/http.ts", "gateway/apps/provider.ts"],
     ["scripts/verify.ts"],

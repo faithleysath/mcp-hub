@@ -4,7 +4,7 @@ import {
   userSessionPorts,
 } from "../../gateway/adapters/tomato-account";
 import { migrations } from "../migrations";
-import { limitedDb as withBindLimit } from "./limited-db";
+import { sqliteD1 } from "../support/d1";
 import { it, expect, vi, beforeEach } from "vitest";
 import { handleGetProgress } from "../../servers/tomato-novel/tools/user/progress";
 import { handleListShelf } from "../../servers/tomato-novel/tools/user/shelf";
@@ -66,44 +66,16 @@ import type {
   TransportResponse,
 } from "../../servers/tomato-novel/protocol/transport";
 
-function d1FromSqlite(db: DatabaseSync) {
-  function makeStmt(sql: string) {
-    let bound: any[] = [];
-    const s: any = {
-      bind(...args: any[]) {
-        bound = args;
-        return s;
-      },
-      async first(col?: string) {
-        const r = db.prepare(sql).get(...bound) as any;
-        return r ? (col ? r[col] : r) : null;
-      },
-      async all() {
-        return { results: db.prepare(sql).all(...bound), success: true };
-      },
-      async run() {
-        const info = db.prepare(sql).run(...bound);
-        return { results: [], success: true, meta: info };
-      },
-    };
-    return s;
-  }
-  return {
-    prepare: makeStmt,
-    async batch(stmts: any[]) {
-      db.exec("BEGIN");
-      try {
-        const out: any[] = [];
-        for (const s of stmts) out.push(await s.all());
-        db.exec("COMMIT");
-        return out;
-      } catch (e) {
-        db.exec("ROLLBACK");
-        throw e;
-      }
-    },
-  } as unknown as D1Database;
-}
+let elapsed = 0;
+const advance = async (ms: number) => {
+  elapsed += ms;
+};
+beforeEach(() => {
+  elapsed = 0;
+  const now = Date.now;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + elapsed);
+  return () => clock.mockRestore();
+});
 
 function makeDoSql(db: DatabaseSync) {
   return {
@@ -209,7 +181,7 @@ function makeHarness() {
       "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
       "hex",
     ).toString("base64"),
-    TOMATO_DB: d1FromSqlite(libDb),
+    TOMATO_DB: sqliteD1(libDb),
     LIBRARY: {} as R2Bucket,
     DB,
   };
@@ -218,6 +190,7 @@ function makeHarness() {
   const runtime = new TomatoRuntimeDO(
     ctx as unknown as DurableObjectState,
     env as any,
+    advance,
   );
   (runtime as any).transport = fakeT;
   const getAlarm = () => alarm;
@@ -242,7 +215,7 @@ function restart(h: ReturnType<typeof makeHarness>, rotate = false) {
   const env = rotate
     ? { ...h.env, CREDENTIAL_ENC_KEY: Buffer.alloc(32, 7).toString("base64") }
     : h.env;
-  const runtime = new TomatoRuntimeDO(h.ctx as any, env as any);
+  const runtime = new TomatoRuntimeDO(h.ctx as any, env as any, advance);
   const transport = buildFakeTransport();
   (runtime as any).transport = transport;
   const send = vi.spyOn(transport, "send");
@@ -481,6 +454,7 @@ it("drops legacy vault tables and retains cooldowns across cold starts with one 
   const rt = new TomatoRuntimeDO(
     h.ctx as any,
     { TOMATO_DB: h.env.TOMATO_DB, LIBRARY: h.env.LIBRARY } as any,
+    advance,
   ) as any;
   const transport = buildFakeTransport();
   rt.transport = transport;
@@ -732,6 +706,7 @@ it("keeps DO SQLite strictly runtime-only and chains Alarm slices", async () => 
     .bind(bookId)
     .first<any>();
   expect(j1.status).not.toBe("completed");
+  expect(Date.now() - now).toBeGreaterThanOrEqual(3 * 1250);
   expect(j1.cursor_order).toBe(120); // 4 batches * 30 chapters per slice
   expect(h.getAlarm()).not.toBeNull(); // self-chained next Alarm scheduled
   expect((await h.runtime.getRuntimeSummary()).next_alarm_at).toBe(
@@ -1273,8 +1248,6 @@ it("P1-4: caller cancellation never writes device cooldown and a later normal re
 
 it("chunks upsertBooks IN lookups under D1's 100-parameter limit for large history refreshes", async () => {
   const { env } = makeHarness();
-  const baseDb = env.TOMATO_DB;
-  const limitedDb = withBindLimit(baseDb);
   const total = 485;
   const allRows = Array.from({ length: total }, (_, i) => ({
     book_id: String(7000000000000000000n + BigInt(i)),
@@ -1301,7 +1274,7 @@ it("chunks upsertBooks IN lookups under D1's 100-parameter limit for large histo
     },
   );
   const ctx = {
-    db: limitedDb,
+    db: env.TOMATO_DB,
     now: Date.now,
     api: { usr: { shelfList } },
   } as any;
@@ -1579,6 +1552,16 @@ it("coalesces concurrent shelf refreshes, drops fake last_read_at, syncs status 
     creation_status: "ongoing",
   });
   expect("last_read_at" in byId.get(unreadBid)).toBe(false);
+
+  const hot = await handleListShelf({ view: "shelf" }, makeCtx());
+  expect(hot.items).toEqual(res.items);
+  expect(shelfCalls).toBe(1);
+  const retry = await handleListShelf(
+    { view: "shelf", force_refresh: true },
+    makeCtx(),
+  );
+  expect(retry.items).toEqual(hot.items);
+  expect(enrichCalls).toBe(2);
 
   // Failed API-130 payload must not have written 24h negative-cache rows.
   const negRows = libDb

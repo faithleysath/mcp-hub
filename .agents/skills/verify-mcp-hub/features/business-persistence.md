@@ -2,17 +2,19 @@
 
 ## Sub-features
 
-读取目录、跨批取章并归档，再查询书库和写入回执。
+番茄书架、目录、摘要、归档与设备恢复，网易云歌单、识曲与账号换绑，以及两服务共用的调用观测、交付回执和安灯冻结。
 
 ## How to get to it (user POV)
 
-/mcp/tomato-novel。需要模拟书目、隔离 D1 与私有桶。
+从 `/mcp/tomato-novel` 和 `/mcp/netease-music` 调用业务工具，从根或对应单挂用 `inspect_calls` 续读调用、`report_andon` 关联异常。只用合成数据、模拟上游、隔离 D1、DO 与私有桶。
 
 ## Driving it with Vitest
 
 `npm run verify-mcp-hub -- --feature business-persistence`。tomato-handlers、library、capabilities 和 upstream-contract 覆盖读写、持久化及上游边界，d1 用限参夹具跨批读取。
 
-验收时确认结果有序，断连后核对写入，隔库哨兵不变。
+单独复现成本用 `npm test -- tests/integration/tomato-scale tests/integration/netease-workerd -t "scale " --reporter=verbose`。固定种子见 `tests/support/scale.ts`。番茄用 454 本、69 个时间桶翻两轮，按时间降序、同时间按字符串 ID 升序核对。对 500、1,000、2,000 章分别在空库冷同步，再错开发布、存储和进度编号，跨书移走一章，逐页核对目录与冷暖摘要。网易云对同一热歌单比较关键词和无关键词完整翻页。按页、全程和规模核对 Miniflare 的读写行数，造数、计划与证据查询不计入。冷同步、深翻累计读和暖筛选是现状上限，不保证线性。
+
+`tomato-do` 以可推进时钟检查重启恢复、110001 续钥拒绝和备用槽，保留真实调度哨兵。核对热镜像刷新失败、负缓存、换绑后迟到写入及版本变更失效。目录、摘要、发现、音乐卡片和 Code Mode 内联或转存均按 UTF-8 字节验收。断连后核对写入，隔库哨兵不变。
 
 在 /mcp/netease-music 用 put_file 暂存测试录音，调用 recognize_track。核对 workerd 静态加载 MP3 解码器、WAV 选段与真实频谱峰、M4A 的 AAC 帧截取、手选引擎及拒绝不兼容组合。解包模拟上游请求，核对无 Cookie、签名路径、压缩、每次独立查询编号及无外链。检查超限、过短与无匹配响应。
 

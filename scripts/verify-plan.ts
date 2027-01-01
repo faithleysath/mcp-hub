@@ -4,6 +4,7 @@ import { URL } from "node:url";
 
 export const suites = {
   discovery: [
+    "tests/unit/discovery-contracts",
     "tests/unit/codemode",
     "tests/unit/prompt-localization",
     "tests/unit/phase2",
@@ -20,6 +21,7 @@ export const suites = {
     "web/client/ui.test.ts",
   ],
   accounts: [
+    "tests/integration/netease-workerd",
     "tests/integration/netease-accounts",
     "tests/unit/netease-foundation",
     "tests/unit/app-provider",
@@ -27,14 +29,20 @@ export const suites = {
     "tests/integration/tomato-accounts",
     "tests/unit/tomato-vault-qr",
   ],
-  business: [
+  netease: [
+    "tests/unit/migrations",
+    "tests/integration/netease-workerd",
     "tests/unit/netease-foundation",
     "tests/unit/netease-music",
     "tests/integration/netease-accounts",
     "tests/unit/codemode",
+  ],
+  tomato: [
+    "tests/unit/codemode",
     "tests/integration/tomato-accounts",
     "tests/integration/tomato-capabilities",
     "tests/integration/tomato-handlers",
+    "tests/integration/tomato-scale",
     "tests/integration/tomato-library",
     "tests/integration/tomato-upstream-contract",
     "tests/unit/tomato-delivery-regressions",
@@ -44,6 +52,8 @@ export const suites = {
     "tests/unit/tomato-model",
     "tests/unit/tomato-protocol",
     "tests/unit/tomato-vault-qr",
+  ],
+  observability: [
     "tests/unit/andon",
     "tests/unit/tool-effects",
     "tests/unit/d1",
@@ -68,7 +78,12 @@ export const suites = {
 };
 const toolingPattern =
   /^(service-manifests\.ts$|scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:gates\/|verify|security-lint))/;
-type Feature = { id: string; paths: string[]; checks: string[] };
+type Feature = {
+  id: string;
+  paths: string[];
+  checks: string[];
+  bySuite?: Record<string, string[]>;
+};
 function readFeatures(): Feature[] {
   try {
     const file = new URL(
@@ -82,7 +97,13 @@ function readFeatures(): Feature[] {
           typeof f.id === "string" &&
           Array.isArray(f.paths) &&
           f.paths.every((p) => typeof p === "string") &&
-          Array.isArray(f.checks),
+          Array.isArray(f.checks) &&
+          Object.entries(f.bySuite ?? {}).every(
+            ([suite, paths]) =>
+              f.checks.includes(suite) &&
+              Array.isArray(paths) &&
+              paths.every((p) => typeof p === "string"),
+          ),
       )
     )
       return rows;
@@ -91,7 +112,7 @@ function readFeatures(): Feature[] {
   }
   return [];
 }
-const mapping = readFeatures();
+export const mapping = readFeatures();
 const isSuite = (name: string): name is keyof typeof suites =>
   Object.hasOwn(suites, name);
 export function changedPaths(cwd = ".") {
@@ -133,13 +154,21 @@ export function select(
   for (const file of paths ?? []) {
     let matched = false;
     for (const f of features)
-      for (const path of f.paths) {
+      for (const path of [
+        ...f.paths,
+        ...Object.values(f.bySuite ?? {}).flat(),
+      ]) {
         if (path.endsWith("/") ? file.startsWith(path) : file === path) {
           hits.get(f.id)?.add(path);
           matched = true;
         }
       }
-    if (toolingPattern.test(file))
+    if (
+      toolingPattern.test(file) ||
+      /^(tests\/(support\/|unit\/db\.ts|migrations\.ts|integration\/harness\.ts)|shared\/d1\.ts)/.test(
+        file,
+      )
+    )
       reasons.add("tooling or shared configuration");
     else if (!matched) reasons.add("unmapped path");
   }
@@ -161,7 +190,24 @@ export function select(
   const selected = features.filter((f) =>
     journeys.some((j) => j.id === f.id && j.selected),
   );
-  const checks = [...new Set(selected.flatMap((f) => f.checks))];
+  const checks = [
+    ...new Set(
+      selected.flatMap((f) => {
+        const matched = hits.get(f.id)!;
+        if (
+          full ||
+          ids.includes(f.id) ||
+          !f.bySuite ||
+          f.paths.some((p) => matched.has(p))
+        )
+          return f.checks;
+        const groups = Object.entries(f.bySuite)
+          .filter(([, paths]) => paths.some((p) => matched.has(p)))
+          .map(([suite]) => suite);
+        return groups.length === 1 ? groups : f.checks;
+      }),
+    ),
+  ];
   const filters = [
     ...new Set(checks.filter(isSuite).flatMap((k) => suites[k])),
   ];

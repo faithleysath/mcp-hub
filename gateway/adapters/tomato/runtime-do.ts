@@ -97,7 +97,11 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   private snapshotRunning = false;
   private lanePorts: LaneRuntimePorts;
 
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(
+    ctx: DurableObjectState,
+    env: Env,
+    private readonly pause = sleep,
+  ) {
     super(ctx, { TOMATO_DB: env.TOMATO_DB });
     this.vault = deviceVault(env);
     this.library = libraryStore(env);
@@ -371,7 +375,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       keyver: 0,
     };
     await appAlertCheck(this.transport, dev, signal).catch(() => undefined);
-    await sleep(1200);
+    await this.pause(1200);
     await activatePrivilege(this.transport, dev, signal).catch(() => undefined);
     const keyRes =
       kind === "j3"
@@ -583,6 +587,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
         db: this.env.TOMATO_DB,
         library,
         upstream: engine.pub,
+        sleep: this.pause,
       },
       bookId ? { bookId } : {},
     );

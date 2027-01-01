@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -91,7 +92,7 @@ it("parses CLI arguments and enforces real schema statuses and /tmp export", () 
   reject(["list", "--limit", "501"]);
   reject(["list", "extra"]);
   reject(["show", "a_1; DROP TABLE andon_reports;--"]);
-  reject(["show", "a_1", "--export", "./leak.md"]);
+  reject(["show", "a_1", "--export", "/andon-outside.md"]);
   reject(["show", "a_1", "--export", "/tmp/not-markdown.txt"]);
   reject(["close", "a_1", "--status", "wontfix"]);
   reject(["close", "a_1", "--status", "resolved"]);
@@ -113,7 +114,13 @@ it("parses CLI arguments and enforces real schema statuses and /tmp export", () 
   const dir = mkdtempSync("/tmp/andon-link-");
   try {
     const link = join(dir, "escape.md");
-    symlinkSync(join(process.cwd(), "AGENTS.md"), link);
+    symlinkSync("/etc/hosts", link);
+    expect(
+      parseArgs(["show", "a_1", "--export", join(dir, "valid.md")]),
+    ).toMatchObject({
+      kind: "show",
+      exportPath: join(realpathSync(dir), "valid.md"),
+    });
     reject(["show", "a_1", "--export", link]);
     const localTarget = join(dir, "target.md");
     const localLink = join(dir, "local-link.md");

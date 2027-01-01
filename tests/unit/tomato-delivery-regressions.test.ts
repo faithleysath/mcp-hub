@@ -62,45 +62,7 @@ import type { Env } from "../../gateway/env";
 import { TomatoProtocolEngine } from "../../servers/tomato-novel/protocol/engine";
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 
-function sqliteD1(db: DatabaseSync): D1Database {
-  function makeStmt(sql: string) {
-    let bound: any[] = [];
-    const stmt = {
-      bind(...args: any[]) {
-        bound = args;
-        return stmt;
-      },
-      async first(col?: string) {
-        const row = db.prepare(sql).get(...bound) as
-          Record<string, unknown> | undefined;
-        return row ? (col ? row[col] : row) : null;
-      },
-      async all() {
-        return { results: db.prepare(sql).all(...bound), success: true };
-      },
-      async run() {
-        const info = db.prepare(sql).run(...bound);
-        return { results: [], success: true, meta: info };
-      },
-    };
-    return stmt;
-  }
-  return {
-    prepare: makeStmt,
-    async batch(stmts: any[]) {
-      db.exec("BEGIN");
-      try {
-        const out = [];
-        for (const s of stmts) out.push(await s.all());
-        db.exec("COMMIT");
-        return out;
-      } catch (e) {
-        db.exec("ROLLBACK");
-        throw e;
-      }
-    },
-  } as unknown as D1Database;
-}
+import { sqliteD1 } from "../support/d1";
 
 function makeAdapterEnv() {
   const raw = new DatabaseSync(":memory:");

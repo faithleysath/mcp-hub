@@ -1,5 +1,6 @@
 import { services } from "../../shared/services";
 import { migrations } from "../migrations";
+import { sqliteD1 } from "../support/d1";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes } from "node:crypto";
 const tokens = new Map(
@@ -27,22 +28,6 @@ export function fixture() {
       "INSERT INTO oauth_tokens VALUES(?,?,'access',9999999999999,NULL)",
     ).run(createHash("sha256").update(token).digest("hex"), path);
   }
-  const DB = {
-    batch: (stmts: D1PreparedStatement[]) =>
-      Promise.all(stmts.map((s) => s.run())),
-    prepare(sql: string) {
-      const stmt = db.prepare(sql);
-      const bind = (...args: (string | number | null)[]) => ({
-        bind,
-        first: async (col?: string) => {
-          const row = stmt.get(...args);
-          return (col ? row?.[col] : row) ?? null;
-        },
-        all: async () => ({ results: stmt.all(...args) }),
-        run: async () => ({ meta: stmt.run(...args) }),
-      });
-      return bind();
-    },
-  } as unknown as D1Database;
+  const DB = sqliteD1(db);
   return { db, DB };
 }

@@ -36,7 +36,7 @@ workerd 在 finally 中释放实例和模拟数据，验证 CLI 自动清理临�
 ## Helpers 与增量选择
 
 - `npm run verify-mcp-hub -- --plan --changed` 只列计划。`--changed` 合并暂存、工作树和未跟踪路径，改名按删加计。未知、空集、跨域、工具链或缺基线全验。`--feature auth-revocation,app-account-connect` 可重复，与差异取并集。
-- `feature-map.json` 的 paths 为精确路径或以斜线结尾的目录，checks 只引用 `scripts/verify-plan.ts` 的固定套件。`scripts/verify.ts` 以 argv 调用 npm。缺少映射时全验。
+- `feature-map.json` 的 paths 为精确路径或以斜线结尾的目录，checks 只引用 `scripts/verify-plan.ts` 的固定套件。业务旅程按 `bySuite` 中的路径选择 `tomato`、`netease` 或 `observability`。显式选择 `business-persistence` 或命中多个业务组时加跑全部业务组与 `worker`。共享测试支撑、未知路径和缺失映射全验。新增测试同步维护映射和可运行筛选，执行 `npm test -- tests/verify.test.ts` 核对。`scripts/verify.ts` 以 argv 调用 npm。
 - 工具、instructions 或服务契约变化执行 `npm run catalog`，审阅 catalog/tools.json 和 catalog/meta.json。新增服务核对清单、适配器、策略、关键词、门户、状态、账号能力、迁移和专测。提交前用 `node_modules/.bin/tsx scripts/audit-diff.ts --staged` 检查敏感路径与测试净变化。
 - CORE 和 NORMAL 须分开提交、分批推送。钩子用 HEAD 的策略校验暂存区，运行类型检查、目录校验、lint 和差异审计。推送前用远端基线的 `scripts/gate-policy.mjs` 校验整个区间。
 

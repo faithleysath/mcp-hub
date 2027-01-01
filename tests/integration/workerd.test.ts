@@ -9,7 +9,7 @@ import { measureSearchPage, searchPageBudget } from "../../shared/search-budget"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { compatibility } from "../integration/harness";
-import { it, expect } from "vitest";
+import { it, expect, beforeAll } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -36,13 +36,8 @@ import { accountSchemas } from "../../servers/netease-music/account/workflow";
 const fixtureKey = Buffer.from(
   Uint8Array.from({ length: 32 }, (_, i) => (i * 3 + 11) & 255),
 ).toString("base64");
-async function fixture(
-  music?: (r: {
-    url: string;
-    headers: { has(name: string): boolean; get(name: string): string | null };
-    arrayBuffer(): Promise<ArrayBuffer>;
-  }) => Promise<Response>,
-) {
+let workerSource: string;
+beforeAll(async () => {
   const bundle = await build({
     entryPoints: ["gateway/worker.ts"],
     platform: "node",
@@ -68,13 +63,23 @@ async function fixture(
   });
   const worker = bundle.outputFiles[0];
   if (!worker) throw Error("Worker bundle missing");
+  workerSource = worker.text;
+});
+
+async function fixture(
+  music?: (r: {
+    url: string;
+    headers: { has(name: string): boolean; get(name: string): string | null };
+    arrayBuffer(): Promise<ArrayBuffer>;
+  }) => Promise<Response>,
+) {
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: [
         {
           type: "ESModule",
           path: "worker.mjs",
-          contents: worker.text,
+          contents: workerSource,
         },
         {
           type: "CompiledWasm",
