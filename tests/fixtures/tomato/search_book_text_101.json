@@ -1,19 +1,19 @@
 {
   "code": 0,
   "data": {
-    "query": "昆仑山脉",
+    "query": "合成样本7000471",
     "total": 12,
     "has_more": 0,
     "nextOffset": 12,
     "forwardOffset": 0,
     "search_result": [
       {
-        "chapter_title": "第1章 浩然天下",
-        "item_id": "7422904810468295192",
+        "chapter_title": "合成样本7000472",
+        "item_id": "7000473",
         "order_id": 3,
         "search_high_light": [
           {
-            "text": "古老的昆仑山脉，巍峨绵延，如一条横空的巨龙，一头撞入人族腹地。",
+            "text": "合成样本7000474",
             "content_highlight_list": [
               {
                 "highlight_position": {
@@ -40,7 +40,7 @@
           }
         ],
         "content": "",
-        "version": "194af5c866db361aecaa21b7c3a45307"
+        "version": "合成样本7000475"
       }
     ]
   }

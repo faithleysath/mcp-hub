@@ -1429,12 +1429,7 @@ it("Additional real D1 handlers: get_directory item_info/summaries, search_book_
       },
       async summaries() {
         return {
-          data: {
-            [items[0]!.item_id]: {
-              summary: "本章精炼摘要内容",
-              title: "第一章",
-            },
-          },
+          data: [{ item_id: items[0]!.item_id, summary: "本章精炼摘要内容" }],
           trace: [],
         };
       },

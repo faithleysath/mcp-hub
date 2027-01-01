@@ -1,3 +1,4 @@
+import { decodeShelf, decodeDetails } from "../../protocol/contracts";
 import { sql } from "../../../../shared/d1";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { FRESHNESS_SECONDS } from "../../freshness/matrix";
@@ -574,17 +575,7 @@ export async function handleListShelf(
         checkAborted();
         const r = await ctx.api.usr.shelfList("shelf", {});
         checkAborted();
-        const json = asRecord(r.json);
-        const shelfArr = dig(json, "data", "book_shelf_info_all");
-        if (Number(json.code) !== 0 || !Array.isArray(shelfArr))
-          throw new TomatoError(
-            "REQUEST_FAILED",
-            "Shelf upstream returned invalid payload",
-            {
-              retryable: true,
-              trace: r.trace,
-            },
-          );
+        const shelfArr = decodeShelf(r.json, r.trace);
         if (
           !shelfArr.length &&
           !args.force_refresh &&
@@ -605,9 +596,8 @@ export async function handleListShelf(
           string,
           { id: string; group: string; time: number }
         >();
-        for (const x of asArray(shelfArr).map(asRecord)) {
-          const bid = String(x?.book_id ?? "");
-          if (!/^\d{1,24}$/.test(bid)) continue;
+        for (const x of shelfArr) {
+          const bid = String(x.book_id);
           incoming.set(bid, {
             id: bid,
             group: String(x.group_name ?? ""),
@@ -656,47 +646,36 @@ export async function handleListShelf(
               const enr = await ctx.api.usr.shelfList("enrich", {
                 books: ids.map((book_id) => ({ book_id, item_id: "0" })),
               });
+              const details = decodeDetails(enr.json, ids, enr.trace);
               trace.push(...enr.trace);
-              const enriched = asRecord(enr.json);
-              const details = dig(enriched, "data", "detail_list");
-              if (
-                (enriched.code === 0 || enriched.code === "0") &&
-                Array.isArray(details)
-              ) {
-                cards = asArray(details)
-                  .map(asRecord)
-                  .map((d) => {
-                    const enrSc =
-                      typeof d?.serial_count === "number" ||
-                      (typeof d?.serial_count === "string" &&
-                        d.serial_count.trim() !== "")
-                        ? Number(d.serial_count)
-                        : NaN;
-                    return {
-                      ...normalizeBookCard(d, now),
-                      book_id: String(d?.book_id ?? ""),
-                      title: cleanText(d?.book_name, 200),
-                      author: cleanText(d?.author_name ?? d?.author, 100),
-                      cover_url: cleanText(d?.thumb_url, 800),
-                      abstract: cleanText(d?.abstract, 1500),
-                      category: cleanText(d.category, 80),
-                      ...(Number.isSafeInteger(enrSc) && enrSc > 0
-                        ? { chapter_count: enrSc }
-                        : {}),
-                    };
-                  })
-                  .filter(
-                    (c) =>
-                      ids.includes(c.book_id) &&
-                      Boolean(c.title || c.author || c.abstract),
-                  );
+              cards = details
+                .map((d) => {
+                  const enrSc =
+                    typeof d?.serial_count === "number" ||
+                    (typeof d?.serial_count === "string" &&
+                      d.serial_count.trim() !== "")
+                      ? Number(d.serial_count)
+                      : NaN;
+                  return {
+                    ...normalizeBookCard(d, now),
+                    book_id: String(d?.book_id ?? ""),
+                    title: cleanText(d?.book_name, 200),
+                    author: cleanText(d?.author_name ?? d?.author, 100),
+                    cover_url: cleanText(d?.thumb_url, 800),
+                    abstract: cleanText(d?.abstract, 1500),
+                    category: cleanText(d.category, 80),
+                    ...(Number.isSafeInteger(enrSc) && enrSc > 0
+                      ? { chapter_count: enrSc }
+                      : {}),
+                  };
+                })
+                .filter((c) => Boolean(c.title || c.author || c.abstract));
 
-                enrich = ids.every((id) =>
-                  cards.some((c) => c.book_id === id && c.title && c.author),
-                )
-                  ? "ok"
-                  : "partial";
-              }
+              enrich = ids.every((id) =>
+                cards.some((c) => c.book_id === id && c.title && c.author),
+              )
+                ? "ok"
+                : "partial";
             } catch (e) {
               if (e instanceof TomatoError) {
                 if (e.code === "TOOL_NOT_ALLOWED") throw e;

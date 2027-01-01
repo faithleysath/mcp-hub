@@ -3,7 +3,7 @@ import { MusicError } from "../errors";
 import type { MusicHandlers } from "../tools";
 import type { NeteaseContext } from "../ports";
 import { arr, obj, rid, meta, user, need, thread } from "./common";
-import { ordered, owned } from "./playlist";
+import { checkOwner, owned } from "./playlist";
 
 async function invalidate(c: NeteaseContext, id: string) {
   const key = "playlist:" + id;
@@ -114,7 +114,7 @@ export const manage_playlist: MusicHandlers["manage_playlist"] = async (
       return { ...meta("user"), id: need(ids[0]) };
     }
     const id = need(a.playlist_id);
-    if (a.action !== "recover") await owned(c, id, signal);
+    if (a.action !== "recover") await checkOwner(c, id, signal);
     try {
       if (a.action === "delete") {
         if (a.confirm_delete !== true)
@@ -153,7 +153,7 @@ export const update_playlist_tracks: MusicHandlers["update_playlist_tracks"] =
       id = a.playlist_id;
     return u.withPlaylistLock(async (signal, checkedDeadline) => {
       const read = async () =>
-        ordered(await owned(c, id, signal)).map((x) => x.id);
+        (await owned(c, id, signal)).rows.map((x) => x.id);
       const before = await read(),
         present = new Set(before);
       let remove: string[] = [],

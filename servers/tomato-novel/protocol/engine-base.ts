@@ -9,7 +9,7 @@ import {
   type LaneRuntimePorts,
 } from "./lanes";
 
-export const H_SINF_B = "https://api5-normal-sinfonlineb.fqnovel.com";
+export { H_SINF_B } from "./contracts";
 export const H_SINF_A = "https://api5-normal-sinfonlinea.fqnovel.com";
 export const H_SINF_C = "https://api5-normal-sinfonlinec.fqnovel.com";
 export const H_SSDK = "https://reading.snssdk.com";

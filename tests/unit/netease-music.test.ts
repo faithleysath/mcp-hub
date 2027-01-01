@@ -1,6 +1,7 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { run } from "../../gateway/codemode";
+import { createProtocol } from "../../servers/netease-music/protocol/lanes";
 import { DirectFetchTransport } from "../../servers/netease-music/protocol/transport";
 import { createLeasePort } from "../../gateway/policy/leases";
 vi.mock("../../gateway/codemode/wasm", () => ({
@@ -803,6 +804,82 @@ function setup() {
     writes: () => request.mock.calls.filter(([k]) => k === "editTracks").length,
   };
 }
+it("keeps metadata on truncated playlists while tracks and edits require complete membership", async () => {
+  const { ctx, db } = setup();
+  const request = vi.fn(async () => ({
+    code: 200,
+    playlist: {
+      id: 7,
+      userId: 3,
+      name: "合成歌单",
+      trackCount: 2,
+      trackIds: [{ id: 1 }],
+    },
+  }));
+  ctx.anon = { request };
+  ctx.user!.api = { request };
+  try {
+    for (const personal of [false, true]) {
+      const args = { playlist_id: "7", private: personal };
+      expect(
+        await handlers.get_playlist({ ...args, view: "detail" }, ctx),
+      ).toMatchObject({ items: [{ id: "7", name: "合成歌单" }] });
+      await expect(
+        handlers.get_playlist({ ...args, view: "tracks" }, ctx),
+      ).rejects.toThrow("INCOMPLETE_PLAYLIST");
+    }
+    await expect(
+      handlers.update_playlist_tracks(
+        { action: "add", playlist_id: "7", track_ids: ["2"] },
+        ctx,
+      ),
+    ).rejects.toThrow("INCOMPLETE_PLAYLIST");
+    expect(await ctx.user!.snapshots.pending("7")).toBeFalsy();
+  } finally {
+    db.close();
+  }
+});
+it("reads the synthetic public and private playlists through protocol and handlers without shifting missing tracks", async () => {
+  const { ctx, db } = setup();
+  const protocol = createProtocol(
+    {
+      async send({ endpoint }) {
+        if (endpoint === "register")
+          return { data: { code: 200 }, cookies: ["MUSIC_A=fixture"] };
+        const rows = decode(
+          readFileSync(`tests/fixtures/netease/${endpoint}.json`),
+          true,
+        ) as unknown[];
+        return { data: rows[0], cookies: [] };
+      },
+    },
+    { deviceId: "fixture", sDeviceId: "fixture" },
+  );
+  ctx.anon = protocol.anon;
+  ctx.user!.api = protocol.user({ MUSIC_U: "fixture" }, async () => {});
+  const args = { view: "tracks", playlist_id: "7" } as const;
+  const id = "9007199254740993";
+  try {
+    expect(await handlers.get_playlist(args, ctx)).toMatchObject({
+      lane: "anon",
+      items: [
+        { id, name: "合成音符甲" },
+        { id: "1", name: "" },
+      ],
+    });
+    expect(
+      await handlers.get_playlist({ ...args, private: true }, ctx),
+    ).toMatchObject({ lane: "user", items: [{ id }] });
+    expect(
+      await handlers.get_playlist(
+        { ...args, view: "intelligence", track_id: id },
+        ctx,
+      ),
+    ).toMatchObject({ lane: "user", items: [{ id, recommended: true }] });
+  } finally {
+    db.close();
+  }
+});
 it("keeps daily playlist cards identical on a D1 hit and ignores old entries", async () => {
   const { ctx, db } = setup();
   const request = vi.fn(async () => ({

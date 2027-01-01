@@ -1,3 +1,9 @@
+import {
+  playlistContract,
+  privatePlaylistContract,
+  tracksContract,
+  intelligenceContract,
+} from "./contracts";
 type Channel = "weapi" | "eapi";
 function read<L extends "user" | "anon">(
   lane: L,
@@ -36,6 +42,35 @@ function auth<L extends "user" | "anon">(lane: L, path: string) {
 const guest = (path: string, channel?: Channel) => read("anon", path, channel);
 const personal = (path: string, channel?: Channel) =>
   read("user", path, channel);
+type Covered = "playlist" | "privatePlaylist" | "tracks" | "intelligence";
+export type CoveredRead<K extends Covered> = {
+  lane: K extends "playlist" | "tracks" ? "anon" : "user";
+  write: false;
+  auth: false;
+  effect: "read";
+  channel: "eapi";
+  android: false;
+  path: string;
+  contract: K extends "tracks"
+    ? typeof tracksContract
+    : K extends "intelligence"
+      ? typeof intelligenceContract
+      : K extends "privatePlaylist"
+        ? typeof privatePlaylistContract
+        : typeof playlistContract;
+};
+function covered<L extends "anon" | "user", T>(
+  lane: L,
+  path: string,
+  contract: T,
+) {
+  return {
+    ...read(lane, path, "eapi"),
+    channel: "eapi",
+    effect: "read",
+    contract,
+  } as const;
+}
 export const endpoints = {
   register: auth("anon", "register/anonimous"),
   qrStart: auth("anon", "login/qrcode/unikey"),
@@ -93,15 +128,23 @@ export const endpoints = {
   podcasts: guest("djradio/hot/v1"),
   categoryPodcasts: guest("djradio/hot"),
   qualitySpecs: guest("song/music/detail/get"),
-  tracks: guest("v3/song/detail", "eapi"),
+  tracks: covered("anon", "v3/song/detail", tracksContract),
   lyrics: guest("song/lyric/v1", "eapi"),
   relations: guest("link/page/parent/relation/construct/info"),
   wiki: guest("song/play/about/block/page"),
   similar: guest("v1/discovery/simiSong"),
   playback_url: read("user", "song/enhance/player/url/v1", "eapi"),
-  playlist: guest("v6/playlist/detail", "eapi"),
-  privatePlaylist: personal("v6/playlist/detail", "eapi"),
-  intelligence: personal("playmode/intelligence/list", "eapi"),
+  playlist: covered("anon", "v6/playlist/detail", playlistContract),
+  privatePlaylist: covered(
+    "user",
+    "v6/playlist/detail",
+    privatePlaylistContract,
+  ),
+  intelligence: covered(
+    "user",
+    "playmode/intelligence/list",
+    intelligenceContract,
+  ),
   artist: guest("v1/artist/:id"),
   artistSongs: guest("v1/artist/songs"),
   artistAlbums: guest("artist/albums/:id", "eapi"),
@@ -172,7 +215,22 @@ export const endpoints = {
   trash: write("radio/trash/add"),
   likeComment: write("v1/comment/like"),
   unlikeComment: write("v1/comment/unlike"),
-} as const;
+} as const satisfies Record<string, unknown> & {
+  [K in Covered]: CoveredRead<K>;
+};
+export function resolveRead(
+  lane: "anon" | "user",
+  channel: Channel,
+  path: string,
+) {
+  return Object.entries(endpoints).find(
+    ([, s]) =>
+      "contract" in s &&
+      s.lane === lane &&
+      s.channel === channel &&
+      s.path === path,
+  )?.[0];
+}
 export type Endpoint = keyof typeof endpoints;
 export type BusinessEndpoint<L extends "anon" | "user"> = {
   [K in Endpoint]: (typeof endpoints)[K] extends { lane: L; auth: false }

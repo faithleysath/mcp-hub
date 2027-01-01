@@ -1,3 +1,4 @@
+import { contracts, requireJson } from "./contracts";
 import { fetchProfile, type ProfileQuery } from "./profile";
 import { TomatoError, TomatoInputError } from "../errors";
 import { H_SINF_B, H_SINF_C } from "./engine-base";
@@ -398,18 +399,12 @@ export class UserRecipes {
     if (upstream === "shelf") {
       const r = await this.b.run(
         {
-          apiId: "API-123",
-          lane: "user",
-          host: H_SINF_B,
-          path: "/reading/bookapi/bookshelf/list/v1/",
-          method: "GET",
-          bag: "appRpc",
-          sign: "maicy",
+          ...contracts["API-123"].route,
           query: { server_time: "0", count: "5000" },
         },
         trace,
       );
-      return { json: asRecord(r.json), trace };
+      return { json: asRecord(requireJson(r, trace)), trace };
     }
     if (upstream === "history") {
       const valid = (r: {
@@ -491,13 +486,7 @@ export class UserRecipes {
     }
     const r = await this.b.run(
       {
-        apiId: "API-130",
-        lane: "user",
-        host: "https://fanqienovel.com",
-        path: "/api/bookshelf/multidetail",
-        method: "POST",
-        sign: "none",
-        web: true,
+        ...contracts["API-130"].route,
         bodyObj: {
           books: asArray(payload.books)
             .slice(0, 20)
@@ -510,7 +499,7 @@ export class UserRecipes {
       },
       trace,
     );
-    return { json: asRecord(r.json), trace };
+    return { json: asRecord(requireJson(r, trace)), trace };
   }
 
   async shelfWrite(

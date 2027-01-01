@@ -98,6 +98,7 @@
     "id": "business-persistence",
     "paths": [
       "shared/d1.ts",
+      "tests/unit/fixture-hygiene.test.ts",
       "tests/unit/migrations.test.ts"
     ],
     "entry": "/mcp/tomato-novel · /mcp/netease-music · inspect_calls · report_andon",
@@ -139,6 +140,7 @@
         "tests/unit/netease-music-recognition.test.ts",
         "servers/netease-music/storage/",
         "servers/netease-music/protocol/",
+        "tests/fixtures/netease/",
         "servers/netease-music/constants.ts",
         "servers/netease-music/ports.ts",
         "servers/netease-music/errors.ts",

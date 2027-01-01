@@ -1,12 +1,12 @@
 {
   "code": 0,
-  "message": "请求成功",
+  "message": "合成样本7000001",
   "data": {
     "common_list_info": {
-      "cursor": "{\"session_id\":\"202612280205554B3E2D2C2B55E64ADBB3\",\"offset\":10}",
+      "cursor": "7000000",
       "has_more": true,
       "log_extra": {
-        "recommend_info": "{\"channel_id\":\"\",\"request_id\":\"202612280205554B3E2D2C2B55E64ADBB3\"}"
+        "recommend_info": "合成样本7000002"
       },
       "total": 485832
     },
@@ -14,29 +14,29 @@
       {
         "comment": {
           "addition_comment": {
-            "comment_id": "7675557066318775065",
+            "comment_id": "7000003",
             "common": {
               "comment_type": 99,
               "content": {
                 "image_data_list": {},
-                "text": "遗憾也很多，最后虽然已经是能实现的最圆满的结局还是不免落下很多遗憾，心里有失落难过是无法避免的，叶梵、周平、小南、冷轩、假面小队、恶魔小队，太多太多了……\n致鱼死网破的胜利，致默默负重前行的人，对这本书的感情好像已经不是三言两语能梗概的，但是我也很遗憾我语言文字的匮乏，这本书让我意识到了文字能勾起我的很多情感，不同于其他文章的单一情感，这本书带给我的感觉很多元，我喜欢能带给我更多思考空间的书籍。\n佩服三九的文笔，文字下有着磅礴的感染力，也佩服他的知识存储量，我是第一次真真切切的通过一本书记住了一位作者。\n总之，万般感谢让我读到了这本书，开启了我读书旅程的新篇章新次元新体验。"
+                "text": "合成样本7000004"
               },
               "content_type": 0,
               "create_timestamp": 1787107622,
-              "group_id": "6982529841564224526",
+              "group_id": "7000005",
               "service_id": 13,
               "status": 1,
               "user_info": {
                 "base_info": {},
                 "expand_extra": {},
-                "user_id": "10000000000011"
+                "user_id": "7000006"
               }
             },
             "expand": {
-              "book_id": "6982529841564224526",
+              "book_id": "7000005",
               "book_info_list": [],
               "common_stat": {},
-              "creator_id": "10000000000012",
+              "creator_id": "7000007",
               "extra": {
                 "comment_jump_schema": "",
                 "novelapp_read_item_cnt": "1280"
@@ -45,7 +45,7 @@
               "reply_show_count": 0,
               "reply_show_row": 0,
               "score": "10",
-              "score_suffix_text": "阅读63小时后追评",
+              "score_suffix_text": "合成样本7000008",
               "show_boost": 0
             },
             "stat": {
@@ -65,57 +65,57 @@
               "user_disagree": false
             }
           },
-          "comment_id": "7674109485000115006",
+          "comment_id": "7000009",
           "common": {
             "comment_type": 20,
             "content": {
               "image_data_list": {},
-              "text": "我发誓这本是我看过的世界观和立意最庞大新颖的书，家国情，战友情，亲友情，刀子多而不腻，真实的战场就是这样时刻可能会牺牲，也有人义无反顾的冲上去为了脚下的大地不畏牺牲，应了那句“恐惧是生物的本能，勇气是人类的赞歌”，也是大夏神于其他地域的神明理念的不同才能有这一切故事的发生，看完这本有一种神话照进现实，我们向往神话与神明的同时他们也在默默关注着自己的子民的感觉"
+              "text": "合成样本7000010"
             },
             "content_type": 0,
             "create_timestamp": 1786769548,
-            "group_id": "6982529841564224526",
+            "group_id": "7000005",
             "service_id": 2,
             "status": 1,
             "user_info": {
               "base_info": {
                 "couple_avatar": "",
-                "description": "深耕言情创作，文风多变，用细腻文字编织各类心动故事",
-                "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                "description": "合成样本7000011",
+                "encode_user_id": "anon-7000012",
                 "gender": 2,
                 "is_ai_bot": false,
                 "is_cancelled": false,
                 "profile_gender": 2,
-                "user_avatar": "https://example.invalid/redacted.jpg",
-                "user_id": "10000000000013",
-                "user_name": "公开用户4"
+                "user_avatar": "https://cdn.example.invalid/7000013",
+                "user_id": "7000014",
+                "user_name": "合成读者7000015"
               },
               "expand_extra": {},
-              "user_id": "10000000000015",
+              "user_id": "7000016",
               "user_relation": {},
               "user_tag": {}
             }
           },
           "expand": {
-            "book_id": "6982529841564224526",
+            "book_id": "7000005",
             "book_info": {
-              "abstract": "番茄小说进站必读爆款 | 爆款动漫《斩神》原著 | 中国网络文学影响力榜IP影响力 | 2023年度中国好小说\n你是否想过，在霓虹璀璨的都市之下，潜藏着来自古老神话的怪物？\n你是否想过，在那高悬于世人头顶的月亮之上，伫立着守望人间的神明？\n你是否想过，在人潮汹涌的现代城市之中，存在代替神明行走人间的超凡之人？\n人类统治的社会中，潜伏着无数诡异；\n在那些无人问津的生命禁区，居住着古老的神明。\n而属于大夏的神明，究竟去了何处？\n在这属于“人”的世界，“神秘”需要被肃清！",
-              "audio_thumb_uri": "https://p9-novel.byteimg.com/origin/novel-images/a8335ae24c76bef2cd356c7593b73dd0",
-              "author": "三九音域",
+              "abstract": "合成样本7000017",
+              "audio_thumb_uri": "https://cdn.example.invalid/7000018",
+              "author": "合成样本7000019",
               "author_id": "",
-              "book_id": "6982529841564224526",
-              "book_name": "我在精神病院学斩神",
-              "book_short_name": "我在精神病院学斩神",
+              "book_id": "7000005",
+              "book_name": "合成样本7000020",
+              "book_short_name": "合成样本7000020",
               "book_type": "0",
-              "color_dominate": "#282028",
+              "color_dominate": "合成样本7000021",
               "creation_status": "0",
               "genre": "0",
               "genre_type": "0",
-              "read_count_text": "82.6万人在读",
+              "read_count_text": "合成样本7000022",
               "reader_schema": {
                 "authorize_type": "1",
-                "category_schema": "[{\"category_id\":1014,\"name\":\"都市高武\",\"schema\":\"dragon1967://newCategoryDetail?id=1014&name=都市高武&genre_type=0&gender=1&source=detail\"},{\"category_id\":516,\"name\":\"都市异能\",\"schema\":\"dragon1967://newCategoryDetail?id=516&name=都市异能&genre_type=0&gender=1&source=detail\"},{\"category_id\":857,\"name\":\"斩神\",\"schema\":\"dragon1967://newCategoryDetail?id=857&name=斩神&genre_type=0&gender=1&source=detail\"}]",
-                "first_chapter_item_id": "6982735801973113351",
+                "category_schema": "合成样本7000023",
+                "first_chapter_item_id": "7000024",
                 "read_count": "825589",
                 "title_page_tags": "",
                 "word_number": "4263654"
@@ -124,19 +124,19 @@
               "relate_post_schema": "",
               "score": "9.9",
               "serial_count": "2033",
-              "tags": "都市高武,都市异能,斩神",
-              "thumb_url": "https://p3-reading-sign.fqnovelpic.com/novel-pic/c5397e4a514736bb1c6754663dbee3db~tplv-noop.heic?lk3s=9b9bd2b1&x-expires=1803578756&x-signature=xDxGd9BGFsTBZLxrKfvl54oLB8k%3D",
+              "tags": "合成样本7000025",
+              "thumb_url": "https://cdn.example.invalid/7000026",
               "tomato_book_status": "1"
             },
             "book_info_list": [],
             "common_stat": {},
-            "creator_id": "10000000000016",
+            "creator_id": "7000027",
             "extra": {
               "comment_jump_schema": "",
               "novelapp_read_item_cnt": "1276"
             },
             "log_extra": {
-              "recommend_info": "{\"channel_id\":\"\",\"request_id\":\"202612280205554B3E2D2C2B55E64ADBB3\"}"
+              "recommend_info": "合成样本7000002"
             },
             "relate_info_list": [],
             "reply_show_count": 1,
@@ -166,57 +166,57 @@
       },
       {
         "comment": {
-          "comment_id": "7163663326998922018",
+          "comment_id": "7000028",
           "common": {
             "comment_type": 20,
             "content": {
               "image_data_list": {},
-              "text": "从最开始的看斩神一直追到现在自己的情感已经和里面的人物产生共鸣了，会为迦蓝沉睡感到遗憾；会为七夜为守护镇国神碑与外神死战而落泪；会被拽哥英勇融合地狱本源的行为震撼。看着【夜幕】一步步成长由衷为他们高兴。从最开始赵空城最帅的一刀到冷轩对战洛基，每一个人物的塑造都有血有肉。\n《斩神》已经不单单是一部小说那么简单了 希望三九能带着我们的期盼努力爆更[求爆更]"
+              "text": "合成样本7000029"
             },
             "content_type": 0,
             "create_timestamp": 1667920440,
-            "group_id": "6982529841564224526",
+            "group_id": "7000005",
             "service_id": 2,
             "status": 1,
             "user_info": {
               "base_info": {
                 "couple_avatar": "",
                 "description": "",
-                "encode_user_id": "#c1967_FIXTURE_TOKEN",
+                "encode_user_id": "anon-7000012",
                 "gender": 1,
                 "is_ai_bot": false,
                 "is_cancelled": false,
                 "profile_gender": 1,
-                "user_avatar": "https://example.invalid/redacted.jpg",
-                "user_id": "10000000000017",
-                "user_name": "公开用户8"
+                "user_avatar": "https://cdn.example.invalid/7000013",
+                "user_id": "7000030",
+                "user_name": "合成读者7000031"
               },
               "expand_extra": {},
-              "user_id": "10000000000019",
+              "user_id": "7000032",
               "user_relation": {},
               "user_tag": {}
             }
           },
           "expand": {
-            "book_id": "6982529841564224526",
+            "book_id": "7000005",
             "book_info": {
-              "abstract": "番茄小说进站必读爆款 | 爆款动漫《斩神》原著 | 中国网络文学影响力榜IP影响力 | 2023年度中国好小说\n你是否想过，在霓虹璀璨的都市之下，潜藏着来自古老神话的怪物？\n你是否想过，在那高悬于世人头顶的月亮之上，伫立着守望人间的神明？\n你是否想过，在人潮汹涌的现代城市之中，存在代替神明行走人间的超凡之人？\n人类统治的社会中，潜伏着无数诡异；\n在那些无人问津的生命禁区，居住着古老的神明。\n而属于大夏的神明，究竟去了何处？\n在这属于“人”的世界，“神秘”需要被肃清！",
-              "audio_thumb_uri": "https://p9-novel.byteimg.com/origin/novel-images/a8335ae24c76bef2cd356c7593b73dd0",
-              "author": "三九音域",
+              "abstract": "合成样本7000017",
+              "audio_thumb_uri": "https://cdn.example.invalid/7000018",
+              "author": "合成样本7000019",
               "author_id": "",
-              "book_id": "6982529841564224526",
-              "book_name": "我在精神病院学斩神",
-              "book_short_name": "我在精神病院学斩神",
+              "book_id": "7000005",
+              "book_name": "合成样本7000020",
+              "book_short_name": "合成样本7000020",
               "book_type": "0",
-              "color_dominate": "#282028",
+              "color_dominate": "合成样本7000021",
               "creation_status": "0",
               "genre": "0",
               "genre_type": "0",
-              "read_count_text": "82.6万人在读",
+              "read_count_text": "合成样本7000022",
               "reader_schema": {
                 "authorize_type": "1",
-                "category_schema": "[{\"category_id\":1014,\"name\":\"都市高武\",\"schema\":\"dragon1967://newCategoryDetail?id=1014&name=都市高武&genre_type=0&gender=1&source=detail\"},{\"category_id\":516,\"name\":\"都市异能\",\"schema\":\"dragon1967://newCategoryDetail?id=516&name=都市异能&genre_type=0&gender=1&source=detail\"},{\"category_id\":857,\"name\":\"斩神\",\"schema\":\"dragon1967://newCategoryDetail?id=857&name=斩神&genre_type=0&gender=1&source=detail\"}]",
-                "first_chapter_item_id": "6982735801973113351",
+                "category_schema": "合成样本7000023",
+                "first_chapter_item_id": "7000024",
                 "read_count": "825589",
                 "title_page_tags": "",
                 "word_number": "4263654"
@@ -225,25 +225,25 @@
               "relate_post_schema": "",
               "score": "9.9",
               "serial_count": "2033",
-              "tags": "都市高武,都市异能,斩神",
-              "thumb_url": "https://p3-reading-sign.fqnovelpic.com/novel-pic/c5397e4a514736bb1c6754663dbee3db~tplv-noop.heic?lk3s=9b9bd2b1&x-expires=1803578756&x-signature=xDxGd9BGFsTBZLxrKfvl54oLB8k%3D",
+              "tags": "合成样本7000025",
+              "thumb_url": "https://cdn.example.invalid/7000026",
               "tomato_book_status": "1"
             },
             "book_info_list": [],
             "common_stat": {},
-            "creator_id": "10000000000020",
+            "creator_id": "7000033",
             "extra": {
               "comment_jump_schema": "",
-              "novelapp_read_item_cnt": "2.85302788e+08"
+              "novelapp_read_item_cnt": "合成样本7000034"
             },
             "log_extra": {
-              "recommend_info": "{\"channel_id\":\"\",\"request_id\":\"202612280205554B3E2D2C2B55E64ADBB3\"}"
+              "recommend_info": "合成样本7000002"
             },
             "relate_info_list": [],
             "reply_show_count": 1,
             "reply_show_row": 3,
             "score": "10",
-            "score_suffix_text": "阅读79小时后点评",
+            "score_suffix_text": "合成样本7000035",
             "show_boost": 0
           },
           "stat": {
@@ -268,7 +268,7 @@
     ],
     "extra": {
       "score_cnt": 1866324,
-      "score_text": "186.6万人点评"
+      "score_text": "合成样本7000036"
     }
   }
 }

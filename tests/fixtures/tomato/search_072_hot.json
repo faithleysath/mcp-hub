@@ -3,17 +3,17 @@
   "message": "",
   "data": [
     {
-      "cell_name": "番茄热搜榜",
+      "cell_name": "合成样本7000435",
       "search_tag_data": [
         {
-          "tag_title": "9.9高分的小说！！！！",
+          "tag_title": "合成热词9.9",
           "tag_type": 0,
           "is_hot": false,
           "tag_id": "",
-          "tag_url": "dragon1967://search?directQueryWord=9.9高分的小说！！！！",
-          "pic_url": "https://example.invalid/redacted.jpg",
-          "tag_attached": "持续高热·23685430热搜值",
-          "search_source_id": "rank_list#1798394777D6CA9C32#0##",
+          "tag_url": "https://cdn.example.invalid/7000437",
+          "pic_url": "https://cdn.example.invalid/7000013",
+          "tag_attached": "2000000热搜值",
+          "search_source_id": "合成样本7000439",
           "recommend_info": "持续高热",
           "query_types": null,
           "display_tag": [
@@ -21,65 +21,65 @@
               "text": "霸榜",
               "bg_gradient_color": {
                 "light": [
-                  "#F432071A"
+                  "合成样本7000440"
                 ],
                 "dark": [
-                  "#F432071A"
+                  "合成样本7000440"
                 ]
               },
               "text_gradient_color": {
                 "light": [
-                  "#F43207"
+                  "合成样本7000441"
                 ],
                 "dark": [
-                  "#C72906"
+                  "合成样本7000442"
                 ]
               }
             }
           ]
         },
         {
-          "tag_title": "神通者",
+          "tag_title": "合成样本7000443",
           "tag_type": 0,
           "is_hot": false,
           "tag_id": "",
-          "tag_url": "dragon1967://search?directQueryWord=神通者",
-          "pic_url": "https://example.invalid/redacted.jpg",
-          "tag_attached": "巅峰榜NO.2·3673559热搜值",
-          "search_source_id": "rank_list#1798394777D6CA9C32#1##",
-          "recommend_info": "巅峰榜NO.2",
+          "tag_url": "https://cdn.example.invalid/7000444",
+          "pic_url": "https://cdn.example.invalid/7000013",
+          "tag_attached": "1999999热搜值",
+          "search_source_id": "合成样本7000446",
+          "recommend_info": "合成样本7000447",
           "query_types": null,
           "display_tag": [
             {
-              "text": "巅峰榜",
+              "text": "合成热词9.9-7000448",
               "bg_gradient_color": {
                 "light": [
-                  "#D7A4611A"
+                  "合成样本7000449"
                 ],
                 "dark": [
-                  "#A8804C33"
+                  "合成样本7000450"
                 ]
               },
               "text_gradient_color": {
                 "light": [
-                  "#D7A461"
+                  "合成样本7000451"
                 ],
                 "dark": [
-                  "#A8804C"
+                  "合成样本7000452"
                 ]
               }
             }
           ]
         },
         {
-          "tag_title": "全球死考",
+          "tag_title": "合成样本7000453",
           "tag_type": 0,
           "is_hot": false,
           "tag_id": "",
-          "tag_url": "dragon1967://search?directQueryWord=全球死考",
-          "pic_url": "https://example.invalid/redacted.jpg",
-          "tag_attached": "持续高热·3486909热搜值",
-          "search_source_id": "rank_list#1798394777D6CA9C32#2##",
+          "tag_url": "https://cdn.example.invalid/7000454",
+          "pic_url": "https://cdn.example.invalid/7000013",
+          "tag_attached": "1999998热搜值",
+          "search_source_id": "合成样本7000456",
           "recommend_info": "持续高热",
           "query_types": null,
           "display_tag": [
@@ -87,65 +87,65 @@
               "text": "霸榜",
               "bg_gradient_color": {
                 "light": [
-                  "#F432071A"
+                  "合成样本7000440"
                 ],
                 "dark": [
-                  "#F432071A"
+                  "合成样本7000440"
                 ]
               },
               "text_gradient_color": {
                 "light": [
-                  "#F43207"
+                  "合成样本7000441"
                 ],
                 "dark": [
-                  "#C72906"
+                  "合成样本7000442"
                 ]
               }
             }
           ]
         },
         {
-          "tag_title": "七年错付，我不再等了",
+          "tag_title": "合成样本7000457",
           "tag_type": 0,
           "is_hot": false,
           "tag_id": "",
-          "tag_url": "dragon1967://search?directQueryWord=七年错付，我不再等了",
-          "pic_url": "https://example.invalid/redacted.jpg",
-          "tag_attached": "热门好剧·3390531热搜值",
-          "search_source_id": "rank_list#1798394777D6CA9C32#3##",
-          "recommend_info": "热门好剧",
+          "tag_url": "https://cdn.example.invalid/7000458",
+          "pic_url": "https://cdn.example.invalid/7000013",
+          "tag_attached": "1999997热搜值",
+          "search_source_id": "合成样本7000460",
+          "recommend_info": "合成样本7000461",
           "query_types": null,
           "display_tag": [
             {
-              "text": "爆剧",
+              "text": "合成热词9.9-7000462",
               "bg_gradient_color": {
                 "light": [
-                  "#FA67251A"
+                  "合成样本7000463"
                 ],
                 "dark": [
-                  "#CC561F33"
+                  "合成样本7000464"
                 ]
               },
               "text_gradient_color": {
                 "light": [
-                  "#FA6725"
+                  "合成样本7000465"
                 ],
                 "dark": [
-                  "#CC561F"
+                  "合成样本7000466"
                 ]
               }
             }
           ]
         },
         {
-          "tag_title": "崩铁",
+          "tag_title": "合成样本7000467",
           "tag_type": 0,
           "is_hot": false,
           "tag_id": "",
-          "tag_url": "dragon1967://search?directQueryWord=崩铁",
-          "pic_url": "https://example.invalid/redacted.jpg",
-          "tag_attached": "持续高热·2551384热搜值",
-          "search_source_id": "rank_list#1798394777D6CA9C32#4##",
+          "tag_url": "https://cdn.example.invalid/7000468",
+          "pic_url": "https://cdn.example.invalid/7000013",
+          "tag_attached": "1999996热搜值",
+          "search_source_id": "合成样本7000470",
           "recommend_info": "持续高热",
           "query_types": null,
           "display_tag": [
@@ -153,18 +153,18 @@
               "text": "霸榜",
               "bg_gradient_color": {
                 "light": [
-                  "#F432071A"
+                  "合成样本7000440"
                 ],
                 "dark": [
-                  "#F432071A"
+                  "合成样本7000440"
                 ]
               },
               "text_gradient_color": {
                 "light": [
-                  "#F43207"
+                  "合成样本7000441"
                 ],
                 "dark": [
-                  "#C72906"
+                  "合成样本7000442"
                 ]
               }
             }

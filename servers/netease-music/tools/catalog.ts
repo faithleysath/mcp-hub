@@ -28,7 +28,7 @@ import {
   thread,
   trimSummaries,
 } from "./common";
-import { songs } from "./playlist";
+import { songs, trackDetails } from "./playlist";
 
 export const get_track: MusicHandlers["get_track"] = async (a, c) => {
   if (a.view === "playback_url") {
@@ -270,10 +270,7 @@ export const get_track: MusicHandlers["get_track"] = async (a, c) => {
     return { ...meta("anon"), relations };
   }
   if (a.view === "covers") {
-    const detail = obj(
-      await c.anon.request("tracks", { c: JSON.stringify([{ id }]) }, c.signal),
-    );
-    const song = obj(arr(detail.songs).find((x) => String(obj(x).id) === id));
+    const song = obj((await trackDetails(c, [id]))[0]);
     const title = str(obj(song.originSongSimpleData).name) || str(song.name);
     if (!title) throw new MusicError("NOT_FOUND");
     const original = rid(obj(song.originSongSimpleData).songId ?? id);

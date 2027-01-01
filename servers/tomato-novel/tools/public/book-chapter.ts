@@ -646,43 +646,16 @@ export async function handleGetDirectory(
   const r = missing.length
     ? await ctx.api.pub.summaries(bookId, missing)
     : { data: [], trace: [] };
-  const rawData = r.data;
-  const sdata = Array.isArray(rawData)
-    ? rawData
-    : (rawData.summary_item_data ?? rawData);
-  const hasItemIds =
-    Array.isArray(sdata) &&
-    sdata.some((x: unknown) => {
-      const value = asRecord(x).item_id;
-      return value !== undefined && value !== null && String(value) !== "";
-    });
+  const summaries = new Map(r.data.map((row) => [row.item_id, row]));
   const stmts: D1PreparedStatement[] = [];
 
   const max = args.max_summary_chars ?? (anchor !== undefined ? 160 : Infinity);
   const chapters = ids.map((id) => {
     const local = localMap.get(id);
-    const idx = missing.indexOf(id);
-    const raw =
-      idx < 0
-        ? undefined
-        : Array.isArray(sdata)
-          ? hasItemIds
-            ? sdata.find((x) => String(asRecord(x).item_id) === id)
-            : sdata.length === missing.length
-              ? sdata[idx]
-              : undefined
-          : asRecord(sdata)[id];
+    const raw = asRecord(summaries.get(id));
     const summary =
-      cached.get(id) ??
-      cleanText(
-        raw?.summary ??
-          raw?.item_summary ??
-          raw?.abstract ??
-          raw?.content ??
-          (typeof raw === "string" ? raw : ""),
-        Number.MAX_SAFE_INTEGER,
-      );
-    if (local && idx >= 0 && summary) {
+      cached.get(id) ?? cleanText(raw.summary, Number.MAX_SAFE_INTEGER);
+    if (local && !cached.has(id) && summary) {
       stmts.push(
         sql`UPDATE tomato_chapters SET summary_text=${summary},summary_cache_key=${summaryKey(local)},summary_fetched_at=${ctx.now()},updated_at=${ctx.now()} WHERE item_id=${id} AND book_id=${bookId} AND upstream_version=${local.upstream_version} AND content_md5=${local.content_md5}`.prepare(
           ctx.db,

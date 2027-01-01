@@ -93,13 +93,22 @@ it.each([
 it("keeps single-service selection narrow and the named journey complete", () => {
   for (const [file, suite] of [
     ["tests/fixtures/tomato/new.json", "tomato"],
+    ["tests/fixtures/tomato/contracts/API-092.json", "tomato"],
+    ["tests/fixtures/netease/privatePlaylist.json", "netease"],
+    ["servers/netease-music/protocol/contracts.ts", "netease"],
+    ["servers/tomato-novel/protocol/contracts.ts", "tomato"],
     ["servers/netease-music/cards.ts", "netease"],
     ["gateway/observability/store.ts", "observability"],
   ] as const) {
     const plan = select([], [file]);
     expect(plan.full).toBe(false);
     expect(plan.checks).toEqual([suite]);
+    if (suite !== "observability")
+      expect(plan.tasks.flat()).toContain("tests/unit/fixture-hygiene");
   }
+  expect(select([], ["tests/unit/fixture-hygiene.test.ts"]).checks).toEqual(
+    select(["business-persistence"]).checks,
+  );
   const migration = select([], ["gateway/migrations-netease/0001_init.sql"]);
   expect(migration.full).toBe(false);
   expect(migration.tasks.flat()).toContain("tests/unit/migrations");

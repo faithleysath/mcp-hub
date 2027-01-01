@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 import { it, expect, vi } from "vitest";
 import {
   asArray,
@@ -532,6 +534,41 @@ it.each([
   },
 );
 
+it("uses the fallback only on failure and keeps raw integer tokens through the directory and summaries", async () => {
+  const replies = (id: string) =>
+    parseBigIntJson(
+      readFileSync(`tests/fixtures/tomato/contracts/API-${id}.json`, "utf8"),
+    ) as unknown[];
+  const a = replies("089"),
+    b = replies("157"),
+    c = replies("092");
+  const queue = [a[0], a[1], a[3], b[1], a[2], b[0], c[0], c[5]];
+  const { ports, calls } = mockPorts(() =>
+    makeTrRes(200, JSON.stringify(queue.shift())),
+  );
+  const pub = new TomatoProtocolEngine(ports, AbortSignal.timeout(5000)).pub;
+  const item_id = "9007199254740993";
+  expect(await pub.directory("7")).toMatchObject({
+    items: [{ item_id, title: "章甲" }],
+  });
+  expect((await pub.directory("7")).items).toEqual([]);
+  expect(calls).toHaveLength(2);
+  expect(await pub.directory("7")).toMatchObject({
+    viaFallback: true,
+    items: [],
+  });
+  expect(await pub.directory("7")).toMatchObject({
+    viaFallback: true,
+    items: [{ item_id, title: "章乙" }],
+  });
+  expect((await pub.summaries("7", ["1", item_id])).data).toMatchObject([
+    { item_id, summary: "乙" },
+    { item_id: "1", summary: "甲" },
+  ]);
+  expect((await pub.summaries("7", ["1", item_id])).data).toEqual([
+    { item_id, summary: "乙" },
+  ]);
+});
 it("preserves direct API-092 summary arrays", async () => {
   const data = [{ item_id: "777", summary: "example" }];
   const { ports } = mockPorts(() =>

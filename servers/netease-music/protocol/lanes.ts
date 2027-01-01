@@ -1,6 +1,7 @@
 import { MusicError } from "../errors";
 import { z } from "zod";
-import { classify, playlistTagSchema } from "../constants";
+import { decodeEnvelope, envelope } from "./contracts";
+import { playlistTagSchema } from "../constants";
 import type { MusicApi } from "../ports";
 import { endpoints, type Endpoint, type Input } from "./endpoints";
 import { profile, guestName, type Device } from "./device";
@@ -40,20 +41,6 @@ export function readCookies(lines: string[], guest = false) {
   }
   return result;
 }
-const response = z.looseObject({
-  code: z.number(),
-  reason: z.union([z.string(), z.number()]).nullish(),
-});
-const intelligenceResponse = response.extend({
-  code: z.union([
-    z.number(),
-    z
-      .string()
-      .regex(/^-?\d+$/)
-      .transform(Number),
-  ]),
-  reason: response.shape.reason.catch(undefined),
-});
 // Tool calls create separate protocol instances. Only anonymous registration is shared.
 let guest:
   { deviceId: string; until: number; session: Promise<Visitor> } | undefined;
@@ -110,15 +97,11 @@ export function createProtocol(transport: HttpTransport, device: Device) {
       },
       signal,
     );
-    const parsed = (
-      endpoint === "intelligence" ? intelligenceResponse : response
-    ).safeParse(reply.data);
-    if (!parsed.success) throw new MusicError("INVALID_RESPONSE");
-    const data = parsed.data;
-    if (endpoint !== "qrPoll" || ![800, 801, 802, 803].includes(data.code)) {
-      const error = classify(200, data.code, data.reason ?? undefined);
-      if (error) throw new MusicError(error, data.code);
-    }
+    const data = decodeEnvelope(
+      "contract" in spec ? spec.contract.envelope : envelope,
+      reply.data,
+      endpoint === "qrPoll",
+    );
     return { data, cookies: reply.cookies };
   }
   async function register(): Promise<Visitor> {

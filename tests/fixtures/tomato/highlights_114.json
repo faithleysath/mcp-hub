@@ -1,13 +1,13 @@
 {
   "code": 0,
-  "message": "SUCCESS",
+  "message": "合成样本7000037",
   "data": {
     "highlight_items": [
       {
-        "item_id": "6570539844882137603",
+        "item_id": "7000000",
         "highlight_paras": [
           {
-            "content": "“我是谁？我是龙尘”",
+            "content": "合成样本7000149",
             "position": {
               "start_container_index": 0,
               "start_element_index": 0,
@@ -40,10 +40,10 @@
         }
       },
       {
-        "item_id": "6570539844856971790",
+        "item_id": "7000150",
         "highlight_paras": [
           {
-            "content": "龙尘在记忆中寻找了半天，忽然在无数炼丹术中，找到了一门唯一的武学记忆——九星霸体决。",
+            "content": "合成样本7000151",
             "position": {
               "start_container_index": 22,
               "start_element_index": 0,
@@ -68,7 +68,7 @@
         "style": {
           "tags": [
             {
-              "text": "3631条评论",
+              "text": "合成样本7000152",
               "highlight": false,
               "has_fire_icon": false
             }
@@ -76,10 +76,10 @@
         }
       },
       {
-        "item_id": "6570539844911497736",
+        "item_id": "7000153",
         "highlight_paras": [
           {
-            "content": "那人脸色一红，经过龙尘提醒，看了看自己五尺多高，四尺半多宽的身材，感觉好像自己似乎是胖了那么一点点。",
+            "content": "合成样本7000154",
             "position": {
               "start_container_index": 48,
               "start_element_index": 0,
@@ -104,7 +104,7 @@
         "style": {
           "tags": [
             {
-              "text": "2729条评论",
+              "text": "合成样本7000155",
               "highlight": false,
               "has_fire_icon": false
             }

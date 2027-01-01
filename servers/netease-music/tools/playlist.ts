@@ -1,13 +1,10 @@
+import { endpoints } from "../protocol/endpoints";
 import { MusicError } from "../errors";
 import { createHash } from "node:crypto";
 import type { NeteaseContext } from "../ports";
 import type { MusicHandlers } from "../tools";
 import {
-  arr,
-  array,
   obj,
-  rid,
-  int,
   card,
   entity,
   meta,
@@ -29,24 +26,7 @@ export async function songs(
   out.push(...cached.map((x) => x.item));
   for (let i = 0; i < missing.length; i += 200) {
     const part = missing.slice(i, i + 200);
-    const d = obj(
-      await c.anon.request(
-        "tracks",
-        { c: JSON.stringify(part.map((id) => ({ id }))) },
-        c.signal,
-      ),
-    );
-    const rights = new Map(
-      array(d.privileges).map((v) => [String(obj(v).id), v]),
-    );
-    const rows = arr(d.songs)
-      .map((v) =>
-        card({
-          ...obj(v),
-          privilege: rights.get(String(obj(v).id)) ?? obj(v).privilege,
-        }),
-      )
-      .filter((x) => part.includes(x.id));
+    const rows = (await trackDetails(c, part)).map(card);
     await cache.storeCards(rows);
     out.push(...rows);
   }
@@ -55,21 +35,56 @@ export async function songs(
     at: cached.length ? Math.min(...cached.map((x) => x.at)) : undefined,
   };
 }
+export async function trackDetails(c: NeteaseContext, ids: string[]) {
+  const raw = await c.anon.request(
+    "tracks",
+    { c: JSON.stringify(ids.map((id) => ({ id }))) },
+    c.signal,
+  );
+  return endpoints.tracks.contract.decode(raw, ids);
+}
+function privateDetail(c: NeteaseContext, id: string, signal: AbortSignal) {
+  return user(c).api.request(
+    "privatePlaylist",
+    { id, n: 100000, s: 0 },
+    signal,
+  );
+}
+export async function checkOwner(
+  c: NeteaseContext,
+  id: string,
+  signal: AbortSignal,
+) {
+  const raw = await privateDetail(c, id, signal);
+  if (endpoints.privatePlaylist.contract.decodeOwner(raw, id) !== user(c).id)
+    throw new MusicError("NOT_OWNER");
+}
+async function playlistResponse(
+  c: NeteaseContext,
+  id: string,
+  personal: boolean,
+  signal = c.signal,
+) {
+  const raw = personal
+    ? await privateDetail(c, id, signal)
+    : await c.anon.request("playlist", { id, n: 100000, s: 0 }, signal);
+  return {
+    raw,
+    contract: endpoints[personal ? "privatePlaylist" : "playlist"].contract,
+  };
+}
 export async function playlist(
   c: NeteaseContext,
   id: string,
   personal: boolean,
   signal = c.signal,
 ) {
-  const args = { id, n: 100000, s: 0 };
-  const d = obj(
-    personal
-      ? await user(c).api.request("privatePlaylist", args, signal)
-      : await c.anon.request("playlist", args, signal),
-  );
-  const p = obj(d.playlist);
-  if (rid(p.id) !== id) throw new MusicError("INVALID_RESPONSE");
-  return p;
+  const { raw, contract } = await playlistResponse(c, id, personal, signal);
+  return contract.decode(raw, id);
+}
+async function metadata(c: NeteaseContext, id: string, personal: boolean) {
+  const { raw, contract } = await playlistResponse(c, id, personal);
+  return contract.decodeMetadata(raw, id);
 }
 export async function owned(
   c: NeteaseContext,
@@ -77,7 +92,7 @@ export async function owned(
   signal: AbortSignal,
 ) {
   const p = await playlist(c, id, true, signal);
-  if (rid(p.userId ?? obj(p.creator).userId) !== user(c).id)
+  if (String(p.userId ?? p.creator?.userId) !== user(c).id)
     throw new MusicError("NOT_OWNER");
   return p;
 }
@@ -88,23 +103,11 @@ async function reconcile(c: NeteaseContext, id: string) {
   if (!pending) return;
   return u.withPlaylistLock(async (signal, checkedDeadline) => {
     const p = await owned(c, id, signal);
-    const ids = ordered(p).map((x) => x.id);
+    const ids = p.rows.map((x) => x.id);
     await u.cache.invalidate("playlist:" + id);
     await u.snapshots.reconcile(id, pending, ids, await checkedDeadline());
     return p;
   });
-}
-export function ordered(p: Record<string, unknown>) {
-  const rows = arr(p.trackIds).map((x) => ({
-    id: rid(obj(x).id),
-    added_at: int(obj(x).at),
-  }));
-  if (
-    rows.length !== p.trackCount ||
-    new Set(rows.map((x) => x.id)).size !== rows.length
-  )
-    throw new MusicError("INCOMPLETE_PLAYLIST");
-  return rows;
 }
 type Selection = Parameters<MusicHandlers["get_playlist"]>[0];
 export async function tracks(c: NeteaseContext, a: Selection, liked = false) {
@@ -117,7 +120,7 @@ export async function tracks(c: NeteaseContext, a: Selection, liked = false) {
     : await cache.lookup("playlist:" + id, "tracks", "");
   const rows = entry?.hit
     ? entry.value
-    : ordered(fresh ?? (await playlist(c, id, personal)));
+    : (fresh ?? (await playlist(c, id, personal))).rows;
   if (entry && !entry.hit) await entry.fill(rows);
   const version = createHash("sha256")
     .update(JSON.stringify(rows))
@@ -195,45 +198,31 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
       items: [
         entity(
           (a.private ? await reconcile(c, a.playlist_id) : undefined) ??
-            (await playlist(c, a.playlist_id, !!a.private)),
+            (await metadata(c, a.playlist_id, !!a.private)),
         ),
       ],
       next_offset: null,
     };
   if (a.view === "intelligence") {
     const { limit } = bounds(a);
-    const data = obj(
-      await user(c).api.request(
-        "intelligence",
-        {
-          type: "fromPlayOne",
-          playlistId: a.playlist_id,
-          songId: need(a.track_id),
-          startMusicId: need(a.track_id),
-          count: limit,
-        },
-        c.signal,
-      ),
+    const data = await user(c).api.request(
+      "intelligence",
+      {
+        type: "fromPlayOne",
+        playlistId: a.playlist_id,
+        songId: need(a.track_id),
+        startMusicId: need(a.track_id),
+        count: limit,
+      },
+      c.signal,
     );
-    const payload = obj(data.data);
-    const rows = arr(
-      Array.isArray(data.data) ? data.data : (payload.list ?? payload.songs),
-    );
-    const items = [];
-    for (const row of rows) {
-      const entry = obj(row);
-      const song = obj(entry.songInfo ?? entry);
-      const id = song.id ?? song.songId ?? entry.songId ?? entry.id;
-      if (id == null && (row == null || entry.songInfo === null)) continue;
-      if (id == null) throw new MusicError("INVALID_RESPONSE");
-      items.push({
-        ...card({ ...song, id }),
-        ...(typeof entry.recommended === "boolean"
-          ? { recommended: entry.recommended }
-          : {}),
-      });
-      if (items.length === limit) break;
-    }
+    const items = endpoints.intelligence.contract
+      .decode(data)
+      .slice(0, limit)
+      .map(({ song, recommended }) => ({
+        ...card(song),
+        ...(typeof recommended === "boolean" ? { recommended } : {}),
+      }));
     return {
       ...meta("user"),
       items,

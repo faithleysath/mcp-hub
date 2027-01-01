@@ -311,18 +311,8 @@ async function runOnLane(
     assertPublicCookieSafe(headers["Cookie"] ?? "");
   }
 
-  const responseCode = (r: TransportResponse): number | string | null => {
-    try {
-      const j = asRecord(r.json());
-      if (typeof j.code === "number" || typeof j.code === "string")
-        return j.code;
-      if (typeof j.code_i32 === "number") return j.code_i32;
-    } catch {
-      // Non-JSON response.
-    }
-    return null;
-  };
-
+  let json: unknown = null;
+  let code: number | string | null = null;
   const defaultPacing = spec.pacingMs ?? (lane.kind === "user" ? 450 : 350);
   const doHttp = async (): Promise<TransportResponse> => {
     let activeSession: {
@@ -361,11 +351,19 @@ async function runOnLane(
       timeoutMs: spec.timeoutMs ?? 15_000,
       signal,
     });
-    const rCode = lane.kind === "user" ? responseCode(r) : null;
-    if (
-      lane.kind === "user" &&
-      (r.status === 401 || Number(rCode) === 103006)
-    ) {
+    try {
+      json = r.json();
+    } catch {
+      json = null;
+    }
+    const record = asRecord(json);
+    code =
+      typeof record.code === "number" || typeof record.code === "string"
+        ? record.code
+        : typeof record.code_i32 === "number"
+          ? record.code_i32
+          : null;
+    if (lane.kind === "user" && (r.status === 401 || Number(code) === 103006)) {
       if (ports.markUserExpired)
         await ports.markUserExpired(
           activeSession?.epoch ?? lane.credentialEpoch,
@@ -377,7 +375,7 @@ async function runOnLane(
           reason: "expired",
           retryable: false,
           httpStatus: r.status,
-          upstreamCode: rCode ?? undefined,
+          upstreamCode: code ?? undefined,
         },
       );
     }
@@ -415,23 +413,7 @@ async function runOnLane(
     });
   }
 
-  let json: unknown = null;
   const text = res.text();
-  if (text) {
-    try {
-      json = res.json();
-    } catch {
-      json = null;
-    }
-  }
-  const jsonRecord = asRecord(json);
-  const code: number | string | null =
-    typeof jsonRecord.code === "number" || typeof jsonRecord.code === "string"
-      ? jsonRecord.code
-      : typeof jsonRecord.code_i32 === "number"
-        ? jsonRecord.code_i32
-        : null;
-
   if (
     spec.lane === "public" &&
     (res.status === 412 ||

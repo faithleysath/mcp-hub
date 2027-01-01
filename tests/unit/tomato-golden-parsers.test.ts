@@ -71,7 +71,7 @@ describe("tomato golden fixtures from live upstream shapes", () => {
       create_timestamp: expect.any(Number),
     });
     expect(parseHighlights(fixture("highlights_114"), false)[0]).toMatchObject({
-      item_id: "6570539844882137603",
+      item_id: "7000000",
       comment_count: 10447,
       tag: "名场面",
       tags: ["1万条评论"],
@@ -206,7 +206,7 @@ describe("tomato golden fixtures from live upstream shapes", () => {
   it("parses excerpts cell_abstract and startParaId, and does not short-circuit user topics", () => {
     const ex = parseHighlights(fixture("excerpts_115"), true);
     expect(ex).toHaveLength(2);
-    expect(ex[0]!.text).toContain("大夏境内");
+    expect(ex[0]!.text).toContain("合成样本");
     expect(ex[0]!.para_index).toBe(60);
     expect(ex[1]!.para_index).toBe(85);
 
@@ -356,7 +356,7 @@ describe("tomato golden fixtures from live upstream shapes", () => {
     const parsed = parseChapterHtml(f.html_content);
     expect(parsed.valid).toBe(true);
     expect(parsed.paragraphs.length).toBeGreaterThan(50);
-    expect(parsed.plainText).toContain("拖拉机");
+    expect(parsed.plainText).toContain("合成段落");
   });
 
   it("decodes numeric and named entities once without double-decoding", () => {

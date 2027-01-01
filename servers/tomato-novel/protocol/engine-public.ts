@@ -1,3 +1,10 @@
+import {
+  consume,
+  contracts,
+  decodeFallback,
+  decodeSummaries,
+  requireJson,
+} from "./contracts";
 import { fetchProfile, type ProfileQuery } from "./profile";
 import { TomatoError, TomatoInputError } from "../errors";
 import {
@@ -799,12 +806,7 @@ export class PublicRecipes extends BaseEngine {
     try {
       const r = await this.run(
         {
-          apiId: "API-089",
-          lane: "public",
-          host: H_SINF_B,
-          path: "/reading/bookapi/directory/all_items/v",
-          sign: "maicy",
-          bag: "reading724",
+          ...contracts["API-089"].route,
           query: {
             book_type: "0",
             item_data_list_md5: "",
@@ -817,15 +819,16 @@ export class PublicRecipes extends BaseEngine {
         },
         trace,
       );
-      const data = asRecord(asRecord(r.json).data);
-      const list = data.item_data_list;
-      if (r.status === 200 && r.code === 0 && Array.isArray(list)) {
-        return {
-          items: normalizeToc(list),
-          tocMd5: String(data.toc_md5 || data.item_data_list_md5 || ""),
-          trace,
-        };
-      }
+      const { data } = consume(
+        contracts["API-089"].wire,
+        requireJson(r, trace),
+        trace,
+      );
+      return {
+        items: normalizeToc(data.item_data_list),
+        tocMd5: data.toc_md5 || data.item_data_list_md5 || "",
+        trace,
+      };
     } catch {
       // Try fallback directory endpoint below.
     }
@@ -833,11 +836,7 @@ export class PublicRecipes extends BaseEngine {
     const rawQuery = `app_name=news_article&version_name=7.0.8&app_version=7.0.8&device_id=${dev.device_id}&channel=tt_huawei2019_yz&version_code=708&device_platform=android&parent_enterfrom=&book_id=${bookId}&aid=13&device_type=25053RT47C&os_version=15&openudid=${dev.openudid}&manifest_version_code=708&update_version_code=70899`;
     const r2 = await this.run(
       {
-        apiId: "API-157",
-        lane: "public",
-        host: "https://novel.snssdk.com",
-        path: "/api/novel/book/directory/list/v1/",
-        sign: "maicy",
+        ...contracts["API-157"].route,
         device: dev,
         rawQuery,
         headers: { "User-Agent": "com.ss.android.article.news" },
@@ -845,20 +844,9 @@ export class PublicRecipes extends BaseEngine {
       },
       trace,
     );
-    const data = asRecord(asRecord(r2.json).data);
-    const list2 = data.item_list || data.item_data_list || [];
-    if (
-      r2.status !== 200 ||
-      r2.code !== 0 ||
-      !Array.isArray(list2) ||
-      !list2.length
-    )
-      throw new TomatoError("RATE_LIMITED", "Directory upstream unavailable", {
-        retryable: true,
-        trace,
-      });
+    const list = decodeFallback(requireJson(r2, trace), trace);
     return {
-      items: normalizeToc(list2),
+      items: normalizeToc(list),
       tocMd5: "",
       trace,
       viaFallback: true,
@@ -893,28 +881,17 @@ export class PublicRecipes extends BaseEngine {
     };
   }
 
-  async summaries(
-    bookId: string,
-    itemIds: string[],
-  ): Promise<{ data: JsonRecord | unknown[]; trace: string[] }> {
+  async summaries(bookId: string, itemIds: string[]) {
     const trace: string[] = [];
     const r = await this.run(
       {
-        apiId: "API-092",
-        lane: "public",
-        host: H_SINF_B,
-        path: "/reading/reader/item_summary/mget/v",
-        sign: "maicy",
-        bag: "reading724",
+        ...contracts["API-092"].route,
         query: { book_id: bookId, item_ids: itemIds.join(",") },
       },
       trace,
     );
-    const rawData = asRecord(r.json).data;
-    return {
-      data: Array.isArray(rawData) ? rawData : asRecord(rawData),
-      trace,
-    };
+    const data = decodeSummaries(requireJson(r, trace), itemIds, trace);
+    return { data, trace };
   }
 
   async searchBookText(
@@ -1790,7 +1767,7 @@ function normalizeToc(list: readonly unknown[]): NormalizedTocItem[] {
   return list
     .map(asRecord)
     .map((it, idx) => ({
-      item_id: String(it.item_id || it.id || ""),
+      item_id: String(it.item_id ?? it.id ?? ""),
       title: String(it.title || it.item_title || ""),
       order: Number.isFinite(Number(it.order ?? it.index))
         ? Number(it.order ?? it.index)
@@ -1806,6 +1783,5 @@ function normalizeToc(list: readonly unknown[]): NormalizedTocItem[] {
         : {}),
       ...(it.content_md5 ? { content_md5: String(it.content_md5) } : {}),
     }))
-    .filter((x) => /^\d{1,24}$/.test(x.item_id))
     .map((x, i) => ({ ...x, order: x.order >= 0 ? x.order : i }));
 }
