@@ -1649,7 +1649,7 @@ for (const e of catalog) {
     routes.push([path, "echo", { message: "ping" }]);
   else routes.push([path, "", {}]);
 }
-it.concurrent.each(routes)(
+it.each(routes)(
   "workerd: six wire versions and SDK v1 at %s",
   async (path, name, args) => {
     const entry = catalog.find((e) => e.slug === path.slice(5));
