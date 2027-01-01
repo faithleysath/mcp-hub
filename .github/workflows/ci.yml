@@ -63,16 +63,6 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
         run: ./node_modules/.bin/tsx scripts/audit-diff.ts --range "$MIGRATION_BASE..$HEAD"
       - run: npm run verify-mcp-hub
-        env:
-          VERIFY_REPORT: ${{ runner.temp }}/mcp-verify/report
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: verification
-          path: |
-            ${{ runner.temp }}/mcp-verify/report.json
-            ${{ runner.temp }}/mcp-verify/report.md
-          if-no-files-found: error
   release:
     needs: [gate-integrity, verify]
     if: needs.gate-integrity.result == 'success' && needs.verify.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -133,7 +123,7 @@ jobs:
               git('merge-base', '--is-ancestor', base, GITHUB_SHA);
               const paths = git('diff', '--name-only', '--no-renames', '-z', base, GITHUB_SHA, '--').split('\0').filter(Boolean);
               // Only known non-runtime paths may skip. New build inputs deploy by default.
-              const safe = /^(?:tests\/|\.agents\/|\.github\/|\.githooks\/|(?:README\.md|AGENTS\.md|LICENSE|\.gitleaks\.toml|\.gitignore)$|scripts\/(?:(?:audit-diff|lint|verify|verify-plan|verify-report|andon|smoke|catalog|agents-lint|agents-review|prompt-lint|prompt-review|readme-lint|review-inputs|coverage|rules|static-rules)\.ts$|gate-policy\.mjs$|review\/))/;
+              const safe = /^(?:tests\/|\.agents\/|\.github\/|\.githooks\/|(?:README\.md|AGENTS\.md|LICENSE|\.gitleaks\.toml|\.gitignore)$|scripts\/(?:(?:audit-diff|lint|verify|verify-plan|andon|smoke|catalog)\.ts$|gate-policy\.mjs$))/;
               skip = paths.every(path => safe.test(path));
               console.log('Verified deployment', base, 'changed paths', paths.length);
             }

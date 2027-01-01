@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 
 const policy = resolve("scripts/gate-policy.mjs");
 const hook = ".githooks/pre-commit";
-const legacy = "tests/gates/review.test.ts";
+const legacy = "tests/gates/retired.test.ts";
 const required = [
   hook,
   "AGENTS.md",
@@ -102,8 +102,26 @@ it("allows ordinary delivery together but rejects mixed commits and reverted mix
 it("permits retirement only inside CORE and rejects losing any required entry", () => {
   using f = fixture();
   f.git("rm", "-q", legacy);
-  expect(f.staged().stdout).toContain("staged CORE");
-  expect(f.range(f.base, f.commit()).status).toBe(0);
+  const checkRetirement = (options: {
+    mode: string;
+    base?: string;
+    head?: string;
+  }) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { check } from ${JSON.stringify(policy)};
+       console.log(check(${JSON.stringify(options)}, new Set([${JSON.stringify(legacy)}])))`,
+      ],
+      { cwd: f.cwd, env, encoding: "utf8" },
+    ).trim();
+  expect(f.staged().stdout).toContain("staged NORMAL");
+  expect(checkRetirement({ mode: "staged" })).toBe("CORE");
+  expect(
+    checkRetirement({ mode: "range", base: f.base, head: f.commit() }),
+  ).toBe("CORE");
   for (const path of required) {
     f.git("rm", "-q", "--cached", path);
     expect(f.staged().stderr).toContain("gate/integrity");

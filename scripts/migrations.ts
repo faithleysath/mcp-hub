@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync, lstatSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { databases } from "../gateway/env.ts";
-import type { RuleId } from "./rules.ts";
 
 const path = "gateway/wrangler.jsonc";
 type Target = {
@@ -16,7 +15,7 @@ type Config = { d1_databases: Target[]; migrations: unknown[] };
 type Registry = Record<string, readonly [string, string]>;
 export class MigrationError extends Error {
   constructor(
-    readonly rule: RuleId & ("d1/registration" | "migration/append-only"),
+    readonly rule: "d1/registration" | "migration/append-only",
     readonly pointer: string,
     reason: string,
   ) {

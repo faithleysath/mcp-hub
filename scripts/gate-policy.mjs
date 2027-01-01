@@ -3,7 +3,6 @@ import { accessSync, constants, lstatSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const hook = ".githooks/pre-commit";
-const retiring = "tests/gates/review.test.ts";
 const core = new Set([
   "scripts/gate-policy.mjs",
   ".github/workflows/ci.yml",
@@ -15,7 +14,6 @@ const core = new Set([
   "AGENTS.md",
   "tests/gates/policy.test.ts",
   "tests/security-lint.test.ts",
-  retiring,
 ]);
 export function classify(path) {
   return core.has(path) ? "CORE" : "NORMAL";
@@ -30,9 +28,10 @@ function git(...args) {
 function fail(code, reason) {
   throw Error("gate/" + code + " " + reason);
 }
-export function category(paths) {
+function category(paths, retiring) {
   const kinds = new Map();
-  for (const path of paths) kinds.set(classify(path), path);
+  for (const path of paths)
+    kinds.set(retiring.has(path) ? "CORE" : classify(path), path);
   if (kinds.size > 1)
     fail(
       "mixed",
@@ -41,8 +40,7 @@ export function category(paths) {
   return kinds.keys().next().value;
 }
 function integrity(path, mode) {
-  if (path === retiring && mode === "000000") return;
-  if (core.has(path) && mode !== (path === hook ? "100755" : "100644"))
+  if (mode !== (path === hook ? "100755" : "100644"))
     fail("integrity", JSON.stringify(path) + " 恢复受保护普通文件与执行位");
 }
 function requireCore(head) {
@@ -55,12 +53,9 @@ function requireCore(head) {
       .filter(Boolean)
       .map((row) => [row.slice(row.indexOf("\t") + 1), row.slice(0, 6)]),
   );
-  for (const path of core) {
-    if (path === "tests/security-lint.test.ts" && !modes.has(path)) continue;
-    integrity(path, modes.get(path) ?? "000000");
-  }
+  for (const path of core) integrity(path, modes.get(path));
 }
-function diff(...refs) {
+function diff(retiring, ...refs) {
   const raw = git(
     "diff",
     "--no-ext-diff",
@@ -78,8 +73,13 @@ function diff(...refs) {
       fail("integrity", "索引未合并或状态异常");
     changes.push({ path: raw[i + 1], mode });
   }
-  const kind = category(changes.map((c) => c.path));
-  for (const { path, mode } of changes) integrity(path, mode);
+  const kind = category(
+    changes.map((c) => c.path),
+    retiring,
+  );
+  for (const { path, mode } of changes)
+    if (core.has(path) || (retiring.has(path) && mode !== "000000"))
+      integrity(path, mode);
   return kind;
 }
 function doctor() {
@@ -90,7 +90,7 @@ function doctor() {
     throw Error();
   accessSync(hook, constants.X_OK);
 }
-export function check({ mode, base, head, local }) {
+export function check({ mode, base, head, local }, retiring = new Set()) {
   if (local) {
     try {
       doctor();
@@ -99,7 +99,7 @@ export function check({ mode, base, head, local }) {
     }
   }
   if (mode === "staged" && base === undefined && head === undefined) {
-    const kind = diff("--cached", "HEAD");
+    const kind = diff(retiring, "--cached", "HEAD");
     requireCore();
     return kind;
   }
@@ -122,7 +122,7 @@ export function check({ mode, base, head, local }) {
     .split("\n")) {
     if (git("show", "-s", "--format=%P", sha).trim() !== parent)
       fail("base-untrusted", "须线性快进");
-    const kind = diff(parent, sha);
+    const kind = diff(retiring, parent, sha);
     if (kind) kinds.add(kind);
     parent = sha;
   }
