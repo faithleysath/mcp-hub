@@ -58,12 +58,11 @@ export const suites = {
     "web/client",
     "tests/unit/assets",
     "tests/unit/jsx",
-    "tests/unit/style-lint",
     "tests/unit/app-account-page",
   ],
 };
 export const toolingPattern =
-  /^(service-manifests\.ts$|scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:gates\/|verify|lint|agents|guardrails|prompt-review))/;
+  /^(service-manifests\.ts$|scripts\/|\.agents\/|\.github\/|\.githooks\/|package|(?:web\/)?tsconfig|AGENTS\.md|gateway\/(env\.ts|wrangler\.jsonc)|tests\/(?:gates\/|verify|security-lint|agents|prompt-review))/;
 export const features = map.map((f) => {
   if (
     !/^[a-z]+(?:-[a-z]+)+$/.test(f.id) ||

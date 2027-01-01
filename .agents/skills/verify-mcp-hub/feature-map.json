@@ -187,7 +187,6 @@
       "tests/unit/files.test.ts",
       "tests/unit/fetch-file.test.ts",
       "tests/unit/jsx.test.tsx",
-      "tests/unit/style-lint.test.ts",
       "tests/smoke.test.ts",
       "tests/unit/status.test.ts",
       "tests/unit/assets.test.ts"

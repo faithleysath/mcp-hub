@@ -1,6 +1,5 @@
 import { migrations } from "../migrations";
 import { consentCsp, pageHeaders, publicCsp } from "../../shared/security";
-import { artifact } from "../../scripts/lint";
 import { TooLarge } from "../../shared/crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it, expect, vi, afterEach } from "vitest";
@@ -56,7 +55,10 @@ async function checkError(res: Response) {
   for (const [key, value] of Object.entries(pageHeaders))
     expect(res.headers.get(key)).toBe(value);
   const html = await res.text();
-  expect(artifact("auth-error.html", html)).toEqual([]);
+  expect(html).not.toMatch(/unsafe-(inline|eval)/i);
+  expect(html).not.toMatch(
+    /<style\b|<script\b(?![^>]*\ssrc\s*=)|\s(?:on\w+|style)\s*=/i,
+  );
   expect(html).not.toMatch(/MiXeD|discard|private-marker/);
 }
 
