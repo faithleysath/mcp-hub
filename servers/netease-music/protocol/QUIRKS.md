@@ -1,5 +1,7 @@
 # 网易云协议的消费边界
 
+上游溯源、避坑黑名单与变更雷达见 `SOURCES.md`。
+
 - **NQ-01** `createProtocol.send` 按通道封装 weapi 或 eapi。常规 eapi 请求带 `e_r: true`，`decode` 仍须识别明文拒码、gzip 与加密响应。`like` 与 `playback_url(level="vivid")` 切 Android 配置和源站。
 - **NQ-02** 识曲 `fingerprint` 直发 `/api/` 表单，`unifymatch` 独立封装 eapi 并压缩请求，两者跳过访客注册与 Cookie。`sendObject` 直传 NOS 受限 HTTPS 源站，上传确认后才绑定；`nosAlloc` 返回的上传凭证字段不写入纯合成夹具。
 - **NQ-03** 匿名 `MUSIC_A` 注册按设备合并在途请求，失败清除共享 Promise。本人 `MUSIC_U` 以 12 小时为续期阈值，`refresh` 须同时满足 `bizCode === "200"` 且新旧凭证不同。缓存与快照按 `binding_epoch` 隔离，换绑即废止旧代。
