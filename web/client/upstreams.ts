@@ -110,6 +110,9 @@ export function changedText(old: string, next: string, reason = "") {
     b.slice(b.length - end).join(""),
   ] as const;
 }
+export function approvedLabel(s: Service) {
+  return state(s) === "online" ? "线上生效" : "上次通过";
+}
 export function reviewFailure(s: Service) {
   if (s.last_sync_error === "SYNC_FAILED")
     return "同步失败，请检查连接后重新同步。";
@@ -449,7 +452,7 @@ function detail(api: Api, initial: Service, wall: HTMLElement) {
         compare.setAttribute("role", "group");
         compare.setAttribute("aria-label", "查看工具版本");
         compare.append(
-          action("线上生效", () => display(false), ""),
+          action(approvedLabel(s), () => display(false), ""),
           action("最新抓取", () => display(true), ""),
         );
         version.append(compare);

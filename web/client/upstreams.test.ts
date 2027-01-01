@@ -1,6 +1,6 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { apiClient, state, type Service } from "./ticket";
-import { changedText, reviewFailure } from "./upstreams";
+import { approvedLabel, changedText, reviewFailure } from "./upstreams";
 import { saveDisabled } from "./upstream-editor";
 it("renders historical sync failures in Chinese and preserves specific diagnostics", () => {
   const failure = (last_sync_error: string) =>
@@ -48,6 +48,16 @@ it("locks connection controls until the current snapshot is approved", () => {
   expect(state({ ...row, blocked: null, review_status: "approved" })).toBe(
     "online",
   );
+  expect(approvedLabel(row)).toBe("上次通过");
+  expect(approvedLabel({ ...row, review_status: "quota_exceeded" })).toBe(
+    "上次通过",
+  );
+  expect(approvedLabel({ ...row, review_status: "rejected" })).toBe("上次通过");
+  expect(approvedLabel({ ...row, auth_status: "expired" })).toBe("上次通过");
+  expect(approvedLabel({ ...row, enabled: false })).toBe("上次通过");
+  expect(
+    approvedLabel({ ...row, blocked: null, review_status: "approved" }),
+  ).toBe("线上生效");
 });
 it("sends manual reviews with CSRF and surfaces edit conflicts", async () => {
   const request = vi

@@ -6,6 +6,9 @@ type Schema = {
   required?: string[];
   items?: Schema;
   anyOf?: Schema[];
+  allOf?: Schema[];
+  oneOf?: Schema[];
+  additionalProperties?: boolean | Schema;
   description?: string;
   enum?: unknown[];
   default?: unknown;
@@ -76,14 +79,29 @@ function fold(label: Child, ...nodes: Child[]) {
 }
 function unpack(input: Schema) {
   const choices = input.anyOf?.filter((s) => s.type !== "null");
+  const variants = choices && choices.length > 1 ? choices : null;
   const s = choices?.length === 1 ? { ...input, ...choices[0] } : input;
   const types = [s.type].flat();
+  const type =
+    types.filter((t) => t !== "null").join(" | ") ||
+    (s.type === "null"
+      ? "null"
+      : s.items
+        ? "array"
+        : s.properties ||
+            s.required?.length ||
+            s.additionalProperties ||
+            variants ||
+            s.allOf?.length ||
+            s.oneOf?.length
+          ? "object"
+          : "任意值");
   return {
     s,
     nullable:
       types.includes("null") || input.anyOf?.some((v) => v.type === "null"),
-    type: types.filter((t) => t !== "null").join(" | ") || "object",
-    variants: choices && choices.length > 1 ? choices : null,
+    type,
+    variants,
   };
 }
 function typeOf(s: Schema, depth = 0): string {
@@ -240,6 +258,63 @@ function field(
   );
   return node;
 }
+function allOfView(schema: Schema, output: boolean, depth = 0) {
+  const list = el("div", "fields");
+  const branches = schema.allOf ?? [];
+  if (!branches.length) return list;
+  if (depth === 0)
+    list.append(el("p", "zero", "使用复合约束（allOf），详见原始契约。"));
+  if (depth >= maxDepth) {
+    list.append(el("p", "zero", "层级过深，请查看原始契约"));
+    return list;
+  }
+  batch(list, branches, (branch, i) => {
+    const label = "约束 " + (i + 1);
+    if (
+      branch == null ||
+      (typeof branch !== "object" && typeof branch !== "boolean")
+    )
+      return el("div", "field", code(label), " 详见原始契约");
+    if (typeof branch === "boolean")
+      return field(label, branch, false, output, depth + 1, true);
+    const propCount = Object.keys(branch.properties ?? {}).length;
+    const hasNestedAllOf =
+      Array.isArray(branch.allOf) && branch.allOf.length > 0;
+    if (!propCount && !hasNestedAllOf)
+      return field(label, branch, false, output, depth + 1, true);
+    const node = fold(
+      span(
+        "group-name",
+        label,
+        ...(propCount ? [code(propCount + " 个字段")] : []),
+      ),
+    );
+    node.addEventListener(
+      "toggle",
+      () => {
+        const children = el("div", "children");
+        if (propCount) children.append(properties(branch, output, depth + 1));
+        if (hasNestedAllOf)
+          children.append(allOfView(branch, output, depth + 1));
+        node.append(children);
+      },
+      { once: true },
+    );
+    return node;
+  });
+  return list;
+}
+export function inputPanel(schema: Schema) {
+  if (
+    !Object.keys(schema.properties ?? {}).length &&
+    Array.isArray(schema.allOf) &&
+    schema.allOf.length
+  )
+    return allOfView(schema, false);
+  const input = properties(schema, false);
+  if (!input.children.length) input.append(el("p", "zero", "无需输入参数"));
+  return input;
+}
 export function outputPanel(schema?: Schema) {
   const panel = el("div", "output");
   if (!schema)
@@ -248,8 +323,11 @@ export function outputPanel(schema?: Schema) {
       "zero",
       "未声明返回结构（outputSchema），请以实际调用结果为准。",
     );
-  if (!Object.keys(schema.properties ?? {}).length)
+  if (!Object.keys(schema.properties ?? {}).length) {
+    if (Array.isArray(schema.allOf) && schema.allOf.length)
+      return el("div", "output", allOfView(schema, true));
     return el("p", "zero", "未列出固定返回字段，详见原始契约。");
+  }
   const page = [
     "offset",
     "limit",
@@ -415,8 +493,7 @@ function inspect(t: Contract, row: HTMLDetailsElement) {
       panes[i]?.button.focus({ preventScroll: true });
     }
   }
-  const input = properties(t.inputSchema, false);
-  if (!input.children.length) input.append(el("p", "zero", "无需输入参数"));
+  const input = inputPanel(t.inputSchema);
   const configs: [string, HTMLElement, (Schema | undefined)?][] = [
     ["输入参数", input, t.inputSchema],
     ["返回结构", outputPanel(t.outputSchema), t.outputSchema],
@@ -431,10 +508,11 @@ function inspect(t: Contract, row: HTMLDetailsElement) {
   ];
   configs.forEach(([label, view, schema], i) => {
     const button = el("button", "", label);
-    if (schema)
-      button.append(
-        span("total", String(Object.keys(schema.properties ?? {}).length)),
-      );
+    if (schema) {
+      const propCount = Object.keys(schema.properties ?? {}).length;
+      if (propCount || !schema.allOf?.length)
+        button.append(span("total", String(propCount)));
+    }
     const panel = el("div", "pane", view);
     button.id = t.name + "-tab-" + i;
     panel.id = t.name + "-pane-" + i;
@@ -476,22 +554,26 @@ export function inspector(root: HTMLElement, local: Contract[] = []) {
     };
   }
   const assets = new Map<string, Promise<Contract[]>>();
-  for (const row of root.querySelectorAll<HTMLDetailsElement>(".tool")) {
-    const summary = row.querySelector("summary")!;
-    summary.addEventListener("click", async (e) => {
-      e.preventDefault();
-      if (row.open) {
-        row.open = false;
-        return;
-      }
-      const before = row.getBoundingClientRect().top;
-      const last = root.querySelector<HTMLDetailsElement>(".tool[open]");
-      if (last) last.open = false;
-      row.open = true;
-      const y = row.getBoundingClientRect().top;
-      if (y < 0 || Math.max(before, y) > innerHeight * 0.28)
+  let scrollRequest = 0;
+  async function openRow(row: HTMLDetailsElement, fromAnchor: boolean) {
+    const token = ++scrollRequest;
+    if (row.open && !fromAnchor) {
+      row.open = false;
+      return;
+    }
+    const before = row.getBoundingClientRect().top;
+    const last = root.querySelector<HTMLDetailsElement>(".tool[open]");
+    if (last && last !== row) last.open = false;
+    row.open = true;
+    const y = row.getBoundingClientRect().top;
+    const shouldScroll =
+      fromAnchor || y < 0 || Math.max(before, y) > innerHeight * 0.28;
+    const scrollToRow = () => {
+      if (token === scrollRequest && row.open)
         row.scrollIntoView({ block: "start" });
-      if (row.querySelector(".tabs,.loading-contract")) return;
+    };
+    if (shouldScroll) scrollToRow();
+    if (!row.querySelector(".tabs,.loading-contract")) {
       const state = el("p", "loading-contract", "正在读取契约…");
       row.querySelector(".params")!.append(state);
       const url =
@@ -517,6 +599,17 @@ export function inspector(root: HTMLElement, local: Contract[] = []) {
         state.textContent = "契约读取失败，请重新展开重试。";
         row.addEventListener("toggle", () => state.remove(), { once: true });
       }
+    }
+    if (shouldScroll) {
+      scrollToRow();
+      requestAnimationFrame(scrollToRow);
+    }
+  }
+  for (const row of root.querySelectorAll<HTMLDetailsElement>(".tool")) {
+    const summary = row.querySelector("summary")!;
+    summary.addEventListener("click", (e) => {
+      e.preventDefault();
+      void openRow(row, false);
     });
   }
   function anchor(name = location.hash.slice(1)) {
@@ -533,8 +626,7 @@ export function inspector(root: HTMLElement, local: Contract[] = []) {
       document.querySelector<HTMLButtonElement>(".clear-search")?.click();
     const group = target.closest<HTMLDetailsElement>(".companion");
     if (group) group.open = true;
-    if (!target.open) target.querySelector("summary")!.click();
-    target.scrollIntoView({ block: "start" });
+    void openRow(target, true);
   }
   window.onhashchange = () => anchor();
   anchor();
