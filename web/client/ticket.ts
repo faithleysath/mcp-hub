@@ -59,6 +59,7 @@ export type Service = {
   endpoint_url: string;
   public_headers: Record<string, string>;
   secret_keys: string[];
+  instructions: { approved: string; latest: string };
   latest: Snapshot | null;
   approved: Snapshot | null;
   latest_hash: string | null;

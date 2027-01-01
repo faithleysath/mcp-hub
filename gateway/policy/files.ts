@@ -59,7 +59,7 @@ export async function ready(env: Env, id: string) {
     await sql`SELECT * FROM files WHERE id=${id} AND state='ready' AND expires_at>${Date.now()}`
       .prepare(env.DB)
       .first<Row>();
-  if (!row) throw new Fault("NOT_FOUND");
+  if (!row) throw new LocalRejection("NOT_FOUND");
   return row;
 }
 const maxBytes = 10 * 1024 ** 3,
@@ -230,18 +230,38 @@ async function ingest(
     return { file: meta(ready) };
   } catch (e) {
     cancel();
-    await multipart?.abort().catch(() => {});
+    let aborted = true;
+    try {
+      await multipart?.abort();
+    } catch {
+      aborted = false;
+    }
+    let cleaned = false;
     if (!committing) {
       try {
         const claimed =
           await sql`UPDATE files SET state='deleting' WHERE id=${row.id} AND object_key=${key} AND state='pending' AND upload_until=0 RETURNING *`
             .prepare(env.DB)
             .first<Row>();
-        if (claimed) await purge(env, [claimed], Date.now());
+        if (claimed) {
+          await purge(env, [claimed], Date.now());
+          cleaned = aborted;
+        }
       } catch {
         console.error("File cleanup deferred");
       }
     }
+    if (
+      cleaned &&
+      e instanceof Fault &&
+      [
+        "NOT_FOUND",
+        "RATE_LIMITED",
+        "INVALID_RESPONSE",
+        "LIMIT_EXCEEDED",
+      ].includes(e.code)
+    )
+      throw new LocalRejection(e.code);
     throw e;
   } finally {
     signal.removeEventListener("abort", cancel);
@@ -281,13 +301,13 @@ export async function complete(
     await sql`SELECT * FROM files WHERE id=${id} AND state IN ('ready','pending') AND expires_at>${Date.now()}`
       .prepare(env.DB)
       .first<Row>();
-  if (!row) throw new Fault("NOT_FOUND");
+  if (!row) throw new LocalRejection("NOT_FOUND");
   if (row.state === "ready") return { file: meta(row), changed: false };
   if (
     (!row.upload_until && expected === undefined) ||
     (row.upload_until && row.upload_until <= Date.now())
   )
-    throw new Fault("NOT_FOUND");
+    throw new LocalRejection("NOT_FOUND");
   const obj = await r2(env, "class_b", env.FILES.head(row.object_key));
   if (
     !obj ||
@@ -296,7 +316,7 @@ export async function complete(
     obj.size !== row.max_bytes ||
     (expected !== undefined && expected !== obj.size)
   )
-    throw new Fault("INVALID_RESPONSE");
+    throw new LocalRejection("INVALID_RESPONSE");
   const now = Date.now();
   signal?.throwIfAborted();
   const updated =
@@ -341,7 +361,7 @@ export async function put(
       .bind(row.id)
       .first();
     if (pending) await discard(env, row.object_key);
-    throw error;
+    throw error instanceof LocalRejection ? new Fault(error.code) : error;
   }
 }
 export function getObject(env: Env, row: Row, range?: R2Range) {
@@ -387,14 +407,18 @@ export async function issue(
         created_at: number;
         expires_at: number;
       }>();
-  if (!row) throw new Fault("NOT_FOUND");
+  if (!row) throw new LocalRejection("NOT_FOUND");
   env.trace?.telemetry?.issued.add(token);
   return { ...row, url: downloadOrigin(env) + "/d/" + token };
 }
 async function discard(env: Env, key: string) {
-  await r2(env, "delete", env.FILES.delete(key)).catch(() =>
-    console.error("File cleanup failed"),
-  );
+  try {
+    await r2(env, "delete", env.FILES.delete(key));
+    return true;
+  } catch {
+    console.error("File cleanup failed");
+    return false;
+  }
 }
 export function guardFiles(env: Env) {
   if (!hasBucket(env)) throw new LocalRejection("MAINTENANCE");
@@ -596,11 +620,16 @@ export async function updateFile(
       throw new Fault("LIMIT_EXCEEDED");
     }
     return { file: meta(updated) };
+  } catch (error) {
+    if (
+      key !== row.object_key &&
+      !(await discard(env, key)) &&
+      error instanceof LocalRejection
+    )
+      throw new Fault(error.code);
+    throw error;
   } finally {
-    if (key !== row.object_key) {
-      if (!updated) await discard(env, key);
-      else await discard(env, row.object_key);
-    }
+    if (updated && key !== row.object_key) await discard(env, row.object_key);
   }
 }
 async function purge(env: Env, rows: Row[], now: number) {

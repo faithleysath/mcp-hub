@@ -468,6 +468,33 @@ it("update_file replaces metadata and repeats appended text", async () => {
     text: "abb",
   });
 });
+it.each([true, false])(
+  "reports missing append targets as unwritten only after successful cleanup (%s)",
+  async (clean) => {
+    const { env, call, objects, db } = setup();
+    const { file } = await call("put_file", {
+      name: "notes.txt",
+      content: "a",
+    });
+    db.exec(
+      "CREATE TRIGGER expire_append BEFORE UPDATE OF object_key ON files BEGIN DELETE FROM files WHERE id=OLD.id; SELECT RAISE(IGNORE); END",
+    );
+    if (!clean)
+      vi.spyOn(env.FILES, "delete").mockRejectedValueOnce(Error("failed"));
+    const res = await adapters.files({
+      signal: new AbortController().signal,
+      env,
+      id: 1,
+      tool: "update_file",
+      data: {
+        params: { arguments: { file_id: file.file_id, append_text: "b" } },
+      },
+    } as any);
+    expect(res.inlineError?.code).toBe("NOT_FOUND");
+    expect(res.inlineError?.noWrite).toBe(clean ? true : undefined);
+    expect(objects.size).toBe(clean ? 1 : 2);
+  },
+);
 it("rolls back failed direct puts and serializes competing appends with a new key", async () => {
   const { env, call, objects, db } = setup();
   vi.spyOn(env.FILES, "put").mockRejectedValueOnce(Error("offline"));

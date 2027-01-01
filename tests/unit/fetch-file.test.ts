@@ -1,6 +1,12 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { fixture } from "./db";
-import { fetchFile, cleanFiles, complete } from "../../gateway/policy/files";
+import {
+  ready,
+  issue,
+  fetchFile,
+  cleanFiles,
+  complete,
+} from "../../gateway/policy/files";
 import type { Env } from "../../gateway/env";
 import { LocalRejection } from "../../shared/failure";
 const url = "https://source.example.com/SECRET?token=PRIVATE",
@@ -43,6 +49,15 @@ function setup() {
     db.prepare("SELECT * FROM files ORDER BY created_at DESC LIMIT 1").get();
   return { run, env, db, bucket, net, row, multipart, sizes, controller };
 }
+it("rejects missing file targets before any persistent write", async () => {
+  const { env } = setup();
+  for (const op of [
+    ready(env, "missing"),
+    complete(env, "missing"),
+    issue(env, "missing", 60),
+  ])
+    await expect(op).rejects.toBeInstanceOf(LocalRejection);
+});
 function stream(size: number) {
   const chunk = new Uint8Array(65537);
   return new Response(
@@ -216,6 +231,23 @@ it.each([
     );
   },
 );
+it.each([true, false])(
+  "requires multipart abort as well as pending cleanup before reporting no write (%s)",
+  async (clean) => {
+    const { run, net, multipart, row, bucket } = setup();
+    const response = stream(part + 1);
+    response.headers.set("content-length", String(part + 2));
+    net.mockResolvedValueOnce(response);
+    if (!clean) multipart.abort.mockRejectedValueOnce(Error("failed"));
+    const failure = await run().catch((e) => e);
+    expect(failure.code).toBe("INVALID_RESPONSE");
+    expect(failure instanceof LocalRejection).toBe(clean);
+    expect(multipart.uploadPart).toHaveBeenCalledOnce();
+    expect(multipart.abort).toHaveBeenCalledOnce();
+    expect(bucket.delete).toHaveBeenCalledOnce();
+    expect(row()).toBeUndefined();
+  },
+);
 it("closes rejected responses and rejects inaccurate lengths", async () => {
   const { run, net, bucket } = setup();
   for (const status of [206, 302, 404, 410, 429, 500, 200]) {
@@ -226,14 +258,16 @@ it("closes rejected responses and rejects inaccurate lengths", async () => {
         headers: { "Content-Encoding": "gzip" },
       }),
     );
-    await expect(run()).rejects.toThrow();
+    if ([206, 404, 410, 429, 200].includes(status))
+      await expect(run()).rejects.toBeInstanceOf(LocalRejection);
+    else await expect(run()).rejects.toThrow();
     expect(cancel).toHaveBeenCalledOnce();
   }
   for (const length of ["1", "5", "52428801", "bad"]) {
     net.mockResolvedValueOnce(
       new Response("abc", { headers: { "content-length": length } }),
     );
-    await expect(run()).rejects.toThrow();
+    await expect(run()).rejects.toBeInstanceOf(LocalRejection);
   }
   net.mockResolvedValueOnce(stream(0));
   await expect(run()).rejects.toThrow();
@@ -273,7 +307,7 @@ it("claims two slots before I/O and releases them on cancellation", async () => 
 it("keeps an unknown commit indexed until cleanup; external completion cannot publish it", async () => {
   const { run, bucket, db, row, env } = setup();
   bucket.put.mockRejectedValueOnce(Error("lost"));
-  await expect(run()).rejects.toThrow();
+  await expect(run()).rejects.not.toBeInstanceOf(LocalRejection);
   expect(row()?.state).toBe("pending");
   await expect(complete(env, String(row()?.id))).rejects.toThrow();
   db.exec("UPDATE files SET created_at=1");

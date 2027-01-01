@@ -1,3 +1,4 @@
+import { directInstructions } from "../../shared/wire-catalog";
 import { z } from "zod";
 import { sql } from "../../shared/d1";
 import type { Env } from "../env";
@@ -41,6 +42,10 @@ function view(row: Row, detail = false) {
   const latest = row.latest_snapshot_json
     ? JSON.parse(row.latest_snapshot_json)
     : null;
+  const approved =
+    detail && row.approved_snapshot_json
+      ? JSON.parse(row.approved_snapshot_json)
+      : null;
   const check = detail && latest ? preflight(latest) : undefined;
   const invalid =
     detail && row.latest_hash !== null && (!latest || check?.rejected);
@@ -81,9 +86,17 @@ function view(row: Row, detail = false) {
             ? invalidSnapshot +
               (check?.problem ? " 不支持的字段 " + check.problem : "")
             : null,
-          approved: row.approved_snapshot_json
-            ? JSON.parse(row.approved_snapshot_json)
-            : null,
+          approved,
+          instructions: {
+            approved: directInstructions(
+              "upstream",
+              approved?.instructions ?? "",
+            ),
+            latest: directInstructions(
+              "upstream",
+              invalid ? "" : (latest?.instructions ?? ""),
+            ),
+          },
           latest_hash: row.latest_hash,
           credential_epoch: row.credential_epoch,
           approved_hash: row.approved_hash,

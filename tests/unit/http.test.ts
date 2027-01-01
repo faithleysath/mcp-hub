@@ -68,6 +68,21 @@ it("omits invalid ids only for modern errors, including before dispatch", async 
     }
   }
 });
+it("keeps legacy list cursor errors in a successful HTTP envelope", async () => {
+  const res = await post(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: "page",
+      method: "tools/list",
+      params: { cursor: "1" },
+    }),
+  );
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({
+    id: "page",
+    error: { code: -32602 },
+  });
+});
 it("handles browser origins and SDK probes", async () => {
   const url = endpoint(atIndex(catalog, 0));
   const send = (method: string, origin?: string) =>

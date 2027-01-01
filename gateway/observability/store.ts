@@ -5,6 +5,7 @@ import { limits } from "./quota";
 import { unpack } from "./gzip";
 
 export class AnchorUnavailable extends Error {}
+export class ReportFull extends Error {}
 type Scope = { scopeEndpoint: string | null };
 type Context = Scope & {
   endpoint: string;
@@ -102,10 +103,11 @@ export async function createReport(
   const report = await sql`SELECT * FROM andon_reports WHERE ${recent}`
     .prepare(db)
     .first();
-  if (!report)
-    throw new AnchorUnavailable(
-      "Anchor unavailable or no closed report to evict",
-    );
+  if (!report) {
+    if (await sql`SELECT ${verified} AS ok`.prepare(db).first<number>("ok"))
+      throw new ReportFull();
+    throw new AnchorUnavailable("Anchor unavailable");
+  }
   return report;
 }
 
@@ -171,10 +173,11 @@ export async function listCalls(
     error_fingerprint?: string | undefined;
     limit?: number | undefined;
   } = {},
+  probe = false,
 ) {
   const filter = sql`${query.id ? sql`AND id=${query.id}` : sql``} ${query.trace_id ? sql`AND trace_id=${query.trace_id}` : sql``} ${query.error_fingerprint ? sql`AND error_fingerprint=${query.error_fingerprint}` : sql``}`;
   return (
-    await sql`SELECT ${callColumns(ctx)} FROM call_logs l WHERE ${scope(ctx)} ${filter} AND seq<${query.before ?? Number.MAX_SAFE_INTEGER} ORDER BY seq DESC LIMIT ${Math.min(100, Math.max(1, query.limit ?? 20))}`
+    await sql`SELECT ${callColumns(ctx)} FROM call_logs l WHERE ${scope(ctx)} ${filter} AND seq<${query.before ?? Number.MAX_SAFE_INTEGER} ORDER BY seq DESC LIMIT ${Math.min(100, Math.max(1, query.limit ?? 20)) + Number(probe)}`
       .prepare(db)
       .all()
   ).results;
@@ -277,14 +280,15 @@ export async function readSegment(
     ? sql`andon_evidence WHERE ${scope(ctx)} AND andon_id=${query.andon_id}`
     : sql`call_payloads JOIN call_logs ON call_id=id WHERE ${scope(ctx)}`;
   const data =
-    await sql`SELECT ${field} AS data FROM ${source} AND call_id=${query.call_id}`
+    await sql`SELECT ${field} AS data,sizes_json FROM ${source} AND call_id=${query.call_id}`
       .prepare(db)
-      .first<ArrayBuffer | number[]>("data");
-  if (!data) return null;
-  const chars = Array.from(await unpack(data)),
+      .first<{ data: ArrayBuffer | number[]; sizes_json: string }>();
+  if (!data?.data) return null;
+  const chars = Array.from(await unpack(data.data)),
     offset = Math.max(0, query.offset ?? 0),
     end = offset + Math.max(1, Math.min(32768, query.limit ?? 8000));
   return {
+    excerpt: !!JSON.parse(data.sizes_json ?? "{}")[query.field]?.excerpt,
     text: chars.slice(offset, end).join(""),
     next_offset: end < chars.length ? end : null,
     total: chars.length,

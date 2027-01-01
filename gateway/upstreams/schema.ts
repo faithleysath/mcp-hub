@@ -42,6 +42,49 @@ export function schemaProblem(root: unknown) {
     const at = active.get(node);
     if (at !== undefined) return descent > at ? undefined : path;
     active.set(node, descent);
+    for (const suffix of ["Length", "Items", "Properties", "Contains"]) {
+      const min = node["min" + suffix],
+        max = node["max" + suffix];
+      for (const key of ["min" + suffix, "max" + suffix]) {
+        const n = node[key];
+        if (n !== undefined && (!Number.isInteger(n) || Number(n) < 0))
+          return path + "." + key;
+      }
+      if (Number(min) > Number(max)) return path + ".min" + suffix;
+    }
+    for (const key of [
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+    ])
+      if (key in node && !Number.isFinite(node[key])) return path + "." + key;
+    const low = Math.max(
+      Number(node.minimum ?? -Infinity),
+      Number(node.exclusiveMinimum ?? -Infinity),
+    );
+    const high = Math.min(
+      Number(node.maximum ?? Infinity),
+      Number(node.exclusiveMaximum ?? Infinity),
+    );
+    if (
+      low > high ||
+      (low === high &&
+        (low === node.exclusiveMinimum || high === node.exclusiveMaximum))
+    )
+      return path + ".minimum";
+    if ("uniqueItems" in node && typeof node.uniqueItems !== "boolean")
+      return path + ".uniqueItems";
+    const names = (v: unknown) =>
+      Array.isArray(v) &&
+      v.every((k) => typeof k === "string") &&
+      new Set(v).size === v.length;
+    if (
+      "dependentRequired" in node &&
+      (!object(node.dependentRequired) ||
+        !Object.values(node.dependentRequired).every(names))
+    )
+      return path + ".dependentRequired";
     for (const [key, value] of Object.entries(node)) {
       const here = path + "." + key;
       if (
@@ -65,15 +108,13 @@ export function schemaProblem(root: unknown) {
       if (
         key === "type" &&
         (Array.isArray(value)
-          ? !value.length || value.some((t) => !types.has(t))
+          ? new Set(value).size !== value.length ||
+            !value.length ||
+            value.some((t) => !types.has(t))
           : typeof value !== "string" || !types.has(value))
       )
         return here;
-      if (
-        key === "required" &&
-        (!Array.isArray(value) || value.some((k) => typeof k !== "string"))
-      )
-        return here;
+      if (key === "required" && !names(value)) return here;
       if (key === "enum" && (!Array.isArray(value) || !value.length))
         return here;
       if (
@@ -164,18 +205,35 @@ function isMultiple(value: number, step: number) {
   return aligned(a) % aligned(b) === 0n;
 }
 export function valid(schema: unknown, input: unknown) {
+  return !validationProblem(schema, input);
+}
+export function validationProblem(schema: unknown, input: unknown) {
+  let issue: string | undefined;
+  const field = (path: string, key: string) =>
+    path + (/^[\w-]{1,64}$/.test(key) ? "." + key : ".[field]");
   let budget = 20000,
     work = 100000;
   function spend(amount = 1) {
     work -= amount;
     if (work < 0) throw Error();
   }
-  function check(s: unknown, x: unknown, depth = 0): boolean {
+  function check(s: unknown, x: unknown, depth = 0, path = "$"): boolean {
+    const previous = issue;
+    issue = undefined;
+    const ok = test(s, x, depth, path);
+    issue = ok ? previous : (previous ?? issue ?? path + ": invalid value");
+    return ok;
+  }
+  function test(s: unknown, x: unknown, depth: number, path: string): boolean {
+    const fail = (reason: string) => {
+      issue = path + ": " + reason;
+      return false;
+    };
     if (--budget < 0 || depth > 48) throw Error();
     if (typeof s === "boolean") return s;
     if (!object(s)) return false;
-    const child = (schema: unknown, value = x) =>
-      check(schema, value, depth + 1);
+    const child = (schema: unknown, value = x, next = path) =>
+      check(schema, value, depth + 1, next);
     if ("$ref" in s) {
       const target = pointer(schema, s.$ref);
       if (!child(target)) return false;
@@ -187,7 +245,7 @@ export function valid(schema: unknown, input: unknown) {
         .flat()
         .some((t) => t === kind || (t === "integer" && Number.isInteger(x)))
     )
-      return false;
+      return fail("invalid type");
     if ("const" in s && canonical(s.const) !== canonical(x)) return false;
     if (
       "enum" in s &&
@@ -202,20 +260,32 @@ export function valid(schema: unknown, input: unknown) {
       const n = a.filter((v) => child(v)).length;
       if (k === "allOf" ? n !== a.length : k === "oneOf" ? n !== 1 : n === 0)
         return false;
+      issue = undefined;
     }
     if ("not" in s && child(s.not)) return false;
-    if ("if" in s && !child((child(s.if) ? s.then : s.else) ?? true))
-      return false;
-    if (typeof x === "number")
+    if ("if" in s) {
+      const branch = child(s.if) ? s.then : s.else;
+      issue = undefined;
+      if (!child(branch ?? true)) return false;
+    }
+    issue = undefined;
+    if (typeof x === "number") {
+      if (
+        x > Number(s.maximum ?? Infinity) ||
+        x >= Number(s.exclusiveMaximum ?? Infinity)
+      )
+        return fail("exceeds maximum");
+      if (
+        x < Number(s.minimum ?? -Infinity) ||
+        x <= Number(s.exclusiveMinimum ?? -Infinity)
+      )
+        return fail("below minimum");
       return (
         Number.isFinite(x) &&
-        x >= Number(s.minimum ?? -Infinity) &&
-        x <= Number(s.maximum ?? Infinity) &&
-        x > Number(s.exclusiveMinimum ?? -Infinity) &&
-        x < Number(s.exclusiveMaximum ?? Infinity) &&
         (!("multipleOf" in s) ||
           (typeof s.multipleOf === "number" && isMultiple(x, s.multipleOf)))
       );
+    }
     if (typeof x === "string") {
       if ("pattern" in s) {
         spend(
@@ -238,13 +308,16 @@ export function valid(schema: unknown, input: unknown) {
           count >= Number(s.minContains ?? 1) &&
           count <= Number(s.maxContains ?? Infinity)
         ))
-          return false;
+          return fail("contains constraint failed");
+        issue = undefined;
       }
       return (
         x.length >= Number(s.minItems ?? 0) &&
         x.length <= Number(s.maxItems ?? Infinity) &&
         (!s.uniqueItems || new Set(x.map(canonical)).size === x.length) &&
-        x.every((v, i) => child(prefix[i] ?? s.items ?? true, v))
+        x.every((v, i) =>
+          child(prefix[i] ?? s.items ?? true, v, path + "[" + i + "]"),
+        )
       );
     }
     if (object(x)) {
@@ -275,21 +348,25 @@ export function valid(schema: unknown, input: unknown) {
         )
           return false;
       }
+      if (Array.isArray(s.required))
+        for (const key of s.required)
+          if (!Object.hasOwn(x, key)) {
+            issue = field(path, key) + ": missing required";
+            return false;
+          }
       return (
         object(props) &&
         keys.length >= Number(s.minProperties ?? 0) &&
         keys.length <= Number(s.maxProperties ?? Infinity) &&
-        (s.required === undefined ||
-          (Array.isArray(s.required) &&
-            s.required.every(
-              (k) => typeof k === "string" && Object.hasOwn(x, k),
-            ))) &&
         keys.every((k) =>
           child(
             Object.hasOwn(props, k)
               ? props[k]
               : (s.additionalProperties ?? true),
             x[k],
+            Object.hasOwn(props, k)
+              ? field(path, k)
+              : path + ".[additional property]",
           ),
         )
       );
@@ -297,8 +374,10 @@ export function valid(schema: unknown, input: unknown) {
     return true;
   }
   try {
-    return object(input) && !schemaProblem(schema) && check(schema, input);
+    return object(input) && !schemaProblem(schema) && check(schema, input)
+      ? undefined
+      : (issue ?? "$: invalid arguments");
   } catch {
-    return false;
+    return "$: validation limit exceeded";
   }
 }

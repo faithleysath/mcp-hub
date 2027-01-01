@@ -11,7 +11,7 @@ export function safeDiagnostic(raw: string) {
     .replace(/[\p{Cf}\p{Cc}]/gu, " ")
     .trim();
   if (
-    /(?:secret|private|cookie|bearer|authorization|credential|token|password|sessionid|MUSIC_[UA]|__csrf|csrf|(?:^|\b)(?:sk-|gh[pousr]_|github_pat_|eyJ)|(?:^|\s)(?:Basic|Digest)\s|api[-_ ]?key|signature|签名|凭证|密码|令牌|密钥|口令|https?:\/\/|\/Users\/|node_modules|[\w-]{32,}|\b[\w.-]+\s*=\s*\S)/i.test(
+    /(?:secret|private|cookie|bearer|authorization|credential|token|password|sessionid|MUSIC_[UA]|__csrf|csrf|(?:^|\b)(?:sk-|gh[pousr]_|github_pat_|eyJ)|(?:^|\s)(?:Basic|Digest)\s|api[-_ ]?key|signature|签名|凭证|密码|令牌|密钥|口令|https?:\/\/|\/Users\/|node_modules|[\w-]{32,}|(?:key|auth|session|passwd|pwd|sig|sid|jwt)[\w.-]*["']?\s*[:=]\s*\S)/i.test(
       text,
     )
   )

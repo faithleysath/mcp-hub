@@ -20,7 +20,7 @@ export const services = [
     slug: "bilibili",
     name: "哔哩哔哩",
     kind: "inline",
-    summary: "占位服务，目前仅提供 echo 连通性测试。",
+    summary: "占位，仅 echo。",
     tags: ["占位", "连通性测试"],
   },
   {
@@ -28,8 +28,7 @@ export const services = [
     fileIO: true,
     name: "网易云音乐",
     account: { appName: "网易云音乐" },
-    summary:
-      "听歌识曲、搜歌查歌词，管理歌单和收藏，单挂附带文件工具，可换封面、头像和上传云盘。",
+    summary: "听歌识曲、搜歌查歌词，管理歌单和收藏，可换封面、头像和上传云盘。",
     tags: ["音乐", "歌单", "听歌记录"],
     kind: "inline",
   },
@@ -43,7 +42,7 @@ export const services = [
   {
     slug: "ai",
     name: "模型与算法",
-    summary: "占位服务，目前仅提供 echo 连通性测试。",
+    summary: "占位，仅 echo。",
     tags: ["占位", "连通性测试"],
     kind: "inline",
   },

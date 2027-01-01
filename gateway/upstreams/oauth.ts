@@ -315,7 +315,8 @@ export async function current(env: Env, row: Row) {
       await sql`UPDATE upstreams SET credentials_enc=${enc},auth_status=${result ? "ready" : "expired"},token_expires_at=${result?.expires ?? null},row_version=row_version+1 WHERE id=${row.id} AND credential_epoch=${row.credential_epoch} AND row_version=${latest.row_version} AND EXISTS(SELECT 1 FROM leases WHERE key=${lease.key} AND holder=${lease.holder} AND expires_at>${dbNow}) RETURNING *`
         .prepare(env.DB)
         .first<Row>();
-    if (!next || !result) throw Error();
+    if (!next) throw Error();
+    if (!result) throw new UpstreamFailure("请重新连接", "TOOL_NOT_ALLOWED");
     return next;
   } finally {
     await lease.release();

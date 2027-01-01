@@ -158,6 +158,17 @@ async function callAdapter(
   return res;
 }
 
+it("delivers rank navigation advice through the tomato adapter", async () => {
+  const { env } = makeAdapterEnv();
+  const response = await callAdapter(env, "discover_catalog", { mode: "rank" });
+  const { result } = await response.json<any>();
+  expect(result.isError).toBe(true);
+  expect(JSON.parse(result.content[0].text)).toMatchObject({
+    code: "INVALID_ARGUMENTS",
+    message: expect.stringMatching(/cell_id.*mode="mall"/),
+  });
+});
+
 async function boundAdapter() {
   const h = makeAdapterEnv();
   const accounts = tomatoAccounts(h.env);

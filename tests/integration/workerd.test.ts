@@ -1700,9 +1700,8 @@ it.each(routes)(
             ]);
           expect(tools[0].inputSchema.properties.limit.maximum).toBe(50);
           expect(tools[0].inputSchema.properties.cursor.type).toBe("string");
-          expect(JSON.stringify(tools[0])).not.toMatch(
-            /\$schema|9007199254740991/,
-          );
+          expect(tools[0].inputSchema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
+          expect(JSON.stringify(tools[0])).not.toContain("9007199254740991");
         }
         expect(!!tools.at(-1).title).toBe(structured);
         expect(!!tools.at(-1).annotations).toBe(v >= "2025-03-26");
@@ -1741,7 +1740,7 @@ it.each(routes)(
             });
             const miss = await call("tools/call", {
               name: "search_tools",
-              arguments: { service: "files", query: "临时储物柜" },
+              arguments: { service: "files", query: "不存在的工具" },
             });
             expect(miss.structuredContent.notice).toContain("files");
             const typo = await call("tools/call", {
@@ -1995,6 +1994,24 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     expect(JSON.parse(invalidPage.content[0].text).code).toBe(
       "INVALID_ARGUMENTS",
     );
+    for (const tool of ["create_link", "complete_upload"]) {
+      const args = { file_id: "f_0123456789ab" };
+      const res = await rpc("/mcp/files", {}, tool, args);
+      const rejection = JSON.parse(
+        ((await res.json()) as any).result.content[0].text,
+      );
+      expect(rejection.code).toBe("NOT_FOUND");
+      expect(rejection.message).not.toContain("未确认");
+      const code = "await hub.files." + tool + "(" + JSON.stringify(args) + ")";
+      expect(
+        (await run("try{" + code + "}catch(e){return e.code}")).structuredContent
+          .value,
+      ).toBe("NOT_FOUND");
+      expect(JSON.parse((await run(code)).content[0].text).receipt).toMatchObject({
+        failed: 1,
+        unconfirmed: 0,
+      });
+    }
     const input = { encoding: "SECRET", SECRET: "PRIVATE" };
     const direct = await rpc("/mcp/files", {}, "put_file", input);
     const failure = JSON.parse(
@@ -2010,7 +2027,10 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     expect(detail.message).toMatch(
       /name: 应为 string.*encoding: 应为 utf8\|base64.*未知字段数: 1/,
     );
-    expect(detail.receipt.calls).toEqual([
+    expect(detail.receipt).not.toHaveProperty("calls");
+    expect(detail).not.toHaveProperty("call_id");
+    expect(detail).not.toHaveProperty("trace_id");
+    expect(detail.call_meta.sub_calls).toEqual([
       {
         call_id: expect.stringMatching(/^c_/),
         duration_ms: expect.any(Number),
@@ -2028,7 +2048,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
           .prepare(
             "SELECT status,error_code FROM call_logs WHERE trace_id=? AND parent_id IS NOT NULL",
           )
-          .bind(detail.trace_id)
+          .bind(detail.call_meta.trace_id)
           .first(),
       )
       .toEqual({ status: "tool_error", error_code: "INVALID_ARGUMENTS" });
@@ -2083,7 +2103,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     expect(error).toMatchObject({
       code: "RESULT_TOO_LARGE",
       overflow: { file_id: expect.stringMatching(/^f_/) },
-      receipt: { calls: [{ overflow_file_id: error.overflow.file_id }] },
+      call_meta: { sub_calls: [{ overflow_file_id: error.overflow.file_id }] },
     });
 
     const queued = await run(
@@ -2098,7 +2118,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
       const bad = await run("try{" + code + "}catch{}return 1");
       expect(bad.isError).toBe(true);
       expect(bad.content[0].text).toMatch(/中断|上限/);
-      const { receipt } = JSON.parse(bad.content[0].text);
+      const { receipt, call_meta } = JSON.parse(bad.content[0].text);
       if (code.startsWith("for"))
         expect(receipt).toMatchObject({
           started: 32,
@@ -2106,7 +2126,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
           failed: 0,
           unconfirmed: 0,
         });
-      expect(receipt.calls).toHaveLength(receipt.started);
+      expect(call_meta.sub_calls).toHaveLength(receipt.started);
       expect(bad).not.toHaveProperty("structuredContent");
     }
   } finally {
@@ -2136,7 +2156,7 @@ it("workerd: file storage, text preview, host-side image handoff and deletion", 
     const failure = JSON.parse(
       ((await partial.json()) as any).result.content[0].text,
     );
-    expect(failure.receipt.calls).toMatchObject([
+    expect(failure.call_meta.sub_calls).toMatchObject([
       {
         seq: 1,
         created_file_id: expect.stringMatching(/^f_/),

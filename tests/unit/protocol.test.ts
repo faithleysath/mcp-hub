@@ -29,8 +29,12 @@ it("compiles modern wire schemas and matches the structured legacy projection", 
       (current.control("server/discover", access) as any).instructions,
     ).toBe((legacy.control("initialize", access) as any).instructions);
     for (const t of list)
-      for (const schema of [t.inputSchema, t.outputSchema])
+      for (const schema of [t.inputSchema, t.outputSchema]) {
+        expect(schema.$schema).toBe(
+          "https://json-schema.org/draft/2020-12/schema",
+        );
         expect(validator.compile(schema)).toBeTypeOf("function");
+      }
   }
 });
 import { Ajv2020 } from "ajv/dist/2020.js";

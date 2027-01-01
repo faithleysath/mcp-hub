@@ -3,10 +3,11 @@ import { catalog } from "../../catalog";
 import type { Env } from "../env";
 import { blocked, snapshot, slugSchema, type Row } from "../upstreams/model";
 import { call } from "../upstreams/transport";
-import { toolFailure } from "../../shared/failure";
+import { UpstreamFailure } from "../upstreams/network";
+import { reasons, type FailureCode, toolFailure } from "../../shared/failure";
 import type { ToolResponse } from "../codemode/images";
-import { valid } from "../upstreams/schema";
-import { error, unavailable } from "./invoke";
+import { validationProblem, valid } from "../upstreams/schema";
+import { error } from "./invoke";
 
 export function external(row: Row) {
   let status = blocked(row);
@@ -63,14 +64,62 @@ export async function invokeExternal(
   const t = env.trace?.telemetry;
   if (t) t.upstreamHash = entry.hash;
   const tool = entry.tools.find((t) => t.name === name);
-  if (!tool || !valid(tool.inputSchema, args))
+  if (!tool || !args || typeof args !== "object" || Array.isArray(args))
     return error(400, "参数不符合工具契约", id, undefined, -32602);
+  const read = tool.annotations.readOnlyHint;
+  function reject(
+    code: FailureCode,
+    hint: string,
+    noWrite: boolean,
+    executed = false,
+  ) {
+    if (t) {
+      t.noWrite = noWrite;
+      t.executed = executed;
+      t.deliveryFailed = executed;
+    }
+    const retryable =
+      (read || noWrite) &&
+      ["TIMEOUT", "RATE_LIMITED", "TOOL_UNAVAILABLE"].includes(code);
+    const failure = {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(toolFailure(code, hint, retryable)),
+        },
+      ],
+    };
+    const response: ToolResponse = Response.json(
+      { jsonrpc: "2.0", id, result: wire ? wire(failure) : failure },
+      { headers: { "X-MCP-Outcome": "tool_error" } },
+    );
+    response.inlineError = {
+      code,
+      hint,
+      noWrite: noWrite ? true : undefined,
+      ...(executed ? { executed: true } : {}),
+    };
+    return response;
+  }
+  const problem = validationProblem(tool.inputSchema, args);
+  if (problem) return reject("INVALID_ARGUMENTS", problem, true);
+  let sent = false;
   try {
     if (t) {
       t.stage = "upstream";
       t.write = !tool.annotations.readOnlyHint;
     }
-    const result = await call(env, entry, name, args, signal);
+    const result = await call(env, entry, name, args, signal, () => {
+      sent = true;
+    });
+    if ("malformed" in result)
+      return reject(
+        "INVALID_RESPONSE",
+        "上游返回的内容块无效，请核对执行结果，勿重发。",
+        false,
+        result.executed,
+      );
     if (t) t.executed = !result.isError;
     const structured = result.structuredContent;
     const invalid =
@@ -95,27 +144,31 @@ export async function invokeExternal(
             entry.slug +
             " 查看。") +
         (tool.annotations.readOnlyHint ? "" : "请先核验写入结果，勿重发。");
-      const failure = {
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(toolFailure("INVALID_RESPONSE", hint, false)),
-          },
-        ],
-      };
-      const response: ToolResponse = Response.json(
-        { jsonrpc: "2.0", id, result: wire ? wire(failure) : failure },
-        { headers: { "X-MCP-Outcome": "tool_error" } },
-      );
-      response.inlineError = { code: "INVALID_RESPONSE", hint, executed: true };
-      return response;
+      return reject("INVALID_RESPONSE", hint, false, true);
     }
     return Response.json(
       { jsonrpc: "2.0", id, result: wire ? wire(result) : result },
       { headers: { "X-MCP-Outcome": result.isError ? "tool_error" : "ok" } },
     );
-  } catch {
-    return unavailable(id, tool.annotations.readOnlyHint ? undefined : tool.id);
+  } catch (err) {
+    const code =
+      err instanceof UpstreamFailure && err.code
+        ? err.code
+        : signal.aborted ||
+            (err instanceof Error && err.name === "TimeoutError")
+          ? "TIMEOUT"
+          : "TOOL_UNAVAILABLE";
+    const noWrite =
+      !sent ||
+      ["TOOL_NOT_ALLOWED", "RATE_LIMITED", "INVALID_ARGUMENTS"].includes(code);
+    const hint =
+      code === "TOOL_NOT_ALLOWED"
+        ? "请到 /servers/" + entry.slug + " 重新连接"
+        : reasons[code];
+    return reject(
+      code,
+      !read && !noWrite ? hint + "，写入结果未确认，请先核验，勿重发。" : hint,
+      noWrite,
+    );
   }
 }

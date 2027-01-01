@@ -2,7 +2,14 @@ import { publicUrl } from "../policy/fetch-file";
 import { origin } from "../account/identity";
 import { boundedBody } from "../../shared/crypto";
 import { headers } from "./model";
-export class UpstreamFailure extends Error {}
+export class UpstreamFailure extends Error {
+  constructor(
+    message: string,
+    readonly code?: import("../../shared/failure").FailureCode,
+  ) {
+    super(message);
+  }
+}
 export function failureReason(stage: string, error: unknown) {
   const reason =
     error instanceof UpstreamFailure
@@ -53,12 +60,15 @@ export async function outbound(
       body: body ?? null,
       redirect: "manual",
       signal: deadline,
-    }).catch(() => {
+    }).catch((err) => {
       signal?.throwIfAborted();
       throw new UpstreamFailure(
         deadline.aborted
           ? "请求超时或已取消"
           : "无法连接上游，请检查域名和 TLS 配置",
+        deadline.aborted || err?.name === "TimeoutError"
+          ? "TIMEOUT"
+          : undefined,
       );
     });
     if (res.status < 300 || res.status >= 400) return res;

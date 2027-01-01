@@ -648,6 +648,7 @@ it("tool contract annotations and new schemas match closed decisions", () => {
   const scopeParse = (putMark as any).inputSchemaObj.safeParse({
     action: "upsert",
     kind: "note",
+    book_id:"123",
     note_text: "本地",
   });
   expect(scopeParse.success && scopeParse.data.scope).toBe("local");

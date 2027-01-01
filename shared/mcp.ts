@@ -80,13 +80,24 @@ export type ServiceManifest<S extends string = string> = {
   instructions?: string;
   tools: readonly ToolDef[];
 };
+function stripBounds({
+  jsonSchema: s,
+}: {
+  jsonSchema: Record<string, unknown>;
+}) {
+  if (s.minimum === Number.MIN_SAFE_INTEGER) delete s.minimum;
+  if (s.maximum === Number.MAX_SAFE_INTEGER) delete s.maximum;
+}
 export function toToolSchema(tool: ToolDef) {
   return {
     name: tool.name,
     title: tool.title,
     description: tool.description,
     annotations: tool.annotations,
-    inputSchema: z.toJSONSchema(tool.inputSchemaObj, { io: "input" }),
-    outputSchema: z.toJSONSchema(tool.output),
+    inputSchema: z.toJSONSchema(tool.inputSchemaObj, {
+      io: "input",
+      override: stripBounds,
+    }),
+    outputSchema: z.toJSONSchema(tool.output, { override: stripBounds }),
   };
 }

@@ -144,7 +144,9 @@ export function protocol(e: Endpoint, version: string) {
           instructions: HUB_INSTRUCTIONS,
         }
       : e.kind === "upstream"
-        ? e
+        ? e.status
+          ? { serverInfo: { name: "mcp-hub", version: "3" }, instructions: "" }
+          : e
         : meta[e.slug];
   const instructions =
     e.kind === "hub"
@@ -230,19 +232,25 @@ export function protocol(e: Endpoint, version: string) {
   ) {
     if (receipt) {
       const content = Array.isArray(value.content) ? [...value.content] : [];
-      if (external)
+      if (external) {
+        if (!content.length && value.structuredContent !== undefined)
+          content.push({
+            type: "text",
+            text: JSON.stringify(value.structuredContent),
+          });
         content.push({
           type: "text",
           text: `[call] id=${receipt.call_id} trace=${receipt.trace_id} ms=${receipt.duration_ms}`,
         });
-      else if (value.isError) {
+      } else if (value.isError) {
         const detail = JSON.parse(content[0].text);
         content[0] = {
           type: "text",
           text: JSON.stringify({
             ...detail,
-            call_id: receipt.call_id,
-            trace_id: receipt.trace_id,
+            ...(receipt.sub_calls
+              ? {}
+              : { call_id: receipt.call_id, trace_id: receipt.trace_id }),
             call_meta: receipt,
           }),
         };

@@ -1,3 +1,5 @@
+import { directInstructions } from "../../shared/wire-catalog";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { it, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 vi.mock("../../gateway/codemode/wasm", () => ({
@@ -796,7 +798,10 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     expect(
       (await send(path, { method: "POST", headers: h, body })).status,
     ).toBe(403);
+  let requests = 0;
+  let fault: number | string | object = 0;
   vi.stubGlobal("fetch", async (_raw: URL, init: RequestInit) => {
+    requests++;
     const { method, id } = JSON.parse(String(init.body));
     const h = new Headers(init.headers);
     expect(h.get("X-Key")).toBe("synthetic-secret");
@@ -817,6 +822,40 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     expect(h.get("MCP-Protocol-Version")).toBe("2025-11-25");
     if (!id) return new Response(null, { status: 202 });
     const { params } = JSON.parse(String(init.body));
+    if (method === "tools/call" && fault) {
+      if (fault === "lost") throw Error();
+      if (fault === "timeout") throw new DOMException("", "TimeoutError");
+      const invalid = { code: -32602, message: "rejected" };
+      if (fault === "bad-args")
+        return Response.json(
+          { jsonrpc: "2.0", id, error: invalid },
+          { status: 400 },
+        );
+      if (fault === "no-version") return Response.json({ id, error: invalid });
+      if (fault === "both")
+        return Response.json({
+          jsonrpc: "2.0",
+          id,
+          result: { content: [] },
+          error: invalid,
+        });
+      if (fault === "wrong-id")
+        return Response.json(
+          { jsonrpc: "2.0", id: "other", error: invalid },
+          { status: 400 },
+        );
+      if (fault === "bad-error")
+        return Response.json({ jsonrpc: "2.0", id, error: { code: -32602 } });
+      if (fault === -32602)
+        return Response.json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: fault, message: "private" },
+        });
+      if (typeof fault === "number")
+        return new Response(null, { status: fault });
+      return Response.json({ jsonrpc: "2.0", id, result: fault });
+    }
     const image = { type: "image", mimeType: "image/png", data: "YQ==" };
     const values: Record<string, object> = {
       picture: { content: [image] },
@@ -835,6 +874,11 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
         ? {
             tools: [
               ...data.tools,
+              {
+                name: "Lookup",
+                inputSchema: { type: "object" },
+                annotations: { readOnlyHint: true },
+              },
               ...["quote", "charge"].map((name) => ({
                 name,
                 inputSchema: { type: "object" },
@@ -1061,7 +1105,146 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   });
   expect(await called.text()).toContain("success");
   expect((await rpc("/mcp/demo", auth, "lookup", {})).status).toBe(401);
-  expect((await rpc("/mcp/demo", direct, "lookup", {})).status).toBe(400);
+  const before = requests;
+  for (const [name, args] of [
+    ["unknown", {}],
+    ["lookup", []],
+  ] as const) {
+    expect(
+      await (await rpc("/mcp/demo", direct, name, args)).json(),
+    ).toMatchObject({ id: 1, error: { code: -32602 } });
+  }
+  const local = await rpc("/mcp/demo", direct, "lookup", {});
+  expect(local.status).toBe(200);
+  expect(await local.json()).toMatchObject({
+    id: 1,
+    result: {
+      isError: true,
+      content: [
+        { text: expect.stringContaining("$.key") },
+        { text: expect.stringContaining("[call]") },
+      ],
+    },
+  });
+  const caught = await script(
+    "try{await hub.demo.lookup({})}catch(e){return e.code}",
+  );
+  expect(caught.structuredContent.value).toBe("INVALID_ARGUMENTS");
+  const failed = JSON.parse(
+    (await script("return hub.demo.lookup({})")).content[0].text,
+  );
+  expect(failed.receipt).toEqual({
+    started: 1,
+    succeeded: 0,
+    failed: 1,
+    unconfirmed: 0,
+  });
+  await drain();
+  expect(
+    db
+      .prepare("SELECT write_effect FROM call_logs WHERE trace_id=?")
+      .all(failed.call_meta.trace_id),
+  ).toEqual([{ write_effect: "none" }, { write_effect: "none" }]);
+  expect(requests).toBe(before);
+  for (const name of ["Lookup", "lookup"])
+    expect(
+      (await script('return hub.api("demo.' + name + '").id')).structuredContent
+        .value,
+    ).toBe("demo." + name);
+  expect(
+    (await script('return hub.api("demo.LOOKUP").items.length'))
+      .structuredContent.value,
+  ).toBe(2);
+  expect(
+    (await script('return hub.api("demo.large").notice')).structuredContent
+      .value,
+  ).toContain("tools/list");
+  for (const [status, code] of [
+    [429, "RATE_LIMITED"],
+    [-32602, "INVALID_ARGUMENTS"],
+    ["timeout", "TIMEOUT"],
+  ] as const) {
+    fault = status;
+    expect(JSON.parse((await result("quote")).content[0].text).code).toBe(code);
+    expect(
+      (await script("try{await hub.demo.quote()}catch(e){return e.code}"))
+        .structuredContent.value,
+    ).toBe(code);
+  }
+  fault = "bad-args";
+  const rejected = await result("charge");
+  expect(JSON.parse(rejected.content[0].text)).toMatchObject({
+    code: "INVALID_ARGUMENTS",
+    retryable: false,
+  });
+  const caught400 = await script(
+    "try{await hub.demo.charge()}catch(e){return e.code}",
+  );
+  expect(caught400.structuredContent.value).toBe("INVALID_ARGUMENTS");
+  await drain();
+  expect(
+    db
+      .prepare("SELECT write_effect FROM call_logs WHERE trace_id=?")
+      .all(caught400.structuredContent.call_meta.trace_id),
+  ).toEqual([{ write_effect: "none" }, { write_effect: "none" }]);
+  for (const scenario of [
+    "lost",
+    400,
+    "no-version",
+    "both",
+    "wrong-id",
+    "bad-error",
+  ]) {
+    fault = scenario;
+    const lost = JSON.parse(
+      (await script("try{await hub.demo.charge()}catch{}return 1")).content[0]
+        .text,
+    );
+    expect(lost.receipt.unconfirmed).toBe(1);
+    expect(lost.retryable).toBe(false);
+    await drain();
+    expect(
+      db
+        .prepare("SELECT write_effect FROM call_logs WHERE trace_id=?")
+        .all(lost.call_meta.trace_id),
+    ).toEqual([{ write_effect: "unknown" }, { write_effect: "unknown" }]);
+  }
+  for (const type of [
+    "unknown",
+    "text",
+    "image",
+    "audio",
+    "resource",
+    "resource_link",
+  ]) {
+    fault = { content: [{ type }] };
+    const broken = await result("other");
+    expect(JSON.parse(broken.content[0].text)).toMatchObject({
+      code: "INVALID_RESPONSE",
+      retryable: false,
+    });
+    expect(broken.content[1].text).toContain("[call]");
+  }
+  fault = { structuredContent: { ok: true } };
+  for (const v of ["2025-03-26", "2025-11-25"]) {
+    const res = await send("/mcp/demo", {
+      method: "POST",
+      headers: { ...direct, "MCP-Protocol-Version": v },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "structured" },
+      }),
+    });
+    const body = JSON.parse(await res.text()).result;
+    expect(CallToolResultSchema.parse(body).content[0]).toEqual({
+      type: "text",
+      text: '{"ok":true}',
+    });
+    expect(!!body.structuredContent).toBe(v === "2025-11-25");
+  }
+  fault = 0;
   const external = await rpc("/mcp/demo", direct, "lookup", { key: "x" });
   const call_id = external.headers.get("X-Call-Id");
   const wire = JSON.parse(await external.text()).result;
@@ -1084,6 +1267,15 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     "report_andon",
   ]);
   expect(definitions[0]).not.toHaveProperty("outputSchema");
+  expect(
+    definitions.find((t: any) => t.name === "Lookup").annotations,
+  ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+  const portal = JSON.parse(
+    await (await send(path + "/demo", { headers })).text(),
+  );
+  expect(portal.instructions.approved).toBe(
+    directInstructions("upstream", portal.approved.instructions),
+  );
   const { build, site } = await loadBuiltSite();
   const companions = build.files.get(build.url("/platform.json"));
   expect(JSON.parse(new TextDecoder().decode(companions))).toEqual(
@@ -1178,6 +1370,28 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
       spans_json: expect.stringContaining("upstream.tools/call"),
     });
   }
+  for (const status of [401, 403]) {
+    fault = status;
+    const denied = await result("charge");
+    expect(JSON.parse(denied.content[0].text)).toMatchObject({
+      code: "TOOL_NOT_ALLOWED",
+      retryable: false,
+      message: expect.stringContaining("/servers/demo"),
+    });
+    expect(blocked(await row())).toBe("AUTH_EXPIRED");
+    const count = requests;
+    expect(
+      (await result("inspect_calls")).structuredContent.calls,
+    ).toBeDefined();
+    expect(requests).toBe(count);
+    db.exec("UPDATE upstreams SET auth_status='ready'");
+    expect(
+      (await script("try{await hub.demo.charge()}catch(e){return e.code}"))
+        .structuredContent.value,
+    ).toBe("TOOL_NOT_ALLOWED");
+    db.exec("UPDATE upstreams SET auth_status='ready'");
+  }
+  fault = 0;
   for (const [set, code] of [
     ["enabled=0", "DISABLED"],
     ["enabled=1,auth_status='expired'", "AUTH_EXPIRED"],
@@ -1186,7 +1400,103 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     db.exec("UPDATE upstreams SET " + set);
     const res = await rpc("/mcp/demo", direct, "lookup", { key: "x" });
     expect(res.status).toBe(503);
-    expect(await res.text()).toContain(code);
+    expect(await res.json()).toMatchObject({
+      id: 1,
+      error: { data: { code, retryable: false } },
+    });
+    const start = requests;
+    const list = await send("/mcp/demo", {
+      method: "POST",
+      headers: direct,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }),
+    });
+    if (code === "DISABLED") {
+      expect(list.status).toBe(503);
+      expect((await rpc("/mcp/demo", direct, "inspect_calls", {})).status).toBe(
+        503,
+      );
+      continue;
+    }
+    expect(
+      JSON.parse(await list.text()).result.tools.map((t: any) => t.name),
+    ).toEqual(["inspect_calls", "report_andon"]);
+    expect(
+      (await result("inspect_calls")).structuredContent.calls,
+    ).toBeDefined();
+    expect(
+      JSON.parse(
+        await (
+          await rpc("/mcp/demo", direct, "report_andon", {
+            title: "异常",
+            summary: code,
+            outcome: "suggestion",
+          })
+        ).text(),
+      ).result.structuredContent.andon_id,
+    ).toBeTruthy();
+    expect(
+      JSON.parse(
+        await (
+          await rpc("/mcp/demo", direct, "inspect_calls", {
+            call_id: called.headers.get("X-Call-Id"),
+          })
+        ).text(),
+      ).result.isError,
+    ).toBe(true);
+    expect((await rpc("/mcp/demo", auth, "inspect_calls", {})).status).toBe(
+      401,
+    );
+    const init = await send("/mcp/demo", {
+      method: "POST",
+      headers: direct,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "init",
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25" },
+      }),
+    });
+    expect(await init.json()).toMatchObject({
+      id: "init",
+      result: {
+        serverInfo: { name: "mcp-hub" },
+        instructions: directInstructions("upstream", ""),
+      },
+    });
+    const modernDenied = await send("/mcp/demo", {
+      method: "POST",
+      headers: {
+        ...direct,
+        "MCP-Protocol-Version": version,
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "lookup",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "blocked",
+        method: "tools/call",
+        params: {
+          name: "lookup",
+          arguments: { key: "x" },
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      }),
+    });
+    expect(await modernDenied.json()).toMatchObject({
+      id: "blocked",
+      error: { data: { code, retryable: false } },
+    });
+    db.exec("UPDATE oauth_tokens SET expires_at=1 WHERE grant_id='g'");
+    expect((await rpc("/mcp/demo", direct, "inspect_calls", {})).status).toBe(
+      401,
+    );
+    db.exec(
+      "UPDATE oauth_tokens SET expires_at=9999999999999 WHERE grant_id='g'",
+    );
+    expect(requests).toBe(start);
   }
   await send(path + "/demo", { method: "DELETE", headers });
   expect(

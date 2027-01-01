@@ -127,21 +127,6 @@ export async function rpc(
       root.commit(response, 0, 0);
       return response;
     }
-    if (e.kind === "upstream" && e.status)
-      return finish(
-        Response.json(
-          {
-            jsonrpc: "2.0",
-            id,
-            error: {
-              code: -32000,
-              message: e.status,
-              data: { code: e.status, retryable: false },
-            },
-          },
-          { status: 503 },
-        ),
-      );
     const catalogStart = Date.now();
     root.telemetry.stage = "catalog";
     const access = scope(
@@ -201,6 +186,31 @@ export async function rpc(
     if (version instanceof Response) return finish(version);
     root.telemetry.span("validate", validate);
     root.version = version;
+    if (
+      e.kind === "upstream" &&
+      e.status &&
+      (e.status === "DISABLED" ||
+        (method === "tools/call" && target?.owner.kind !== "hub"))
+    )
+      return finish(
+        Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32000,
+              message:
+                e.status === "DISABLED"
+                  ? e.status
+                  : "请到 /servers/" +
+                    e.slug +
+                    (e.status === "AUTH_EXPIRED" ? " 重新连接" : " 重新审核"),
+              data: { code: e.status, retryable: false },
+            },
+          },
+          { status: 503 },
+        ),
+      );
     const wire = protocol(e, version);
     if (method !== "tools/call") {
       if (version !== modern && id == null)
@@ -211,7 +221,7 @@ export async function rpc(
       )
         return finish(
           error(
-            400,
+            version === modern ? 400 : 200,
             "此列表不接受 cursor，请省略该字段",
             id,
             undefined,
@@ -247,6 +257,7 @@ export async function rpc(
     const parent = root.call_id;
     const traceRoot = root;
     const children: Call[] = [];
+    let failedCalls: Call[] | undefined;
     const project = (value: Record<string, unknown>) => {
       const receipt = traceRoot.receipt();
       if (tool !== "run_code" || e.kind !== "hub")
@@ -254,20 +265,22 @@ export async function rpc(
       const slow = new Set(
         [...children].sort((a, b) => b.duration_ms - a.duration_ms).slice(0, 3),
       );
-      const sub_calls = children
-        .filter(
-          (c) =>
-            children.length <= 6 ||
-            c.status !== "succeeded" ||
-            c.code ||
-            c.overflow_file_id ||
-            slow.has(c),
-        )
-        .map(({ created_file_id, created_link_id, ...c }) => c);
+      const sub_calls =
+        failedCalls ??
+        children
+          .filter(
+            (c) =>
+              children.length <= 6 ||
+              c.status !== "succeeded" ||
+              c.code ||
+              c.overflow_file_id ||
+              slow.has(c),
+          )
+          .map(({ created_file_id, created_link_id, ...c }) => c);
       return wire.call(value, {
         ...receipt,
         sub_calls,
-        folded: children.length - sub_calls.length,
+        folded: failedCalls ? 0 : children.length - sub_calls.length,
       });
     };
     const platform = async (
@@ -470,6 +483,7 @@ export async function rpc(
           }
         } else throw new MetaError("未知工具，请核对工具名");
       } catch (err) {
+        if (err instanceof MetaError) failedCalls = err.receipt?.calls;
         const message =
           err instanceof MetaError
             ? err.message
@@ -497,7 +511,10 @@ export async function rpc(
                   err instanceof MetaError && retryable
                     ? err.retry_after_seconds
                     : undefined,
-                receipt: err instanceof MetaError ? err.receipt : undefined,
+                receipt:
+                  err instanceof MetaError && err.receipt
+                    ? { ...err.receipt, calls: undefined }
+                    : undefined,
                 overflow: err instanceof MetaError ? err.overflow : undefined,
               }),
             },
@@ -528,7 +545,7 @@ export async function rpc(
           traced(env, root),
           target.owner,
           tool,
-          data.params?.arguments ?? {},
+          data.params?.arguments === undefined ? {} : data.params.arguments,
           r.signal,
           id,
           project,

@@ -805,9 +805,8 @@ it("put_mark schema preserves existing kinds and only defaults new records", asy
     await check(kind ?? "note");
     await put({ mark_id, kind: "highlight" });
     await check("highlight");
-    await expect(put({ scope: "remote", mark_id })).rejects.toThrow(
-      /不支持按编号覆盖/,
-    );
+    expect(() => put({ scope: "remote", mark_id })).toThrow(/不支持按编号覆盖/);
+    await expect(handlePutMark({action:"upsert",scope:"remote",mark_id},ctx)).rejects.toThrow(/不支持按编号覆盖/);
   }
 });
 

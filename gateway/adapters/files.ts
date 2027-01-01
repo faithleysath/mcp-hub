@@ -68,7 +68,10 @@ async function saved(
             a.link_ttl_sec,
             undefined,
             signal,
-          ),
+          ).catch((error) => {
+            if (error instanceof LocalRejection) throw new Fault(error.code);
+            throw error;
+          }),
         }
       : {}),
   };

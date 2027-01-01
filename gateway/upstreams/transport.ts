@@ -1,14 +1,9 @@
+import { boundedBody } from "../../shared/crypto";
 import { z } from "zod";
 import { sql } from "../../shared/d1";
 import type { Env } from "../env";
 import { credentials, headers, blocked, lookup, type Row } from "./model";
-import {
-  custom,
-  json,
-  outbound,
-  UpstreamFailure,
-  failureReason,
-} from "./network";
+import { custom, outbound, UpstreamFailure, failureReason } from "./network";
 import { current, discover } from "./oauth";
 import { schedule } from "./review";
 import { createLeasePort } from "../policy/leases";
@@ -23,38 +18,39 @@ const envelope = z.object({
   id: z.string(),
   result: z.record(z.string(), z.unknown()),
 });
+const rpcError = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.string(),
+  error: z.object({ code: z.int(), message: z.string() }),
+  result: z.never().optional(),
+});
 export async function result(
   res: Response,
   id: string,
   telemetry?: import("../observability/telemetry").Telemetry,
 ) {
   function checked(value: unknown) {
-    if (
-      value &&
-      typeof value === "object" &&
-      "id" in value &&
-      value.id === id &&
-      "error" in value &&
-      value.error &&
-      typeof value.error === "object" &&
-      "code" in value.error &&
-      typeof value.error.code === "number"
-    ) {
-      if (telemetry) telemetry.code = String(value.error.code);
-      const code = value.error.code;
+    if (value && typeof value === "object" && "error" in value) {
+      const parsed = rpcError.safeParse(value);
+      if (!parsed.success || parsed.data.id !== id) throw Error();
+      const code = parsed.data.error.code;
+      if (telemetry) telemetry.code = String(code);
       throw new UpstreamFailure(
         "上游返回 JSON-RPC 错误" +
           (Number.isInteger(code) && code >= -32768 && code <= -32000
             ? " " + code
             : ""),
+        code === -32602 ? "INVALID_ARGUMENTS" : undefined,
       );
     }
     return envelope.safeParse(value);
   }
   const type = res.headers.get("content-type")?.split(";")[0]?.trim();
-  if (type === "application/json") {
-    const msg = checked(await json(res, 2097152));
-    if (!msg.success || msg.data.id !== id) throw Error();
+  if (type === "application/json" || res.status === 400) {
+    const msg = checked(
+      JSON.parse(new TextDecoder().decode(await boundedBody(res, 2097152))),
+    );
+    if (!res.ok || !msg.success || msg.data.id !== id) throw Error();
     return msg.data.result;
   }
   if (type !== "text/event-stream" || !res.body) throw Error();
@@ -164,7 +160,19 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
       await sql`UPDATE upstreams SET session_id=NULL,protocol_version=NULL WHERE id=${row.id} AND session_id=${h.get("MCP-Session-Id")}`
         .prepare(env.DB)
         .run();
-    if (!r.ok) throw new UpstreamFailure(method + " 返回 HTTP " + r.status);
+    if (r.status === 400 && method === "tools/call" && id)
+      return result(r, id, telemetry);
+    if (!r.ok)
+      throw new UpstreamFailure(
+        method + " 返回 HTTP " + r.status,
+        [401, 403].includes(r.status)
+          ? "TOOL_NOT_ALLOWED"
+          : r.status === 429
+            ? "RATE_LIMITED"
+            : [408, 504].includes(r.status)
+              ? "TIMEOUT"
+              : undefined,
+      );
     if (!id) {
       await r.body?.cancel();
       return {} as Record<string, unknown>;
@@ -261,6 +269,7 @@ export async function call(
   name: string,
   args: unknown,
   signal: AbortSignal,
+  onSend?: () => void,
 ) {
   const row = await lookup(env.DB, entry.slug);
   if (
@@ -281,12 +290,47 @@ export async function call(
     blocked(live)
   )
     throw Error();
+  signal.throwIfAborted();
+  onSend?.();
   const data = await c.request("tools/call", { name, arguments: args });
-  return z
-    .object({
-      content: z.array(z.record(z.string(), z.unknown())),
-      structuredContent: z.unknown().optional(),
-      isError: z.boolean().optional(),
-    })
-    .parse(data);
+  const parsed = toolResult.safeParse(data);
+  return parsed.success
+    ? parsed.data
+    : {
+        malformed: true as const,
+        executed: data.isError === false || data.isError === undefined,
+      };
 }
+const media = { mimeType: z.string(), data: z.string() };
+const block = z.discriminatedUnion("type", [
+  z.looseObject({ type: z.literal("text"), text: z.string() }),
+  z.looseObject({ type: z.literal("image"), ...media }),
+  z.looseObject({ type: z.literal("audio"), ...media }),
+  z.looseObject({
+    type: z.literal("resource_link"),
+    uri: z.string(),
+    name: z.string(),
+    mimeType: z.string().optional(),
+    size: z.number().optional(),
+    description: z.string().optional(),
+  }),
+  z.looseObject({
+    type: z.literal("resource"),
+    resource: z
+      .looseObject({
+        uri: z.string(),
+        mimeType: z.string().optional(),
+        text: z.string().optional(),
+        blob: z.string().optional(),
+      })
+      .refine((v) => v.text !== undefined || v.blob !== undefined),
+  }),
+]);
+const toolResult = z
+  .object({
+    content: z.array(block).optional(),
+    structuredContent: z.record(z.string(), z.unknown()).optional(),
+    isError: z.boolean().optional(),
+  })
+  .refine((v) => v.content !== undefined || v.structuredContent !== undefined)
+  .transform((v) => ({ ...v, content: v.content ?? [] }));

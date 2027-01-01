@@ -425,13 +425,14 @@ export const quickjs: CodeSandbox = {
       const inspect = c.unwrapResult(
         c.evalCode(`(()=>{
 const proto=Object.getPrototypeOf,own=Object.getOwnPropertyDescriptor;
-const types=[TypeError,RangeError,ReferenceError,SyntaxError];
+const types=[TypeError,RangeError,ReferenceError,SyntaxError],errorProto=Error.prototype;
 const cut=String.prototype.slice.call.bind(String.prototype.slice);
 return e=>{
 try{
 if(typeof e==="string")return "Error\\x1f"+cut(e,0,512)+"\\x1f\\x1f";
 let name="Error";const p=proto(e);
 for(let i=0;i<4;i++)if(p===types[i].prototype)name=["TypeError","RangeError","ReferenceError","SyntaxError"][i];
+if(name==="Error"&&p!==errorProto)return "";
 const read=(key,n)=>{const v=own(e,key)?.value;return typeof v==="string"?cut(v,0,n):""};
 const line=own(e,"lineNumber")?.value;
 return name+"\\x1f"+read("message",512)+"\\x1f"+read("stack",512)+"\\x1f"+(typeof line==="number"?line:"");

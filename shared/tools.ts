@@ -22,11 +22,10 @@ export const runArgs = z.strictObject({
   code: z.string().min(1),
 });
 function inputSchema(args: z.ZodObject) {
-  const { $schema, ...schema } = z.toJSONSchema(args, {
+  return z.toJSONSchema(args, {
     target: "draft-2020-12",
     io: "input",
   });
-  return schema;
 }
 const readOnly = {
   readOnlyHint: true,
@@ -40,6 +39,7 @@ export const tools = [
     annotations: readOnly,
     inputSchema: inputSchema(searchArgs),
     outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
       type: "object",
       additionalProperties: false,
       required: [
@@ -153,6 +153,7 @@ export const tools = [
     },
     inputSchema: inputSchema(runArgs),
     outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
       type: "object",
       additionalProperties: false,
       required: ["value", "logs"],

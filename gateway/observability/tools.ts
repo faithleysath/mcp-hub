@@ -9,6 +9,7 @@ import { flags } from "./telemetry";
 import { redact } from "./redact";
 import {
   AnchorUnavailable,
+  ReportFull,
   callDetails,
   createReport,
   listCalls,
@@ -102,6 +103,8 @@ async function inspect(
   const parsed = inspectArgs.safeParse(args);
   if (!parsed.success) invalid("请核对查询参数与分段名称");
   const q = parsed.data;
+  if (q.call_id && (q.trace_id || q.before !== undefined))
+    invalid("call_id 不能与 trace_id 或 before 同传");
   if (q.offset !== undefined && !q.section)
     invalid("offset 仅配合 section 使用");
   if (q.section) {
@@ -114,8 +117,14 @@ async function inspect(
     if (!segment) missing("未找到该原文分段，请核对调用编号与分段名");
     return { segment };
   }
-  if (!q.call_id)
-    return { calls: (await listCalls(db, ctx, q)).map(callSummary) };
+  if (!q.call_id) {
+    const limit = Math.min(q.limit ?? 20, 100);
+    const rows = await listCalls(db, ctx, q, true);
+    return {
+      calls: rows.slice(0, limit).map(callSummary),
+      next_before: rows.length > limit ? rows[limit - 1]!.seq : null,
+    };
+  }
   const row = await callDetails(db, ctx, q.call_id);
   if (!row) missing("未找到调用，请核对编号和入口");
   const sizes = JSON.parse(String(row.sizes_json ?? "{}"));
@@ -267,7 +276,9 @@ export async function executePlatformTool(
   );
   const report = await createReport(db, ctx, input).catch((err) => {
     if (err instanceof AnchorUnavailable)
-      invalid("关联调用不可用或安灯已满，请核对入口、编号和未结记录");
+      invalid("关联编号无效或跨入口，可省略 call_ids 或在 /mcp 关联");
+    if (err instanceof ReportFull)
+      invalid("未结安灯已满，请先关闭已处理的记录");
     throw err;
   });
   const matches = report.error_fingerprint

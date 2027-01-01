@@ -5,7 +5,7 @@ import {
 import definitions from "../../catalog/tools.json";
 import { adapters } from "../../gateway/adapters";
 import { fixture, auth, oauth } from "./db";
-import { Ajv } from "ajv";
+import { Ajv2020 as Ajv } from "ajv/dist/2020.js";
 import { readFileSync } from "node:fs";
 import { it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -113,6 +113,25 @@ it.each([
   expect(e.code).toBe("INVALID_ARGUMENTS");
   expect(e.message).toContain(message);
   expect(e.message).not.toContain("SECRET");
+});
+it("redacts short session assignments in guest errors while preserving argument hints", async () => {
+  for (const key of [
+    "sid_tt",
+    "sessionKey",
+    "authKey",
+    "x-auth-key",
+    "jwtId",
+  ]) {
+    const error = await run('throw new Error("' + key + '=a7b")').catch(
+      (e) => e,
+    );
+    expect(error.message).toContain("脚本主动抛错");
+    expect(error.message).not.toContain("a7b");
+  }
+  for (const hint of ['mode="mall"', 'view="items"', "book_id=123"])
+    await expect(
+      run("throw new Error(" + JSON.stringify(hint) + ")"),
+    ).rejects.toThrow(hint);
 });
 it("reports only bounded script frames and safe guest messages", async () => {
   const error = await run('function parse(){throw new Error("没有匹配的章节")}\nparse()').catch(e=>e);
@@ -264,11 +283,11 @@ it("describes every enabled service and keeps scoped searches tool-specific", ()
       expect(missing.notice?.includes(label)).toBe(enabled);
     }
   }
-  for (const query of ["临时储物柜", "按需"])
-    expect(search({ service: "files", query }).total).toBe(0);
-  expect(
-    search({ service: "files", query: "file storage" }).items.map((t) => t.id),
-  ).toEqual(["files.list_files"]);
+  expect(search({ service: "files", query: "按需" }).total).toBe(0);
+  for (const query of ["临时储物柜", "file storage"])
+    expect(search({ service: "files", query }).total).toBe(
+      search({ service: "files" }).total,
+    );
   expect(search({ service: "files", query: "撤销短链" }).items[0]?.id).toBe(
     "files.revoke_link",
   );
@@ -1957,7 +1976,9 @@ it("freezes the failure receipt before a concurrent write settles", async ({
       succeeded: 0,
       failed: 1,
       unconfirmed: 1,
-      calls: [
+    },
+    call_meta: {
+      sub_calls: [
         { tool: "files.put_file", status: "unconfirmed", code: "INTERRUPTED" },
         { tool: "files.list_files", status: "failed", code: "BUSY" },
       ],

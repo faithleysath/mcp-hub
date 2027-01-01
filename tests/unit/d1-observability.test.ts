@@ -1,3 +1,4 @@
+import { executePlatformTool } from "../../gateway/observability/tools";
 import { readFileSync } from "node:fs";
 vi.mock("../../gateway/codemode/wasm", () => ({
   default: Reflect.construct(WebAssembly.Module, [
@@ -117,6 +118,24 @@ it("logs authenticated failures, control, discovery and swallowed failures only 
     "tools/list",
     "request",
   ]);
+  const inspect = (args: object) =>
+    executePlatformTool(DB, owner, "inspect_calls", args, new Set());
+  const call_id = String(calls[0]!.id);
+  expect(await inspect({ limit: 1 })).toMatchObject({
+    next_before: calls[0]!.seq,
+    calls: [{ call_id }],
+  });
+  expect(await inspect({ before: calls[0]!.seq })).toMatchObject({
+    next_before: null,
+    calls: [{ call_id: calls[1]!.id }, { call_id: calls[2]!.id }],
+  });
+  for (const args of [{ before: 1 }, { trace_id: calls[0]!.trace_id }])
+    await expect(inspect({ call_id, ...args })).rejects.toMatchObject({
+      code: "INVALID_ARGUMENTS",
+    });
+  expect(await inspect({ call_id, section: "args", limit: 1 })).toMatchObject({
+    segment: { excerpt: false, next_offset: 1, total: expect.any(Number) },
+  });
   const discovery = await readSegment(DB, owner, {
     call_id: String(calls[0]!.id),
     field: "discovery",
@@ -426,6 +445,18 @@ it("evicts only closed reports at capacity and admits distinct reports without c
   await expect(
     createReport(DB, owner, { ...report, title: "full" }, now),
   ).rejects.toThrow();
+  const submit = (extra: object) =>
+    executePlatformTool(
+      DB,
+      owner,
+      "report_andon",
+      { ...report, title: "full", ...extra },
+      new Set(),
+    );
+  await expect(submit({})).rejects.toThrow(/已满/);
+  await expect(submit({ call_ids: ["c_0123456789ab"] })).rejects.toThrow(
+    /call_ids/,
+  );
   await updateReport(DB, String(second.id), { status: "closed" }, null);
   await createReport(DB, owner, { ...report, title: "next" }, now);
   expect(await readReport(DB, owner, String(second.id))).toBeNull();

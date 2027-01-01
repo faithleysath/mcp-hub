@@ -97,12 +97,17 @@ export function blocked(r: Row) {
     return "REVIEW_REQUIRED";
   return null;
 }
-const hints = z.looseObject({
-  readOnlyHint: z.boolean().default(false),
-  destructiveHint: z.boolean().default(true),
-  idempotentHint: z.boolean().default(false),
-  openWorldHint: z.boolean().default(true),
-});
+const hints = z
+  .looseObject({
+    readOnlyHint: z.boolean().default(false),
+    destructiveHint: z.boolean().optional(),
+    idempotentHint: z.boolean().default(false),
+    openWorldHint: z.boolean().default(true),
+  })
+  .transform((h) => ({
+    ...h,
+    destructiveHint: h.destructiveHint ?? !h.readOnlyHint,
+  }));
 const schema = z.record(z.string(), z.unknown());
 export const snapshot = z
   .object({

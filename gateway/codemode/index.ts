@@ -57,8 +57,8 @@ function resolve<T>(items: T[], name: string, key: (item: T) => string) {
   return matches[0];
 }
 const aliases: Record<string, string> = {
-  files: "临时储物柜 文件暂存 file storage",
-  "tomato-novel": "番茄小说 fanqie novel",
+  files: "临时储物柜 文件 文件暂存 file storage",
+  "tomato-novel": "番茄 番茄小说 fanqie novel",
   bilibili: "b站",
   "netease-music": "网易云 cloudmusic wyy",
 };
@@ -112,13 +112,30 @@ export function search(
     /^[a-z]{3,}s$/.test(term) && !term.endsWith("ss")
       ? term.slice(0, -1)
       : term;
+  const aliasesFor = (slug: string) => [
+    fold(slug),
+    ...fold(
+      searchServices.get(slug)?.names ??
+        access.entries?.find((e) => e.slug === slug)?.name ??
+        "",
+    ).split(/\s+/),
+  ];
+  const redundant = a.service ? aliasesFor(a.service) : [];
   const terms = fold(a.query ?? "")
     .split(/\s+/)
-    .filter(Boolean);
+    .filter((term) => term && !redundant.includes(term));
   const exact = terms.length === 1 ? terms[0] : undefined;
-  const platform = platformTools.find((t) =>
-    [t.name, "hub." + t.name].includes(fold(a.tool ?? exact ?? "")),
-  );
+  const intent = terms.join("").replaceAll("_", "");
+  const feedback =
+    !a.service &&
+    /^(?:安灯|投诉|工具(?:故障|问题|反馈)|反馈工具|问题反馈|摩擦|缺少能力|能力缺口|(?:report)?(?:bug|andon))$/.test(
+      intent,
+    );
+  const platformName = fold(a.tool ?? exact ?? "").replace(/^hub\./, "");
+  const platform =
+    ["run_code", "search_tools", ...platformTools.map((t) => t.name)].find(
+      (n) => n === platformName,
+    ) ?? (/^(查调用|调用日志)$/.test(intent) ? "inspect_calls" : undefined);
   const matches = (source: string, term: string) =>
     /^[a-z0-9_]+$/.test(term)
       ? source
@@ -130,15 +147,22 @@ export function search(
                 word.split("_").some((part) => stem(part) === stem(term))),
           )
       : source.includes(term);
-  // A redundant service prefix may accompany a tool query, but cannot match a whole service.
-  if (a.service && terms.length > 1 && terms[0] === fold(a.service))
-    terms.shift();
+  const exactId =
+    a.tool &&
+    a.service &&
+    definitions.find(
+      (t) =>
+        t.service === a.service &&
+        t.name === a.tool &&
+        access.allowed.has(t.id),
+    );
   // Only fall back to broad metadata when no tool matches directly.
   type Match = { t: DiscoveryTool; rank: number };
   const direct: Match[] = [],
     related: Match[] = [];
   for (const t of definitions) {
     if (
+      (exactId && t !== exactId) ||
       !access.allowed.has(t.id) ||
       (a.service && fold(a.service) !== fold(t.service)) ||
       (a.tool && fold(a.tool) !== fold(t.id) && fold(a.tool) !== fold(t.name))
@@ -173,7 +197,7 @@ export function search(
     const rank =
       exact === fold(t.id) || exact === name
         ? 5
-        : exact === slug
+        : exact === slug || (exact && aliasesFor(t.service).includes(exact))
           ? 4
           : name
                 .split("_")
@@ -186,11 +210,24 @@ export function search(
               : terms.some((term) => matches(primary, term))
                 ? 1
                 : 0;
-    (extra.length ? related : direct).push({ t, rank });
+    const words = primary.split(/\s+/);
+    const bonus =
+      rank >= 4
+        ? 0
+        : (exact && service.metadata.split(/\s+/).includes(exact) ? 0.25 : 0) +
+          (terms.some((term) => words.includes(term)) ? 0.5 : 0) +
+          (terms.some((term) => fold(t.title).includes(term)) ? 0.125 : 0);
+    (extra.length ? related : direct).push({ t, rank: rank + bonus });
   }
   const precise = direct.filter((m) => m.rank >= 4);
   const found = (
-    platform ? [] : precise.length ? precise : direct.length ? direct : related
+    platform || feedback
+      ? []
+      : precise.length
+        ? precise
+        : direct.length
+          ? direct
+          : related
   ).sort((a, b) => b.rank - a.rank);
   const total = found.length,
     offset = Number(a.cursor ?? 0);
@@ -200,13 +237,8 @@ export function search(
       undefined,
       "INVALID_ARGUMENTS",
     );
-  const intent = terms.join("").replaceAll("_", "");
-  const feedback =
-    /^(?:安灯|投诉|工具(?:故障|问题)|摩擦|缺少能力|能力缺口|(?:report)?(?:bug|andon))$/.test(
-      intent,
-    );
   const notice = platform
-    ? platform.name + " 已是顶层工具，可直接调用。"
+    ? platform + " 已是顶层工具，可直接调用。"
     : feedback
       ? "记录本平台工具问题或改进建议可用顶层 report_andon，查调用用 inspect_calls。"
       : intent === "反馈" && !a.service
@@ -323,10 +355,27 @@ function discover(input: unknown, access: Scope, telemetry?: Telemetry) {
     telemetry,
   );
   if (tool) {
+    if (page.total > 1)
+      return {
+        ...page,
+        notice: "请按大小写选择完整工具 ID。 " + (page.notice ?? ""),
+      };
     const item = page.items[0];
-    return item && page.shared_types
-      ? { ...item, shared_types: page.shared_types }
-      : (item ?? null);
+    return item
+      ? {
+          ...item,
+          ...(page.shared_types ? { shared_types: page.shared_types } : {}),
+          ...(page.notice
+            ? {
+                notice:
+                  page.notice +
+                  " 完整定义见 /mcp/" +
+                  service +
+                  " 的 tools/list。",
+              }
+            : {}),
+        }
+      : null;
   }
   return page;
 }
@@ -589,6 +638,15 @@ export async function run(
           }
           if (response.inlineError?.noWrite) writes.delete(call);
           if (
+            response.inlineError &&
+            ((response.inlineError.noWrite && e.slug === "files") ||
+              (e.kind === "upstream" &&
+                (!writes.has(call) || response.inlineError.executed)))
+          ) {
+            const { code, hint } = response.inlineError;
+            throw new ToolError(code + ": " + (hint ?? reasons[code]), code);
+          }
+          if (
             response.inlineError?.reason ||
             response.inlineError?.hint ||
             response.inlineError?.noWrite
@@ -724,7 +782,10 @@ export async function run(
               ? err
               : undefined;
           if (err instanceof ToolError) err.call_id = id;
-          if (writes.has(call)) {
+          if (
+            writes.has(call) &&
+            !(e.kind === "upstream" && response?.inlineError?.executed)
+          ) {
             call.code =
               known?.code ?? (signal.aborted ? "TIMEOUT" : "TOOL_UNAVAILABLE");
             if (

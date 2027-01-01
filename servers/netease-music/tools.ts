@@ -821,7 +821,7 @@ export const tools = [
     title: "账号状态与撤回快照",
     description:
       "查看本人绑定状态、会员、歌单统计和可撤回的曲目变更。尚未连接或授权已过期时，请将 connect_url 发给用户以重新连接。查他人主页用 get_catalog_entity。",
-    openWorld: false,
+    openWorld: true,
     input: z.strictObject({
       include_profile: z
         .boolean()

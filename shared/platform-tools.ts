@@ -72,7 +72,7 @@ export const inspectArgs = z.strictObject({
     .min(1)
     .max(32768)
     .optional()
-    .describe("调用列表条数或分段读取字符数"),
+    .describe("调用列表最多 100 条，分段读取最多 32768 字符"),
 });
 export const reportArgs = z.strictObject({
   title: z
@@ -150,13 +150,19 @@ const detail = summary.extend({
   upstream_code: z.string().nullable().describe("上游错误编号"),
 });
 const inspectOutput = z.strictObject({
+  next_before: z
+    .int()
+    .nullable()
+    .optional()
+    .describe("下一页传给 before，末页为空"),
   calls: z.array(summary).optional().describe("按序号倒序排列的调用"),
   call: detail.optional().describe("调用详情"),
   segment: z
     .strictObject({
       text: str("原文片段"),
       next_offset: z.int().nullable().describe("续读字符位置，末段为空"),
-      total: num("原文字符总数"),
+      excerpt: z.boolean().describe("存储时是否已截断"),
+      total: num("当前可读存储文本的字符总数"),
     })
     .optional()
     .describe("分段内容"),

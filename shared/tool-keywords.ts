@@ -42,26 +42,26 @@ const labels = {
   "files.fetch_file":
     "下载 抓取 拉取 远程链接 导入 入库 公开地址 download fetch url https",
   "files.put_file":
-    "暂存文件 上传文件 保存文本 暂存文本 图片保存 直存 file upload put save text base64",
+    "暂存文件 上传 上传文件 保存文本 暂存文本 图片保存 直存 file upload put save text base64",
   "files.create_upload":
     "创建上传 分步上传 预上传 大文件上传 直传地址 create upload reserve",
   "files.complete_upload": "确认上传 完成上传 上传入库 complete finish upload",
   "files.list_links": "有效短链 分享列表 外链总览 list links",
   "files.list_files": "文件列表 储物柜列表 查找文件 list files storage",
   "files.get_file":
-    "查看文件 预览文件 读取文本 文件信息 get read file preview text image",
+    "查看文件 预览 预览文件 读取文本 文件信息 get read file preview text image",
   "files.get_status":
     "储物柜容量 剩余空间 文件配额 直传状态 storage quota capacity status",
   "files.update_file":
     "文件续期 延长保留 改名 追加文本 修改类型 rename append text update extend retention expire",
   "files.delete_files": "批量删除 删除文件 清空文件 delete remove file",
   "files.create_link":
-    "分享 文件 创建短链 分享链接 下载链接 签发短链 share download link url",
+    "分享 文件 短链 创建短链 分享链接 下载链接 签发短链 share download link url",
   "files.revoke_link": "撤销分享 撤销短链 吊销链接 撤销链接 revoke link",
   "bilibili.echo": "哔哩哔哩 B站 占位 回显 连通性 测试 ping",
   "netease-music.recognize_track":
     "听歌识曲 录音 原声 指纹 音频 identify fingerprint",
-  "netease-music.search_music": "搜歌 热搜 批量 联想 song",
+  "netease-music.search_music": "搜歌 热搜 歌词 批量 联想 song",
   "netease-music.discover_music": "排行榜 新歌 精选 曲风 标签",
   "netease-music.get_track": "播放 试听 歌词 百科 翻唱 音质 lyrics",
   "netease-music.get_playlist": "歌单 过滤 心动 加入时间 playlist tracks",

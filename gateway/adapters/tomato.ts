@@ -332,7 +332,9 @@ function failure(
     code = e.code;
     message =
       accountHint("tomato-novel", e.opts.reason) ??
-      (safeDiagnostic(e.safeMessage) || fallback(failureCode(code)));
+      (e instanceof TomatoInputError
+        ? e.safeMessage
+        : safeDiagnostic(e.safeMessage) || fallback(failureCode(code)));
     retryable = e.retryable;
     retryAfter = e.retryAfterSec;
     trace = e.opts.trace ?? [];
@@ -376,7 +378,13 @@ function failure(
         refresh_attempted: true,
         refreshed: false,
         force_refresh: false,
-        local_only: c.tool === "search_library",
+        local_only:
+          c.tool === "search_library" ||
+          (c.tool === "put_mark" &&
+            !!c.data.params.arguments &&
+            typeof c.data.params.arguments === "object" &&
+            "scope" in c.data.params.arguments &&
+            c.data.params.arguments.scope === "local"),
         refresh_error_code: code,
         upstream_trace: sanitizeTrace(trace),
         upstream_api_ids: TOOL_API_IDS[c.tool] ?? [],

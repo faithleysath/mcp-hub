@@ -69,11 +69,14 @@ function connect(s: Service) {
     link,
   );
 }
+export function destructiveRisk(annotations: Tool["annotations"]) {
+  return !annotations?.readOnlyHint && (annotations?.destructiveHint ?? true);
+}
 function tool(t: Tool, flag: boolean, open: () => void) {
   const row = el("details", "", "tool" + (flag ? " flagged" : "")),
     head = el("summary", "", "tool-title");
   const read = t.annotations?.readOnlyHint,
-    risk = t.annotations?.destructiveHint ?? true,
+    risk = destructiveRisk(t.annotations),
     mode = el("span", read ? "只读" : "写入", risk ? "mode risk" : "mode");
   mode.prepend(icon(risk ? "risk" : read ? "eye" : "pen", 15));
   head.append(
@@ -414,10 +417,12 @@ function detail(api: Api, initial: Service, wall: HTMLElement) {
         rows.querySelector<HTMLElement>(".tool[open]")?.dataset.tool;
       const snapshot = latest ? s.latest : s.approved;
       const tools = snapshot?.tools ?? [];
-      info.hidden = !snapshot?.instructions;
       info.replaceChildren(
         info.querySelector("summary")!,
-        box("instructions", snapshot?.instructions ?? ""),
+        box(
+          "instructions",
+          latest ? s.instructions.latest : s.instructions.approved,
+        ),
       );
       rows.replaceChildren(
         ...tools.map((t) =>

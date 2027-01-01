@@ -1,7 +1,20 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { apiClient, state, type Service } from "./ticket";
-import { approvedLabel, changedText, reviewFailure } from "./upstreams";
+import {
+  approvedLabel,
+  changedText,
+  reviewFailure,
+  destructiveRisk,
+} from "./upstreams";
 import { saveDisabled } from "./upstream-editor";
+it("marks only potentially destructive writes as risky", () => {
+  expect(destructiveRisk({ readOnlyHint: true, destructiveHint: true })).toBe(
+    false,
+  );
+  expect(destructiveRisk({ readOnlyHint: true })).toBe(false);
+  expect(destructiveRisk({ destructiveHint: false })).toBe(false);
+  expect(destructiveRisk(undefined)).toBe(true);
+});
 it("renders historical sync failures in Chinese and preserves specific diagnostics", () => {
   const failure = (last_sync_error: string) =>
     reviewFailure({ last_sync_error } as Service);

@@ -202,6 +202,15 @@ const jobSummary = z.strictObject({
   last_error_code: z.string().nullable().describe("最近一次失败的分类码"),
 });
 
+function branch(ctx: z.RefinementCtx) {
+  return (key: string, message: string) =>
+    ctx.addIssue({
+      code: "custom",
+      path: [key],
+      message,
+      params: { branch: true },
+    });
+}
 export const tools = [
   readTool({
     name: "search_books",
@@ -364,6 +373,31 @@ export const tools = [
         ),
       ...pageInput,
       force_refresh: forceInput,
+    }).superRefine((a, ctx) => {
+      const issue = branch(ctx);
+      if (a.mode === "rank" && !a.cell_id)
+        issue(
+          "cell_id",
+          '榜单需提供 cell_id，请从 discover_catalog(mode="mall") 的 rank_cards 中选择',
+        );
+      if (a.mode === "category_books" && !a.selection?.category_id)
+        issue("selection", "请从 categories 选择 selection");
+      if (
+        a.mode !== "rank" &&
+        [
+          a.cell_gender,
+          a.list_gender,
+          a.genre_tab,
+          a.algo_type,
+          a.rank_sub_info_id,
+        ].some((x) => x !== undefined)
+      )
+        issue("mode", "子榜参数仅用于 rank");
+      if (
+        a.mode !== "category_books" &&
+        [a.query_gender, a.book_status, a.sort_by].some((x) => x !== undefined)
+      )
+        issue("mode", "分类筛选仅用于 category_books");
     }),
     output: z.strictObject({
       mode: z.string().describe("实际执行的查询分支"),
@@ -500,6 +534,25 @@ export const tools = [
       offset: pageInput.offset.describe("跳过的相似书数。"),
       limit: pageInput.limit.describe("每页相似书数。"),
       force_refresh: forceInput,
+    }).superRefine((a, ctx) => {
+      const issue = branch(ctx);
+      if (a.view === "resolve_link") {
+        if (!a.url) issue("url", "解析链接需填写 url");
+      } else if (a.view === "short_story") {
+        if (!a.post_id) issue("post_id", "短篇需填写 post_id");
+      } else if (
+        !a.book_id &&
+        !(a.view === "author" && a.author_id) &&
+        !(a.view === "short_url" && a.url)
+      )
+        issue(
+          "book_id",
+          a.view === "author"
+            ? "需提供 author_id 或 book_id"
+            : a.view === "short_url"
+              ? "需提供 url 或 book_id"
+              : "请提供 book_id",
+        );
     }),
     output: z.strictObject({
       view: z.string().describe("实际返回的资料分支"),
@@ -1236,7 +1289,7 @@ export const tools = [
       book_id: idStr
         .optional()
         .describe(
-          "书评需提供书号。段评和回复可从本地章节补全书号。",
+          "书评、delete_comment 和 delete_reply 需提供 book_id（本地章节可补全）。段评和回复可从本地章节补全书号。",
         ),
       item_id: idStr
         .optional()
@@ -1285,6 +1338,24 @@ export const tools = [
       parent_comment_id: idStr
         .optional()
         .describe("删除回复时填写待删回复所属父评论的编号。"),
+    }).superRefine((a, ctx) => {
+      const issue = branch(ctx);
+      const required = {
+        add_book_review: ["text"],
+        add_para_comment: ["item_id", "para_index", "text"],
+        add_reply: ["item_id", "reply_to_comment_id", "reply_to_user_id", "text"],
+        react: ["object_id", "reaction"],
+        delete_comment: ["comment_id"],
+        delete_reply: ["parent_comment_id", "reply_id"],
+      } as const;
+      if (
+        ["add_book_review", "delete_comment", "delete_reply"].includes(a.action) &&
+        !a.book_id &&
+        !a.item_id
+      )
+        issue("book_id", a.action==="add_book_review" && !a.text ? "请提供 book_id 和 text" : "请提供 book_id");
+      for (const key of required[a.action])
+        if (a[key] === undefined) issue(key, "请提供 " + key);
     }),
     output: z.strictObject({
       action: z.string().describe("实际执行的操作分支"),
@@ -1432,7 +1503,7 @@ export const tools = [
     title: "查询阅读进度",
     description:
       '查询阅读进度。all 同步近期精确位置，book 未命中时自动按单书补查，结果中的 precision 区分段落级与章节级。查不到不代表未读，可用 view="read_chapters" 查已读章节。',
-    openWorld: false,
+    openWorld: true,
     input: z.strictObject({
       view: z
         .enum(["all", "book", "read_chapters", "books", "read_stat_detail"])
@@ -1486,7 +1557,7 @@ export const tools = [
       "确认后上传单书阅读位置，可能覆盖原进度。成功后按阅读时间更新本地副本，核对用 get_progress。",
     idempotent: false,
     destructive: true,
-    openWorld: false,
+    openWorld: true,
     confirmation: "caller",
     input: z.strictObject({
       book_id: idStr.optional().describe("章节所属书号，本地已有章节时可省略。"),
@@ -1647,6 +1718,27 @@ export const tools = [
         .max(10)
         .optional()
         .describe("检索标签。"),
+    }).superRefine((a, ctx) => {
+      const issue = branch(ctx);
+      if (a.action === "delete") {
+        if (!a.mark_id) issue("mark_id", "删除需提供 mark_id");
+        return;
+      }
+      if (a.scope === "local") {
+        if (!a.mark_id && !a.book_id && !a.item_id)
+          issue("book_id", "新建标注需提供 book_id");
+        return;
+      }
+      if (a.mark_id) issue("mark_id", "远端仅支持新建，不支持按编号覆盖，请省略 mark_id");
+      if (a.tags?.length) issue("tags", "远端不支持 tags");
+      if (!a.item_id) issue("item_id", "远端新建需提供 item_id");
+      if (a.para_index === undefined && !a.quote_text?.trim())
+        issue("para_index", "需提供 para_index 或 quote_text");
+      const note = a.note_text?.trim() ?? "";
+      if ((a.kind ?? "note") === "note") {
+        if (!note || [...note].length > 500)
+          issue("note_text", "远端笔记需填写 1 至 500 字");
+      } else if (note) issue("note_text", "仅远端笔记接受 note_text");
     }),
     output: z.strictObject({
       action: z.string().describe("实际执行的操作分支"),
@@ -1718,7 +1810,7 @@ export const tools = [
     title: "账号与书库状态",
     description:
       "查看账号连接、同步和备份时间、索引占用与归档进度。尚未连接或授权过期时，将 account.connect_url 发给用户以便重连。",
-    openWorld: false,
+    openWorld: true,
     input: z.strictObject({
       book_id: idStr.optional().describe("指定书号可查看该书详情。"),
       verify_account: z
@@ -1842,6 +1934,10 @@ export const tools = [
         .boolean()
         .default(false)
         .describe("只有确认要清空正文和索引时，才将此项设为 true。"),
+    }).superRefine((a, ctx) => {
+      const issue = branch(ctx);
+      if (a.action === "purge_book_bodies" && !a.confirm_purge)
+        issue("confirm_purge", "清空前请确认并将 confirm_purge 设为 true");
     }),
     output: z.strictObject({
       action: z.string().describe("实际执行的操作分支"),
