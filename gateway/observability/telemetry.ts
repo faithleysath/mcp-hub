@@ -19,6 +19,7 @@ export class Telemetry {
     offset_ms: number;
     duration_ms: number;
     pacing_ms?: number;
+    memory_hit?: boolean;
   }[] = [];
   read = 0;
   written = 0;

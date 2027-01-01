@@ -800,31 +800,27 @@ export async function run(
             err instanceof MetaError || err instanceof ToolError
               ? err
               : undefined;
-          if (err instanceof ToolError) err.call_id = id;
+          if (known) known.call_id = id;
           if (
             writes.has(call) &&
             !(e.kind === "upstream" && response?.inlineError?.executed)
           ) {
             call.code =
               known?.code ?? (signal.aborted ? "TIMEOUT" : "TOOL_UNAVAILABLE");
-            if (
-              call.overflow_file_id &&
-              err instanceof ToolError &&
-              err.overflow
-            )
-              throw new MetaError(
-                err.message,
-                undefined,
-                err.code,
-                undefined,
-                false,
-                err.overflow,
-              );
-            throw new MetaError(
+            const overflow =
+              call.overflow_file_id && err instanceof ToolError
+                ? err.overflow
+                : undefined;
+            const failure = new MetaError(
               known?.message ?? "写入响应异常",
               undefined,
               call.code,
+              undefined,
+              !overflow,
+              overflow,
             );
+            failure.call_id = id;
+            throw failure;
           }
           if (!signal.aborted && call.status !== "succeeded") {
             call.status = "failed";
@@ -928,7 +924,7 @@ export async function run(
         writeWarning(c.tool, c.status === "succeeded", access.allowed),
       ),
     );
-    throw new MetaError(
+    const failure = new MetaError(
       [error, ...checks].join(" "),
       receipt,
       signal.aborted ? "TIMEOUT" : (known?.code ?? "TOOL_UNAVAILABLE"),
@@ -936,6 +932,8 @@ export async function run(
       replaySafe,
       known?.overflow,
     );
+    if (!signal.aborted && known?.call_id) failure.call_id = known.call_id;
+    throw failure;
   } finally {
     stop.abort();
   }

@@ -392,7 +392,7 @@ async function ensureDirectory(
 ) {
   const book = await ctx.db
     .prepare(
-      "SELECT creation_status,toc_md5,toc_fetched_at,toc_item_ids IS NOT NULL AS published FROM tomato_books WHERE book_id = ?",
+      "SELECT creation_status,toc_md5,toc_fetched_at,toc_item_ids IS NOT NULL AS published, CASE WHEN toc_item_ids IS NULL THEN EXISTS(SELECT 1 FROM tomato_chapters c WHERE c.book_id=tomato_books.book_id) END AS legacy FROM tomato_books WHERE book_id = ?",
     )
     .bind(bookId)
     .first<{
@@ -400,17 +400,12 @@ async function ensureDirectory(
       toc_fetched_at: number;
       toc_md5: string;
       published: number;
+      legacy: number;
     }>();
   let published = !!book?.published;
   let tocMd5 = book?.toc_md5;
   const windowSec = bookWindowSec(book?.creation_status);
-  const usable =
-    published ||
-    (!requireMembers &&
-      !!(await ctx.db
-        .prepare("SELECT 1 FROM tomato_chapters WHERE book_id = ? LIMIT 1")
-        .bind(bookId)
-        .first()));
+  const usable = published || (!requireMembers && !!book?.legacy);
   const freshLocal =
     usable &&
     !force &&
@@ -490,28 +485,35 @@ export async function handleGetDirectory(
       bookId,
       args.force_refresh,
     );
+    const members = sql`(SELECT toc_item_ids FROM tomato_books WHERE book_id=${bookId})`;
+    const fields = sql`c.item_id,c.chapter_order,c.title,c.volume_name,c.active_r2_key,c.word_count,c.active_char_count,c.active_para_count,c.body_fetched_at,c.upstream_version,c.body_source_version`;
+    const limit = args.limit ?? 50,
+      offset = args.offset ?? 0;
+    // Drive lookups from the published order. A chapter reassigned to another
+    // book must be absent from both the total and the page.
     const source = published
-      ? sql`FROM json_each((SELECT toc_item_ids FROM tomato_books WHERE book_id=${bookId})) m JOIN tomato_chapters c ON c.item_id=m.value WHERE c.book_id=${bookId}`
+      ? sql`FROM json_each(${members}) m CROSS JOIN tomato_chapters c ON c.item_id=m.value AND c.book_id=${bookId}`
       : sql`FROM tomato_chapters c WHERE c.book_id=${bookId}`;
-    const order = published ? sql`m.key` : sql`chapter_order,item_id`;
-    const counts =
-      await sql`SELECT COUNT(*) AS n, COUNT(active_r2_key) AS archived ${source}`
-        .prepare(ctx.db)
-        .first<{ n: number; archived: number }>();
-    const rows =
-      await sql`SELECT item_id,chapter_order,title,volume_name,active_r2_key,word_count,active_char_count,active_para_count,body_fetched_at,upstream_version,body_source_version ${source} ORDER BY ${order} LIMIT ${args.limit ?? 50} OFFSET ${args.offset ?? 0}`
-        .prepare(ctx.db)
-        .all<Record<string, unknown>>();
-    const chapters = rows.results.map(directoryEntry);
+    const [stats, rows] = await ctx.db.batch<Record<string, unknown>>([
+      (published
+        ? sql`SELECT COUNT(*) AS n, COUNT(c.active_r2_key) AS archived ${source}`
+        : sql`SELECT COUNT(*) AS n, (SELECT COUNT(*) FROM tomato_chapters WHERE book_id=${bookId} AND active_r2_key IS NOT NULL) AS archived ${source}`
+      ).prepare(ctx.db),
+      sql`SELECT ${fields} ${source} ORDER BY ${published ? sql`m.key` : sql`c.chapter_order,c.item_id`} LIMIT ${limit} OFFSET ${offset}`.prepare(
+        ctx.db,
+      ),
+    ]);
+    const counts = stats!.results[0]!;
+    const chapters = rows!.results.map(directoryEntry);
     while (chapters.length > 1 && jsonBytes(chapters) > 18000) chapters.pop();
-    const totalN = counts?.n ?? 0;
+    const totalN = Number(counts.n);
     const hasMore = (args.offset ?? 0) + chapters.length < totalN;
     return {
       mode,
       book_id: bookId,
       toc_md5: tocMd5 || undefined,
       total_chapters: totalN,
-      archived_chapters: counts?.archived ?? 0,
+      archived_chapters: Number(counts.archived),
       chapters,
       returned: chapters.length,
       has_more: hasMore,

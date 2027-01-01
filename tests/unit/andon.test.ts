@@ -204,6 +204,213 @@ it("builds safe SQL literals and wrangler CLI invocations", () => {
   );
 });
 
+it("derives private friction hints in read-only mode without flagging ordinary pages or a single typo", async () => {
+  const { db } = fixture();
+  let seq = 0;
+  const add = async (
+    id: string,
+    args: object = {},
+    file = "",
+    error = "",
+    parent: string | null = null,
+    ms = 10,
+    read = 0,
+  ) => {
+    const n = ++seq;
+    const tool = "file_id" in args ? "get_file" : "echo";
+    db.prepare(
+      `INSERT INTO call_logs(id,seq,parent_id,trace_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,duration_ms,req_bytes,res_bytes,created_at,d1_rows_read,delivery_status)
+ VALUES(?,?,?,'t',?,?,'/mcp','oauth','g','test',?,200,?,?,0,0,?,?,'ok')`,
+    ).run(
+      id,
+      n,
+      parent,
+      tool === "echo" ? "ai" : "files",
+      tool,
+      error ? "error" : "ok",
+      error || null,
+      ms,
+      n * 100,
+      read,
+    );
+    const packed = await pack(JSON.stringify(args));
+    const spans = [
+      { stage: "adapter", offset_ms: 0, duration_ms: ms },
+      { stage: "tomato.http.public", offset_ms: 0, duration_ms: 10 },
+    ];
+    db.prepare(
+      "INSERT INTO call_payloads(call_id,seq,args_gz,spans_json,overflow_files_json,sizes_json,stored_bytes,created_at) VALUES(?,?,?,?,?,'{}',1,1)",
+    ).run(
+      id,
+      n,
+      new Uint8Array(packed.blob),
+      JSON.stringify(spans),
+      JSON.stringify(file ? [file] : []),
+    );
+  };
+  await add("once", { offset: 0 }, "private_file");
+  await add("p1", { offset: 1 });
+  await add("p2", { offset: 2 });
+  await add("typo", { file_id: "private_file" }, "", "INVALID_ARGUMENTS");
+  await add("abandon", { offset: 4 }, "private_other");
+  await add("retry1", { offset: 4 });
+  await add("retry2", { offset: 4 });
+  await add("spill", { offset: 6 }, "private_failed");
+  await add("read", { file_id: "private_failed" }, "", "TIMEOUT");
+  await add("parent", {}, "", "REQUEST_FAILED");
+  await add("child", {}, "", "", "parent", 6000, 40000);
+  db.exec("PRAGMA query_only=ON");
+  const { output } = await runAndon(
+    parseArgs(["friction", "--local"]),
+    (sql) => db.prepare(sql).all() as Record<string, unknown>[],
+  );
+  expect(output).not.toMatch(/private_|once|typo|p1|p2/);
+  expect(JSON.parse(output).notice).toMatch(/\S/);
+  expect(
+    JSON.parse(output)
+      .hints.map((h: { signal: string }) => h.signal)
+      .sort(),
+  ).toEqual([
+    "child_ok_parent_failed",
+    "d1_rows_read",
+    "overflow_possible_abandonment",
+    "overflow_read_failed",
+    "overflow_repeated_fetch",
+    "unexplained_ms",
+  ]);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM andon_reports").get()?.n).toBe(
+    0,
+  );
+  db.close();
+});
+
+it("links root-only spills to child ranges and distinguishes text recovery from metadata", async () => {
+  const { db, DB } = fixture();
+  const { payload } = await import("../../gateway/observability/payload");
+  const { Telemetry } = await import("../../gateway/observability/telemetry");
+  let seq = 0;
+  async function record(
+    id: string,
+    args: object,
+    parent: string | null = null,
+    file = "",
+    stage = "",
+  ) {
+    const tool =
+      "code" in args ? "run_code" : "file_id" in args ? "get_file" : "echo";
+    const service =
+      tool === "run_code" ? "hub" : tool === "get_file" ? "files" : "ai";
+    const n = ++seq;
+    db.prepare(
+      `INSERT INTO call_logs(id,seq,parent_id,trace_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,duration_ms,req_bytes,res_bytes,created_at,failure_stage,delivery_status,overflow_state)
+ VALUES(?,?,?,?,?,?,'/mcp','oauth','g','test',?,200,?,10,0,0,?,?,?,?)`,
+    ).run(
+      id,
+      n,
+      parent,
+      parent ?? id,
+      service,
+      tool,
+      stage ? "error" : "ok",
+      stage === "timeout" ? "TIMEOUT" : stage ? "INVALID_ARGUMENTS" : null,
+      n * 100,
+      stage || null,
+      file ? "overflow" : "ok",
+      file ? "saved" : "none",
+    );
+    const t = new Telemetry();
+    if (file) t.overflow.push(file);
+    await (
+      await payload(
+        DB,
+        id,
+        t,
+        args,
+        undefined,
+        undefined,
+        n * 100,
+        tool === "run_code",
+      )
+    ).run();
+  }
+  async function page(id: string, offset: number, file = "") {
+    await record(
+      id,
+      { code: "return " + JSON.stringify("private_script_" + id) },
+      null,
+      file,
+    );
+    await record(id + "-child", { offset }, id);
+  }
+  await page("once", 0, "private_page");
+  await page("next", 1);
+  await page("last", 2);
+  await page("repeat", 3, "private_repeated");
+  await page("again", 3);
+  await page("twice", 3);
+  await record(
+    "script",
+    { code: "return 'private_constant'" },
+    null,
+    "private_script",
+  );
+  await record("script2", { code: "return 'private_constant'" });
+  await record("script3", { code: "return 'private_constant'" });
+  for (const name of ["failed", "recovered"]) {
+    const file_id = "private_" + name;
+    await page(name, name === "failed" ? 4 : 5, file_id);
+    await record(name + "-head", { file_id, mode: "text", offset: 0 });
+    await record(
+      name + "-tail",
+      { file_id, mode: "text", offset: 50 },
+      null,
+      "",
+      "timeout",
+    );
+    await record(name + "-meta", { file_id, mode: "meta" });
+    if (name === "recovered")
+      await record("retry", { file_id, mode: "text", offset: 50 });
+  }
+  for (const stage of ["runtime_parse", "child_validation", "compile", ""]) {
+    const id = stage || "complete";
+    await record(id, { code: "return 1" }, null, "", stage);
+    await record(id + "-read", { file_id: "private_input", mode: "text" }, id);
+    if (stage === "child_validation")
+      await record("invalid", {}, id, "", "validation");
+  }
+  db.exec("PRAGMA query_only=ON");
+  const { output } = await runAndon(
+    parseArgs(["friction", "--local"]),
+    (sql) => db.prepare(sql).all() as Record<string, unknown>[],
+  );
+  expect(output).not.toContain("private_");
+  const { hints } = JSON.parse(output);
+  expect(hints).toEqual([
+    {
+      signal: "overflow_repeated_fetch",
+      call_ids: ["repeat", "again", "twice"],
+    },
+    {
+      signal: "overflow_possible_abandonment",
+      call_ids: ["repeat", "again", "twice"],
+    },
+    {
+      signal: "overflow_repeated_fetch",
+      call_ids: ["script", "script2", "script3"],
+    },
+    {
+      signal: "overflow_possible_abandonment",
+      call_ids: ["script", "script2", "script3"],
+    },
+    { signal: "overflow_read_failed", call_ids: ["failed", "failed-tail"] },
+    {
+      signal: "child_ok_parent_failed",
+      call_ids: ["runtime_parse", "runtime_parse-read"],
+    },
+  ]);
+  db.close();
+});
+
 it("lists, shows decompressed evidence with failure/workaround diff, exports to /tmp, closes and reopens against real schema", async () => {
   const { db } = fixture();
   const runner = (sqlText: string) =>

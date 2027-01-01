@@ -195,6 +195,114 @@ async function fixture(
     throw err;
   }
 }
+it("workerd: separates authenticated probes, script errors, child validation and successful spills", async () => {
+  const { mf, oauth, db, rpc } = await fixture();
+  try {
+    const get = (method: string) =>
+      mf.dispatchFetch(origin + "/mcp", { method, headers: oauth("/mcp") });
+    const log = async (res: {
+      headers: { get(name: string): string | null };
+    }) => {
+      const id = res.headers.get("X-Call-Id");
+      const read = () =>
+        db
+          .prepare(
+            "SELECT status,http_status,failure_stage,error_fingerprint,flags,meta_json,overflow_state,delivery_status FROM call_logs WHERE id=?",
+          )
+          .bind(id)
+          .first();
+      await expect.poll(read).not.toBeNull();
+      return (await read()) as any;
+    };
+    expect((await mf.dispatchFetch(origin + "/mcp")).status).toBe(401);
+    expect(
+      (
+        await mf.dispatchFetch(origin + "/mcp", {
+          headers: { Origin: "https://invalid.example" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      await db.prepare("SELECT count(*) FROM call_logs").first("count(*)"),
+    ).toBe(0);
+    const probe = await get("GET");
+    expect(probe.status).toBe(405);
+    expect(probe.headers.get("Allow")).toBe("POST");
+    expect(await log(probe)).toMatchObject({
+      status: "ok",
+      http_status: 405,
+      failure_stage: null,
+      error_fingerprint: null,
+      flags: 0,
+    });
+    expect(await log(await get("PUT"))).toMatchObject({
+      status: "error",
+      failure_stage: "upstream_gate",
+      error_fingerprint: expect.any(String),
+      flags: 0,
+    });
+    expect((await log(await get("GET"))).flags).toBe(0);
+    const bad = await log(await get("POST"));
+    expect(bad.status).toBe("error");
+    expect(bad.flags & 2).toBe(2);
+    const run = async (code: string) =>
+      log(await rpc("/mcp", {}, "run_code", { code }));
+    const compile = await run("return )");
+    const parse = await run('return JSON.parse("private-marker")');
+    const child = await run(
+      'return await hub.tomato_novel.post_community({action:"add_book_review"})',
+    );
+    expect([
+      compile.failure_stage,
+      parse.failure_stage,
+      child.failure_stage,
+    ]).toEqual(["compile", "runtime_parse", "child_validation"]);
+    expect(
+      new Set([compile, parse, child].map((r) => r.error_fingerprint)).size,
+    ).toBe(3);
+    expect(JSON.parse(child.meta_json).failed_child).toEqual({
+      tool: "tomato-novel.post_community",
+      code: "INVALID_ARGUMENTS",
+    });
+    expect(JSON.stringify(parse)).not.toContain("private-marker");
+    const caught = "try{await hub.ai.echo({})}catch{};";
+    expect(await run(caught + "return 1")).toMatchObject({
+      status: "ok",
+      failure_stage: null,
+      error_fingerprint: null,
+    });
+    const missing = await run(
+      caught + 'await hub.files.get_file({file_id:"f_0123456789ab"})',
+    );
+    expect(JSON.parse(missing.meta_json).failed_child).toEqual({
+      tool: "files.get_file",
+      code: "NOT_FOUND",
+    });
+    const big = 'await hub.tomato_novel.search_books({query:"BIG",limit:50})';
+    const overflow = await run(big);
+    expect(overflow).toMatchObject({
+      failure_stage: "delivery",
+      delivery_status: "failed",
+      error_fingerprint: expect.any(String),
+    });
+    const later = await run(caught + big);
+    expect(later.error_fingerprint).toBe(overflow.error_fingerprint);
+    expect(JSON.parse(later.meta_json).failed_child).toEqual({
+      tool: "tomato-novel.search_books",
+      code: "RESULT_TOO_LARGE",
+    });
+    expect(await run('return "x".repeat(45000)')).toMatchObject({
+      status: "ok",
+      failure_stage: null,
+      error_fingerprint: null,
+      overflow_state: "saved",
+      delivery_status: "overflow",
+    });
+  } finally {
+    await mf.dispose();
+  }
+});
+
 it.each(["tomato-novel", "files", "ai", "bilibili", "netease-music"])("workerd: %s discovery detail pages stay within the structured budget", async (service) => {
   const { mf, rpc } = await fixture();
   try {
@@ -2103,7 +2211,7 @@ it("workerd: QuickJS attachment, size and execution limits", async () => {
     expect(error).toMatchObject({
       code: "RESULT_TOO_LARGE",
       overflow: { file_id: expect.stringMatching(/^f_/) },
-      call_meta: { sub_calls: [{ overflow_file_id: error.overflow.file_id }] },
+      call_meta: { sub_calls: [{ status:"succeeded", overflow_file_id: error.overflow.file_id }] },
     });
 
     const queued = await run(

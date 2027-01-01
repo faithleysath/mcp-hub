@@ -92,7 +92,7 @@ function d1FromSqlite(db: DatabaseSync) {
       db.exec("BEGIN");
       try {
         const out: any[] = [];
-        for (const s of stmts) out.push(await s.run());
+        for (const s of stmts) out.push(await s.all());
         db.exec("COMMIT");
         return out;
       } catch (e) {
@@ -240,11 +240,50 @@ it("keeps device keys and chapter text out of DO SQLite", async () => {
   const h = makeHarness();
   // Read chapter body via protocol RPC: decrypted body returned, never stored in DO SQLite.
   const chRes = await h.runtime.invokeMethod({
+    trace: { trace_id: "t", call_id: "c" },
     target: "pub",
     method: "readChapter",
     args: ["7422707296066604094", "7777777777777777777"],
   });
   expect(chRes.ok).toBe(true);
+  expect(chRes.doTelemetry?.phases).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ stage: "device.lookup", memory_hit: false }),
+      expect.objectContaining({
+        stage: "device.lock",
+        duration_ms: expect.any(Number),
+      }),
+      expect.objectContaining({
+        stage: "device.register",
+        duration_ms: expect.any(Number),
+      }),
+    ]),
+  );
+  const warm = await h.runtime.invokeMethod({
+    target: "pub",
+    method: "readChapter",
+    args: ["7422707296066604094", "7777777777777777777"],
+    trace: { trace_id: "t", call_id: "c" },
+  });
+  expect(warm.doTelemetry?.phases).toContainEqual(
+    expect.objectContaining({ stage: "device.lookup", memory_hit: true }),
+  );
+  expect(JSON.stringify(warm.doTelemetry)).not.toContain(CHAPTER_MARK);
+  const usr = await h.runtime.invokeMethod(
+    {
+      target: "usr",
+      method: "shelfList",
+      args: ["shelf", {}],
+      trace: { trace_id: "t", call_id: "c" },
+    },
+    userSessionPorts(h.accounts, 1),
+  );
+  expect(usr.doTelemetry?.phases).toContainEqual(
+    expect.objectContaining({
+      stage: "session",
+      duration_ms: expect.any(Number),
+    }),
+  );
   expect(JSON.stringify((chRes as any).value)).toContain(CHAPTER_MARK);
 
   const dev = await (h.runtime as any).getDevice(

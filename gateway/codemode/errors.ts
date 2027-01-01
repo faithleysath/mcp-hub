@@ -13,6 +13,7 @@ export type Call = {
   code?: FailureCode;
 };
 export class MetaError extends Error {
+  call_id?: string;
   constructor(
     message: string,
     readonly receipt?: {

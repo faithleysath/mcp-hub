@@ -30,7 +30,9 @@ export type ReportStatus = (typeof reportStatuses)[number];
 export type CloseStatus = (typeof closeStatuses)[number];
 export type SegmentField = (typeof segmentFields)[number];
 
+import { friction, frictionSql } from "../gateway/observability/friction";
 export type AndonCommand =
+  | { kind: "friction"; local: boolean }
   | {
       kind: "list";
       local: boolean;
@@ -206,9 +208,9 @@ function takeValue(argv: string[], index: number, flag: string): string {
 
 export function parseArgs(argv: string[]): AndonCommand {
   const sub = argv[0];
-  if (!sub || !["list", "show", "close", "reopen"].includes(sub))
+  if (!sub || !["list", "friction", "show", "close", "reopen"].includes(sub))
     fail(
-      "用法: andon.ts <list|show|close|reopen> ...（状态: open|investigating|resolved|closed|duplicate）",
+      "用法: andon.ts <list|friction|show|close|reopen> ...（状态: open|investigating|resolved|closed|duplicate）",
     );
   let local = false;
   const positionals: string[] = [];
@@ -239,6 +241,11 @@ export function parseArgs(argv: string[]): AndonCommand {
     for (const key of options.keys())
       if (!allowed.includes(key)) fail(`未知参数 ${key}`);
   };
+  if (sub === "friction") {
+    rejectUnknown([]);
+    if (positionals.length) fail("friction 不接受位置参数");
+    return { kind: "friction", local };
+  }
   if (sub === "list") {
     rejectUnknown(["--status", "--limit"]);
     if (positionals.length) fail("list 不接受位置参数");
@@ -623,6 +630,14 @@ export async function runAndon(
   run: D1Runner = runWranglerD1,
   now = Date.now(),
 ): Promise<{ output: string; exported?: string }> {
+  if (cmd.kind === "friction")
+    return {
+      output: JSON.stringify(
+        await friction(run(frictionSql, cmd.local)),
+        null,
+        2,
+      ),
+    };
   if (cmd.kind === "list") {
     const rows = run(buildListSql(cmd.status, cmd.limit), cmd.local);
     return { output: JSON.stringify(rows, null, 2) };

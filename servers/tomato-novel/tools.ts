@@ -2065,4 +2065,5 @@ export type TomatoHandlerOutcome<N extends ToolName> = {
   data: ToolData<N>;
   trace: string[];
   refreshErrorCode?: string | null;
+  enrich?: "skipped" | "failed" | "partial" | "ok";
 };

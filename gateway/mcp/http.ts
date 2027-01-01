@@ -122,6 +122,8 @@ export async function rpc(
     root.telemetry.stage = "upstream_gate";
     if (e.kind === "upstream") root.telemetry.upstreamHash = e.hash;
     if (r.method !== "POST") {
+      if (r.method === "GET" && url.pathname === "/mcp")
+        root.telemetry.details.probe = true;
       cors.set("Allow", "POST");
       const response = new Response(null, { status: 405, headers: cors });
       root.commit(response, 0, 0);
@@ -486,6 +488,24 @@ export async function rpc(
         } else throw new MetaError("未知工具，请核对工具名");
       } catch (err) {
         if (err instanceof MetaError) failedCalls = err.receipt?.calls;
+        const child =
+          err instanceof MetaError
+            ? failedCalls?.find((c) => c.call_id === err.call_id)
+            : undefined;
+        if (child?.code) {
+          if (child.code === "RESULT_TOO_LARGE")
+            root.telemetry.deliveryFailed = true;
+          root.telemetry.stage =
+            child.code === "INVALID_ARGUMENTS"
+              ? "child_validation"
+              : child.code === "RESULT_TOO_LARGE"
+                ? "delivery"
+                : "child";
+          root.telemetry.details.failed_child = {
+            tool: child.tool,
+            code: child.code,
+          };
+        }
         const message =
           err instanceof MetaError
             ? err.message

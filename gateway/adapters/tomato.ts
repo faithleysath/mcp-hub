@@ -39,6 +39,7 @@ type AdapterCall = {
   body: Uint8Array;
 };
 
+import { gaps } from "../observability/gaps";
 import { flags } from "../observability/telemetry";
 function remoteApi(
   stub: TomatoRuntimeRpc,
@@ -52,40 +53,62 @@ function remoteApi(
         get(_t, prop) {
           if (typeof prop !== "string") return undefined;
           return async (...args: unknown[]) => {
-            const res = await stub.invokeMethod(
-              {
-                target,
-                method: prop,
-                args,
-                ...(trace
-                  ? {
-                      trace: {
-                        trace_id: trace.trace_id,
-                        call_id: trace.call_id,
-                      },
-                    }
-                  : {}),
-              },
-              target === "usr" ||
-                (prop === "discover" &&
-                  args[0] === "mall" &&
-                  (args[1] as { personalized?: boolean })?.personalized)
-                ? session
-                : undefined,
-            );
             const t = trace?.telemetry;
+            const began = Date.now();
+            const res = await stub
+              .invokeMethod(
+                {
+                  target,
+                  method: prop,
+                  args,
+                  ...(trace
+                    ? {
+                        trace: {
+                          trace_id: trace.trace_id,
+                          call_id: trace.call_id,
+                        },
+                      }
+                    : {}),
+                },
+                target === "usr" ||
+                  (prop === "discover" &&
+                    args[0] === "mall" &&
+                    (args[1] as { personalized?: boolean })?.personalized)
+                  ? session
+                  : undefined,
+              )
+              .finally(() => t?.span("tomato.rpc", began));
             if (t && res.doTelemetry) {
-              t.details.device_slots = res.doTelemetry.slots;
-              t.span(
-                "tomato.do." + prop,
-                Date.now() - res.doTelemetry.duration_ms,
+              const timing = res.doTelemetry;
+              const elapsed = Date.now() - began;
+              const offsetBase = began - t.started;
+              const transit = Math.max(0, elapsed - timing.duration_ms);
+              const base = offsetBase + transit;
+              t.spans.push(
+                {
+                  stage: "tomato.rpc.residual",
+                  offset_ms: offsetBase,
+                  duration_ms: transit,
+                },
+                {
+                  stage: "tomato.do." + prop,
+                  offset_ms: base,
+                  duration_ms: timing.duration_ms,
+                },
               );
-              for (const record of res.doTelemetry.lanes) {
-                const offset =
-                  Date.now() -
-                  t.started -
-                  res.doTelemetry.duration_ms +
-                  record.offset_ms;
+              const first = t.spans.length;
+              for (const phase of timing.phases) {
+                t.spans.push({
+                  duration_ms: phase.duration_ms,
+                  ...(phase.memory_hit === undefined
+                    ? {}
+                    : { memory_hit: phase.memory_hit }),
+                  stage: "tomato." + phase.stage,
+                  offset_ms: base + phase.offset_ms,
+                });
+              }
+              for (const record of timing.lanes) {
+                const offset = base + record.offset_ms;
                 t.spans.push(
                   {
                     stage: "tomato.queue." + record.lane,
@@ -101,12 +124,27 @@ function remoteApi(
                 );
                 if (record.status !== undefined) t.status = record.status;
               }
+              for (const gap of gaps(
+                timing.duration_ms,
+                t.spans
+                  .slice(first)
+                  .map((s) => ({ ...s, offset_ms: s.offset_ms - base })),
+              )) {
+                t.spans.push({
+                  stage: "tomato.do.residual",
+                  offset_ms: base + gap.offset_ms,
+                  duration_ms: gap.duration_ms,
+                });
+              }
             }
             if (res.ok) return res.value;
             if (t) {
               t.stage = "tomato.do";
               if (res.httpStatus !== undefined) t.status = res.httpStatus;
-              if (res.upstreamCode !== undefined)
+              if (
+                res.upstreamCode !== undefined &&
+                /^-?\d{1,10}$/.test(String(res.upstreamCode))
+              )
                 t.code = String(res.upstreamCode);
             }
             throw new TomatoError(res.code, res.safeMessage, {
@@ -130,8 +168,16 @@ function remoteApi(
 function sanitizeTrace(trace: string[]): string[] {
   return trace
     .filter((t) => typeof t === "string" && t.length <= 80)
-    .map((t) => t.replace(/[^A-Za-z0-9:_-]/g, ""))
-    .filter((t) => /^API-\d+:/.test(t))
+    .flatMap((t) => {
+      const match = /^(API-\d{3}):(.+)$/.exec(t);
+      if (!match) return [];
+      const status = match[2]!;
+      return /^-?\d{1,10}$/.test(status) ||
+        status === "NETWORK" ||
+        Object.hasOwn(reasons, status.toUpperCase())
+        ? [t]
+        : [match[1] + ":UNKNOWN"];
+    })
     .slice(0, 64);
 }
 
@@ -248,7 +294,7 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
         ),
       verifyAccount: () => verifyTomato(env),
     };
-    const { data, trace, refreshErrorCode } = await executeTomatoTool(
+    const { data, trace, refreshErrorCode, enrich } = await executeTomatoTool(
       def.name,
       parsed.data,
       ctx,
@@ -269,7 +315,18 @@ export async function tomato(c: AdapterCall): Promise<ToolResponse> {
       (meta["dev.isok/tomato"].degraded || meta["dev.isok/tomato"].stale)
     )
       env.trace.telemetry.flags |= flags.degraded;
-    meta["dev.isok/tomato"].upstream_trace = sanitizeTrace(trace);
+    const info = meta["dev.isok/tomato"];
+    info.upstream_trace = sanitizeTrace(trace);
+    if (
+      info.source === "local_mixed" &&
+      (trace.length || !structuredContent.freshness.cached)
+    ) {
+      info.refresh_attempted = true;
+      info.refreshed = !info.stale && !info.degraded && !refreshErrorCode;
+    }
+    if (enrich) info.extra = { enrich };
+    if (tool === "list_shelf" && info.stale && refreshErrorCode)
+      info.extra = { preserved: true };
     if (env.trace?.telemetry)
       env.trace.telemetry.details.tomato = meta["dev.isok/tomato"];
     const headers = {
@@ -393,6 +450,8 @@ function failure(
     },
   };
   if (meta) meta["dev.isok/tomato"].refresh_error_code = code;
+  if (c.env.trace?.telemetry)
+    c.env.trace.telemetry.details.tomato = result._meta["dev.isok/tomato"];
   const response: ToolResponse = Response.json(
     { jsonrpc: "2.0", id: c.id, result },
     { headers },

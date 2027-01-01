@@ -12,10 +12,13 @@ export type UserSessionPorts = Required<
 >;
 export type MethodRpcResult = {
   doTelemetry?: {
-    trace_id: string;
-    call_id: string;
     duration_ms: number;
-    slots: number[];
+    phases: {
+      stage: "device.lock" | "device.register" | "device.lookup" | "session";
+      offset_ms: number;
+      duration_ms: number;
+      memory_hit?: boolean;
+    }[];
     lanes: {
       pacing_ms: number;
       lane: string;

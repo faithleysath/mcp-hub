@@ -111,15 +111,18 @@ export async function executeTomatoTool<N extends ToolName>(
   }
   const {
     _trace,
+    _enrich,
     [refreshReason]: refreshErrorCode,
     ...data
   } = raw as Record<string, unknown> & {
     [refreshReason]?: string | null;
     _trace?: string[];
+    _enrich?: TomatoHandlerOutcome<N>["enrich"];
   };
   return {
     data: data as ToolData<N>,
     ...(refreshErrorCode !== undefined ? { refreshErrorCode } : {}),
+    ...(_enrich ? { enrich: _enrich } : {}),
     trace: Array.isArray(_trace) ? _trace : [],
   };
 }

@@ -91,7 +91,7 @@ function sqliteD1(db: DatabaseSync): D1Database {
       db.exec("BEGIN");
       try {
         const out = [];
-        for (const s of stmts) out.push(await s.run());
+        for (const s of stmts) out.push(await s.all());
         db.exec("COMMIT");
         return out;
       } catch (e) {
@@ -184,6 +184,164 @@ async function boundAdapter() {
   );
   return { ...h, bind };
 }
+it("enriches the known query page before newer unknown books", async () => {
+  const { env, raw, invokeMethod } = await boundAdapter();
+  raw.exec(
+    "UPDATE tomato_books SET title='',author='match' WHERE book_id='123'",
+  );
+  invokeMethod
+    .mockResolvedValueOnce({
+      ok: true,
+      value: {
+        json: {
+          code: 0,
+          data: {
+            book_shelf_info_all: [
+              { book_id: "456", modify_time: 2 },
+              { book_id: "123", modify_time: 1 },
+            ],
+          },
+        },
+        trace: ["API-123:0"],
+      },
+    } as any)
+    .mockResolvedValueOnce({
+      ok: true,
+      value: {
+        json: {
+          code: 0,
+          data: {
+            detail_list: [
+              { book_id: "123", book_name: "filled", author: "match" },
+            ],
+          },
+        },
+        trace: ["API-130:0"],
+      },
+    } as any);
+  const { result } = await (
+    await callAdapter(env, "list_shelf", {
+      query: "match",
+      limit: 1,
+      force_refresh: true,
+    })
+  ).json<any>();
+  expect(invokeMethod).toHaveBeenCalledTimes(2);
+  expect((invokeMethod.mock.calls as any)[1][0].args).toEqual([
+    "enrich",
+    { books: [{ book_id: "123", item_id: "0" }] },
+  ]);
+  expect(result.structuredContent).toMatchObject({
+    total: 1,
+    items: [{ book_id: "123", title: "filled" }],
+  });
+  expect(result._meta["dev.isok/tomato"].extra.enrich).toBe("ok");
+});
+it("limits shelf enrichment, records partial refresh and preserves a warm mirror", async () => {
+  const { env, invokeMethod } = await boundAdapter();
+  const { Telemetry } = await import("../../gateway/observability/telemetry");
+  const telemetry = new Telemetry();
+  env.trace = { trace_id: "t", call_id: "c", telemetry };
+  const stub = env.TOMATO_RUNTIME!.get(env.TOMATO_RUNTIME!.idFromName("id"));
+  const write = vi.fn((stub as any).runAccount);
+  (env.TOMATO_RUNTIME as any).get = () => ({ ...stub, runAccount: write });
+  const books = Array.from({ length: 80 }, (_, i) => ({
+    book_id: String(1000 + i),
+    modify_time: i,
+  }));
+  const main = {
+    ok: true,
+    value: {
+      json: { code: 0, data: { book_shelf_info_all: books } },
+      trace: ["API-123:0"],
+    },
+    doTelemetry: {
+      duration_ms: 30,
+      lanes: [],
+      phases: [{ stage: "session", offset_ms: 1, duration_ms: 2 }],
+    },
+  };
+  invokeMethod
+    .mockResolvedValueOnce(main as any)
+    .mockResolvedValueOnce({
+      ok: true,
+      value: {
+        json: {
+          code: 0,
+          data: {
+            detail_list: [
+              { book_id: "1079", book_name: "sample", author: "a" },
+            ],
+          },
+        },
+        trace: ["API-130:0"],
+      },
+    } as any);
+  const call = async (args: object) =>
+    ((await (await callAdapter(env, "list_shelf", { ...args })).json()) as any)
+      .result;
+  const cold = await call({ limit: 30 });
+  expect(cold._meta["dev.isok/tomato"]).toMatchObject({
+    refresh_attempted: true,
+    refreshed: true,
+    extra: { enrich: "partial" },
+    upstream_trace: ["API-123:0", "API-130:0"],
+  });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(invokeMethod).toHaveBeenCalledTimes(2);
+  const requested = (invokeMethod.mock.calls as any)[1][0].args[1].books;
+  expect(requested).toHaveLength(20);
+  expect(requested[0].book_id).toBe("1079");
+  expect(telemetry.spans.map((s) => s.stage)).toEqual(
+    expect.arrayContaining([
+      "tomato.rpc",
+      "tomato.rpc.residual",
+      "tomato.do.residual",
+      "tomato.session",
+    ]),
+  );
+  expect(JSON.stringify(telemetry.spans)).not.toMatch(
+    /sample|1079|cookie|secret/i,
+  );
+  const warm = await call({ query: "absent" });
+  expect(warm.structuredContent).toMatchObject({
+    total: 0,
+    search_scope: expect.stringMatching(/\S/),
+  });
+  expect(warm._meta["dev.isok/tomato"].refresh_attempted).toBe(false);
+  invokeMethod.mockResolvedValueOnce(main as any);
+  const empty = await call({ query: "absent", force_refresh: true });
+  expect(invokeMethod).toHaveBeenCalledTimes(3);
+  expect(empty._meta["dev.isok/tomato"].extra.enrich).toBe("skipped");
+  expect(empty.structuredContent.search_scope).toEqual(
+    warm.structuredContent.search_scope,
+  );
+  invokeMethod
+    .mockResolvedValueOnce(main as any)
+    .mockResolvedValueOnce({
+      ok: false,
+      code: "TIMEOUT",
+      trace: ["API-130:timeout"],
+    } as any);
+  const partial = await call({ force_refresh: true });
+  expect(partial._meta["dev.isok/tomato"]).toMatchObject({
+    refreshed: true,
+    extra: { enrich: "failed" },
+    upstream_trace: ["API-123:0", "API-130:timeout"],
+  });
+  invokeMethod.mockResolvedValueOnce({
+    ok: false,
+    code: "TIMEOUT",
+    trace: ["API-123:timeout"],
+  } as any);
+  expect(
+    (await call({ force_refresh: true }))._meta["dev.isok/tomato"],
+  ).toMatchObject({
+    refresh_attempted: true,
+    refreshed: false,
+    extra: { preserved: true },
+  });
+});
 it.each([99, 100, 101])(
   "binding isolation replaces old paragraph progress with chapter summary at %i",
   async (ts) => {

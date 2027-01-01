@@ -131,7 +131,8 @@ export function recorder(
         if (committed) return;
         committed = true;
         const { tool, service, args, version } = this;
-        const error = code !== undefined || failed || !res.ok;
+        const probe = t.details.probe === true && res.status === 405;
+        const error = code !== undefined || failed || (!probe && !res.ok);
         const reason = error ? failureCode(code ?? res.status) : null;
         const status =
           reason === "TIMEOUT"
@@ -156,7 +157,15 @@ export function recorder(
               : t.stage
             : null;
           const fp = failed
-            ? await fingerprint(service, tool, stage, reason, t.status, t.code)
+            ? await fingerprint(
+                service,
+                tool,
+                stage,
+                reason,
+                t.status,
+                t.code,
+                ...(t.details.failed_child ? [t.details.failed_child] : []),
+              )
             : null;
           const outcome = t.outcome(!!error);
           if (duration >= 108000 || (!parent && count >= 30))
@@ -171,7 +180,7 @@ export function recorder(
           const stmt =
             sql`INSERT INTO call_logs(id,trace_id,parent_id,service,tool,endpoint,auth_kind,credential_id,auth_label,status,http_status,error_code,error_message,cache_status,duration_ms,req_bytes,res_bytes,args_preview,created_at,entry_mode,mcp_version,build_version,upstream_hash,worker_colo,isolate_cold_start,failure_stage,upstream_status,upstream_code,error_fingerprint,overflow_state,execution_status,delivery_status,write_effect,flags,regression_of,d1_rows_read,d1_rows_written,meta_json)
  VALUES(${id},${trace},${parent},${service},${tool},${endpoint},${auth.kind},${auth.id},${label},${status},${res.status},${reason},${reason?.toLowerCase().replaceAll("_", " ") ?? null},${cache === "hit" || cache === "miss" ? cache : "bypass"},${duration},${req},${size},${preview(args)},${time},${mode},${version ?? null},${build},${t.upstreamHash ?? null},${colo ?? null},${Number(first && !parent)},${stage},${t.status ?? null},${t.code ?? null},${fp},${t.overflow.length ? "saved" : "none"},${outcome.execution_status},${outcome.delivery_status},${outcome.write_effect},
- ${t.flags} | coalesce((SELECT CASE WHEN status!='ok' OR delivery_status='failed' THEN ${flags.retry} ELSE 0 END FROM call_logs WHERE credential_id=${auth.id} AND service=${service} AND tool=${tool} AND endpoint=${endpoint} AND created_at BETWEEN ${time - 30000} AND ${time} ORDER BY created_at DESC,seq DESC LIMIT 1),0),
+ ${t.flags} | CASE WHEN ${Number(probe)} THEN 0 ELSE coalesce((SELECT CASE WHEN status!='ok' OR delivery_status='failed' THEN ${flags.retry} ELSE 0 END FROM call_logs WHERE credential_id=${auth.id} AND service=${service} AND tool=${tool} AND endpoint=${endpoint} AND created_at BETWEEN ${time - 30000} AND ${time} AND json_extract(meta_json,'$.probe') IS NOT 1 ORDER BY created_at DESC,seq DESC LIMIT 1),0) END,
  (SELECT r.id FROM andon_reports r WHERE r.error_fingerprint=${fp} AND r.status='resolved'
  AND r.resolved_version<>${build} AND r.resolved_at<${time}
  AND ((r.endpoint<>'/mcp' AND r.endpoint=${endpoint}) OR (r.endpoint='/mcp' AND ${endpoint}=(

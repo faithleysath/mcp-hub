@@ -173,17 +173,29 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   private async getDevice(
     kind: "maicy" | "j3",
     signal: AbortSignal,
+    record?: (
+      stage: "device.lock" | "device.register" | "device.lookup",
+      start: number,
+      hit?: boolean,
+    ) => void,
   ): Promise<RuntimeDevice> {
     const cancelledError = () =>
       new TomatoError("INTERRUPTED", "Request cancelled", {
         retryable: true,
       });
     if (signal?.aborted) throw cancelledError();
+    const lookup = Date.now();
     for (const slot of [0, 1]) {
       const dev = this.deviceMem.get(`${kind}:${slot}`);
-      if (dev) return dev;
+      if (dev) {
+        record?.("device.lookup", lookup, true);
+        return dev;
+      }
     }
+    record?.("device.lookup", lookup, false);
+    const queued = Date.now();
     return this.withDeviceLock(async () => {
+      record?.("device.lock", queued);
       if (signal?.aborted) throw cancelledError();
       for (const slot of [0, 1]) {
         const dev = this.deviceMem.get(`${kind}:${slot}`);
@@ -201,7 +213,12 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       for (const openSlot of openSlots) {
         if (signal?.aborted) throw cancelledError();
         try {
-          return await this.registerSlot(kind, openSlot, signal);
+          const began = Date.now();
+          try {
+            return await this.registerSlot(kind, openSlot, signal);
+          } finally {
+            record?.("device.register", began);
+          }
         } catch (e) {
           if (
             signal?.aborted ||
@@ -315,8 +332,20 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
     session?: UserSessionPorts,
   ): Promise<MethodRpcResult> {
     const start = Date.now();
-    const slots = new Set<number>();
     const lanes: NonNullable<MethodRpcResult["doTelemetry"]>["lanes"] = [];
+    const phases: NonNullable<MethodRpcResult["doTelemetry"]>["phases"] = [];
+    function record(
+      stage: (typeof phases)[number]["stage"],
+      began: number,
+      hit?: boolean,
+    ) {
+      phases.push({
+        stage,
+        offset_ms: began - start,
+        duration_ms: Date.now() - began,
+        ...(hit === undefined ? {} : { memory_hit: hit }),
+      });
+    }
     const laneGate: NonNullable<LaneRuntimePorts["laneGate"]> = async (
       lane,
       pacing,
@@ -354,8 +383,7 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       req.trace
         ? {
             doTelemetry: {
-              ...req.trace,
-              slots: [...slots],
+              phases,
               lanes,
               duration_ms: Date.now() - start,
             },
@@ -366,12 +394,20 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
         {
           ...this.lanePorts,
           ...session,
+          ...(session
+            ? {
+                getUserSession: async () => {
+                  const began = Date.now();
+                  try {
+                    return await session.getUserSession();
+                  } finally {
+                    record("session", began);
+                  }
+                },
+              }
+            : {}),
           laneGate,
-          getDevice: async (kind, signal) => {
-            const device = await this.getDevice(kind, signal);
-            if (device.slot !== undefined) slots.add(device.slot);
-            return device;
-          },
+          getDevice: (kind, signal) => this.getDevice(kind, signal, record),
         },
         AbortSignal.timeout(55_000),
       );

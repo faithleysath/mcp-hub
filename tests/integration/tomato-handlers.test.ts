@@ -84,7 +84,7 @@ beforeAll(async () => {
             "export default { async fetch() { return new Response('ok'); } }",
         },
       ],
-      d1Databases: ["TOMATO_DB","LEGACY"],
+      d1Databases: ["TOMATO_DB","LEGACY","PERF"],
       r2Buckets: ["LIBRARY"],
     }),
   );
@@ -143,6 +143,133 @@ function makeCtx(opts: {
     ...(opts.verifyAccount ? { verifyAccount: opts.verifyAccount } : {}),
   };
 }
+
+it("bounds shelf and published toc reads on a 500-book shelf", async () => {
+  const db = (await mf.getD1Database("PERF")) as unknown as D1Database;
+  const { migrations } = await import("../migrations");
+  const apply = (s: string) =>
+    db.exec(s.replace(/^--.*$/gm, "").replaceAll("\n", " "));
+  const sql = migrations("TOMATO_DB");
+  for (const s of sql.slice(0, 2)) await apply(s);
+  const now = 1700000000000;
+  await db.batch([
+    db.prepare(
+      "WITH RECURSIVE n(i) AS (VALUES(10000) UNION ALL SELECT i+1 FROM n WHERE i<10499) INSERT INTO tomato_books(book_id,created_at,updated_at) SELECT i,1,1 FROM n",
+    ),
+    db.prepare(
+      "INSERT INTO tomato_shelf(book_id,modify_time,synced_at,group_name) SELECT book_id,book_id,1,'g' FROM tomato_books",
+    ),
+    db.prepare(
+      "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<600) INSERT INTO tomato_chapters(book_id,item_id,chapter_order,active_r2_key,updated_at) SELECT book_id,book_id||printf('%04d',i),i,CASE WHEN i=1 THEN 'saved' END,1 FROM tomato_books CROSS JOIN n",
+    ),
+    db
+      .prepare(
+        "UPDATE tomato_books SET toc_fetched_at=?,toc_item_ids=(SELECT json_group_array(item_id ORDER BY chapter_order) FROM tomato_chapters WHERE book_id='10000') WHERE book_id='10000'",
+      )
+      .bind(now),
+    db.prepare("UPDATE tomato_app_state SET shelf_fetched_at=?").bind(now),
+  ]);
+  const oldShelf = await Promise.all(
+    [0, 450].map(async (offset) =>
+      (
+        await db.batch([
+          db
+            .prepare(
+              "SELECT s.*,b.title,p.item_id,(SELECT COUNT(*) FROM tomato_chapters c WHERE c.book_id=b.book_id AND active_r2_key IS NOT NULL) AS archived FROM tomato_shelf s LEFT JOIN tomato_books b ON b.book_id=s.book_id LEFT JOIN tomato_progress p ON p.book_id=s.book_id AND p.synced_at>=0 WHERE in_shelf=1 AND s.synced_at>=0 ORDER BY s.modify_time DESC,s.book_id LIMIT 30 OFFSET ?",
+            )
+            .bind(offset),
+          db.prepare(
+            "SELECT COUNT(*) FROM tomato_shelf WHERE in_shelf=1 AND synced_at>=0",
+          ),
+          db.prepare(
+            "SELECT DISTINCT group_name FROM tomato_shelf WHERE in_shelf=1 AND synced_at>=0 AND group_name!='' ORDER BY group_name LIMIT 50",
+          ),
+        ])
+      ).reduce((n, r) => n + r.meta.rows_read, 0),
+    ),
+  );
+  const source =
+    " FROM json_each((SELECT toc_item_ids FROM tomato_books WHERE book_id='10000')) m JOIN tomato_chapters c ON c.item_id=m.value WHERE c.book_id='10000'";
+  const oldToc = (
+    await db.batch([
+      db.prepare("SELECT COUNT(*),COUNT(active_r2_key)" + source),
+      db.prepare(
+        "SELECT item_id,title,active_r2_key" +
+          source +
+          " ORDER BY m.key LIMIT 30",
+      ),
+    ])
+  ).reduce((n, r) => n + r.meta.rows_read, 0);
+  for (const s of sql.slice(2)) await apply(s);
+  const plans: D1PreparedStatement[] = [];
+  const { Telemetry, traced } =
+    await import("../../gateway/observability/telemetry");
+  const t = new Telemetry();
+  const measured = traced(
+    {
+      TOMATO_DB: {
+        prepare(query: string) {
+          const stmt = db.prepare(query);
+          if (!query.includes("tomato_shelf")) return stmt;
+          return {
+            bind(...values: unknown[]) {
+              plans.push(
+                db.prepare("EXPLAIN QUERY PLAN " + query).bind(...values),
+              );
+              return stmt.bind(...values);
+            },
+          };
+        },
+        batch: (stmts: D1PreparedStatement[]) => db.batch(stmts),
+      },
+    } as any,
+    { call_id: "c", trace_id: "t", telemetry: t },
+  ).TOMATO_DB;
+  const ctx = makeCtx({ db: measured, now: () => now });
+  const reads = [];
+  for (const offset of [0, 450]) {
+    t.read = 0;
+    const r = await handleListShelf({ offset, limit: 30 }, ctx);
+    expect(r).toMatchObject({ total: 500, groups: ["g"], returned: 30 });
+    expect(r.items[0]).toMatchObject({
+      book_id: String(10499 - offset),
+      archived_chapters: 1,
+    });
+    reads.push(t.read);
+  }
+  const plan = (await db.batch<{ detail: string }>(plans))
+    .flatMap((p) => p.results.map((r) => r.detail))
+    .join("\n");
+  t.read = 0;
+  const toc = await handleGetDirectory(
+    { mode: "toc", book_id: "10000", limit: 30 },
+    ctx,
+  );
+  expect(toc).toMatchObject({
+    total_chapters: 600,
+    archived_chapters: 1,
+    returned: 30,
+  });
+  console.info({ oldShelf, reads, oldToc, toc: t.read });
+  console.info(plan);
+  expect(reads[0]!).toBeGreaterThan(0);
+  expect(reads[1]!).toBeLessThan(2 * reads[0]!);
+  expect(Math.max(...reads)).toBeLessThan(Math.min(...oldShelf) * 0.1);
+  expect(t.read).toBeGreaterThan(0);
+  expect(t.read).toBeLessThan(oldToc * 0.1);
+  await db
+    .prepare(
+      "UPDATE tomato_chapters SET book_id='10001' WHERE item_id='100000001'",
+    )
+    .run();
+  expect(
+    await handleGetDirectory({ mode: "toc", book_id: "10000", limit: 1 }, ctx),
+  ).toMatchObject({
+    total_chapters: 599,
+    archived_chapters: 0,
+    chapters: [{ order: 2 }],
+  });
+}, 30000);
 
 function parsedBody(text: string) {
   const p = parseChapterHtml(

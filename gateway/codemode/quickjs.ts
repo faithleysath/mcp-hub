@@ -450,6 +450,7 @@ return (error,json)=>define(error,"overflow",{__proto__:null,value:freeze(parse(
 })()`),
       );
       function describe(h: QuickJSHandle, compile = false) {
+        if (telemetry && compile) telemetry.stage = "compile";
         diagnosing = true;
         const info = c.callFunction(inspect, c.undefined, h);
         if (info.error) {
@@ -458,6 +459,8 @@ return (error,json)=>define(error,"overflow",{__proto__:null,value:freeze(parse(
           return diagnostic(code, "", compile);
         }
         const raw = info.value.consume((v) => c.getString(v));
+        if (telemetry && !compile && raw.startsWith("SyntaxError\u001f"))
+          telemetry.stage = "runtime_parse";
         check();
         return diagnostic(
           code,
@@ -520,15 +523,14 @@ return (error,json)=>define(error,"overflow",{__proto__:null,value:freeze(parse(
               check();
               if (reject) {
                 const error = c.newError({ name: "ToolError", message: value });
-                diagnostics.set(
-                  error,
-                  new ToolError(
-                    value,
-                    reject.code,
-                    reject.retry_after_seconds,
-                    reject.overflow,
-                  ),
+                const diagnostic = new ToolError(
+                  value,
+                  reject.code,
+                  reject.retry_after_seconds,
+                  reject.overflow,
                 );
+                if (reject.call_id) diagnostic.call_id = reject.call_id;
+                diagnostics.set(error, diagnostic);
                 c.newString(reject.code).consume((h) =>
                   c.setProp(error, "code", h),
                 );
