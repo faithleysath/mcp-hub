@@ -7,7 +7,7 @@
           {
             "book_id": "9007199254740993",
             "item_id": "9007199254740993",
-            "read_timestamp_ms": 1700000000000
+            "read_timestamp_ms": "1"
           }
         ]
       }
@@ -122,7 +122,7 @@
         {
           "book_id": "9007199254740993",
           "item_id": "9007199254740993",
-          "read_timestamp_ms": 1700000000000
+          "read_timestamp_ms": "1"
         }
       ]
     },

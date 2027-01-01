@@ -69,7 +69,7 @@ export function fixture(v: Variant) {
     );
   return `tests/fixtures/${v.service === "tomato" ? "tomato/contracts" : "netease"}/${contractKey(v)}.json`;
 }
-// Tomato live verification using protocol-registered non-zero maicy/j3 devices (summary-02).
+// Tomato live verification using protocol-registered non-zero maicy/j3 devices (summary-02, summary-03).
 const tomatoEvidence: Record<
   string,
   Exclude<Evidence["status"], "static_from_parser">
@@ -90,21 +90,32 @@ const tomatoEvidence: Record<
   "API-092": "live_captured",
   "API-100": "live_captured",
   "API-101": "live_captured",
+  "API-104": "live_captured",
   "API-105": "live_captured",
   "API-163": "live_captured",
   "API-110": "live_captured",
   "API-111": "live_captured",
+  "API-113": "live_captured",
   "API-118": "live_captured",
   "API-116": "live_captured",
   "API-176": "live_captured",
+  "API-123": "live_captured",
   "API-133_app_user": "live_captured",
+  "API-134": "live_captured",
+  "API-135": "live_captured",
+  "API-137": "live_captured",
+  "API-140": "live_captured",
+  "API-142": "live_captured",
+  "API-145": "live_captured",
+  "API-164": "live_captured",
+  "API-168": "live_captured",
+  "API-169": "live_captured",
   "API-128": "live_captured",
   "API-129": "live_captured",
   "API-181": "live_captured",
   "API-165": "live_captured",
   "API-130": "live_captured",
   "API-175": "live_captured",
-  "API-113": "live_empty_only",
   "API-109": "live_empty_only",
   "API-112_signed_public": "live_empty_only",
   "API-115": "live_empty_only",
@@ -114,29 +125,25 @@ const tomatoEvidence: Record<
   "API-179": "live_empty_only",
   "API-170": "live_empty_only",
   "API-126": "live_empty_only",
-  "API-137": "live_empty_only",
   "API-180": "live_empty_only",
-  "API-145": "live_empty_only",
-  "API-164": "live_empty_only",
-  "API-140": "live_empty_only",
 };
-// Offline evidence is endpoint status only. Empty playlist reads do not prove track shape.
+// Offline evidence is endpoint status only. Non-empty playlist reads come from summary-03.
 const musicEvidence: Partial<
   Record<Endpoint, Exclude<Evidence["status"], "static_from_parser">>
 > = {
   myProfile: "live_captured",
   library: "live_captured",
-  privatePlaylist: "live_empty_only",
+  privatePlaylist: "live_captured",
   level: "live_captured",
   subcount: "live_captured",
   vip: "live_non_vip_tier",
-  savedArtists: "live_empty_only",
-  savedAlbums: "live_empty_only",
-  savedMvs: "live_empty_only",
-  savedPodcasts: "live_empty_only",
+  savedArtists: "live_captured",
+  savedAlbums: "live_captured",
+  savedMvs: "live_captured",
+  savedPodcasts: "live_captured",
   cloud: "live_empty_only",
   unread: "live_captured",
-  checkLiked: "live_empty_only",
+  checkLiked: "live_captured",
   follows: "live_empty_only",
   followers: "live_empty_only",
   history: "live_empty_only",
@@ -193,6 +200,15 @@ const musicEvidence: Partial<
   rename: "live_captured",
   description: "live_captured",
   tags: "live_captured",
+  removePlaylist: "live_captured",
+  editTracks: "live_captured",
+  like: "live_captured",
+  subscribePlaylist: "live_captured",
+  subscribeArtist: "live_captured",
+  subscribeAlbum: "live_captured",
+  subscribePodcast: "live_captured",
+  unsubscribePodcast: "live_captured",
+  subscribeMv: "live_captured",
 };
 const singleResult = new Set<TomatoId>([
   "API-088",
@@ -280,14 +296,7 @@ export function describe(v: Variant) {
     ? { status }
     : {
         status: "static_from_parser",
-        blockedReason:
-          v.id === "API-123"
-            ? "wire_drift"
-            : v.id === "removePlaylist"
-              ? "circuit_broken"
-              : v.id === "editTracks"
-                ? "upstream_restricted"
-                : (v.reason ?? "not_run"),
+        blockedReason: v.reason ?? "not_run",
       };
   return {
     ...meta,

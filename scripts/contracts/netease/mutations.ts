@@ -22,7 +22,6 @@ const byId = o({ id });
 const idsJson = o({ ids: jsonString });
 const mvArgs = o({ mvId: id, mvIds: jsonString });
 const artistArgs = o({ artistId: id, artistIds: jsonString });
-const podArgs = o({ rid: id });
 const threadArgs = o({ threadId: text });
 const commentReact = o({ threadId: text, commentId: id });
 const dataFlagWire = o({ code: ok, data: bool.optional() });
@@ -127,8 +126,8 @@ export const mutationSpecs = [
   w("unsubscribeAlbum", byId, ackWire, ack),
   w("subscribeMv", mvArgs, ackWire, ack),
   w("unsubscribeMv", mvArgs, ackWire, ack),
-  w("subscribePodcast", podArgs, ackWire, ack),
-  w("unsubscribePodcast", podArgs, ackWire, ack),
+  w("subscribePodcast", byId, ackWire, ack),
+  w("unsubscribePodcast", byId, ackWire, ack),
   w("dislike", o({ resId: id, resType: lit(4), sceneType: lit(1) }), ackWire, ack),
   w("trash", o({ songId: id }), ackWire, ack),
   w("likeComment", commentReact, ackWire, ack),

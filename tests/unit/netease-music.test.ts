@@ -506,6 +506,8 @@ it("keeps music specifications separate, respects selected pages and uses only m
     savedMvs: { data: [{ id: 7, name: "mv" }] },
     subscribeMv: {},
     unsubscribeMv: {},
+    subscribePodcast: {},
+    unsubscribePodcast: {},
     cloud: {
       data: songs.slice(0, 2),
       size: "120",
@@ -630,6 +632,11 @@ it("keeps music specifications separate, respects selected pages and uses only m
       expect(request.mock.calls.at(-1)?.slice(0, 2)).toEqual([
         action + "Mv",
         { mvId: "7", mvIds: '["7"]' },
+      ]);
+      await call("update_library", { action: action + "_podcast", id: "7" });
+      expect(request.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+        action + "Podcast",
+        { id: "7" },
       ]);
     }
     expect(

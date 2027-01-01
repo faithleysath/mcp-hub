@@ -318,9 +318,7 @@ export const update_library: MusicHandlers["update_library"] = async (a, c) => {
         ? { mvId: id, mvIds: JSON.stringify([id]) }
         : action.endsWith("_artist")
           ? { artistId: id, artistIds: JSON.stringify([id]) }
-          : action.endsWith("_podcast")
-            ? { rid: id }
-            : { id },
+          : { id },
       c.signal,
     );
   } finally {

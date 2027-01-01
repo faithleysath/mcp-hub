@@ -71,7 +71,7 @@ export const artistRow = o({
   id,
   name: str,
   albumSize: n.optional(),
-  mvSize: n.optional(),
+  mvSize: n.nullish(),
   musicSize: n.optional(),
 });
 export const albumRow = o({

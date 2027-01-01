@@ -22,8 +22,10 @@ const progress = list(
   o({
     book_id: id,
     item_id: id,
-    read_timestamp_ms: n,
-    page_progress_rate: z.number().optional(),
+    read_timestamp_ms: id,
+    page_progress_rate: z
+      .union([z.number(), str.regex(/^-?\d+(?:\.\d+)?$/)])
+      .optional(),
   }),
 );
 // Generate the same inclusive decimal bound for Zod and JSON Schema.

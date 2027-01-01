@@ -7,6 +7,6 @@
 - **NQ-05** `classify` 将 301 映射认证失效、405 限流、-460 / 250 风险拒绝、-462 / 8821 与 `reason: "captcha"` 要求验证。仅 `intelligence` 接受十进制字符串业务码。
 - **NQ-06** `playlist`/`privatePlaylist`、`publicUser`/`myProfile`、`publicPlaylists`/`library` 为同路异权变体，`resolveRead` 同时校验 `lane`、`channel` 与路径。`checkOwner` 仅取元数据归属；快照与曲目编辑须经 `owned` 取得完整成员。
 - **NQ-07** `decode` 从 JSON 原始 token 保留超大十进制 ID 字符串，禁止浮点反推。`decodeEnvelope` 必须先判拒码再解业务载荷。
-- **NQ-08** `msgComments` 将路径 `:id` 写入 URL 后从加密 body 剔除；`tags` 在传输层以 `;` 连接最多 3 项；`playback_url.ids` 与 `mvs.tags` 以 JSON 字符串传参。
-- **NQ-09** `followers` 忽略 offset 且满页可能报 `more=false`；`highQuality` 用 `lasttime` 游标；`podcasts` 搜索及部分推荐/榜单流忽略 offset，由消费层本地切片。
-- **NQ-10** `update_playlist_tracks` 在 `withPlaylistLock` 租约内读完整成员、先备快照再写；`editTracks` 的 `add` 按逆序前置；结果不明由 `reconcile` 重读核对，禁重放写请求。不可逆写操作须显式确认。
+- **NQ-08** `msgComments` 将路径 `:id` 写入 URL 后从加密 body 剔除；`tags` 在传输层以 `;` 连接最多 3 项；`playback_url.ids` 与 `mvs.tags` 以 JSON 字符串传参；`subscribePodcast`/`unsubscribePodcast` 实测须传 `id`（传 `rid` 返回 400 参数错误）。
+- **NQ-09** `followers` 忽略 offset 且满页可能报 `more=false`；`highQuality` 用 `lasttime` 游标；`podcasts` 搜索及部分推荐/榜单流忽略 offset，由消费层本地切片；`topArtists` 实测 `artists[].mvSize` 可为 `null`。
+- **NQ-10** `update_playlist_tracks` 在 `withPlaylistLock` 租约内读完整成员、先备快照再写；`editTracks` 的 `add` 按逆序前置；成功回执为扁平 `{ code: 200, count, cloudCount, trackIds }`，对下架无版权曲目返回 `code: 401`（`下架歌曲无法收藏`）；结果不明由 `reconcile` 重读核对，禁重放写请求。不可逆写操作须显式确认。
