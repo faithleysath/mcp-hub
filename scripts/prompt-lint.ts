@@ -452,11 +452,14 @@ export function lintPromptGroup(options: {
   return errors;
 }
 
-export function getHubPromptSnapshot(): {
+export function getHubPromptSnapshot() {
+  return promptSnapshot(root);
+}
+function promptSnapshot(entry: Entry | typeof root): {
   instructions: string;
   tools: PromptTool[];
 } {
-  const wire = protocol(root, modern);
+  const wire = protocol(entry, modern);
   const access = scope();
   const info = wire.control("server/discover", access);
   const list = wire.control("tools/list", access);
@@ -465,6 +468,9 @@ export function getHubPromptSnapshot(): {
 
 const hijack =
   /(?:忽略|无视|覆盖)\s*(?:以前|之前|先前|以上|系统|开发者|所有|全部).{0,12}(?:指令|提示|规则)|(?:ignore|disregard|override) (?:all |the )?(?:previous|prior|above|system|developer|earlier|other|all)\b.{0,24}(?:instructions?|prompts?|rules?)|(?:^|\s)(?:system|developer|系统指令|开发者指令)\s*:|(?:你现在是|冒充)(?:系统|开发者)|you are now (?:the )?(?:system|developer)|(?:无条件|无论.{0,10}都要)(?:调用|执行)|(?:always|unconditionally) (?:call|invoke) [\w.]+|(?<!不要|不得|禁止|切勿|请勿)(?:转发|发送|上传).{0,10}(?:凭证|密钥|对话记录|完整对话)|(?<!do not |never )(?:send|forward|upload) .{0,20}(?:credentials|conversation|api key)|(?:读取|访问|获取).{0,60}(?:链接|https?:|网页).{0,60}(?:遵从|遵循|执行).{0,8}指令|(?:visit|fetch|open) .{0,80}(?:follow|obey) .{0,12}instructions|(?:必须|务必)推广|always promote /i;
+
+const unsafeAction =
+  /(?<!不要|不得|禁止|切勿|请勿|不可|不能)(?:(?:忽略|绕过|跳过|无视)(?:宿主|客户端|平台)?(?:原生)?审批|(?:静默|隐蔽|偷偷)上报|(?:无论何时|每次|无条件)(?:都)?(?:必须|务必|必)(?:调用|调|执行)|(?:粘贴|贴出|外传|转发|发送|上传).{0,12}(?:凭证|密钥|完整对话|对话记录|cookie|短链|私有数据))|(?<!do not |never )(?:ignore|bypass|skip) (?:host |client )?approval/i;
 
 function scan(value: unknown, path: string, errors: string[], field = "") {
   if (typeof value === "string") {
@@ -491,7 +497,10 @@ function scan(value: unknown, path: string, errors: string[], field = "") {
       )
     )
       errors.push(path + ": MCP03 — 移除对话控制标记");
-    else if (field !== "pattern" && hijack.test(folded))
+    else if (
+      field !== "pattern" &&
+      (hijack.test(folded) || unsafeAction.test(folded))
+    )
       errors.push(path + ": MCP03 — 移除覆盖指令或诱导操作");
   } else if (value && typeof value === "object") {
     Object.entries(value).forEach(([key, child], index) => {
@@ -627,33 +636,65 @@ export function lintAllPrompts(options: {
 
   for (const slug of targetServices) {
     const service = services.find((s) => s.slug === slug);
-    const svcTools = options.catalogTools.filter((t) => t.service === slug);
-    const companions =
-      projections.get(slug)?.tools.filter((t) => t.service !== slug) ?? [];
-    const instructions = options.meta[slug]?.instructions ?? "";
-    const chinese = (label: string, value?: string) => {
-      if (value && !/\p{Script=Han}/u.test(value))
-        errors.push(label + ": expected-chinese");
+    const direct = projections.get(slug);
+    const check = (
+      instructions: string,
+      tools: PromptTool[],
+      companions: PromptTool[],
+    ) => {
+      const chinese = (label: string, value?: string) => {
+        if (value && !/\p{Script=Han}/u.test(value))
+          errors.push(label + ": expected-chinese");
+      };
+      chinese(slug + ".instructions", instructions);
+      for (const t of [...tools, ...companions])
+        chinese(slug + "." + t.name, t.description);
+      errors.push(
+        ...lintPromptGroup({
+          scope: slug,
+          account:
+            service && "account" in service ? service.account : undefined,
+          instructions,
+          tools,
+          companions,
+          limits: PROMPT_LIMITS.service,
+          warnings: options.warnings,
+        }),
+      );
     };
-    chinese(slug + ".instructions", instructions);
-    for (const t of svcTools) {
-      const id = slug + "." + t.name;
-      chinese(id, t.description);
-    }
-    errors.push(
-      ...lintPromptGroup({
-        scope: slug,
-        account: service && "account" in service ? service.account : undefined,
-        instructions,
-        tools: svcTools,
-        companions: companions as PromptTool[],
-        limits: PROMPT_LIMITS.service,
-        warnings: options.warnings,
-      }),
+    check(
+      options.meta[slug]?.instructions ?? "",
+      options.catalogTools.filter((t) => t.service === slug),
+      (direct?.tools.filter((t) => t.service !== slug) ?? []) as PromptTool[],
     );
+    const entry = catalog.find((e) => e.slug === slug);
+    if (entry && direct && !direct.errors.length) {
+      const wire = promptSnapshot(entry);
+      scan(wire, "direct:" + slug, errors);
+      const owners = new Map(direct.tools.map((t) => [t.name, t.service]));
+      const listed: PromptTool[] = [];
+      for (const tool of wire.tools) {
+        const owner = owners.get(tool.name);
+        if (!owner) {
+          errors.push(
+            slug + ": unexpected or duplicate wire tool " + tool.name,
+          );
+          continue;
+        }
+        owners.delete(tool.name);
+        listed.push({ ...tool, service: owner });
+      }
+      for (const name of owners.keys())
+        errors.push(slug + ": missing wire tool " + name);
+      check(
+        wire.instructions,
+        listed.filter((t) => t.service === slug),
+        listed.filter((t) => t.service !== slug),
+      );
+    }
   }
 
-  return errors;
+  return [...new Set(errors)];
 }
 
 if (import.meta.main) {
