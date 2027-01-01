@@ -31,18 +31,7 @@ jobs:
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$HEAD^{commit}"
           policy="$RUNNER_TEMP/gate-policy.mjs"
-          if git cat-file -e "$BASE:scripts/gate-policy.mjs" 2>/dev/null; then
-            git show "$BASE:scripts/gate-policy.mjs" > "$policy"
-          elif [[ "$BASE" == be9cef5c673abfbc22b153c65ebdcbee86f5f023 ]]; then
-            echo "首次自举，使用经独审的 HEAD 策略"
-            git show "$HEAD:scripts/gate-policy.mjs" > "$policy"
-          else
-            echo gate/base-untrusted >&2
-            exit 1
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            BASE=$(git merge-base "$BASE" "$HEAD")
-          fi
+          git show "$BASE:scripts/gate-policy.mjs" > "$policy"
           test -s "$policy"
           trap - ERR
           node "$policy" --mode range --base "$BASE" --head "$HEAD"
@@ -69,6 +58,10 @@ jobs:
           tar -xzf "$tmp/gitleaks.tgz" -C "$tmp" gitleaks
           "$tmp/gitleaks" dir --redact .
           "$tmp/gitleaks" git --redact --log-opts=--all
+      - name: Audit changes
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+        run: ./node_modules/.bin/tsx scripts/audit-diff.ts --range "$MIGRATION_BASE..$HEAD"
       - run: npm run verify-mcp-hub
         env:
           VERIFY_REPORT: ${{ runner.temp }}/mcp-verify/report
@@ -83,6 +76,7 @@ jobs:
   release:
     needs: [gate-integrity, verify]
     if: needs.gate-integrity.result == 'success' && needs.verify.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions: { contents: read, actions: read }
     concurrency: production
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -91,17 +85,76 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Compare against last verified deployment
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+          const { GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA, GITHUB_OUTPUT } = process.env;
+          const repo = path => JSON.parse(execFileSync('gh', ['api', 'repos/' + GITHUB_REPOSITORY + '/' + path],
+            { encoding: 'utf8', timeout: 10000, maxBuffer: 8 << 20 }));
+          // The production lock serializes releases but does not order them.
+          let main;
+          try {
+            main = repo('git/ref/heads/main').object?.sha;
+            if (!/^[0-9a-f]{40}$/.test(main)) throw Error('Invalid main SHA');
+          } catch {
+            throw Error('Cannot verify remote refs/heads/main, refusing to deploy');
+          }
+          if (GITHUB_SHA !== main) {
+            console.log('Skipping stale release', GITHUB_SHA, 'remote main is', main);
+            appendFileSync(GITHUB_OUTPUT, 'deploy=false\n');
+            process.exit(0);
+          }
+          const api = path => repo('actions/' + path);
+          function deployed() {
+            const { workflow_runs: runs } = api('workflows/ci.yml/runs?branch=main&event=push&per_page=30');
+            if (String(runs[0].id) !== GITHUB_RUN_ID || runs[0].run_attempt !== 1) return;
+            for (const run of runs.slice(1)) {
+              if (run.conclusion !== 'success' || run.run_attempt !== 1) return;
+              const release = api('runs/' + run.id + '/jobs').jobs.find(job => job.name === 'release');
+              if (release?.conclusion !== 'success') return;
+              const result = name => release.steps.find(step => step.name === name)?.conclusion;
+              const deploy = result('Deploy gateway');
+              if (deploy === 'skipped' && result('Compare against last verified deployment') === 'success') continue;
+              if (deploy === 'success' && result('Verify public pages, isolation and OAuth challenges') === 'success')
+                return run.head_sha;
+              return;
+            }
+          }
+          let skip = false;
+          try {
+            const base = deployed();
+            if (/^[0-9a-f]{40}$/.test(base)) {
+              const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
+              git('merge-base', '--is-ancestor', base, GITHUB_SHA);
+              const paths = git('diff', '--name-only', '--no-renames', '-z', base, GITHUB_SHA, '--').split('\0').filter(Boolean);
+              // Only known non-runtime paths may skip. New build inputs deploy by default.
+              const safe = /^(?:tests\/|\.agents\/|\.github\/|\.githooks\/|(?:README\.md|AGENTS\.md|LICENSE|\.gitleaks\.toml|\.gitignore)$|scripts\/(?:(?:audit-diff|lint|verify|verify-plan|verify-report|andon|smoke|catalog|agents-lint|agents-review|prompt-lint|prompt-review|readme-lint|review-inputs|coverage|rules|static-rules)\.ts$|gate-policy\.mjs$|review\/))/;
+              skip = paths.every(path => safe.test(path));
+              console.log('Verified deployment', base, 'changed paths', paths.length);
+            }
+          } catch { console.log('Deployment history unavailable, deploying conservatively'); }
+          appendFileSync(GITHUB_OUTPUT, 'deploy=' + !skip + '\n');
+          NODE
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.plan.outputs.deploy != 'false'
         with:
           node-version: 24
       - run: npm ci --ignore-scripts && npm run build
+        if: steps.plan.outputs.deploy != 'false'
       - name: Apply D1 migrations
+        if: steps.plan.outputs.deploy != 'false'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
         run: ./node_modules/.bin/tsx scripts/migrations.ts --apply
       - name: Deploy gateway
+        if: steps.plan.outputs.deploy != 'false'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -123,6 +176,7 @@ jobs:
             exit "$status"
           fi
       - name: Verify public pages, isolation and OAuth challenges
+        if: steps.plan.outputs.deploy != 'false'
         id: smoke
         run: |
           for attempt in {1..14}; do

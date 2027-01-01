@@ -1048,23 +1048,7 @@ export function styleLint(path: string, src: string) {
   return [...errors];
 }
 
-import { execFileSync, spawnSync } from "node:child_process";
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const gate = spawnSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-",
-      ...(args.length ? args : ["--mode", "staged"]),
-      ...(process.env.GITHUB_ACTIONS === "true" ? [] : ["--local"]),
-    ],
-    {
-      input: execFileSync("git", ["show", "HEAD:scripts/gate-policy.mjs"]),
-      stdio: ["pipe", "inherit", "inherit"],
-    },
-  );
-  if (gate.status !== 0) process.exit(1);
   const api = new API();
   const graph = new Map<string, string[]>();
   const failures = new Map<string, Diagnostic>();

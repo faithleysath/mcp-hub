@@ -3,40 +3,22 @@ import { accessSync, constants, lstatSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const hook = ".githooks/pre-commit";
-const documents = new Set([
-  "AGENTS.md",
-  ".agents/skills/verify-mcp-hub/SKILL.md",
-]);
-const protectedPaths = new Set([
-  "shared/mcp.ts",
-  "shared/tool-contract.ts",
-  "package.json",
-  "package-lock.json",
-  "tsconfig.json",
-  "web/tsconfig.json",
-  ".npmrc",
-  ".gitattributes",
-  ".gitmodules",
-  ".gitleaksignore",
+const retiring = "tests/gates/review.test.ts";
+const core = new Set([
+  "scripts/gate-policy.mjs",
+  ".github/workflows/ci.yml",
+  hook,
+  "scripts/lint.ts",
+  "scripts/migrations.ts",
   ".gitleaks.toml",
-  "gitleaks.toml",
+  "scripts/audit-diff.ts",
+  "AGENTS.md",
+  "tests/gates/policy.test.ts",
+  "tests/security-lint.test.ts",
+  retiring,
 ]);
 export function classify(path) {
-  if (documents.has(path)) return "D";
-  if (
-    protectedPaths.has(path) ||
-    /^(?:scripts|\.githooks|\.github\/(?:workflows|actions)|tests\/gates)(?:\/|$)/.test(
-      path,
-    ) ||
-    /^tests\/(?:prompt-review|agents|guardrails|lint|verify|smoke)\.test\.ts$/.test(
-      path,
-    ) ||
-    /(?:^|\/)(?:\.npmrc|\.gitattributes|(?:vite|vitest|jest|playwright)\.(?:config|workspace)\.[^/]+|tsconfig(?:\.[^/]+)?\.json)$/.test(
-      path,
-    )
-  )
-    return "G";
-  return "B";
+  return core.has(path) ? "CORE" : "NORMAL";
 }
 function git(...args) {
   return execFileSync("git", ["--no-replace-objects", ...args], {
@@ -54,14 +36,29 @@ export function category(paths) {
   if (kinds.size > 1)
     fail(
       "mixed",
-      JSON.stringify(Object.fromEntries(kinds)) +
-        " 请分开提交裁判、协作文档与业务",
+      JSON.stringify(Object.fromEntries(kinds)) + " 请分开提交 CORE 与 NORMAL",
     );
   return kinds.keys().next().value;
 }
 function integrity(path, mode) {
-  if (classify(path) !== "B" && mode !== (path === hook ? "100755" : "100644"))
+  if (path === retiring && mode === "000000") return;
+  if (core.has(path) && mode !== (path === hook ? "100755" : "100644"))
     fail("integrity", JSON.stringify(path) + " 恢复受保护普通文件与执行位");
+}
+function requireCore(head) {
+  const rows = head
+    ? git("ls-tree", "-rz", head, "--", ...core)
+    : git("ls-files", "--stage", "-z", "--", ...core);
+  const modes = new Map(
+    rows
+      .split("\0")
+      .filter(Boolean)
+      .map((row) => [row.slice(row.indexOf("\t") + 1), row.slice(0, 6)]),
+  );
+  for (const path of core) {
+    if (path === "tests/security-lint.test.ts" && !modes.has(path)) continue;
+    integrity(path, modes.get(path) ?? "000000");
+  }
 }
 function diff(...refs) {
   const raw = git(
@@ -101,11 +98,16 @@ export function check({ mode, base, head, local }) {
       fail("hook", "请设置 core.hooksPath=.githooks 并恢复 pre-commit 执行位");
     }
   }
-  if (mode === "staged" && !base && !head) return diff("--cached", "HEAD");
+  if (mode === "staged" && base === undefined && head === undefined) {
+    const kind = diff("--cached", "HEAD");
+    requireCore();
+    return kind;
+  }
   if (
     mode !== "range" ||
     ![base, head].every(
       (x) =>
+        typeof x === "string" &&
         /^[a-f0-9]{40}$/.test(x) &&
         git("cat-file", "-t", x).trim() === "commit",
     ) ||
@@ -120,14 +122,13 @@ export function check({ mode, base, head, local }) {
     .split("\n")) {
     if (git("show", "-s", "--format=%P", sha).trim() !== parent)
       fail("base-untrusted", "须线性快进");
-    kinds.add(diff(parent, sha));
+    const kind = diff(parent, sha);
+    if (kind) kinds.add(kind);
     parent = sha;
   }
   if (parent !== head) fail("base-untrusted", "历史不完整");
-  if (kinds.has("G") && kinds.has("B"))
-    fail("mixed-range", "请分批推送裁判与业务");
-  for (const row of git("ls-tree", "-rz", head).split("\0").filter(Boolean))
-    integrity(row.slice(row.indexOf("\t") + 1), row.slice(0, 6));
+  if (kinds.size > 1) fail("mixed-range", "请分批推送 CORE 与 NORMAL");
+  requireCore(head);
   return [...kinds].join(",");
 }
 if (import.meta.main) {

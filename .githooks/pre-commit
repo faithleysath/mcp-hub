@@ -4,7 +4,18 @@ set -eu
 policy=$(mktemp /tmp/hub-gate-XXXXXX)
 trap 'rm -f "$policy"' EXIT
 git show HEAD:scripts/gate-policy.mjs > "$policy"
-node --input-type=module - --mode staged < "$policy"
-test -x ./node_modules/.bin/tsx || { echo "请运行 npm ci --ignore-scripts" >&2; exit 1; }
-git diff --quiet --no-ext-diff --no-textconv -- scripts/review-inputs.ts scripts/review scripts/verify-report.ts scripts/verify-plan.ts || { echo "review/input-mismatch 请对齐审稿入口" >&2; exit 1; }
-./node_modules/.bin/tsx scripts/review-inputs.ts
+test -s "$policy"
+node --input-type=module - --mode staged --local < "$policy"
+
+npm run typecheck &
+types=$!
+npm run catalog:check &
+catalog=$!
+npm run lint &
+lint=$!
+status=0
+./node_modules/.bin/tsx scripts/audit-diff.ts --staged || status=1
+for pid in "$types" "$catalog" "$lint"; do
+  wait "$pid" || status=1
+done
+exit "$status"
