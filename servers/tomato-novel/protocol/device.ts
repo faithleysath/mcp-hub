@@ -381,6 +381,7 @@ export async function registerDevice(
     },
     _gen_time: now,
   };
+  // API-150
   const res = await transport.send({
     url: "https://log.snssdk.com/service/2/device_register/?" + qs,
     method: "POST",
@@ -423,6 +424,7 @@ export async function appAlertCheck(
   const q = commonQuery(device);
   delete q._rticket;
   q.ts = String(Math.floor(Date.now() / 1000));
+  // API-151
   const url = `https://ichannel.snssdk.com/service/2/app_alert_check/?${new URLSearchParams(q)}`;
   const sig = signFourGod(url, null, device, { profile: "maicy" });
   return transport.send({
@@ -459,6 +461,7 @@ export async function activatePrivilege(
     manifest_version_code: "63932",
     update_version_code: "63932",
   });
+  // API-152
   const url = `https://api5-normal-sinfonlinea.fqnovel.com/reading/user/privilege/add/v/?${params}`;
   const body = `{"add_count_daily":0,"amount":2592000,"privilege_id":7210376203117531962,"from":8,"unique_key":"${Date.now()}"}`;
   const bytes = new TextEncoder().encode(body);

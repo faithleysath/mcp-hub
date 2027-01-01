@@ -81,7 +81,7 @@ function first(rows: unknown) {
   return obj(Array.isArray(rows) ? rows[0] : undefined);
 }
 const page = { offset: 0, limit: 5 };
-const song = "186016";
+const song = "522749811";
 const blockedShelf = ["API-134", "API-135"] as const;
 const zeroDevice = new Set<string>([...blockedShelf, "API-144"]);
 const writeSets = {
@@ -99,10 +99,18 @@ const writes = new Set<string>([...writeSets.tomato, ...writeSets.netease]);
 function listOrEmpty(value: unknown) {
   return value == null || (Array.isArray(value) && value.length === 0);
 }
-function empty(id: string, data: unknown) {
+export function empty(id: string, data: unknown) {
   const d = obj(data);
+  if (id === "API-088") {
+    const o = obj(d.data);
+    return !(typeof o.book_name === "string" && o.book_name.length > 0);
+  }
   if (id === "API-085" || id === "API-086")
     return list(obj(obj(d.data).cell_view).cell_data).length === 0;
+  if (id === "API-109") {
+    const c = obj(d.data).comment;
+    return Array.isArray(c) ? c.length === 0 : listOrEmpty(obj(c).items);
+  }
   if (id === "API-115")
     return listOrEmpty(obj(d.data).excerpt_data ?? obj(d.data).list);
   if (id === "API-170") return listOrEmpty(obj(d.data).data_list);
@@ -745,6 +753,8 @@ function tomato(rec?: Recorder, raw?: unknown) {
           requireOk((await marks()).length === 0);
         },
         create: async () => {
+          const paraContent = "合成书签";
+          const endWord = Array.from(paraContent).length;
           const entry = {
             book_id: book,
             item_id: item,
@@ -756,14 +766,26 @@ function tomato(rec?: Recorder, raw?: unknown) {
             is_public: false,
             item_version: version,
             modify_time: Date.now(),
-            para_content: "",
+            para_content: paraContent,
             line_pos: {
               start_para_index: 0,
               end_para_index: 0,
               start_word_pos: 0,
-              end_word_pos: 0,
+              end_word_pos: endWord,
               start_media_index: 0,
               end_media_index: 0,
+            },
+            position_info_v2: {
+              start_container_index: 0,
+              start_element_index: 0,
+              start_element_offset: 0,
+              end_container_index: 0,
+              end_element_index: 0,
+              end_element_offset: endWord,
+              order_info_v2: {
+                start_element_order: 1,
+                end_element_order: 1,
+              },
             },
           };
           const r = await call("API-168", () =>

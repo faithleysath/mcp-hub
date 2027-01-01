@@ -67,6 +67,45 @@
       "data": null
     }
   },
+  "API-150": {
+    "confirmed": {
+      "status": 200,
+      "device_id_str": "1",
+      "install_id_str": "1"
+    },
+    "rejected": {
+      "status": 403
+    },
+    "invalid": {
+      "status": 200,
+      "device_id_str": null,
+      "install_id_str": "1"
+    }
+  },
+  "API-151": {
+    "confirmed": {
+      "status": 200,
+      "message": "success"
+    },
+    "rejected": {
+      "status": 403
+    },
+    "invalid": {
+      "status": 200,
+      "message": null
+    }
+  },
+  "API-152": {
+    "acknowledged": {
+      "code": 0
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": null
+    }
+  },
   "API-153": {
     "full": {
       "code": 0,

@@ -331,9 +331,11 @@ it("accounts for all numbered routes and documented exceptions", () => {
     ]);
     const request = compile(contractKey(v) + "Request");
     const input = declaredExample(v.request!);
+    const emptyValid = v.id === "API-149" && v.method === "GET";
     for (const x of [input, {}, null]) {
-      expect(request(x), v.id).toBe(x === input);
-      expect(v.request!.safeParse(x).success, v.id).toBe(x === input);
+      const expected = x === input || (emptyValid && x !== null);
+      expect(request(x), v.id).toBe(expected);
+      expect(v.request!.safeParse(x).success, v.id).toBe(expected);
     }
     expect(describe(v).fixture_tested).toBe(true);
     expect(v.quirkRefs?.length).toBeGreaterThan(0);
@@ -826,6 +828,8 @@ it("exports only the covered private reads with resolvable components and distin
   const registered = [...ALL_UPSTREAM_IDS, ...Object.keys(endpoints)].sort();
   expect(registered).toHaveLength(224);
   expect(coverage.registered).toEqual(registered);
+  expect(coverage.unresolved).toEqual([]);
+  expect(coverage.exported).toEqual(registered);
   const runtime = [
     ...Object.keys(contracts),
     ...Object.entries(endpoints)

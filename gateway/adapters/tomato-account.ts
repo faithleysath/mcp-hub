@@ -170,6 +170,7 @@ async function sendModal(
 }
 
 async function infoFor(jar: CookieJar) {
+  // API-149
   const info = await sendModal(
     "GET",
     "https://fanqienovel.com/api/user/info/v2",
@@ -252,6 +253,7 @@ export class TomatoAccountProvider implements AppAccountProvider {
             need_logo: "true",
             next: "https://fanqienovel.com/",
           });
+          // API-146
           const r = await sendModal(
             "GET",
             `https://fanqienovel.com/passport/web/get_qrcode/?${qs}`,
@@ -469,6 +471,7 @@ export class TomatoAccountProvider implements AppAccountProvider {
               timeoutMs: 20_000,
               signal: AbortSignal.timeout(20_000),
             });
+            // API-149
             const check = await sendModal(
               "GET",
               "https://fanqienovel.com/api/user/info/v2",

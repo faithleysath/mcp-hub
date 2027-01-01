@@ -80,6 +80,20 @@ export const account = [
     null,
     action,
   ),
+  user("API-146", "/passport/web/get_qrcode/", o(sdk), null, {
+    ...modal,
+    status: true,
+    reason: "auth_primitive",
+    quirks: ["TQ-10", "TQ-11"],
+    root: {
+      status: lit(200),
+      data: o({
+        qrcode_index_url: text,
+        expire_time: id.optional(),
+        captcha: str.optional(),
+      }),
+    },
+  }),
   user(
     "API-147",
     "/passport/web/check_qrconnect/",
@@ -100,6 +114,17 @@ export const account = [
       verification: o({ code: lit(-1) }),
     },
   }),
+  user(
+    "API-149",
+    "/api/user/info/v2",
+    o({}),
+    o({
+      id: z.union([z.int().min(2), str.regex(/^(?:[2-9]|[1-9]\d{1,23})$/)]),
+      name: str.optional(),
+      screen_name: str.optional(),
+    }),
+    { ...modal, reason: "auth_primitive", quirks: ["TQ-10", "TQ-11"] },
+  ),
   user(
     "API-172",
     "/reading/ugc/novel_comment/del/v",

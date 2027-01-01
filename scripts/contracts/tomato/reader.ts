@@ -28,6 +28,8 @@ const content = o({
   version: id.optional(),
 });
 const negotiated = o({ key: text, keyver: id });
+const posDec = str.regex(/^[1-9]\d{0,23}$/);
+const posId = z.union([z.int().positive(), posDec]);
 const keyEnvelope = (code: z.ZodType, fields: z.ZodRawShape) =>
   z.union([
     o({ code, ...fields }),
@@ -78,6 +80,64 @@ export const reader = [
     o({ ...item, aid: lit("13") }),
     o({ content: text }),
     { ...restricted, host: "https://novel.snssdk.com" },
+  ),
+  read(
+    "API-150",
+    "/service/2/device_register/",
+    o({
+      magic_tag: lit("ss_app_log"),
+      header: o({ aid: lit(1967), package: lit("com.dragon.read") }),
+    }),
+    null,
+    {
+      host: "https://log.snssdk.com",
+      post: true,
+      status: true,
+      variant: "device",
+      effect: "auth",
+      reason: "auth_primitive",
+      quirks: ["TQ-07", "TQ-11"],
+      wire: z.union([
+        o({ status: lit(200), device_id_str: posDec, install_id_str: posDec }),
+        o({ status: lit(200), device_id: posId, install_id: posId }),
+      ]),
+    },
+  ),
+  read(
+    "API-151",
+    "/service/2/app_alert_check/",
+    o({ aid: lit("1967"), device_id: dec, iid: dec, ts: dec }),
+    null,
+    {
+      host: "https://ichannel.snssdk.com",
+      status: true,
+      variant: "maicy",
+      effect: "auth",
+      reason: "auth_primitive",
+      quirks: ["TQ-07", "TQ-11"],
+      root: { status: lit(200), message: lit("success") },
+    },
+  ),
+  read(
+    "API-152",
+    "/reading/user/privilege/add/v/",
+    o({
+      add_count_daily: lit(0),
+      amount: z.int().positive(),
+      privilege_id: id,
+      from: z.int().nonnegative(),
+      unique_key: dec,
+    }),
+    null,
+    {
+      host: A,
+      post: true,
+      receipt: true,
+      variant: "maicy",
+      effect: "auth",
+      reason: "auth_primitive",
+      quirks: ["TQ-07", "TQ-11"],
+    },
   ),
   read(
     "API-153",

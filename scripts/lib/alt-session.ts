@@ -161,7 +161,9 @@ export function allowHost(service: Service, raw: string) {
     u.port ||
     !(service === "tomato"
       ? ALLOWED_UPSTREAM_HOSTS.has(u.hostname)
-      : [channels.weapi, channels.eapi].some((h) => h === u.origin))
+      : [channels.weapi, channels.eapi, channels.android].some(
+          (h) => h === u.origin,
+        ))
   )
     throw Error("host denied");
 }

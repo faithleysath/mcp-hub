@@ -40,6 +40,21 @@
       "code": null
     }
   },
+  "API-146": {
+    "confirmed": {
+      "status": 200,
+      "data": {
+        "qrcode_index_url": "合成内容"
+      }
+    },
+    "rejected": {
+      "status": 403
+    },
+    "invalid": {
+      "status": 200,
+      "data": null
+    }
+  },
   "API-147": {
     "success": {
       "code": 0,
@@ -92,6 +107,21 @@
     "invalid": {
       "status": 302,
       "verification": null
+    }
+  },
+  "API-149": {
+    "full": {
+      "code": 0,
+      "data": {
+        "id": 2
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": null
     }
   },
   "API-172": {

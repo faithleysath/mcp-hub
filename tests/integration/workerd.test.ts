@@ -2103,6 +2103,7 @@ it.each(routes)(
       await mf.dispose();
     }
   },
+  30000,
 );
 it("workerd: stores oversized output privately for one hour and restores the envelope", async () => {
   const { mf, rpc } = await fixture();

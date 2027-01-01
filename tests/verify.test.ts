@@ -282,21 +282,25 @@ it("collects both sides of staged renames, deletion, unstaged and untracked path
   const cwd = mkdtempSync(join(tmpdir(), "verify-git-"));
   try {
     expect(changedPaths(cwd)).toBeNull();
-    execFileSync("git", [
-      "clone",
-      "--quiet",
-      "--local",
-      "--no-checkout",
-      ".",
-      cwd,
-    ]);
     const git = (...args: string[]) => execFileSync("git", args, { cwd });
-    git("read-tree", "HEAD");
-    git("checkout-index", "--", "README.md", "AGENTS.md", "package.json");
-    execFileSync("git", ["update-index", "--skip-worktree", "-z", "--stdin"], {
-      cwd,
-      input: git("ls-files", "--deleted", "-z"),
-    });
+    git("init", "-q");
+    writeFileSync(join(cwd, "README.md"), "# readme\n");
+    writeFileSync(join(cwd, "AGENTS.md"), "# agents\n");
+    writeFileSync(join(cwd, "package.json"), '{"init":true}');
+    git("add", "--", "README.md", "AGENTS.md", "package.json");
+    git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--no-verify",
+      "-q",
+      "-m",
+      "init",
+    );
     expect(changedPaths(cwd)).toEqual([]);
     const file = "added with\nspace";
     writeFileSync(join(cwd, file), "new");

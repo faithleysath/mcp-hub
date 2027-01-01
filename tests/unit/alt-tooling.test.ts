@@ -29,7 +29,7 @@ import {
 } from "../../scripts/contracts/registry";
 import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 import { DirectFetchTransport } from "../../servers/netease-music/protocol/transport";
-import { main } from "../../scripts/alt-probe";
+import { empty, main } from "../../scripts/alt-probe";
 import * as local from "../../scripts/lib/alt-session";
 const canary = "SENSITIVE_CANARY_91";
 function offline() {
@@ -924,4 +924,272 @@ it("does not carry private values or dynamic keys into shapes, errors or fixture
   expect(
     JSON.stringify([error, stdout.mock.calls, stderr.mock.calls]),
   ).not.toContain(canary);
+});
+it("allows only the official Android host for NetEase without widening origin checks", () => {
+  offline();
+  allowHost("netease", "https://interface.music.163.com");
+  for (const url of [
+    "http://interface.music.163.com",
+    "https://interface.music.163.com:8443",
+    "https://interface.music.163.com.evil.invalid",
+    "https://interface3.music.163.com",
+  ])
+    expect(() => allowHost("netease", url)).toThrow();
+});
+it("sends complete API-168 entry fields and a non-delisted default NetEase track ID", async () => {
+  offline();
+  const exit = process.exitCode;
+  let clock = 1700000000000;
+  vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(local, "capture").mockReturnValue({
+    run: "offline",
+    pending: () => false,
+    begin() {},
+    end() {},
+    save() {},
+  });
+  vi.spyOn(local, "readTomatoDevice").mockReturnValue(undefined);
+  vi.spyOn(local, "readSession").mockReturnValue({
+    jar: { sessionid: canary },
+    devices: { maicy: { device_id: "11", install_id: "12" } },
+  });
+  let addBody: Record<string, unknown> | undefined;
+  let present = false;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/search/tab/v"))
+      return Response.json({
+        code: 0,
+        data: [{ book_id: "11", book_name: "合成" }],
+      });
+    if (path.endsWith("/all_items/v"))
+      return Response.json({
+        code: 0,
+        data: { item_data_list: [{ item_id: "22", version: "v3" }] },
+      });
+    if (path.endsWith("/bookmark/add/")) {
+      addBody = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
+      present = true;
+    }
+    if (path.endsWith("/bookmark/del/")) present = false;
+    return Response.json({
+      code: 0,
+      data: {
+        bookmark_data: present
+          ? [{ book_id: "11", item_id: "22", bookmark_id: "33", is_public: false }]
+          : [],
+        del_count: 1,
+        has_more: false,
+      },
+    });
+  });
+  try {
+    await main(["--service", "tomato", "--mode", "write-roundtrip", "--allow-alt-write"]);
+    const entry = (addBody?.bookmark_data as Record<string, unknown>[])[0]!;
+    expect(typeof entry.para_content).toBe("string");
+    expect((entry.para_content as string).length).toBeGreaterThan(0);
+    const len = Array.from(entry.para_content as string).length;
+    expect(entry.line_pos).toMatchObject({
+      start_para_index: 0,
+      end_para_index: 0,
+      start_word_pos: 0,
+      end_word_pos: len,
+    });
+    expect(entry.position_info_v2).toEqual({
+      start_container_index: 0,
+      start_element_index: 0,
+      start_element_offset: 0,
+      end_container_index: 0,
+      end_element_index: 0,
+      end_element_offset: len,
+      order_info_v2: { start_element_order: 1, end_element_order: 1 },
+    });
+
+    vi.restoreAllMocks();
+    clock = 1700000000000;
+    vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    vi.spyOn(local, "capture").mockReturnValue({
+      run: "offline",
+      pending: () => false,
+      begin() {},
+      end() {},
+      save() {},
+    });
+    vi.spyOn(local, "readSession").mockReturnValue({
+      account_id: "1",
+      credentials: { MUSIC_U: "synthetic" },
+      device: { deviceId: "test", sDeviceId: "test" },
+    });
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(
+      "22222222-2222-2222-2222-222222222222",
+    );
+    const { createDecipheriv } = await import("node:crypto");
+    const editTrackPayloads: Record<string, unknown>[] = [];
+    let storedTracks: string[] = [];
+    const name = "私密验证-22222222";
+    const events: string[] = [];
+    vi.spyOn(DirectFetchTransport.prototype, "send").mockImplementation(
+      async (req) => {
+        events.push(req.endpoint);
+        if (req.endpoint === "editTracks") {
+          const enc = new URLSearchParams(req.body).get("params")!;
+          const dec = createDecipheriv(
+            "aes-128-ecb",
+            Buffer.from("e82ckenh8dichen8"),
+            null,
+          );
+          const plain = Buffer.concat([
+            dec.update(Buffer.from(enc, "hex")),
+            dec.final(),
+          ]).toString("utf8");
+          const payload = JSON.parse(plain.split("-36cd479b6b5-")[1]!);
+          editTrackPayloads.push(payload);
+          const ids = JSON.parse(String(payload.trackIds)) as string[];
+          storedTracks = payload.op === "add" ? ids : [];
+        }
+        const playlist = {
+          id: 2,
+          userId: 1,
+          privacy: 10,
+          trackCount: storedTracks.length,
+          trackIds: storedTracks.map((id) => ({ id })),
+          name: events.includes("rename") ? name + "-2" : name,
+          description: name,
+          tags: ["华语"],
+        };
+        if (req.endpoint === "library")
+          return {
+            data: {
+              code: 200,
+              more: false,
+              playlist: [
+                { specialType: 5, userId: 1, id: 3, name: "合成", trackCount: 0 },
+              ],
+            },
+            cookies: [],
+          };
+        return {
+          data: {
+            code: 200,
+            profile: { userId: 1, nickname: "合成" },
+            playlist,
+          },
+          cookies: [],
+        };
+      },
+    );
+    await main([
+      "--service",
+      "netease",
+      "--mode",
+      "write-roundtrip",
+      "--allow-alt-write",
+    ]);
+    expect(editTrackPayloads.map((p) => p.op)).toEqual(["add", "del"]);
+    for (const payload of editTrackPayloads) {
+      expect(String(payload.trackIds)).toBe('["522749811"]');
+      expect(String(payload.trackIds)).not.toContain("186016");
+    }
+  } finally {
+    process.exitCode = exit;
+  }
+});
+it("classifies API-109 empty comment states and API-088 book details accurately", async () => {
+  offline();
+  expect(empty("API-109", { code: 0, data: { comment: [], unrelated: [1] } })).toBe(true);
+  expect(empty("API-109", { code: 0, data: { comment: { items: [] }, unrelated: [1] } })).toBe(true);
+  expect(empty("API-109", { code: 0, data: { comment: [{ comment_id: "1", text: "合成" }] } })).toBe(false);
+  expect(empty("API-109", { code: 0, data: { comment: { items: [{ comment_id: "1" }] } } })).toBe(false);
+  expect(empty("API-088", { code: 0, data: { book_name: "合成标题", tags: [] } })).toBe(false);
+  expect(empty("API-088", { code: 0, data: { book_name: "" } })).toBe(true);
+  expect(empty("API-088", { code: 0, data: {} })).toBe(true);
+
+  const exit = process.exitCode;
+  let clock = 1700000000000;
+  vi.spyOn(Date, "now").mockImplementation(() => (clock += 2000));
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  let report: any;
+  vi.spyOn(local, "capture").mockReturnValue({
+    run: "offline",
+    pending: () => false,
+    begin() {
+      throw Error("unexpected write");
+    },
+    end() {},
+    save(name, data) {
+      if (name === "report") report = data;
+    },
+  });
+  vi.spyOn(local, "readTomatoDevice").mockReturnValue(undefined);
+  vi.spyOn(local, "readSession").mockReturnValue({
+    jar: { sessionid: canary },
+    devices: { maicy: { device_id: "11", install_id: "12" } },
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/search/tab/v"))
+      return Response.json({
+        code: 0,
+        data: [{ book_id: "11", book_name: "合成" }],
+      });
+    if (path.endsWith("/bookapi/detail/v"))
+      return Response.json({ code: 0, data: { book_name: "合成", tags: [] } });
+    if (path.endsWith("/all_items/v"))
+      return Response.json({
+        code: 0,
+        data: { item_data_list: [{ item_id: "22" }] },
+      });
+    if (path.endsWith("/novel_comment/item/v2/"))
+      return Response.json({ code: 0, data: { comment: [], unrelated: [1] } });
+    if (path.endsWith("/all_infos/v"))
+      return Response.json({
+        code: 0,
+        data: [{ item_id: "22", version: "v3" }],
+      });
+    if (path.endsWith("/item_summary/mget/v"))
+      return Response.json({ code: 0, data: [] });
+    if (path.endsWith("/excerpt/list/v"))
+      return Response.json({ code: 0, data: { excerpt_data: [] } });
+    if (path === "/api/bookshelf/multidetail")
+      return Response.json({
+        code: 0,
+        data: { detail_list: [{ book_id: "11", book_name: "合成" }] },
+      });
+    if (path === "/reading/bookapi/bookshelf/list/v1/")
+      return Response.json({ code: 0, data: { book_shelf_info_all: [] } });
+    if (path.endsWith("/bookmall/tab/v"))
+      return Response.json({
+        code: 0,
+        data: {
+          tab_item: [
+            {
+              tab_type: 2,
+              title: "频道",
+              cell_data: [{ cell_id: "11", title: "榜单" }],
+            },
+          ],
+        },
+      });
+    const spec = variants.find(
+      (v) =>
+        grouped(v) &&
+        v.path?.replace(/\/:\w+/g, "/:id") ===
+          path.replace(/\/\d+(?=\/)/g, "/:id"),
+    );
+    if (!spec) throw Error("unmodeled mock route " + path);
+    const samples = JSON.parse(readFileSync(fixture(spec), "utf8"))[
+      contractKey(spec)
+    ];
+    return Response.json(samples.empty ?? samples.full);
+  });
+  try {
+    await main(["--service", "tomato"]);
+    const ev = (id: string) => report.events.find((e: any) => e.id === id);
+    expect(ev("API-088").status).toBe("live_captured");
+    expect(ev("API-109").status).toBe("live_empty_only");
+  } finally {
+    process.exitCode = exit;
+  }
 });
