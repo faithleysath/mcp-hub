@@ -1,6 +1,15 @@
 import { tools as tomatoTools } from "../../servers/tomato-novel/tools";
 import { parseTopics, parseHighlights, parseParaCounts, rawCommunityListLength } from "../../servers/tomato-novel/tools/parsers";
 import { migrate } from "../migrations";
+import { readFileSync } from "node:fs";
+import { run as runCode } from "../../gateway/codemode";
+vi.mock("../../gateway/codemode/wasm", () => ({
+  default: Reflect.construct(WebAssembly.Module, [
+    readFileSync(
+      "node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm",
+    ),
+  ]),
+}));
 import { it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { compatibility } from "./harness";
@@ -75,7 +84,7 @@ beforeAll(async () => {
             "export default { async fetch() { return new Response('ok'); } }",
         },
       ],
-      d1Databases: ["TOMATO_DB"],
+      d1Databases: ["TOMATO_DB","LEGACY"],
       r2Buckets: ["LIBRARY"],
     }),
   );
@@ -684,6 +693,414 @@ it("persists a direct book review array in a real D1 snapshot", async () => {
     .bind(bid).first<{ payload_json: string }>();
   expect(JSON.parse(row!.payload_json)).toMatchObject({ returned: 1, comments: json.data });
   expect(rawCommunityListLength(json, "book_reviews")).toBe(1);
+});
+
+it("refetches unproven legacy summaries and rejects a mismatched cache key", async () => {
+  const book_id = bookId(),
+    item_id = nextId();
+  const db = (await mf.getD1Database("LEGACY")) as unknown as D1Database;
+  let initial = true;
+  await migrate(
+    {
+      async exec(sql) {
+        await db.exec(sql);
+        if (!initial) return;
+        initial = false;
+        await db.batch([
+          db
+            .prepare(
+              "INSERT INTO tomato_books(book_id,created_at,updated_at) VALUES(?,1,1)",
+            )
+            .bind(book_id),
+          db
+            .prepare(
+              "INSERT INTO tomato_chapters(book_id,item_id,chapter_order,upstream_version,summary_text,summary_fetched_at,active_r2_key,updated_at) VALUES(?,?,0,'v1',?,1,'archive',1)",
+            )
+            .bind(book_id, item_id, "旧".repeat(1000)),
+          db
+            .prepare(
+              "INSERT INTO tomato_marks(id,origin,kind,book_id,item_id,note_text,created_at,updated_at) VALUES('note','local','note',?,?,'kept',1,1)",
+            )
+            .bind(book_id, item_id),
+          db
+            .prepare(
+              "UPDATE tomato_chapters SET upstream_version='v2' WHERE item_id=?",
+            )
+            .bind(item_id),
+        ]);
+      },
+    },
+    "TOMATO_DB",
+  );
+  const summary = "新".repeat(1200);
+  const summaries = vi.fn(async () => ({
+    data: [{ item_id, summary }],
+    trace: [],
+  }));
+  const ctx = makeCtx({ db, pub: { summaries } });
+  const args = { mode: "summaries" as const, book_id, item_ids: [item_id] };
+  for (let pass = 0; pass < 2; pass++) {
+    for (let read = 0; read < 2; read++)
+      expect((await handleGetDirectory(args, ctx)).chapters[0]).toMatchObject({
+        summary,
+        summary_truncated: false,
+        archived: true,
+      });
+    expect(summaries).toHaveBeenCalledTimes(pass + 1);
+    expect(
+      await db
+        .prepare("SELECT note_text FROM tomato_marks WHERE item_id=?")
+        .bind(item_id)
+        .first("note_text"),
+    ).toBe("kept");
+    expect(
+      await db
+        .prepare(
+          "SELECT summary_text,active_r2_key FROM tomato_chapters WHERE item_id=?",
+        )
+        .bind(item_id)
+        .first(),
+    ).toEqual({ summary_text: summary, active_r2_key: "archive" });
+    if (!pass)
+      await db
+        .prepare(
+          "UPDATE tomato_chapters SET upstream_version='v3',summary_text='stale' WHERE item_id=?",
+        )
+        .bind(item_id)
+        .run();
+  }
+});
+
+it("anchors only in the last published order and force refresh discovers a new tail", async () => {
+  const book_id = bookId(),
+    items = tocItems(5);
+  const ids = items.map((c) => c.item_id);
+  await syncDirectoryRows(tdb, book_id, items.slice(0, 4), "a", nowMs());
+  await tdb
+    .prepare("UPDATE tomato_chapters SET active_r2_key='keep' WHERE item_id=?")
+    .bind(ids[1])
+    .run();
+  const current = [items[2]!, items[0]!, items[3]!].map((c, order) => ({
+    ...c,
+    order,
+  }));
+  await syncDirectoryRows(tdb, book_id, current, "b", nowMs());
+  const directory = vi.fn(async () => ({
+    items: [...current, items[4]!],
+    tocMd5: "c",
+    trace: [],
+  }));
+  const ctx = makeCtx({
+    pub: { directory, summaries: async () => ({ data: [], trace: [] }) },
+  });
+  const range = (i: number, force_refresh = false) =>
+    handleGetDirectory(
+      { mode: "summaries", book_id, after_item_id: ids[i]!, force_refresh },
+      ctx,
+    );
+  await expect(range(1)).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  expect((await range(2)).chapters.map((c) => c.item_id)).toEqual([
+    ids[0],
+    ids[3],
+  ]);
+  expect(
+    (await handleGetDirectory({ book_id }, ctx)).chapters.map((c) => c.item_id),
+  ).toEqual([ids[2], ids[0], ids[3]]);
+  expect(await range(3)).toMatchObject({
+    returned: 0,
+    has_more: false,
+    next_after_item_id: null,
+  });
+  expect(directory).not.toHaveBeenCalled();
+  expect(await range(3, true)).toMatchObject({
+    returned: 1,
+    chapters: [{ item_id: ids[4] }],
+  });
+  expect(directory).toHaveBeenCalledOnce();
+  expect(await range(4)).toMatchObject({
+    returned: 0,
+    has_more: false,
+    next_after_item_id: null,
+  });
+  expect(
+    await tdb
+      .prepare("SELECT active_r2_key FROM tomato_chapters WHERE item_id=?")
+      .bind(ids[1])
+      .first("active_r2_key"),
+  ).toBe("keep");
+});
+
+it("inlines 39 long-title summaries through Code Mode on both cold and warm reads", async () => {
+  const book_id = bookId(),
+    items = tocItems(40).map((c) => ({
+      ...c,
+      title: "题".repeat(60),
+      volume_name: "卷".repeat(20),
+    }));
+  const summaries = vi.fn(async () => ({
+    data: items
+      .slice(1)
+      .map(({ item_id }) => ({ item_id, summary: "摘".repeat(600) })),
+    trace: [],
+  }));
+  const ctx = makeCtx({
+    pub: {
+      summaries,
+      directory: async () => ({ items, tocMd5: "a", trace: [] }),
+    },
+  });
+  const args = {
+    book_id,
+    mode: "summaries" as const,
+    after_item_id: items[0]!.item_id,
+  };
+  const spill = vi.fn(async () => ({ file_id: "unused", expires_at: 0 }));
+  for (let pass = 0; pass < 2; pass++) {
+    const page = await handleGetDirectory(args, ctx);
+    const output = await runCode(
+      "return await hub.tomato_novel.get_directory(" +
+        JSON.stringify(args) +
+        ")",
+      async () =>
+        Response.json({ result: { content: [], structuredContent: page } }),
+      undefined,
+      undefined,
+      undefined,
+      spill,
+    );
+    expect(spill).not.toHaveBeenCalled();
+    expect(output.structuredContent).toEqual({
+      value: JSON.parse(JSON.stringify(page)),
+      logs: [],
+    });
+    expect(
+      Buffer.byteLength(JSON.stringify(output.structuredContent)),
+    ).toBeLessThan(32 * 1024);
+    expect(page.chapters.map((c) => c.item_id)).toEqual(
+      items.slice(1).map((c) => c.item_id),
+    );
+    expect(
+      page.chapters.every(
+        (c) => "summary" in c && c.summary && c.summary_truncated,
+      ),
+    ).toBe(true);
+    expect(page.has_more).toBe(false);
+  }
+  expect(summaries).toHaveBeenCalledOnce();
+});
+
+it("keeps TOC bytes independent from summaries and pages strictly after the anchor", async () => {
+  const book_id = bookId(),
+    items = tocItems(40).map((item) => ({ ...item, content_md5: "h" }));
+  const ids = items.map((i) => i.item_id);
+  const directory = vi.fn(async () => ({ items, tocMd5: "toc", trace: [] }));
+  const full = "摘".repeat(1200);
+  const summaries = vi.fn(async (_book: string, requested: string[]) => ({
+    data: requested.map((item_id) => ({ item_id, summary: full })).reverse(),
+    trace: [],
+  }));
+  const ctx = makeCtx({ pub: { directory, summaries } });
+  const range = { book_id, mode: "summaries" as const, after_item_id: ids[0]! };
+  const page = await handleGetDirectory({ ...range, limit: 1 }, ctx);
+  expect(directory).toHaveBeenCalledOnce();
+  expect(page).toMatchObject({
+    returned: 1,
+    has_more: true,
+    next_after_item_id: ids[1],
+    chapters: [
+      { item_id: ids[1], summary: expect.any(String), summary_truncated: true },
+    ],
+  });
+  const toc = () => handleGetDirectory({ book_id, limit: 20 }, ctx);
+  const before = await toc();
+  expect(before).toMatchObject({ returned: 20, next_offset: 20 });
+  const all = await handleGetDirectory(range, ctx);
+  expect(all).toMatchObject({
+    returned: 39,
+    has_more: false,
+    next_after_item_id: null,
+  });
+  expect(all.chapters.map((c) => c.item_id)).toEqual(ids.slice(1));
+  expect(
+    Buffer.byteLength(JSON.stringify({ value: all, logs: [] })),
+  ).toBeLessThan(32 * 1024);
+  expect(summaries).toHaveBeenLastCalledWith(book_id, ids.slice(2));
+  expect(JSON.stringify(await toc())).toEqual(JSON.stringify(before));
+  expect(
+    await handleGetDirectory({ ...range, after_item_id: ids[1]! }, ctx),
+  ).toMatchObject({ returned: 38 });
+  expect(
+    await handleGetDirectory({ ...range, after_item_id: ids.at(-1)! }, ctx),
+  ).toMatchObject({ returned: 0, has_more: false, next_after_item_id: null });
+  const exact = {
+    mode: "summaries" as const,
+    book_id,
+    item_ids: [ids[2]!, ids[1]!],
+  };
+  expect((await handleGetDirectory(exact, ctx)).chapters).toMatchObject(
+    exact.item_ids.map((item_id) => ({
+      item_id,
+      summary: full,
+      summary_truncated: false,
+    })),
+  );
+  expect(
+    (await handleGetDirectory({ ...exact, max_summary_chars: 2 }, ctx))
+      .chapters[0],
+  ).toMatchObject({ summary: "摘摘", summary_truncated: true });
+  expect(summaries).toHaveBeenCalledTimes(2);
+  expect(directory).toHaveBeenCalledOnce();
+  await handleGetDirectory({ ...exact, force_refresh: true }, ctx);
+  expect(summaries).toHaveBeenCalledTimes(3);
+  expect(summaries).toHaveBeenLastCalledWith(book_id, exact.item_ids);
+  await tdb
+    .prepare(
+      "UPDATE tomato_chapters SET active_r2_key='archive' WHERE item_id=?",
+    )
+    .bind(ids[1])
+    .run();
+  for (const change of [{ version: "v2" }, { content_md5: "changed" }]) {
+    Object.assign(items[1]!, change);
+    await syncDirectoryRows(tdb, book_id, items, "toc", nowMs());
+    expect(
+      await tdb
+        .prepare(
+          "SELECT active_r2_key,summary_text,summary_fetched_at FROM tomato_chapters WHERE item_id=?",
+        )
+        .bind(ids[1])
+        .first(),
+    ).toEqual({
+      active_r2_key: "archive",
+      summary_text: null,
+      summary_fetched_at: 0,
+    });
+    summaries.mockClear();
+    await handleGetDirectory(exact, ctx);
+    expect(summaries).toHaveBeenCalledExactlyOnceWith(book_id, [ids[1]]);
+  }
+  await tdb
+    .prepare(
+      "UPDATE tomato_chapters SET upstream_version='',content_md5='' WHERE item_id=?",
+    )
+    .bind(ids[2])
+    .run();
+  await handleGetDirectory(exact, ctx);
+  expect(summaries).toHaveBeenLastCalledWith(book_id, [ids[2]]);
+  await tdb
+    .prepare(
+      "UPDATE tomato_chapters SET upstream_version='fallback-2-4' WHERE item_id=?",
+    )
+    .bind(ids[2])
+    .run();
+  summaries.mockClear();
+  await handleGetDirectory(exact, ctx);
+  expect(summaries).toHaveBeenCalledExactlyOnceWith(book_id, [ids[2]]);
+  await expect(
+    handleGetDirectory({ ...range, after_item_id: "999" }, ctx),
+  ).rejects.toThrow(/after_item_id/);
+  const schema = tomatoTools.find(
+    (t) => t.name === "get_directory",
+  )!.inputSchemaObj;
+  for (const args of [
+    { ...exact, item_ids: [] },
+    { ...exact, item_ids: undefined },
+    { ...range, item_ids: ids },
+    { ...range, limit: 51 },
+    { ...exact, item_ids: Array(51).fill("1") },
+  ]) {
+    expect(schema.safeParse(args).success).toBe(false);
+    await expect(handleGetDirectory(args, ctx)).rejects.toMatchObject({
+      code: "INVALID_ARGUMENTS",
+    });
+  }
+});
+
+it("filters the bound shelf before pagination, prioritizes titles and breaks ties by book ID", async () => {
+  const now = nowMs(),
+    group_name = "合成分组",
+    query = "蓝星";
+  const ids = Array.from({ length: 8 }, () => bookId());
+  const ctx = makeCtx({});
+  ctx.account = {
+    connected: true,
+    connected_at: now,
+    session_status: "active",
+    account_id: null,
+    display_name: null,
+    last_verified_at: null,
+  };
+  await upsertBooks(
+    tdb,
+    ids.map((book_id, i) => ({
+      book_id,
+      title: i === 0 ? "" : i >= 3 ? query : "其他",
+      author: i === 1 ? query : "作者",
+      tags: i === 2 ? [query] : [],
+      cover_url: "cover",
+      abstract: "",
+      category: "",
+    })),
+    now,
+  );
+  await tdb.batch(
+    ids.map((id, i) =>
+      tdb
+        .prepare(
+          "INSERT INTO tomato_shelf (book_id,group_name,in_shelf,modify_time,synced_at) VALUES(?,?,?,?,?)",
+        )
+        .bind(
+          id,
+          i === 5 ? "另组" : group_name,
+          i === 6 ? 0 : 1,
+          now,
+          i === 7 ? now - 1 : now,
+        ),
+    ),
+  );
+  await tdb
+    .prepare("UPDATE tomato_app_state SET shelf_fetched_at=? WHERE id=1")
+    .bind(now)
+    .run();
+  const args = { query, group_name, limit: 2 };
+  const page = await handleListShelf(args, ctx);
+  expect(page).toMatchObject({
+    total: 4,
+    has_more: true,
+    next_offset: 2,
+    items: [{ book_id: ids[3] }, { book_id: ids[4] }],
+  });
+  expect(page.items[0]).not.toHaveProperty("cover_url");
+  expect(await handleListShelf({ ...args, offset: 2 }, ctx)).toMatchObject({
+    total: 4,
+    has_more: false,
+    next_offset: null,
+    items: [{ book_id: ids[1] }, { book_id: ids[2] }],
+  });
+  expect(await handleListShelf({ query: group_name }, ctx)).toMatchObject({
+    total: 5,
+  });
+  expect(await handleListShelf({ query: "未收录" }, ctx)).toMatchObject({
+    total: 0,
+    search_scope: expect.any(String),
+  });
+  expect(
+    await handleListShelf({ group_name, include_meta: true, limit: 1 }, ctx),
+  ).toMatchObject({
+    total: 5,
+    items: [{ book_id: ids[0], cover_url: "cover" }],
+  });
+  const schema = tomatoTools.find(
+    (t) => t.name === "list_shelf",
+  )!.inputSchemaObj;
+  for (const args of [
+    { book_ids: ids },
+    { view: "shelf" as const, book_ids: ids },
+  ]) {
+    expect(schema.safeParse(args).success).toBe(false);
+    await expect(handleListShelf(args, ctx)).rejects.toMatchObject({
+      code: "INVALID_ARGUMENTS",
+    });
+  }
 });
 
 it("stores a direct API-092 summary array in exactly one chapter", async () => {

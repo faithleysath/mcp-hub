@@ -1,3 +1,5 @@
+import { codeMode } from "../../shared/tools";
+
 export const OVERFLOW_POLICY = {
   finalInlineBytes: 32 * 1024,
   toolInlineBytes: 128 * 1024,
@@ -40,6 +42,25 @@ function truncateUtf8(bytes: Uint8Array, limit: number) {
   };
 }
 
+function recoveryHint(id: string, mime: Mime, size: number) {
+  const width = 48000;
+  const large = size > width * codeMode.calls;
+  const project =
+    mime === "application/json"
+      ? "const data=JSON.parse(s);return Object.keys(data??{}).slice(0,10);"
+      : "return s.slice(0,200);";
+  return `// ${large ? "超大文件优先回源缩小投影；每轮将 start 改为上轮 next_offset，按需筛选当前段。" : "在新 run_code 中执行，仅返回小投影。"}分片不可直接 JSON.parse，未读完请回源缩小投影或跨次续读。
+const start=0;let offset=start,s="";
+for(let i=0;i<${codeMode.calls};i++){
+  const chunk=await hub.files.get_file({file_id:${JSON.stringify(id)},mode:"text",offset,max_chars:${width}});
+  s+=${large ? "chunk.text.slice(0,Math.max(0,200-s.length))" : "chunk.text"};
+  if(!chunk.has_more||chunk.next_offset==null){offset=null;break;}
+  offset=chunk.next_offset;
+}
+${large ? "" : "if(start===0&&offset==null){" + project + "}"}
+return {next_offset:offset,preview:s.slice(0,200)};`;
+}
+
 export function createSpill(sink: SpillSink, signal: AbortSignal) {
   const policy = OVERFLOW_POLICY;
   let count = 0,
@@ -79,7 +100,7 @@ export function createSpill(sink: SpillSink, signal: AbortSignal) {
           bytes,
           tool ? policy.toolPreviewBytes : policy.finalPreviewBytes,
         ),
-        hint: `请在 run_code 中用 hub.files.get_file({file_id:"${file_id}",mode:"text",offset:0,max_chars:8000}) 分段读取，筛选后返回。直接返回时请把 max_chars 控在 8000 以内。`,
+        hint: recoveryHint(file_id, mime_type, size),
       };
     } catch {
       total -= size;

@@ -716,34 +716,95 @@ export const tools = [
     description:
       "同步目录，查看版本和归档状态，批量查章节信息与平台摘要。逐段正文用 get_chapter。",
     openWorld: true,
-    input: z.strictObject({
-      mode: z
-        .enum(["toc", "item_info", "summaries"])
-        .default("toc")
-        .describe(
-          "toc 同步并列出章节目录，item_info 按章节编号批量查标题、版本等信息。",
-        ),
-      book_id: idStr.optional().describe("目录和摘要需指定书号。"),
-      item_ids: z
-        .array(idStr)
-        .min(1)
-        .max(50)
-        .optional()
-        .describe("批量查询章节信息或摘要时，请列出要查的章节编号。"),
-      offset: z
-        .int()
-        .min(0)
-        .max(50000)
-        .default(0)
-        .describe("从目录开头跳过多少章。"),
-      limit: z.int().min(1).max(200).default(50).describe("每页显示的章节数。"),
-      force_refresh: forceInput,
-    }),
+    input: z
+      .strictObject({
+        mode: z
+          .enum(["toc", "item_info", "summaries"])
+          .default("toc")
+          .describe(
+            "toc 同步并列出章节目录，item_info 按章节编号批量查标题、版本等信息。",
+          ),
+        book_id: idStr.optional().describe("目录和摘要需指定书号。"),
+        item_ids: z
+          .array(idStr)
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("item_info 或精确摘要的章节编号，精确摘要默认完整返回。"),
+        after_item_id: idStr
+          .optional()
+          .describe(
+            "summaries 仅取此章节之后的摘要，与 item_ids 二选一；不代表未读。",
+          ),
+        max_summary_chars: z
+          .int()
+          .min(1)
+          .max(10000)
+          .optional()
+          .describe("每章摘要字符上限；锚点模式默认至多 160 字，按响应体积缩短摘要或标题。"),
+        offset: z
+          .int()
+          .min(0)
+          .max(50000)
+          .default(0)
+          .describe("从目录开头跳过多少章。"),
+        limit: z
+          .int()
+          .min(1)
+          .max(200)
+          .default(50)
+          .describe("目录每页最多 200 章，锚点摘要最多 50 章。"),
+        force_refresh: forceInput,
+      })
+      .superRefine((a, ctx) => {
+        const fail = branch(ctx);
+        if (a.mode === "summaries") {
+          if (!a.book_id) fail("book_id", "summaries 需要 book_id");
+          if (!!a.item_ids === !!a.after_item_id)
+            fail("item_ids", "summaries 需要 item_ids 与 after_item_id 二选一");
+          if (a.limit > 50 || a.offset)
+            fail(
+              "limit",
+              "摘要每页至多 50 章，请用 after_item_id 续页而非 offset",
+            );
+        } else if (
+          a.after_item_id !== undefined ||
+          a.max_summary_chars !== undefined
+        )
+          fail("mode", "仅 summaries 接受 after_item_id 和 max_summary_chars");
+      })
+      .meta({
+        if: {
+          properties: { mode: { const: "summaries" } },
+          required: ["mode"],
+        },
+        then: {
+          required: ["book_id"],
+          oneOf: [{ required: ["item_ids"] }, { required: ["after_item_id"] }],
+          properties: {
+            limit: { type: "integer", maximum: 50 },
+            offset: { const: 0 },
+          },
+        },
+        else: {
+          not: {
+            anyOf: [
+              { required: ["after_item_id"] },
+              { required: ["max_summary_chars"] },
+            ],
+          },
+        },
+      }),
     output: z.strictObject({
       mode: z.string().describe("实际执行的查询分支"),
       book_id: z.string().optional().describe("平台书号，保留数字字符串"),
       total_chapters: z.int().optional().describe("目录中的章节总数"),
       archived_chapters: z.int().optional().describe("已保存正文的章节数"),
+      after_item_id: idStr.optional().describe("本页起点章节号，不含该章"),
+      next_after_item_id: idStr
+        .nullable()
+        .optional()
+        .describe("续页传给 after_item_id，末页为空"),
       toc_md5: z.string().optional().describe("目录版本摘要，供比对变更"),
       chapters: z
         .array(
@@ -752,7 +813,10 @@ export const tools = [
             order: z.int().optional().describe("从零起算的目录位置"),
             book_id: z.string().optional().describe("平台书号，保留数字字符串"),
             content_md5: z.string().optional().describe("平台正文版本摘要"),
-            summary_text: z.string().optional().describe("平台生成的章节提要"),
+            summary_truncated: z
+              .boolean()
+              .optional()
+              .describe("本章摘要是否已截短"),
             active_char_count: z.int().optional().describe("有效正文字符数"),
             active_para_count: z.int().optional().describe("有效正文段落数"),
             has_version_update: z
@@ -762,7 +826,7 @@ export const tools = [
             body_fetched_at: ms.optional().describe("正文采集的毫秒时间戳"),
             title: z.string().describe("目录展示的章节名"),
             volume_name: z.string().describe("所属分卷名"),
-            version: z.string().describe("平台章节版本标记"),
+            version: z.string().optional().describe("平台章节版本标记"),
             word_count: z.int().optional().describe("本章字数"),
             archived: z.boolean().describe("本地是否已保存正文"),
             summary: z.string().optional().describe("平台提供的章节摘要"),
@@ -1381,46 +1445,74 @@ export const tools = [
     description:
       "查看个人书架分组、追更列表或阅读历史，对照最新章节与当前阅读位置。精确段落用 get_progress。",
     openWorld: true,
-    input: z.strictObject({
-      view: z
-        .enum([
-          "shelf",
-          "history",
-          "chase",
-          "folders",
-          "folder_detail",
-          "topping",
-          "tabs",
-          "subscriptions",
-          "panel_info",
-        ])
-        .default("shelf")
-        .describe(
-          "folders 查文件夹，folder_detail 查书目，topping 查置顶，tabs 查页签，subscriptions 查上新订阅，panel_info 查书架面板。",
-        ),
-      book_ids: z
-        .array(idStr)
-        .min(1)
-        .max(50)
-        .optional()
-        .describe("仅 panel_info 必填，最多五十本"),
-      tab_type: z
-        .literal([7, 8])
-        .optional()
-        .describe("仅上新订阅使用，默认 7，每页最多十五条"),
-      folder_id: idStr
-        .optional()
-        .describe("仅 folder_detail 必填，取 folders 的文件夹编号"),
-      group_name: z
-        .string()
-        .max(64)
-        .optional()
-        .describe("书架分组名，见 groups。"),
-      enrich: z.boolean().default(true).describe("是否补查书架上缺失的书名。"),
-      ...pageInput,
-      limit: z.int().min(1).max(100).default(30).describe("每页书数。"),
-      force_refresh: forceInput,
-    }),
+    input: z
+      .strictObject({
+        view: z
+          .enum([
+            "shelf",
+            "history",
+            "chase",
+            "folders",
+            "folder_detail",
+            "topping",
+            "tabs",
+            "subscriptions",
+            "panel_info",
+          ])
+          .default("shelf")
+          .describe(
+            "folders 查文件夹，folder_detail 查书目，topping 查置顶，tabs 查页签，subscriptions 查上新订阅，panel_info 查书架面板。",
+          ),
+        book_ids: z
+          .array(idStr)
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("仅 panel_info 必填，最多五十本"),
+        tab_type: z
+          .literal([7, 8])
+          .optional()
+          .describe("仅上新订阅使用，默认 7，每页最多十五条"),
+        folder_id: idStr
+          .optional()
+          .describe("仅 folder_detail 必填，取 folders 的文件夹编号"),
+        group_name: z
+          .string()
+          .max(64)
+          .optional()
+          .describe("书架分组名，见 groups。"),
+        query: z
+          .string()
+          .trim()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe(
+            "仅 shelf，按已知书名、作者、分组或标签筛选，书名优先；资料未补齐时可能漏匹配。",
+          ),
+        include_meta: z
+          .boolean()
+          .default(false)
+          .describe("书架是否附带封面、分组编号和维护时间"),
+        enrich: z
+          .boolean()
+          .default(true)
+          .describe("是否补查书架上缺失的书名。"),
+        ...pageInput,
+        limit: z.int().min(1).max(100).default(30).describe("每页书数。"),
+        force_refresh: forceInput,
+      })
+      .superRefine((a, ctx) => {
+        if ((a.view === "panel_info") !== (a.book_ids !== undefined))
+          branch(ctx)("book_ids", "仅 panel_info 需要 book_ids");
+        if (a.view !== "shelf" && a.query !== undefined)
+          branch(ctx)("query", "仅 shelf 可用 query");
+      })
+      .meta({
+        if: { required: ["view"], properties: { view: { const: "panel_info" } } },
+        then: { required: ["book_ids"] },
+        else: { not: { required: ["book_ids"] } },
+      }),
     output: z.strictObject({
       view: z.string().describe("实际返回的资料分支"),
       total: z.int().nullable().describe("记录总数，云端未提供时为空"),
@@ -1456,6 +1548,10 @@ export const tools = [
         )
         .optional()
         .describe("置顶、页签、订阅或面板条目"),
+      search_scope: z
+        .string()
+        .optional()
+        .describe("关键词匹配范围与资料完整性提示"),
       groups: z.array(z.string()).optional().describe("可筛选的书架分组名"),
       items: z.array(shelfItem).describe("当前页书架作品与阅读位置"),
       returned: z.int().describe("本页实际条数"),

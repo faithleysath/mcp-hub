@@ -1,7 +1,7 @@
 import { atIndex } from "../../shared/indexed";
 import { fixture, oauth } from "./db";
 const auth = oauth("/mcp/tomato-novel");
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import gateway, { type Env } from "../../gateway/router";
 import { catalog, endpoint } from "../../catalog";
 
@@ -30,6 +30,36 @@ function post(body: string, e = env) {
     ctx,
   );
 }
+it("authenticates root control calls without loading the external catalog", async () => {
+  const { DB } = fixture();
+  const prepare = vi.spyOn(DB, "prepare");
+  for (const method of [
+    "initialize",
+    "notifications/initialized",
+    "ping",
+    "tools/list",
+  ]) {
+    prepare.mockClear();
+    const notification = method.startsWith("notifications/");
+    const res = await gateway.fetch(
+      new Request("https://mcp.isok.dev/mcp", {
+        method: "POST",
+        headers: oauth("/mcp"),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method,
+          ...(notification ? {} : { id: 1 }),
+        }),
+      }),
+      { DB } as Env,
+      ctx,
+    );
+    expect(res.status).toBe(notification ? 202 : 200);
+    expect(
+      prepare.mock.calls.some(([sql]) => /FROM upstreams\b/i.test(sql)),
+    ).toBe(method === "tools/list");
+  }
+});
 it("catalog slugs and tool names are unique", () => {
   expect(new Set(catalog.map((e) => e.slug)).size).toBe(catalog.length);
   for (const e of catalog) {

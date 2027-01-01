@@ -67,6 +67,12 @@ export const tools = [
           description: "沿用检索条件续页，末页为空",
           type: ["string", "null"],
         },
+        omitted_tools: {
+          description:
+            "剩余预算可列出的后续工具名，完整列表沿 next_cursor 续查",
+          type: "array",
+          items: { type: "string" },
+        },
         notice: { description: "当前可见范围的补充说明", type: "string" },
         shared_types: {
           description: "本页签名与类型中引用的公共定义",

@@ -114,6 +114,21 @@ it.each([
   expect(e.message).toContain(message);
   expect(e.message).not.toContain("SECRET");
 });
+it("separates runtime parsers from compilation and suppresses guest data", async () => {
+  for (const code of [
+    "JSON.parse('{\\\"SECRET\\\":')",
+    "new RegExp('[SECRET')",
+    "throw new SyntaxError('SECRET')",
+  ]) {
+    const error = await run(code).catch((e) => e);
+    expect(error.message).toContain("SyntaxError");
+    expect(error.message).toMatch(/JSON/);
+    expect(error.message).not.toContain("SECRET");
+  }
+  const compile = await run("const SECRET = )").catch((e) => e);
+  expect(compile.message).toContain("SyntaxError");
+  expect(compile.message).not.toMatch(/SECRET|JSON/);
+});
 it("redacts short session assignments in guest errors while preserving argument hints", async () => {
   for (const key of [
     "sid_tt",
@@ -465,6 +480,7 @@ function externalPage(
   inputSchema: Record<string, unknown>,
   detail = true,
   extra: Record<string, unknown> = {},
+  count=1,
 ) {
   const tool = {
     id: "demo.find",
@@ -492,7 +508,13 @@ function externalPage(
       hash: "demo",
       instructions: "说明",
       serverInfo: undefined,
-      tools: [tool],
+      tools:
+        count === 1
+          ? [tool]
+          : Array.from({ length: count }, (_, i) => {
+              const name = "find_" + String(i).padStart(123, "a");
+              return { ...tool, name, id: "demo." + name };
+            }),
     },
   ]);
   const page = search({ service: "demo", detail }, access);
@@ -502,6 +524,19 @@ function externalPage(
   return page;
 }
 
+it("keeps the cursor when 200 long external names cannot fit alongside a reduced schema", () => {
+  const schema = {
+    type: "object",
+    properties: { q: { type: "string", description: "d".repeat(30000) } },
+  };
+  const page = externalPage(schema, true, {}, 200);
+  expect(page.total).toBe(200);
+  expect(page.returned).toBeGreaterThan(0);
+  expect(page.next_cursor).toBe(String(page.returned));
+  expect((page.omitted_tools ?? []).length).toBeLessThan(
+    page.total - page.returned,
+  );
+});
 it("projects external metadata and annotations into the closed root contract", () => {
   const schema = {
     type: "object",
@@ -741,6 +776,22 @@ it("resolves local pointers, nested and mutual cycles, tuples and alternatives",
   ).toContain("oneOf<boolean,null>");
 });
 
+it("includes remaining service names inside the reduced detail budget", () => {
+  const page = search({ service: "tomato-novel", detail: true });
+  expect(page.next_cursor).not.toBeNull();
+  const ids = new Set(page.items.map((t) => t.id));
+  const remaining = new Set(
+    search({ service: "tomato-novel", limit: 50 })
+      .items.filter((t) => !ids.has(t.id))
+      .map((t) => t.id),
+  );
+  expect(page.omitted_tools?.length).toBeGreaterThan(0);
+  for (const name of page.omitted_tools ?? [])
+    expect(remaining.delete("tomato-novel." + name)).toBe(true);
+  expect(measureSearchPage(page).pageBytes).toBeLessThanOrEqual(
+    searchPageBudget,
+  );
+});
 it("keeps shared definitions within the real discovery byte budget and preserves nested fields", () => {
   const tomato = search({ service: "tomato-novel", limit: 50 });
   const files = search({ service: "files", limit: 50 });
@@ -1241,6 +1292,54 @@ function withSpill(
     spill,
   );
 }
+it.each([300 * 1024, 2 * 1024 * 1024 - 22])(
+  "executes the overflow hint within the call budget for %i bytes",
+  async (length) => {
+    const { spill, read } = locker();
+    const result = await withSpill("return 'x'.repeat(" + length + ")", spill);
+    const hint = (result.structuredContent as { overflow: { hint: string } })
+      .overflow.hint;
+    const json = read();
+    let calls = 0,
+      consumed = 0;
+    const output = await execute(hint, async (entry, tool, args) => {
+      calls++;
+      expect([entry.slug, tool]).toEqual(["files", "get_file"]);
+      const { offset, max_chars } = args as {
+        offset: number;
+        max_chars: number;
+      };
+      const text = json.slice(offset, offset + max_chars);
+      expect(offset).toBe(consumed);
+      const next = offset + text.length;
+      consumed = next;
+      return Response.json({
+        result: {
+          content: [],
+          structuredContent: {
+            text,
+            has_more: next < json.length,
+            next_offset: next < json.length ? next : null,
+          },
+        },
+      });
+    });
+    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBeLessThanOrEqual(32);
+    if (length < 1024 * 1024) {
+      expect(consumed).toBe(json.length);
+      expect(output.structuredContent).toEqual({
+        value: Object.keys(JSON.parse(json)),
+        logs: [],
+      });
+    } else {
+      expect(consumed).toBeLessThan(json.length);
+      expect(output.structuredContent).toMatchObject({
+        value: { next_offset: consumed },
+      });
+    }
+  },
+);
 it("spills the complete output envelope and preserves failed calls and Unicode boundaries", async () => {
   const { spill, read } = locker();
   const value = "x".repeat(4082) + "中😀".repeat(6000);
@@ -1272,7 +1371,7 @@ it("spills the complete output envelope and preserves failed calls and Unicode b
         total_bytes: Buffer.byteLength(read()),
         preview: '{"value":"' + "x".repeat(4082) + "中",
         preview_bytes: 4095,
-        hint: expect.stringMatching(/files.get_file.*8000/),
+        hint: expect.any(String),
       },
     },
   });

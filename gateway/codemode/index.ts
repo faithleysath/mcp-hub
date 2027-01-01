@@ -286,7 +286,26 @@ export function search(
       next_cursor: next < total ? String(next) : null,
     };
   }
-  function recorded(page: ReturnType<typeof renderPage>, stage: string) {
+  function recorded(
+    page: ReturnType<typeof renderPage> & { omitted_tools?: string[] },
+    stage: string,
+  ) {
+    if (
+      a.service &&
+      a.detail &&
+      stage !== "full" &&
+      page.next_cursor !== null
+    ) {
+      let remaining =
+        budget - reserved - jsonBytes({ ...page, omitted_tools: [] });
+      const names: string[] = [];
+      for (const { t } of found.slice(offset + page.returned)) {
+        remaining -= jsonBytes(t.name) + (names.length ? 1 : 0);
+        if (remaining < 0) break;
+        names.push(t.name);
+      }
+      if (names.length) page.omitted_tools = names;
+    }
     if (telemetry) {
       const size = jsonBytes(page) + reserved;
       telemetry.discovery = {

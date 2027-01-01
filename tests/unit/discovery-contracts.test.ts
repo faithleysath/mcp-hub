@@ -115,6 +115,20 @@ it("advertises network-dependent account and reading operations", () => {
       catalog.find((t) => t.name === name)?.annotations.openWorldHint,
     ).toBe(true);
 });
+it("reports actionable array thresholds for summary requests", () => {
+  const schema = tools.find((t) => t.name === "get_directory")!.inputSchemaObj;
+  for (const n of [0, 51]) {
+    const result = schema.safeParse({
+      mode: "summaries",
+      book_id: "1",
+      item_ids: Array(n).fill("2"),
+    });
+    if (result.success) throw Error("unexpected acceptance");
+    const diagnostic = formatZodIssues(schema, result.error);
+    expect(diagnostic).toContain("item_ids");
+    expect(diagnostic).toMatch(n ? /\b50\b/ : /\b1\b/);
+  }
+});
 it("validates conditional tomato inputs without requiring fields resolved from local chapters", () => {
   for (const [name, bad, good, field] of [
     [

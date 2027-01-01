@@ -59,10 +59,16 @@ export function formatZodIssues(schema: z.ZodObject, error: z.ZodError) {
               : "选项无效";
           break;
         case "too_small":
-          reason = "低于最小值";
+          reason =
+            issue.origin === "array"
+              ? `至少需要 ${issue.minimum} 项`
+              : `请填写${issue.inclusive ? "不小于" : "大于"} ${issue.minimum} 的${issue.origin === "string" ? "长度" : "值"}`;
           break;
         case "too_big":
-          reason = "超过最大值";
+          reason =
+            issue.origin === "array"
+              ? `至多 ${issue.maximum} 项`
+              : `请填写${issue.inclusive ? "不大于" : "小于"} ${issue.maximum} 的${issue.origin === "string" ? "长度" : "值"}`;
           break;
         case "invalid_format":
           reason = "格式无效";

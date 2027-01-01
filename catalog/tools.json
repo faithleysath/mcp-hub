@@ -1364,11 +1364,22 @@
           "pattern": "^\\d{1,24}$"
         },
         "item_ids": {
-          "description": "批量查询章节信息或摘要时，请列出要查的章节编号。",
+          "description": "item_info 或精确摘要的章节编号，精确摘要默认完整返回。",
           "minItems": 1,
           "maxItems": 50,
           "type": "array",
           "items": { "type": "string", "pattern": "^\\d{1,24}$" }
+        },
+        "after_item_id": {
+          "description": "summaries 仅取此章节之后的摘要，与 item_ids 二选一；不代表未读。",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "max_summary_chars": {
+          "description": "每章摘要字符上限；锚点模式默认至多 160 字，按响应体积缩短摘要或标题。",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
         },
         "offset": {
           "default": 0,
@@ -1379,7 +1390,7 @@
         },
         "limit": {
           "default": 50,
-          "description": "每页显示的章节数。",
+          "description": "目录每页最多 200 章，锚点摘要最多 50 章。",
           "type": "integer",
           "minimum": 1,
           "maximum": 200
@@ -1390,7 +1401,30 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": { "mode": { "const": "summaries" } },
+        "required": ["mode"]
+      },
+      "then": {
+        "required": ["book_id"],
+        "oneOf": [
+          { "required": ["item_ids"] },
+          { "required": ["after_item_id"] }
+        ],
+        "properties": {
+          "limit": { "type": "integer", "maximum": 50 },
+          "offset": { "const": 0 }
+        }
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["after_item_id"] },
+            { "required": ["max_summary_chars"] }
+          ]
+        }
+      }
     },
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1408,6 +1442,18 @@
         "archived_chapters": {
           "description": "已保存正文的章节数",
           "type": "integer"
+        },
+        "after_item_id": {
+          "description": "本页起点章节号，不含该章",
+          "type": "string",
+          "pattern": "^\\d{1,24}$"
+        },
+        "next_after_item_id": {
+          "description": "续页传给 after_item_id，末页为空",
+          "anyOf": [
+            { "type": "string", "pattern": "^\\d{1,24}$" },
+            { "type": "null" }
+          ]
         },
         "toc_md5": {
           "description": "目录版本摘要，供比对变更",
@@ -1435,9 +1481,9 @@
                 "description": "平台正文版本摘要",
                 "type": "string"
               },
-              "summary_text": {
-                "description": "平台生成的章节提要",
-                "type": "string"
+              "summary_truncated": {
+                "description": "本章摘要是否已截短",
+                "type": "boolean"
               },
               "active_char_count": {
                 "description": "有效正文字符数",
@@ -1458,8 +1504,8 @@
               "title": { "type": "string", "description": "目录展示的章节名" },
               "volume_name": { "type": "string", "description": "所属分卷名" },
               "version": {
-                "type": "string",
-                "description": "平台章节版本标记"
+                "description": "平台章节版本标记",
+                "type": "string"
               },
               "word_count": { "description": "本章字数", "type": "integer" },
               "archived": {
@@ -1484,13 +1530,7 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "item_id",
-              "title",
-              "volume_name",
-              "version",
-              "archived"
-            ],
+            "required": ["item_id", "title", "volume_name", "archived"],
             "additionalProperties": false
           }
         },
@@ -3106,6 +3146,17 @@
           "type": "string",
           "maxLength": 64
         },
+        "query": {
+          "description": "仅 shelf，按已知书名、作者、分组或标签筛选，书名优先；资料未补齐时可能漏匹配。",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "include_meta": {
+          "default": false,
+          "description": "书架是否附带封面、分组编号和维护时间",
+          "type": "boolean"
+        },
         "enrich": {
           "default": true,
           "description": "是否补查书架上缺失的书名。",
@@ -3131,7 +3182,13 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "required": ["view"],
+        "properties": { "view": { "const": "panel_info" } }
+      },
+      "then": { "required": ["book_ids"] },
+      "else": { "not": { "required": ["book_ids"] } }
     },
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3198,6 +3255,10 @@
             },
             "additionalProperties": false
           }
+        },
+        "search_scope": {
+          "description": "关键词匹配范围与资料完整性提示",
+          "type": "string"
         },
         "groups": {
           "description": "可筛选的书架分组名",
@@ -12726,6 +12787,10 @@
         "text": {
           "description": "文本模式返回的当前分段正文。",
           "type": "string"
+        },
+        "has_more": {
+          "description": "文本模式是否还可续读。",
+          "type": "boolean"
         },
         "next_offset": {
           "description": "后续分段起始偏移，读完时为空。",

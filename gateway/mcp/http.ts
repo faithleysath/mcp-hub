@@ -127,16 +127,6 @@ export async function rpc(
       root.commit(response, 0, 0);
       return response;
     }
-    const catalogStart = Date.now();
-    root.telemetry.stage = "catalog";
-    const access = scope(
-      e.kind === "hub"
-        ? await runtimeCatalog(traced(env, root).DB)
-        : e.kind === "upstream"
-          ? [e]
-          : catalog,
-    );
-    root.telemetry.span("catalog", catalogStart);
     root.telemetry.stage = "protocol";
     const body = await root.telemetry.timed("body", () =>
       boundedBody(r, 262144),
@@ -165,6 +155,19 @@ export async function rpc(
     )
       return finish(error(400, "请发送单个 JSON-RPC 请求", id));
     const method = data.method;
+    root.telemetry.span("validate", validate);
+    const catalogStart = Date.now();
+    root.telemetry.stage = "catalog";
+    const access = scope(
+      e.kind === "hub" &&
+        !["initialize", "notifications/initialized", "ping"].includes(method)
+        ? await runtimeCatalog(traced(env, root).DB)
+        : e.kind === "upstream"
+          ? [e]
+          : catalog,
+    );
+    root.telemetry.span("catalog", catalogStart);
+    root.telemetry.stage = "protocol";
     if (method === "initialize") {
       const info = data.params?.clientInfo;
       const name = clientText(info?.name, 128);
@@ -184,7 +187,6 @@ export async function rpc(
     root.args = data.params?.arguments;
     const version = negotiate(r.headers, data, id);
     if (version instanceof Response) return finish(version);
-    root.telemetry.span("validate", validate);
     root.version = version;
     if (
       e.kind === "upstream" &&

@@ -1569,18 +1569,19 @@ it("projects book and account fields, joins the current binding and measures str
   });
   const toc = await call("get_directory", { mode: "toc", book_id });
   expect(toc.toc_md5).toBe("toc");
+  for (const key of ["summary", "summary_text", "version", "content_md5", "book_id"])
+    expect(toc.chapters[0]).not.toHaveProperty(key);
   expect(toc.chapters[0]).toMatchObject({
-    summary_text: "章节摘要",
     active_char_count: 82,
     active_para_count: 3,
     has_version_update: true,
-    content_md5: "hash",
     body_fetched_at: ms,
   });
   expect(
     (await call("get_directory", { mode: "item_info", ...ids })).chapters[0],
   ).toMatchObject({
     book_id,
+    version: "2",
     content_md5: "hash",
     is_review: false,
     need_unlock: true,
@@ -1589,12 +1590,27 @@ it("projects book and account fields, joins the current binding and measures str
   });
   expect((await call("get_book", { book_id })).book.in_bookshelf).toBe(true);
   const shelf = await call("list_shelf", { view: "shelf", group_name: "分组" });
-  expect(shelf.items[0]).toMatchObject({
+  for (const key of [
+    "cover_url",
+    "group_id",
+    "add_shelf_time",
+    "modify_time",
+    "last_operate_time",
+    "synced_at",
+  ])
+    expect(shelf.items[0]).not.toHaveProperty(key);
+  const details = await call("list_shelf", {
+    group_name: "分组",
+    include_meta: true,
+  });
+  expect(details.items[0]).toMatchObject({
     group_id: "12",
     add_shelf_time: ms,
     modify_time: ms,
     last_operate_time: ms,
     synced_at: ms,
+  });
+  expect(shelf.items[0]).toMatchObject({
     score: 9.1,
     word_count: 12000,
     category: "科幻",

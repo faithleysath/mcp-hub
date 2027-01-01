@@ -154,6 +154,9 @@ export async function restoreWeeklySnapshot(
     const stmts: D1PreparedStatement[] = [];
     for (const line of lines) {
       const row = JSON.parse(line) as Record<string, unknown>;
+      // An older snapshot must not inherit cache provenance from the overwritten row.
+      if (table === "tomato_chapters") row.summary_cache_key ??= null;
+      if (table === "tomato_books") row.toc_item_ids ??= null;
       const cols = Object.keys(row).filter((c) => /^[a-z][a-z0-9_]*$/.test(c));
       const updates = cols.filter((c) => !pkCols.includes(c));
       const values = sql.list(

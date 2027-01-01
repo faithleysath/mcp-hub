@@ -241,6 +241,7 @@ export const fileHandlers = {
     return {
       ...result,
       text: chars.join(""),
+      has_more: more,
       next_offset: more ? a.offset + chars.length : null,
     };
   },

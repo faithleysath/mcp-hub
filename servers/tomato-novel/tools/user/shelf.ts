@@ -63,7 +63,7 @@ type RemoteRow = {
   latest_chapter_id?: string;
   latest_chapter_at?: number;
 };
-function shelfItem(r: ShelfRow, x?: RemoteRow) {
+function shelfItem(r: ShelfRow, x?: RemoteRow, includeMeta = true) {
   const historyTime = x?.last_read_at ? Date.parse(x.last_read_at) : 0;
   const useHistory =
     !!x?.current_item_id &&
@@ -82,14 +82,19 @@ function shelfItem(r: ShelfRow, x?: RemoteRow) {
     title: r.title || x?.title || "",
     author: r.author || x?.author || "",
     group_name: r.group_name,
-    group_id: r.group_id,
-    add_shelf_time: r.add_shelf_time || undefined,
-    last_operate_time: r.last_operate_time || undefined,
-    modify_time: r.modify_time || undefined,
-    synced_at: r.synced_at,
+    ...(includeMeta
+      ? {
+          group_id: r.group_id,
+          add_shelf_time: r.add_shelf_time || undefined,
+          last_operate_time: r.last_operate_time || undefined,
+          modify_time: r.modify_time || undefined,
+          synced_at: r.synced_at,
+          cover_url: r.cover_url || undefined,
+        }
+      : {}),
     serial_count: r.serial_count ?? undefined,
     creation_status: r.creation_status || undefined,
-    cover_url: r.cover_url || undefined,
+
     score: r.score ?? undefined,
     category: r.category || undefined,
     word_count: r.word_count ?? undefined,
@@ -125,21 +130,26 @@ async function remoteShelf(ctx: TomatoToolContext, page: RemoteRow[]) {
 
 async function readLocalShelf(
   ctx: TomatoToolContext,
-  groupName: string | undefined,
+  args: ToolInput<"list_shelf">,
   offset: number,
   limit: number,
 ) {
   const since = bindingStart(ctx);
-  const where = sql`s.in_shelf = 1 AND s.synced_at >= ${since}${groupName ? sql` AND s.group_name = ${groupName}` : sql``}`;
+  const { group_name: groupName, query } = args;
+  const titleMatch = sql`instr(lower(b.title),lower(${query ?? ""}))>0`;
+  const filter = query
+    ? sql` AND (${titleMatch} OR instr(lower(b.author),lower(${query}))>0 OR instr(lower(s.group_name),lower(${query}))>0 OR EXISTS (SELECT 1 FROM json_each(b.tags_json) tag WHERE tag.type='text' AND instr(lower(tag.value),lower(${query}))>0))`
+    : sql``;
+  const where = sql`s.in_shelf = 1 AND s.synced_at >= ${since}${groupName ? sql` AND s.group_name = ${groupName}` : sql``}${filter}`;
   const rows = await sql`SELECT s.*, ${shelfColumns}
        FROM tomato_shelf s
        LEFT JOIN tomato_books b ON b.book_id = s.book_id
        LEFT JOIN tomato_progress p ON p.book_id = s.book_id AND p.synced_at >= ${since}
-       WHERE ${where} ORDER BY s.modify_time DESC LIMIT ${limit} OFFSET ${offset}`
+       WHERE ${where} ORDER BY ${query ? sql`CASE WHEN ${titleMatch} THEN 0 ELSE 1 END,` : sql``} s.modify_time DESC, s.book_id ASC LIMIT ${limit} OFFSET ${offset}`
     .prepare(ctx.db)
     .all<ShelfRow>();
   const countRow =
-    await sql`SELECT COUNT(*) AS n FROM tomato_shelf s WHERE ${where}`
+    await sql`SELECT COUNT(*) AS n FROM tomato_shelf s ${query ? sql`LEFT JOIN tomato_books b ON b.book_id=s.book_id` : sql``} WHERE ${where}`
       .prepare(ctx.db)
       .first<{ n: number }>();
   const groups = await ctx.db
@@ -148,7 +158,9 @@ async function readLocalShelf(
     )
     .bind(since)
     .all<{ group_name: string }>();
-  const items = rows.results.map((r) => shelfItem(r));
+  const items = rows.results.map((r) =>
+    shelfItem(r, undefined, args.include_meta ?? false),
+  );
   return {
     items,
     total: countRow?.n ?? items.length,
@@ -161,6 +173,14 @@ export async function handleListShelf(
   ctx: TomatoToolContext,
 ) {
   const view = args.view ?? "shelf";
+  if (args.query !== undefined && view !== "shelf")
+    throw new TomatoInputError("仅 shelf 可用 query");
+  const searchScope = args.query
+    ? {
+        search_scope:
+          "仅匹配当前在架书已知的书名、作者、分组和标签；资料未补齐可能漏匹配。",
+      }
+    : {};
   const offset = args.offset ?? 0;
   const limit = args.limit ?? 30;
   if ((view === "folder_detail") !== (args.folder_id !== undefined))
@@ -481,10 +501,11 @@ export async function handleListShelf(
     !args.force_refresh &&
     ctx.now() - fetchedAt <= FRESHNESS_SECONDS.twoMin * 1000
   ) {
-    const local = await readLocalShelf(ctx, args.group_name, offset, limit);
+    const local = await readLocalShelf(ctx, args, offset, limit);
     const hasMore = offset + local.items.length < local.total;
     return {
       view,
+      ...searchScope,
       total: local.total,
       groups: local.groups,
       items: local.items,
@@ -525,7 +546,7 @@ export async function handleListShelf(
               trace: r.trace,
             },
           );
-        const existingLocal = await readLocalShelf(ctx, undefined, 0, 1);
+        const existingLocal = await readLocalShelf(ctx, {}, 0, 1);
         checkAborted();
         if (
           shelfArr.length === 0 &&
@@ -697,11 +718,12 @@ export async function handleListShelf(
       },
       ctx.signal,
     );
-    const local = await readLocalShelf(ctx, args.group_name, offset, limit);
+    const local = await readLocalShelf(ctx, args, offset, limit);
     const hasMore = offset + local.items.length < local.total;
     if (syncOutcome.emptyPreserved) {
       return {
         view,
+        ...searchScope,
         total: local.total,
         groups: local.groups,
         items: local.items,
@@ -721,6 +743,7 @@ export async function handleListShelf(
     }
     return {
       view,
+      ...searchScope,
       total: local.total,
       groups: local.groups,
       items: local.items.map((item) => ({
@@ -746,11 +769,12 @@ export async function handleListShelf(
         (e.code === "INTERRUPTED" && ctx.signal?.aborted))
     )
       throw e;
-    const local = await readLocalShelf(ctx, args.group_name, offset, limit);
+    const local = await readLocalShelf(ctx, args, offset, limit);
     if (local.total > 0) {
       const hasMore = offset + local.items.length < local.total;
       return {
         view,
+        ...searchScope,
         total: local.total,
         groups: local.groups,
         items: local.items,

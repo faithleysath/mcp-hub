@@ -174,6 +174,9 @@ function diagnostic(
       message.match(
         /^(unexpected token(?: in expression)?|expecting|unterminated|invalid|missing|duplicate|illegal|redefinition)\b/,
       )?.[1] ?? "";
+  } else if (name === "SyntaxError") {
+    detail =
+      "运行时解析失败，请核对 JSON 是否已拼齐、格式是否有效或正则表达式是否合法";
   } else if (name === "Error" || /\bthrow\b/.test(code)) {
     const text = safeDiagnostic(issued ? redact(message, issued) : message);
     const frames = Array.from(

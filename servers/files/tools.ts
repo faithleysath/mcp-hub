@@ -276,6 +276,7 @@ export const tools = [
       file: inspectable.describe("已入库文件或有效直传预留的元数据"),
       links: z.array(link).describe("当前有效的下载短链摘要列表。"),
       text: z.string().optional().describe("文本模式返回的当前分段正文。"),
+      has_more: z.boolean().optional().describe("文本模式是否还可续读。"),
       next_offset: z
         .int()
         .nullable()

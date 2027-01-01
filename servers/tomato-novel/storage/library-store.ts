@@ -289,7 +289,7 @@ export async function syncDirectoryRows(
   await ensureBookRow(db, bookId, now);
   const existing = await db
     .prepare(
-      "SELECT item_id, title, volume_name, upstream_version, chapter_order FROM tomato_chapters WHERE book_id = ?",
+      "SELECT item_id, title, volume_name, upstream_version, content_md5, chapter_order FROM tomato_chapters WHERE book_id = ?",
     )
     .bind(bookId)
     .all<{
@@ -297,6 +297,7 @@ export async function syncDirectoryRows(
       title: string;
       volume_name: string;
       upstream_version: string;
+      content_md5: string;
       chapter_order: number;
     }>();
   const oldMap = new Map(existing.results.map((r) => [r.item_id, r]));
@@ -309,7 +310,8 @@ export async function syncDirectoryRows(
       prev &&
       prev.title === it.title &&
       prev.volume_name === (it.volume_name ?? "") &&
-      prev.upstream_version === it.version &&
+      prev.upstream_version === (it.version ?? "") &&
+      prev.content_md5 === (it.content_md5 ?? "") &&
       prev.chapter_order === order
     )
       return;
@@ -324,15 +326,13 @@ export async function syncDirectoryRows(
              title=excluded.title,
              upstream_version=excluded.upstream_version,
              word_count=COALESCE(excluded.word_count, tomato_chapters.word_count),
-             content_md5=COALESCE(excluded.content_md5, tomato_chapters.content_md5),
+             content_md5=excluded.content_md5,
+             summary_cache_key=CASE WHEN upstream_version=excluded.upstream_version AND content_md5=excluded.content_md5 AND book_id=excluded.book_id THEN summary_cache_key END,
+             summary_text=CASE WHEN upstream_version=excluded.upstream_version AND content_md5=excluded.content_md5 AND book_id=excluded.book_id THEN summary_text END,
+             summary_fetched_at=CASE WHEN upstream_version=excluded.upstream_version AND content_md5=excluded.content_md5 AND book_id=excluded.book_id THEN summary_fetched_at ELSE 0 END,
              updated_at=excluded.updated_at`.prepare(db),
     );
   });
-  stmts.push(
-    sql`UPDATE tomato_books SET chapter_count = ${items.length}, toc_md5 = CASE WHEN ${tocMd5} != '' THEN ${tocMd5} ELSE toc_md5 END, toc_fetched_at = ${now}, updated_at = ${now} WHERE book_id = ${bookId}`.prepare(
-      db,
-    ),
-  );
   await runBatches(db, stmts);
 
   if (changedIds.length) {
@@ -357,6 +357,17 @@ export async function syncDirectoryRows(
     }
     await runBatches(db, ftsStmts);
   }
+  // Publish membership only after all chapter and index batches succeed.
+  const ordered = items
+    .map((it, index) => ({
+      id: it.item_id,
+      order: Number.isFinite(it.order) ? it.order : index,
+    }))
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const ids = [...new Set(ordered.map((it) => it.id))];
+  await sql`UPDATE tomato_books SET chapter_count = ${ids.length}, toc_item_ids=${JSON.stringify(ids)}, toc_md5 = CASE WHEN ${tocMd5} != '' THEN ${tocMd5} ELSE toc_md5 END, toc_fetched_at = ${now}, updated_at = ${now} WHERE book_id = ${bookId}`
+    .prepare(db)
+    .run();
   return { changed: changedIds.length, total: items.length };
 }
 

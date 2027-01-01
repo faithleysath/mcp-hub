@@ -369,14 +369,11 @@ function assertWapShareUrl(raw: string): string {
 function directoryEntry(r: Record<string, unknown>) {
   return {
     item_id: String(r.item_id),
-    book_id: String(r.book_id),
     order: Number(r.chapter_order),
     title: String(r.title ?? ""),
     volume_name: String(r.volume_name ?? ""),
-    version: String(r.upstream_version ?? ""),
     archived: Boolean(r.active_r2_key),
     word_count: r.word_count != null ? Number(r.word_count) : undefined,
-    content_md5: r.content_md5 || undefined,
     active_char_count: r.active_char_count ?? undefined,
     active_para_count: r.active_para_count ?? undefined,
     body_fetched_at: r.body_fetched_at || undefined,
@@ -387,91 +384,134 @@ function directoryEntry(r: Record<string, unknown>) {
   };
 }
 
+async function ensureDirectory(
+  ctx: TomatoToolContext,
+  bookId: string,
+  force = false,
+  requireMembers = false,
+) {
+  const book = await ctx.db
+    .prepare(
+      "SELECT creation_status,toc_md5,toc_fetched_at,toc_item_ids IS NOT NULL AS published FROM tomato_books WHERE book_id = ?",
+    )
+    .bind(bookId)
+    .first<{
+      creation_status: string;
+      toc_fetched_at: number;
+      toc_md5: string;
+      published: number;
+    }>();
+  let published = !!book?.published;
+  let tocMd5 = book?.toc_md5;
+  const windowSec = bookWindowSec(book?.creation_status);
+  const usable =
+    published ||
+    (!requireMembers &&
+      !!(await ctx.db
+        .prepare("SELECT 1 FROM tomato_chapters WHERE book_id = ? LIMIT 1")
+        .bind(bookId)
+        .first()));
+  const freshLocal =
+    usable &&
+    !force &&
+    (book?.toc_fetched_at ?? 0) > 0 &&
+    ctx.now() - Number(book!.toc_fetched_at) <= windowSec * 1000;
+  let refreshMeta: ReturnType<typeof localMeta> = localMeta(ctx, {
+    windowSec,
+    fetchedAtMs: Number(book?.toc_fetched_at) || ctx.now(),
+  });
+  let trace: string[] = [];
+  if (!freshLocal) {
+    try {
+      const r = await ctx.api.pub.directory(bookId);
+      await syncDirectoryRows(ctx.db, bookId, r.items, r.tocMd5, ctx.now());
+      published = true;
+      tocMd5 = r.tocMd5 || tocMd5;
+      trace = r.trace;
+      refreshMeta = localMeta(ctx, {
+        windowSec,
+        source: "upstream",
+        lane: "public",
+        cached: false,
+      });
+    } catch (e) {
+      if (!usable) throw e;
+      trace = (e as { opts?: { trace?: string[] } })?.opts?.trace ?? [];
+      refreshMeta = localMeta(ctx, {
+        windowSec,
+        stale: true,
+        degraded: true,
+        refreshErrorCode: "REQUEST_FAILED",
+        fetchedAtMs: Number(book?.toc_fetched_at) || ctx.now(),
+        message: "目录刷新失败，已返回本地目录。",
+      });
+    }
+  }
+  return { tocMd5, refreshMeta, trace, published };
+}
+
+type ChapterRow = Record<string, unknown> & {
+  item_id: string;
+  chapter_order: number;
+  upstream_version: string;
+  content_md5: string;
+  summary_text: string | null;
+  summary_fetched_at: number;
+  summary_cache_key: string | null;
+};
+
+function summaryKey(row: ChapterRow) {
+  if (
+    !row.content_md5.trim() &&
+    (!row.upstream_version.trim() ||
+      row.upstream_version.startsWith("fallback-"))
+  )
+    return null;
+  return JSON.stringify([row.upstream_version, row.content_md5]);
+}
+
 export async function handleGetDirectory(
   args: ToolInput<"get_directory">,
   ctx: TomatoToolContext,
 ) {
   const mode = args.mode ?? "toc";
+  if (
+    mode !== "summaries" &&
+    (args.after_item_id !== undefined || args.max_summary_chars !== undefined)
+  )
+    throw new TomatoInputError(
+      "仅 summaries 接受 after_item_id 和 max_summary_chars",
+    );
   if (mode === "toc") {
     const bookId = requireId(args.book_id, "book_id");
-    const book = await ctx.db
-      .prepare(
-        "SELECT creation_status,toc_md5, toc_fetched_at FROM tomato_books WHERE book_id = ?",
-      )
-      .bind(bookId)
-      .first<{
-        creation_status: string;
-        toc_fetched_at: number;
-        toc_md5: string;
-      }>();
-    let tocMd5 = book?.toc_md5;
-    const windowSec = bookWindowSec(book?.creation_status);
-    const localCount = await ctx.db
-      .prepare("SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ?")
-      .bind(bookId)
-      .first<{ n: number }>();
-    const freshLocal =
-      (localCount?.n ?? 0) > 0 &&
-      !args.force_refresh &&
-      (book?.toc_fetched_at ?? 0) > 0 &&
-      ctx.now() - Number(book!.toc_fetched_at) <= windowSec * 1000;
-    let refreshMeta: ReturnType<typeof localMeta> = localMeta(ctx, {
-      windowSec,
-      fetchedAtMs: Number(book?.toc_fetched_at) || ctx.now(),
-    });
-    let trace: string[] = [];
-    if (!freshLocal) {
-      try {
-        const r = await ctx.api.pub.directory(bookId);
-        await syncDirectoryRows(ctx.db, bookId, r.items, r.tocMd5, ctx.now());
-        tocMd5 = r.tocMd5 || tocMd5;
-        trace = r.trace;
-        refreshMeta = localMeta(ctx, {
-          windowSec,
-          source: "upstream",
-          lane: "public",
-          cached: false,
-        });
-      } catch (e) {
-        if (!(localCount?.n ?? 0)) throw e;
-        trace = (e as { opts?: { trace?: string[] } })?.opts?.trace ?? [];
-        refreshMeta = localMeta(ctx, {
-          windowSec,
-          stale: true,
-          degraded: true,
-          refreshErrorCode: "REQUEST_FAILED",
-          fetchedAtMs: Number(book?.toc_fetched_at) || ctx.now(),
-          message: "目录刷新失败，已返回本地目录。",
-        });
-      }
-    }
-    const total = await ctx.db
-      .prepare("SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ?")
-      .bind(bookId)
-      .first<{ n: number }>();
-    const arch = await ctx.db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM tomato_chapters WHERE book_id = ? AND active_r2_key IS NOT NULL",
-      )
-      .bind(bookId)
-      .first<{ n: number }>();
+
+    const { tocMd5, refreshMeta, trace, published } = await ensureDirectory(
+      ctx,
+      bookId,
+      args.force_refresh,
+    );
+    const source = published
+      ? sql`FROM json_each((SELECT toc_item_ids FROM tomato_books WHERE book_id=${bookId})) m JOIN tomato_chapters c ON c.item_id=m.value WHERE c.book_id=${bookId}`
+      : sql`FROM tomato_chapters c WHERE c.book_id=${bookId}`;
+    const order = published ? sql`m.key` : sql`chapter_order,item_id`;
+    const counts =
+      await sql`SELECT COUNT(*) AS n, COUNT(active_r2_key) AS archived ${source}`
+        .prepare(ctx.db)
+        .first<{ n: number; archived: number }>();
     const rows =
-      await sql`SELECT * FROM tomato_chapters WHERE book_id = ${bookId} ORDER BY chapter_order ASC LIMIT ${args.limit ?? 50} OFFSET ${args.offset ?? 0}`
+      await sql`SELECT item_id,chapter_order,title,volume_name,active_r2_key,word_count,active_char_count,active_para_count,body_fetched_at,upstream_version,body_source_version ${source} ORDER BY ${order} LIMIT ${args.limit ?? 50} OFFSET ${args.offset ?? 0}`
         .prepare(ctx.db)
         .all<Record<string, unknown>>();
-    let chapters = rows.results.map((r) => ({
-      ...directoryEntry(r),
-      summary_text: r.summary_text || undefined,
-    }));
+    const chapters = rows.results.map(directoryEntry);
     while (chapters.length > 1 && jsonBytes(chapters) > 18000) chapters.pop();
-    const totalN = total?.n ?? 0;
+    const totalN = counts?.n ?? 0;
     const hasMore = (args.offset ?? 0) + chapters.length < totalN;
     return {
       mode,
       book_id: bookId,
       toc_md5: tocMd5 || undefined,
       total_chapters: totalN,
-      archived_chapters: arch?.n ?? 0,
+      archived_chapters: counts?.archived ?? 0,
       chapters,
       returned: chapters.length,
       has_more: hasMore,
@@ -481,13 +521,13 @@ export async function handleGetDirectory(
     };
   }
 
-  const ids = args.item_ids as string[] | undefined;
-  if (!ids?.length) throw new TomatoInputError("item_ids 不能为空");
   if (mode === "item_info") {
+    const ids = args.item_ids;
+    if (!ids?.length) throw new TomatoInputError("item_ids 不能为空");
     const r = await ctx.api.pub.itemInfo(ids, args.book_id);
     const data = asArray(r.data);
     const localRes = await selectByIds<Record<string, unknown>>(ctx.db, ids, {
-      before: sql`SELECT item_id,book_id,content_md5, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id`,
+      before: sql`SELECT item_id,book_id,upstream_version,content_md5, chapter_order, active_r2_key FROM tomato_chapters WHERE item_id`,
     });
     const localMap = new Map(localRes.map((row) => [String(row.item_id), row]));
     const items = data.map((it: unknown, i: number) => {
@@ -509,7 +549,7 @@ export async function handleGetDirectory(
             ),
         title: cleanText(item.title, 200),
         volume_name: cleanText(item.volume_name, 80),
-        version: String(item.version || ""),
+        version: String(item.version || local?.upstream_version || ""),
         ...(item.chapter_word_number !== undefined
           ? { word_count: toInt(item.chapter_word_number) }
           : {}),
@@ -535,8 +575,75 @@ export async function handleGetDirectory(
       _trace: r.trace,
     };
   }
+
   const bookId = requireId(args.book_id, "book_id");
-  const r = await ctx.api.pub.summaries(bookId, ids);
+  const anchor = args.after_item_id;
+  const limit = args.limit ?? 50;
+  if (
+    (args.item_ids !== undefined) === (anchor !== undefined) ||
+    (args.item_ids !== undefined &&
+      (!Array.isArray(args.item_ids) ||
+        !args.item_ids.length ||
+        args.item_ids.length > 50)) ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 50 ||
+    args.offset
+  )
+    throw new TomatoInputError(
+      "summaries 请提供 item_ids（1–50 项）或 after_item_id 二选一，每页至多 50 章",
+    );
+  if (
+    args.max_summary_chars !== undefined &&
+    (!Number.isInteger(args.max_summary_chars) ||
+      args.max_summary_chars < 1 ||
+      args.max_summary_chars > 10000)
+  )
+    throw new TomatoInputError("max_summary_chars 必须为 1–10000 的整数");
+  const directory =
+    anchor !== undefined
+      ? await ensureDirectory(ctx, bookId, args.force_refresh, true)
+      : undefined;
+  let more = false;
+  let rows: ChapterRow[];
+  if (anchor !== undefined) {
+    const page = await sql`WITH members AS (
+      SELECT key AS position, value AS chapter_id FROM json_each((SELECT toc_item_ids FROM tomato_books WHERE book_id=${bookId}))
+    ) SELECT c.* FROM members m JOIN tomato_chapters c ON c.item_id=m.chapter_id
+      WHERE c.book_id=${bookId} AND m.position >= (SELECT position FROM members WHERE chapter_id=${anchor})
+      ORDER BY m.position LIMIT ${limit + 2}`
+      .prepare(ctx.db)
+      .all<ChapterRow>();
+    if (page.results[0]?.item_id !== anchor)
+      throw new TomatoInputError(
+        "after_item_id 不在本书目录，请重新核对阅读进度和目录",
+      );
+    rows = page.results.slice(1, limit + 1);
+    more = page.results.length > limit + 1;
+  } else
+    rows = await selectByIds<ChapterRow>(ctx.db, args.item_ids!, {
+      before: sql`SELECT * FROM tomato_chapters WHERE book_id=${bookId} AND item_id`,
+    });
+  const ids = args.item_ids ?? rows.map((r) => r.item_id);
+  const localMap = new Map(rows.map((r) => [r.item_id, r]));
+  const cached = new Map<string, string>();
+  let fetchedAt = ctx.now();
+  for (const row of rows) {
+    if (
+      !args.force_refresh &&
+      row.summary_fetched_at > 0 &&
+      row.summary_text?.trim() &&
+      row.summary_cache_key &&
+      row.summary_cache_key === summaryKey(row)
+    ) {
+      cached.set(row.item_id, row.summary_text);
+      fetchedAt = Math.min(fetchedAt, row.summary_fetched_at);
+    }
+  }
+  const missing = [...new Set(ids.filter((id) => !cached.has(id)))];
+  const r = missing.length
+    ? await ctx.api.pub.summaries(bookId, missing)
+    : { data: [], trace: [] };
   const rawData = r.data;
   const sdata = Array.isArray(rawData)
     ? rawData
@@ -548,62 +655,121 @@ export async function handleGetDirectory(
       return value !== undefined && value !== null && String(value) !== "";
     });
   const stmts: D1PreparedStatement[] = [];
-  const localRows = await selectByIds<Record<string, unknown>>(ctx.db, ids, {
-    before: sql`SELECT * FROM tomato_chapters WHERE item_id`,
-  });
-  const localMap = new Map(
-    localRows
-      .filter((r) => r.book_id === bookId)
-      .map((r) => [String(r.item_id), r]),
-  );
-  const chapters = ids.map((id, idx) => {
-    const raw = Array.isArray(sdata)
-      ? hasItemIds
-        ? sdata.find((x: unknown) => String(asRecord(x).item_id) === id)
-        : sdata[idx]
-      : asRecord(sdata)[id];
-    const summary = cleanText(
-      raw?.summary ??
-        raw?.item_summary ??
-        raw?.abstract ??
-        raw?.content ??
-        (typeof raw === "string" ? raw : ""),
-      1000,
-    );
-    if (summary) {
+
+  const max = args.max_summary_chars ?? (anchor !== undefined ? 160 : Infinity);
+  const chapters = ids.map((id) => {
+    const local = localMap.get(id);
+    const idx = missing.indexOf(id);
+    const raw =
+      idx < 0
+        ? undefined
+        : Array.isArray(sdata)
+          ? hasItemIds
+            ? sdata.find((x) => String(asRecord(x).item_id) === id)
+            : sdata.length === missing.length
+              ? sdata[idx]
+              : undefined
+          : asRecord(sdata)[id];
+    const summary =
+      cached.get(id) ??
+      cleanText(
+        raw?.summary ??
+          raw?.item_summary ??
+          raw?.abstract ??
+          raw?.content ??
+          (typeof raw === "string" ? raw : ""),
+        Number.MAX_SAFE_INTEGER,
+      );
+    if (local && idx >= 0 && summary) {
       stmts.push(
-        sql`UPDATE tomato_chapters SET summary_text = ${summary}, summary_fetched_at = ${ctx.now()}, updated_at = ${ctx.now()} WHERE item_id = ${id} AND book_id=${bookId}`.prepare(
+        sql`UPDATE tomato_chapters SET summary_text=${summary},summary_cache_key=${summaryKey(local)},summary_fetched_at=${ctx.now()},updated_at=${ctx.now()} WHERE item_id=${id} AND book_id=${bookId} AND upstream_version=${local.upstream_version} AND content_md5=${local.content_md5}`.prepare(
           ctx.db,
         ),
       );
     }
-    const local = localMap.get(id);
+    const chars = summary.length > max ? Array.from(summary) : undefined;
     return {
-      ...(local
-        ? directoryEntry(local)
-        : {
+      ...(anchor !== undefined && local
+        ? {
             item_id: id,
-            book_id: bookId,
-            title: cleanText(raw?.title, 200),
-            volume_name: cleanText(raw?.volume_name, 80),
-            version: cleanText(raw?.version, 80),
-            archived: false,
-          }),
+            order: local.chapter_order,
+            title: String(local.title),
+            volume_name: String(local.volume_name),
+            archived: Boolean(local.active_r2_key),
+          }
+        : local
+          ? {
+              ...directoryEntry(local),
+              book_id: bookId,
+              version: local.upstream_version,
+              content_md5: local.content_md5 || undefined,
+            }
+          : {
+              item_id: id,
+              book_id: bookId,
+              title: cleanText(raw?.title, 200),
+              volume_name: cleanText(raw?.volume_name, 80),
+              version: cleanText(raw?.version, 80),
+              archived: false,
+            }),
       is_review: optionalFlag(raw?.is_review),
-      ...(summary ? { summary } : {}),
+      ...(summary
+        ? {
+            summary: chars ? chars.slice(0, max).join("") : summary,
+            summary_truncated: !!chars && chars.length > max,
+          }
+        : {}),
     };
   });
   if (stmts.length) await ctx.db.batch(stmts);
-  return {
+  const page = {
     mode,
     book_id: bookId,
     chapters,
     returned: chapters.length,
-    has_more: false,
+    has_more: more,
     next_offset: null,
-    ...localMeta(ctx, { source: "upstream", lane: "public", cached: false }),
-    _trace: r.trace,
+    ...(anchor !== undefined
+      ? { after_item_id: anchor, next_after_item_id: more ? ids.at(-1)! : null }
+      : {}),
+    ...localMeta(ctx, {
+      source: missing.length
+        ? cached.size
+          ? "local_mixed"
+          : "upstream"
+        : "local_d1",
+      lane: missing.length ? "public" : "local",
+      cached: !missing.length,
+      fetchedAtMs: fetchedAt,
+      stale: directory?.refreshMeta.stale ?? false,
+      degraded: directory?.refreshMeta.degraded ?? false,
+      message: directory?.refreshMeta.message ?? null,
+    }),
+    _trace: [...(directory?.trace ?? []), ...r.trace],
   };
+  if (anchor !== undefined && args.max_summary_chars === undefined) {
+    // Reserve 2 KiB for the call receipt and any additional wrapper fields.
+    const budget = 30 * 1024;
+    for (const width of [140, 120, 100, 80, 60, 40, 20]) {
+      if (jsonBytes({ value: page, logs: [] }) <= budget) break;
+      for (const chapter of chapters) {
+        if (chapter.summary) {
+          const chars = Array.from(chapter.summary);
+          if (chars.length > width) {
+            chapter.summary = chars.slice(0, width).join("");
+            chapter.summary_truncated = true;
+          }
+        }
+        if (width === 20) {
+          const title = Array.from(chapter.title);
+          if (title.length > 24)
+            chapter.title = title.slice(0, 24).join("") + "…";
+          chapter.volume_name = "";
+        }
+      }
+    }
+  }
+  return page;
 }
 
 export async function handleGetChapter(

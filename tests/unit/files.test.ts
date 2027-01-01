@@ -149,6 +149,32 @@ function setup() {
     gateway.fetch(new Request(url, init), env, {} as ExecutionContext);
   return { env, db, call, objects, request };
 }
+it("reassembles a 65 KiB JSON file before parsing", async () => {
+  const { call, objects } = setup();
+  const { file } = await call("put_file", { name: "data.json", content: "{}" });
+  const value = { x: "a".repeat(65 * 1024 - 8) };
+  objects.set(
+    atIndex([...objects.keys()], 0),
+    new TextEncoder().encode(JSON.stringify(value)),
+  );
+  let offset = 0,
+    joined = "";
+  for (;;) {
+    const chunk = await call("get_file", {
+      file_id: file.file_id,
+      mode: "text",
+      offset,
+      max_chars: 8000,
+    });
+    joined += chunk.text;
+    expect(chunk.has_more).toBe(chunk.next_offset !== null);
+    if (!chunk.has_more) break;
+    expect(chunk.next_offset).toBeGreaterThan(offset);
+    offset = chunk.next_offset;
+  }
+  expect(offset).toBeGreaterThan(0);
+  expect(JSON.parse(joined)).toEqual(value);
+});
 it("paginates UTF-8 and escaped previews within the raw run_code budget", async () => {
   const { call, objects } = setup();
   const { file } = await call("put_file", { name: "text.txt", content: "a" });
@@ -172,7 +198,8 @@ it("paginates UTF-8 and escaped previews within the raw run_code budget", async 
     );
     expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(131072);
     joined += page.text;
-    if (page.next_offset === null) break;
+    expect(page.has_more).toBe(page.next_offset !== null);
+    if (!page.has_more) break;
     expect(page.next_offset).toBe(offset + [...page.text].length);
     expect(page.next_offset).toBeGreaterThan(offset);
     offset = page.next_offset;
