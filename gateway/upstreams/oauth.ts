@@ -24,6 +24,7 @@ const metadata = z.object({
   token_endpoint: z.string(),
   registration_endpoint: z.string().optional(),
   client_id_metadata_document_supported: z.boolean().optional(),
+  authorization_response_iss_parameter_supported: z.boolean().optional(),
   code_challenge_methods_supported: z.array(z.string()).optional(),
   token_endpoint_auth_methods_supported: z.array(z.string()).optional(),
 });
@@ -78,6 +79,7 @@ export async function discover(raw: string, challenge?: string) {
 }
 const flow = z.strictObject({
   verifier: z.string(),
+  requireIssuer: z.boolean(),
   config: secrets,
   resource: z.string(),
 });
@@ -176,7 +178,13 @@ export async function begin(
     hash = await sha256Hex(state),
     verifier = randomId(64);
   const secret = upstreamVault(env, row.id, flow, "flow").seal(
-    { verifier, config, resource: row.endpoint_url },
+    {
+      verifier,
+      config,
+      resource: row.endpoint_url,
+      requireIssuer:
+        info.authorization_response_iss_parameter_supported === true,
+    },
     hash,
     owner,
     info.issuer,
@@ -221,14 +229,16 @@ export async function complete(
         expected_issuer: string;
         secret_enc: string;
       }>();
-  if (!saved || saved.expected_issuer !== p.get("iss")) throw Error();
+  if (!saved) throw Error();
   const id = saved.upstream_id;
-  const { config, resource, verifier } = upstreamVault(
+  const { config, resource, verifier, requireIssuer } = upstreamVault(
     env,
     id,
     flow,
     "flow",
   ).open(saved.secret_enc, hash, owner, saved.expected_issuer);
+  if ((requireIssuer || p.has("iss")) && p.get("iss") !== saved.expected_issuer)
+    throw Error();
   const row =
     await sql`SELECT * FROM upstreams WHERE id=${id} AND credential_epoch=${saved.credential_epoch} AND auth_kind='oauth2'`
       .prepare(env.DB)

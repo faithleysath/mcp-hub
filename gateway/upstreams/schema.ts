@@ -19,6 +19,10 @@ function pointer(root: unknown, ref: unknown) {
 
 // Only visit schema positions. Property names and literal values are data.
 export function schemaProblem(root: unknown) {
+  const draft7 =
+    object(root) &&
+    typeof root.$schema === "string" &&
+    /^https?:\/\/json-schema\.org\/draft-07\/schema#?$/.test(root.$schema);
   const types = new Set([
     "object",
     "array",
@@ -87,6 +91,27 @@ export function schemaProblem(root: unknown) {
       return path + ".dependentRequired";
     for (const [key, value] of Object.entries(node)) {
       const here = path + "." + key;
+      // Reject dialect-specific constraints we cannot evaluate faithfully.
+      if (
+        draft7 &&
+        [
+          "dependencies",
+          "additionalItems",
+          "prefixItems",
+          "minContains",
+          "maxContains",
+          "dependentRequired",
+          "dependentSchemas",
+          "$id",
+        ].includes(key)
+      )
+        return here;
+      if (
+        draft7 &&
+        "$ref" in node &&
+        !["$ref", "title", "description", "$comment"].includes(key)
+      )
+        return here;
       if (
         [
           "patternProperties",
@@ -102,7 +127,9 @@ export function schemaProblem(root: unknown) {
         return here;
       if (
         key === "$schema" &&
-        value !== "https://json-schema.org/draft/2020-12/schema"
+        (draft7
+          ? value !== root.$schema
+          : value !== "https://json-schema.org/draft/2020-12/schema")
       )
         return here;
       if (

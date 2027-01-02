@@ -18,6 +18,11 @@ it("marks only potentially destructive writes as risky", () => {
 it("renders historical sync failures in Chinese and preserves specific diagnostics", () => {
   const failure = (last_sync_error: string) =>
     reviewFailure({ last_sync_error } as Service);
+  const report: Service["report"] = {
+    summary: "Workers AI 审核超时",
+    findings: [],
+  };
+  expect(reviewFailure({ report } as Service)).toContain("超时");
   expect(failure("SYNC_FAILED")).toBe("同步失败，请检查连接后重新同步。");
   expect(failure("初始化服务失败，HTTP 502")).toBe("初始化服务失败，HTTP 502");
 });

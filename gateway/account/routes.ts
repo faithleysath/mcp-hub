@@ -128,12 +128,12 @@ export async function platform(r: Request, env: Env, ctx?: ExecutionContext) {
   } catch (err) {
     res = deny(err instanceof TooLarge ? 413 : 503);
   }
-  if (
-    r.method === "GET" &&
-    res.status >= 400 &&
-    ["/auth/github", "/auth/github/callback"].includes(new URL(r.url).pathname)
-  )
-    return authError(res.status);
+  if (r.method === "GET" && res.status >= 400) {
+    const path = new URL(r.url).pathname;
+    if (path === "/auth/upstreams/callback") return authError(res.status, true);
+    if (["/auth/github", "/auth/github/callback"].includes(path))
+      return authError(res.status);
+  }
   const headers = res.headers;
   headers.set("Cache-Control", "private, no-store");
   headers.set("Referrer-Policy", "no-referrer");

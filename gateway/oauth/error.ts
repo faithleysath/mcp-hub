@@ -1,9 +1,13 @@
 import { errors } from "#auth-error";
 import { consentCsp, pageHeaders } from "../../shared/security";
 
-export function authError(status: number) {
+export function authError(status: number, upstream = false) {
   return new Response(
-    status === 429 || status >= 500 ? errors.unavailable : errors.invalid,
+    upstream
+      ? errors.upstream
+      : status === 429 || status >= 500
+        ? errors.unavailable
+        : errors.invalid,
     {
       status,
       headers: {

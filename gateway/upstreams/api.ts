@@ -7,6 +7,7 @@ import { begin, complete } from "./oauth";
 import { challenge, probe, sync } from "./transport";
 import {
   headers,
+  canonical,
   lookup,
   slugSchema,
   credentials,
@@ -111,6 +112,9 @@ function view(row: Row, detail = false) {
       : {}),
   };
 }
+function invalid(reason: string) {
+  return Response.json({ reason }, { status: 400 });
+}
 async function save(env: Env, ctx: ExecutionContext, raw: unknown, old?: Row) {
   const input = old
     ? fields.partial().parse(raw)
@@ -157,24 +161,24 @@ async function save(env: Env, ctx: ExecutionContext, raw: unknown, old?: Row) {
         /authorization|token|api[-_]?key|secret|password/i.test(key),
       )
     )
-      return deny(400);
+      return invalid("请将令牌、密钥等敏感请求头设为机密。");
     if (
       same &&
-      old.auth_status === "ready" &&
-      JSON.stringify(pub) === old.public_headers_json &&
-      JSON.stringify(secret.headers) === JSON.stringify(prev.headers)
+      canonical(pub) === canonical(JSON.parse(old.public_headers_json)) &&
+      canonical(secret.headers) === canonical(prev.headers ?? {})
     )
       reset = false;
     if (
       !custom(pub, secret.headers!).keys().next().value ||
       Object.values(secret.headers!).some((v) => !v)
     )
-      return deny(400);
+      return invalid("请填写请求头名称和机密值。");
   } else if (kind === "bearer") {
     secret.bearer = input.bearer ?? prev.bearer;
     if (same && old.auth_status === "ready" && secret.bearer === prev.bearer)
       reset = false;
-    if (!secret.bearer || /[\r\n]/.test(secret.bearer)) return deny(400);
+    if (!secret.bearer || /[\r\n]/.test(secret.bearer))
+      return invalid("请填写有效的 Bearer 令牌。");
   } else if (kind === "oauth2") {
     Object.assign(secret, {
       client_id: input.client_id ?? prev.client_id,
@@ -196,7 +200,7 @@ async function save(env: Env, ctx: ExecutionContext, raw: unknown, old?: Row) {
       : "ready"
     : old!.auth_status;
   const clear = reset
-    ? sql`session_id=NULL,protocol_version=NULL,token_expires_at=NULL,review_id=NULL,review_status='pending',review_report_json=NULL,latest_hash=NULL,latest_snapshot_json=NULL,approved_hash=NULL,approved_snapshot_json=NULL,`
+    ? sql`last_sync_error=NULL,session_id=NULL,protocol_version=NULL,token_expires_at=NULL,review_id=NULL,review_status='pending',review_report_json=NULL,latest_hash=NULL,latest_snapshot_json=NULL,approved_hash=NULL,approved_snapshot_json=NULL,`
     : sql``;
   const query = old
     ? sql`UPDATE upstreams SET ${clear} name=${name},summary=${summary},enabled=${enabled},endpoint_url=${url},auth_kind=${kind},auth_status=${status},public_headers_json=${JSON.stringify(pub)},credentials_enc=${enc},credential_epoch=${epoch},row_version=row_version+1 WHERE id=${id} AND row_version=${old.row_version} RETURNING *`
@@ -281,7 +285,7 @@ export async function upstreamRoute(
           confirm: z.literal(true),
         })
         .safeParse(await body());
-      if (!input.success) return deny(400);
+      if (!input.success) return invalid("请核对快照版本并确认信任。");
       const outcome = await overrideReview(
         env,
         row,
@@ -300,10 +304,11 @@ export async function upstreamRoute(
       !row.last_sync_error
     )
       await schedule(env, ctx, row, JSON.parse(row.latest_snapshot_json), true);
-    else return deny(400);
+    else return invalid("当前状态无法执行此操作，请检查授权并重新同步。");
     return await show(env, slug);
   } catch (error) {
-    if (url.pathname === "/auth/upstreams/callback") return deny(400);
+    if (url.pathname === "/auth/upstreams/callback")
+      return invalid("授权未完成，请重新连接。");
     const stage = url.pathname.endsWith("/probe")
       ? "探测服务"
       : url.pathname.endsWith("/oauth/start")

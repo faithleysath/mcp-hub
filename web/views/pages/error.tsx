@@ -5,9 +5,11 @@ import type { AssetUrl } from "../../content/portal";
 export function AuthError({
   url,
   unavailable,
+  upstream,
 }: {
   url: AssetUrl;
   unavailable: boolean;
+  upstream?: boolean;
 }) {
   return (
     <Document url={url} title="这次没有接上 · 接线花园" scriptless>
@@ -39,12 +41,14 @@ export function AuthError({
         </svg>
         <h1>这次没有接上</h1>
         <p>
-          {unavailable
-            ? "连接暂时不可用，请稍后再试。"
-            : "本次连接未完成，请重新发起。"}
+          {upstream
+            ? "外部服务授权未完成或已过期，请返回服务目录重新连接。"
+            : unavailable
+              ? "连接暂时不可用，请稍后再试。"
+              : "本次连接未完成，请重新发起。"}
         </p>
-        <a class="primary" href="/account">
-          返回我的空间
+        <a class="primary" href={upstream ? "/servers" : "/account"}>
+          {upstream ? "返回服务目录" : "返回我的空间"}
         </a>
       </main>
     </Document>

@@ -1,3 +1,7 @@
 declare module "#auth-error" {
-  export const errors: { unavailable: string; invalid: string };
+  export const errors: {
+    upstream: string;
+    unavailable: string;
+    invalid: string;
+  };
 }

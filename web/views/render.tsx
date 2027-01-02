@@ -12,6 +12,9 @@ import { AuthError } from "./pages/error";
 import { Consent } from "./pages/consent";
 export function renderErrorPages(url: AssetUrl) {
   return {
+    upstream: renderDocument(
+      <AuthError url={url} unavailable={false} upstream />,
+    ),
     invalid: renderDocument(<AuthError url={url} unavailable={false} />),
     unavailable: renderDocument(<AuthError url={url} unavailable />),
   };

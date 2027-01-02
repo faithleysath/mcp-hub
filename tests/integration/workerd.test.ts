@@ -9,7 +9,7 @@ import { measureSearchPage, searchPageBudget } from "../../shared/search-budget"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { compatibility } from "../integration/harness";
-import { it, expect, beforeAll, afterAll, describe } from "vitest";
+import { it, expect, beforeAll, afterAll, describe, vi } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -66,16 +66,29 @@ beforeAll(async () => {
   workerSource = worker.text;
 });
 
-async function fixture(
-  music?: (r: {
-    url: string;
-    headers: { has(name: string): boolean; get(name: string): string | null };
-    arrayBuffer(): Promise<ArrayBuffer>;
-  }) => Promise<Response>,
-) {
+type Outbound = (r: {
+  url: string;
+  headers: { has(name: string): boolean; get(name: string): string | null };
+  arrayBuffer(): Promise<ArrayBuffer>;
+}) => Promise<Response>;
+async function fixture(music?: Outbound, external?: Outbound) {
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: [
+        ...(external
+          ? [
+              {
+                type: "ESModule" as const,
+                path: "external.mjs",
+                contents: `import worker from "./worker.mjs";
+            export { TomatoRuntimeDO } from "./worker.mjs";
+            const AI = { async run() {
+              return {response:{verdict:"approve",risk_level:"low",summary:"ok",findings:[]}};
+            }};
+            export default {fetch(r,env,ctx){return worker.fetch(r,{...env,AI},ctx)}};`,
+              },
+            ]
+          : []),
         {
           type: "ESModule",
           path: "worker.mjs",
@@ -98,6 +111,8 @@ async function fixture(
       ],
       ...compatibility,
       outboundService: async (r) => {
+        if (external && new URL(r.url).origin === "https://tools.example.com")
+          return external(r);
         if (music && /\.(163\.com|127\.net)$/.test(new URL(r.url).hostname))
           return music(r);
         if (r.url === "https://source.example.com/document")
@@ -205,6 +220,152 @@ async function fixture(
     throw err;
   }
 }
+it("workerd: external MCP import, review, discovery-execution, sync recovery and revocation", async () => {
+  let outage = false,
+    calls = 0;
+  const { mf, db, rpc } = await fixture(undefined, async (r) => {
+    const secure = new URL(r.url).pathname === "/remote";
+    if (r.headers.get("Authorization") !== (secure ? "Bearer fixture" : null))
+      return new Response(null, { status: 401 });
+    if (outage) return new Response(null, { status: 502 });
+    const { method, id, params } = JSON.parse(
+      new TextDecoder().decode(await r.arrayBuffer()),
+    );
+    if (method === "notifications/initialized")
+      return new Response(null, { status: 202 });
+    const reply = (result: object) =>
+      Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "initialize")
+      return reply({
+        serverInfo: { name: "tools", version: "1" },
+        protocolVersion: "2025-11-25",
+        instructions: "👩‍💻",
+      });
+    if (method === "tools/list")
+      return reply({
+        tools: [
+          {
+            name: "lookup",
+            annotations: { readOnlyHint: true },
+            inputSchema: {
+              $schema: "http://json-schema.org/draft-07/schema#",
+              type: "object",
+              required: ["key"],
+              properties: {
+                key: { type: "string", pattern: "^[a-z]+(?:-[a-z]+)*$" },
+              },
+            },
+          },
+        ],
+        nextCursor: null,
+      });
+    if (method !== "tools/call" || params.name !== "lookup")
+      throw Error("Unexpected MCP method");
+    calls++;
+    return reply({ structuredContent: { found: params.arguments.key } });
+  });
+  try {
+    const sid = randomBytes(32).toString("hex");
+    await db
+      .prepare("INSERT INTO web_sessions VALUES(?,'tester',?)")
+      .bind(sha(sid), Date.now() + 60000)
+      .run();
+    async function manage(path: string, method = "GET", body?: object) {
+      const res = await mf.dispatchFetch(origin + "/api/me/upstreams" + path, {
+        method,
+        headers: {
+          Cookie: "__Host-hub=" + sid,
+          Origin: origin,
+          "X-CSRF-Token": sha("csrf:" + sid),
+        },
+        body: body ? JSON.stringify(body) : null,
+      });
+      expect(res.status).toBe(
+        method === "DELETE" ? 204 : path === "" ? 201 : 200,
+      );
+      return res.status === 204 ? null : JSON.parse(await res.text());
+    }
+    for (const slug of ["publicdemo", "remote"]) {
+      await manage("", "POST", {
+        slug,
+        name: slug,
+        endpoint_url: "https://tools.example.com/" + slug,
+        ...(slug === "remote"
+          ? { auth_kind: "bearer", bearer: "fixture" }
+          : {}),
+      });
+      await vi.waitFor(
+        async () =>
+          expect(await manage("/" + slug)).toMatchObject({
+            review_status: "approved",
+            blocked: null,
+            count: 1,
+          }),
+        { timeout: 3000, interval: 25 },
+      );
+    }
+    const path = "/mcp/remote";
+    const token = "mcp_oat_" + randomBytes(32).toString("base64url");
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO oauth_grants(id,client_id,resource,scope,redirect_uri,challenge,created_at,expires_at,upstream_id) SELECT 'external','client',?,'mcp:use','','',0,9999999999999,id FROM upstreams WHERE slug='remote'",
+        )
+        .bind(origin + path),
+      db
+        .prepare(
+          "INSERT INTO oauth_tokens VALUES(?,'external','access',9999999999999,NULL)",
+        )
+        .bind(sha(token)),
+    ]);
+    const direct = () =>
+      rpc(path, { Authorization: "Bearer " + token }, "lookup", {
+        key: "one-two",
+      });
+    const found = await rpc("/mcp", {}, "search_tools", { service: "remote" });
+    expect(
+      JSON.parse(await found.text()).result.structuredContent.items,
+    ).toMatchObject([{ id: "remote.lookup" }]);
+    const root = await rpc("/mcp", {}, "run_code", {
+      code: 'return await hub.remote.lookup({key:"one-two"})',
+    });
+    expect(
+      JSON.parse(await root.text()).result.structuredContent.value,
+    ).toMatchObject({ found: "one-two" });
+    async function lookup() {
+      expect(
+        JSON.parse(await (await direct()).text()).result.structuredContent,
+      ).toMatchObject({ found: "one-two" });
+    }
+    await lookup();
+    outage = true;
+    expect(await manage("/remote/sync", "POST")).toMatchObject({
+      blocked: "REVIEW_REQUIRED",
+      last_sync_error: expect.stringContaining("502"),
+    });
+    expect((await direct()).status).toBe(503);
+    outage = false;
+    expect(await manage("/remote/sync", "POST")).toMatchObject({
+      blocked: null,
+      auto_review_count: 1,
+    });
+    await lookup();
+    await manage("/remote", "PATCH", { enabled: false });
+    expect(JSON.parse(await (await direct()).text()).error.data.code).toBe(
+      "DISABLED",
+    );
+    await manage("/remote", "DELETE");
+    for (const query of [
+      "SELECT id FROM oauth_grants WHERE id='external'",
+      "SELECT grant_id FROM oauth_tokens WHERE grant_id='external'",
+    ])
+      expect(await db.prepare(query).first()).toBeNull();
+    expect((await direct()).status).toBe(404);
+    expect(calls).toBe(3);
+  } finally {
+    await mf.dispose();
+  }
+});
 it("workerd: separates authenticated probes, script errors, child validation and successful spills", async () => {
   const { mf, oauth, db, rpc } = await fixture();
   try {

@@ -238,8 +238,17 @@ export function editor(api: Api, s?: Service, manual = false) {
             seen.add(k.value.toLowerCase());
             (h.checked ? priv : pub)[k.value] = v.value;
           }
-          data.public_headers = pub;
-          data.secret_headers = priv;
+          if (
+            !same ||
+            s.auth_kind !== "headers" ||
+            Object.keys(pub).length !== Object.keys(s.public_headers).length ||
+            Object.entries(pub).some(([k, v]) => s.public_headers[k] !== v) ||
+            Object.keys(priv).length !== s.secret_keys.length ||
+            s.secret_keys.some((k) => priv[k] !== "")
+          ) {
+            data.public_headers = pub;
+            data.secret_headers = priv;
+          }
         }
         if (kind === "oauth2" && manual) {
           if (!client.input.value) throw Error("请填写 Client ID。");

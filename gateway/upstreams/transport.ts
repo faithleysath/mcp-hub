@@ -1,4 +1,4 @@
-import { boundedBody } from "../../shared/crypto";
+import { boundedBody, TooLarge } from "../../shared/crypto";
 import { z } from "zod";
 import { sql } from "../../shared/d1";
 import type { Env } from "../env";
@@ -8,6 +8,12 @@ import { current, discover } from "./oauth";
 import { schedule } from "./review";
 import { createLeasePort } from "../policy/leases";
 const version = "2025-11-25";
+const versions = z.enum([version, "2025-06-18", "2025-03-26"]);
+function protocolVersion(value: unknown) {
+  const parsed = versions.safeParse(value);
+  if (!parsed.success) throw new UpstreamFailure("不支持上游协议版本");
+  return parsed.data;
+}
 const init = {
   protocolVersion: version,
   capabilities: {},
@@ -45,11 +51,26 @@ export async function result(
     }
     return envelope.safeParse(value);
   }
-  const type = res.headers.get("content-type")?.split(";")[0]?.trim();
+  const type = res.headers
+    .get("content-type")
+    ?.split(";")[0]
+    ?.trim()
+    .toLowerCase();
+  const limit = 2097152;
+  const oversized = () =>
+    new UpstreamFailure("上游响应超过 2 MiB", "RESULT_TOO_LARGE");
   if (type === "application/json" || res.status === 400) {
-    const msg = checked(
-      JSON.parse(new TextDecoder().decode(await boundedBody(res, 2097152))),
-    );
+    let msg;
+    try {
+      msg = checked(
+        JSON.parse(new TextDecoder().decode(await boundedBody(res, limit))),
+      );
+    } catch (error) {
+      if (error instanceof TooLarge) throw oversized();
+      if (res.status === 400 && !(error instanceof UpstreamFailure))
+        throw new UpstreamFailure("HTTP 400 响应无效", "INVALID_RESPONSE");
+      throw error;
+    }
     if (!res.ok || !msg.success || msg.data.id !== id) throw Error();
     return msg.data.result;
   }
@@ -61,10 +82,10 @@ export async function result(
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done || (size += value.length) > 2097152) throw Error();
-      text += decoder.decode(value, { stream: true });
+      if (!done && (size += value.length) > limit) throw oversized();
+      text += decoder.decode(value, { stream: !done });
       const events = text.split(/\r?\n\r?\n/);
-      text = events.pop()!;
+      if (!done) text = events.pop()!;
       for (const event of events) {
         const data = event
           .split(/\r?\n/)
@@ -75,6 +96,7 @@ export async function result(
         const msg = checked(JSON.parse(data));
         if (msg.success && msg.data.id === id) return msg.data.result;
       }
+      if (done) throw Error();
     }
   } finally {
     await reader.cancel();
@@ -110,6 +132,7 @@ export async function challenge(url: string) {
   }
   if (!r.ok) throw new UpstreamFailure("初始化返回 HTTP " + r.status);
   const data = await result(r, id);
+  protocolVersion(data.protocolVersion);
   return {
     auth: false,
     name: z.object({ name: z.string() }).parse(data.serverInfo).name,
@@ -152,7 +175,7 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
       ? telemetry.timed("upstream." + method, sendRequest)
       : sendRequest());
     if (telemetry) telemetry.status = r.status;
-    if (r.status === 401 || r.status === 403)
+    if (r.status === 401)
       await sql`UPDATE upstreams SET auth_status='expired' WHERE id=${row.id} AND credential_epoch=${row.credential_epoch} AND row_version=${row.row_version}`
         .prepare(env.DB)
         .run();
@@ -185,9 +208,7 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
   }
   async function initialize() {
     const data = await request("initialize", init);
-    const protocol = z
-      .enum([version, "2025-06-18", "2025-03-26"])
-      .parse(data.protocolVersion);
+    const protocol = protocolVersion(data.protocolVersion);
     h.set("MCP-Protocol-Version", protocol);
     await request("notifications/initialized", {});
     await sql`UPDATE upstreams SET protocol_version=${protocol},session_id=${h.get("MCP-Session-Id")} WHERE id=${row.id} AND credential_epoch=${row.credential_epoch}`
@@ -196,7 +217,7 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
     return data;
   }
   if (row.protocol_version) {
-    h.set("MCP-Protocol-Version", row.protocol_version);
+    h.set("MCP-Protocol-Version", protocolVersion(row.protocol_version));
     if (row.session_id) h.set("MCP-Session-Id", row.session_id);
   }
   return {
@@ -230,7 +251,7 @@ export async function sync(env: Env, ctx: ExecutionContext, row: Row) {
       const page = z
         .object({
           tools: z.array(z.unknown()),
-          nextCursor: z.string().optional(),
+          nextCursor: z.string().nullish(),
         })
         .parse(await c.request("tools/list", { cursor }));
       payloadBytes += new TextEncoder().encode(
@@ -242,7 +263,7 @@ export async function sync(env: Env, ctx: ExecutionContext, row: Row) {
       }
       // 分页数组的括号和逗号有额外开销，留足余量再停抓，交给 preflight 拒绝超限快照。
       if (payloadBytes > 524288 + 600) break;
-      cursor = page.nextCursor;
+      cursor = page.nextCursor ?? undefined;
       if (cursor !== undefined) {
         if (seen.has(cursor) || seen.size >= 200)
           throw new UpstreamFailure("分页游标重复或页数超限");

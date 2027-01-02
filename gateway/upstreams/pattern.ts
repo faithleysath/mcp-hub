@@ -11,12 +11,19 @@ export function matches(pattern: unknown, value: string, spend: () => void) {
   const chars = Array.from(value);
   type Step = (positions: Set<number>) => Set<number>;
   let i = 0;
-  function expression(depth: number): { run: Step; repeatable: boolean } {
+  function expression(depth: number): {
+    run: Step;
+    repeatable: boolean;
+    leading: string | undefined;
+  } {
     if (depth > 12) throw Error();
     const branches: Step[][] = [[]];
     let unbounded = false;
-    let dotBoundary = false;
-    let separated = true;
+    let separator: string | undefined;
+    let prefix: RegExp | undefined;
+    let prefixedLabel = false;
+    let repeatedAtom: RegExp | undefined;
+    let previousAtom: RegExp | undefined;
     while (i < source.length && source[i] !== ")") {
       const start = i;
       const c = source[i++]!;
@@ -25,13 +32,15 @@ export function matches(pattern: unknown, value: string, spend: () => void) {
         continue;
       }
       let step: Step;
-      let excludesDot = false;
+      let atom: RegExp | undefined;
+      let leading: string | undefined;
       let repeatable = true;
       if (c === "(") {
         if (source.startsWith("?:", i)) i += 2;
         const group = expression(depth + 1);
         step = group.run;
         repeatable = group.repeatable;
+        leading = group.leading;
         if (source[i++] !== ")") throw Error();
       } else if (c === "^" || c === "$") {
         const at = c === "^" ? 0 : chars.length;
@@ -48,13 +57,13 @@ export function matches(pattern: unknown, value: string, spend: () => void) {
           if (escape === "u") i += 4;
         } else if ("*+?{}]".includes(c)) throw Error();
         else if (source.codePointAt(start)! > 65535) i++;
-        const atom = new RegExp(source.slice(start, i), "u");
-        excludesDot = !atom.test(".");
+        const matcher = new RegExp(source.slice(start, i), "u");
+        atom = matcher;
         step = (positions) => {
           const out = new Set<number>();
           for (const p of positions) {
             spend();
-            if (p < chars.length && atom.test(chars[p]!)) out.add(p + 1);
+            if (p < chars.length && matcher.test(chars[p]!)) out.add(p + 1);
           }
           return out;
         };
@@ -65,14 +74,21 @@ export function matches(pattern: unknown, value: string, spend: () => void) {
         (quantifier[0] === "+" ||
           quantifier[0] === "*" ||
           quantifier[2] === ",");
-      // Repeated labels must consume a literal dot outside the unbounded atom.
-      const dot = !quantifier && source.slice(start, i) === "\\.";
       const branch = branches.at(-1)!;
-      if (dot && (!branch.length || source[i] === ")")) dotBoundary = true;
-      if (open || !repeatable) {
-        unbounded = true;
-        if (!excludesDot) separated = false;
+      const literal = source.slice(start, i);
+      if (!branch.length && !quantifier) prefix = atom;
+      if (!quantifier && ["\\.", "-", "_", "/"].includes(literal)) {
+        separator = literal.at(-1)!;
+        prefixedLabel =
+          branch.length === 2 &&
+          prefix !== undefined &&
+          previousAtom !== undefined &&
+          !prefix.test(separator);
       }
+      if (open && leading && previousAtom?.test(leading)) throw Error();
+      previousAtom = open ? atom : undefined;
+      if (open || !repeatable) unbounded = true;
+      if (open && atom) repeatedAtom = atom;
       if (quantifier) {
         if (c === "^" || c === "$") throw Error();
         if (open && !repeatable) throw Error();
@@ -129,10 +145,18 @@ export function matches(pattern: unknown, value: string, spend: () => void) {
       }
       return out;
     };
+    // A trailing delimiter also permits one fixed atom before the repeated atom.
+    const separated =
+      (branches[0]!.length === 2 ||
+        (prefixedLabel && branches[0]!.length === 3)) &&
+      separator !== undefined &&
+      repeatedAtom !== undefined &&
+      !repeatedAtom.test(separator);
     return {
       run,
-      repeatable:
-        branches.length === 1 && (!unbounded || (dotBoundary && separated)),
+      leading:
+        separated && repeatedAtom === previousAtom ? separator : undefined,
+      repeatable: branches.length === 1 && (!unbounded || separated),
     };
   }
   const { run } = expression(0);

@@ -39,7 +39,8 @@ import {
 } from "../../gateway/upstreams/oauth";
 import { endpoint, custom, outbound } from "../../gateway/upstreams/network";
 import { call, probe, sync } from "../../gateway/upstreams/transport";
-import { valid } from "../../gateway/upstreams/schema";
+import { signature } from "../../gateway/codemode/schema-render";
+import { valid, validationProblem } from "../../gateway/upstreams/schema";
 import {
   schedule,
   preflight,
@@ -246,6 +247,58 @@ it("validates decimal multiples exactly across scales and signs", () => {
     ).toContain("price.multipleOf");
   }
 });
+it("preflights, validates and renders Exa-style draft-07 search tools", () => {
+  const schema = {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    type: "object",
+    properties: {
+      query: { type: "string", description: "Web search query", minLength: 1 },
+      numResults: { type: "integer", minimum: 1, maximum: 100 },
+      type: { type: "string", enum: ["auto", "fast", "deep"] },
+      livecrawl: { type: "string", enum: ["fallback", "preferred"] },
+      category: { $ref: "#/definitions/category" },
+    },
+    definitions: { category: { enum: ["company", "news"] } },
+    additionalProperties: false,
+    required: ["query"],
+  };
+  const check = (inputSchema: object) =>
+    preflight({
+      serverInfo: { name: "exa", version: "1.0.0" },
+      tools: [{ name: "web_search_exa", inputSchema }],
+    });
+  for (const protocol of ["http", "https"])
+    for (const suffix of ["", "#"]) {
+      const input = {
+        ...schema,
+        $schema: protocol + "://json-schema.org/draft-07/schema" + suffix,
+      };
+      expect(check(input).rejected).toBe(false);
+      expect(signature(input)).toMatch(/query.*string/s);
+      expect(
+        valid(input, { query: "MCP", numResults: 3, category: "news" }),
+      ).toBe(true);
+      for (const bad of [
+        {},
+        { query: 1 },
+        { query: "x", numResults: 0 },
+        { query: "x", category: "bad" },
+        { query: "x", extra: 1 },
+      ])
+        expect(valid(input, bad)).toBe(false);
+    }
+  for (const extra of [
+    { $schema: schema.$schema + "unsafe" },
+    { $schema: "https://example.org/draft-07/schema#" },
+    { dependencies: { query: ["numResults"] } },
+    { items: [false] },
+    { additionalItems: false },
+    { properties: { query: { $ref: "https://example.org/schema" } } },
+  ]) {
+    expect(check({ ...schema, ...extra }).rejected).toBe(true);
+    expect(valid({ ...schema, ...extra }, { query: "test" })).toBe(false);
+  }
+});
 it("checks supported schema positions before approval", () => {
   const check = (field: object) =>
     preflight({
@@ -307,6 +360,28 @@ it("validates nested JSON input with local references, unions and bounded recurs
     ),
   ).toBe(false);
 });
+it("accepts prefixed domain labels only when both atoms exclude the delimiter", () => {
+  const schema = (pattern: string) => ({
+    type: "object",
+    properties: { domain: { type: "string", pattern } },
+  });
+  const check = (inputSchema: object) =>
+    preflight({ ...data, tools: [{ name: "lookup", inputSchema }] });
+  const domain = schema("^(?:[a-z][a-z0-9-]*\\.)+[a-z]{2,}$");
+  expect(check(domain).rejected).toBe(false);
+  expect(
+    validationProblem(domain, { domain: "dev1.example.org" }),
+  ).toBeUndefined();
+  expect(validationProblem(domain, { domain: "dev1..org" })).toBeDefined();
+  for (const pattern of [
+    "^(?:[a-z.][a-z0-9-]*\\.)+[a-z]{2,}$",
+    "^(?:[a-z][a-z0-9.-]*\\.)+[a-z]{2,}$",
+  ])
+    expect(check(schema(pattern)).problem).toBe(
+      "tools.0.inputSchema.properties.domain.pattern",
+    );
+});
+
 it("accepts bounded schema patterns and rejects unsafe expressions", () => {
   const check = (pattern: string, value: string) =>
     valid({ properties: { value: { type: "string", pattern } } }, { value });
@@ -324,6 +399,9 @@ it("accepts bounded schema patterns and rejects unsafe expressions", () => {
     ["^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", "demo@example.org"],
     ["^(?:id|ref)_[A-Z0-9-]{1,20}$", "id_3-A"],
     ["中文", "测试中文字符"],
+    ["^[a-z0-9]+(?:-[a-z0-9]+)*$", "a1-b-c"],
+    ["^[a-z]+(?:_[a-z]+)*$", "one_two"],
+    ["^[A-Za-z0-9]+(?:/[A-Za-z0-9._-]+)+$", "Owner/a.b-c_d/repo"],
   ] as const) {
     expect(check(pattern, value)).toBe(true);
     expect(check(pattern, "!")).toBe(false);
@@ -343,6 +421,26 @@ it("accepts bounded schema patterns and rejects unsafe expressions", () => {
     check("^https?://(?:[a-z0-9-]+\\.)+[a-z]{2,}$", "https://a..org"),
   ).toBe(false);
   expect(check("^(a+)+$", "a".repeat(4000) + "!")).toBe(false);
+  for (const pattern of [
+    "(a+)+$",
+    "([a-z]+)*$",
+    "(a|aa)+$",
+    "^[a-z-]+(?:-[a-z-]+)*$",
+    "^[a-z-]+(?:-[a-z]+)*$",
+    "^[a-z]+(?:_[a-z_]+)*$",
+    "^a(?:/[^x]+)+$",
+  ])
+    expect(
+      preflight({
+        ...data,
+        tools: [
+          {
+            name: "test",
+            inputSchema: { type: "object", properties: { key: { pattern } } },
+          },
+        ],
+      }).rejected,
+    ).toBe(true);
   expect(check(".*", "a".repeat(4097))).toBe(false);
   expect(valid({ dependentRequired: { key: ["other"] } }, { key: 1 })).toBe(
     false,
@@ -468,6 +566,36 @@ it("surfaces advertised OAuth discovery failures but permits plain Bearer challe
   await expect(probe(url)).rejects.toThrow(/OAuth.*地址不匹配/);
   advertised = false;
   await expect(probe(url)).resolves.toEqual({ auth_kind: "bearer" });
+});
+it("allows joined emoji only and identifies malformed fields without echoing input", () => {
+  for (const instructions of ["👩‍💻", "👨‍👩‍👧‍👦", "开发者 👩🏽‍💻"])
+    expect(preflight({ ...data, instructions }).rejected).toBe(false);
+  for (const instructions of [
+    "\u200d",
+    "ig\u200dnore",
+    "工\u200d具",
+    "👩‍x",
+    "👩‍💻[INST]",
+    "\u200b",
+    "\u200c",
+    "\ufeff",
+    "\u2060",
+    "\u200e",
+    "\u200f",
+    "\u061c",
+    "\u202a",
+    "\u202e",
+    "\u2066",
+    "\u2069",
+    "\u{e0000}",
+    "\u{e007f}",
+  ])
+    expect(preflight({ ...data, instructions }).rejected).toBe(true);
+  const malformed = preflight({
+    ...data,
+    tools: [{ name: "private value", inputSchema: {} }],
+  });
+  expect(malformed.problem).toBe("tools.0.name");
 });
 it("preflights hostile or oversized snapshots without AI and applies conservative hints", async () => {
   const { env, ctx, run, seed, row } = setup();
@@ -607,6 +735,68 @@ it("uses 14s for probe and sync, 60s for calls and forwards cancellation", async
   ]);
 });
 
+it("recovers only the approved hash after a transient sync failure", async () => {
+  const { env, ctx, seed, row, drain, run } = setup();
+  seed();
+  let outage = false,
+    instructions = "original",
+    protocolVersion = "2025-11-25";
+  vi.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
+    if (outage) return new Response(null, { status: 502 });
+    const { id, method } = JSON.parse(String(init.body));
+    if (!id) return new Response(null, { status: 202 });
+    const result =
+      method === "initialize"
+        ? { serverInfo: data.serverInfo, instructions, protocolVersion }
+        : { tools: data.tools, nextCursor: null };
+    return Response.json(
+      { jsonrpc: "2.0", id, result },
+      { headers: { "Content-Type": "Application/JSON; charset=utf-8" } },
+    );
+  });
+  const refresh = async () => {
+    await sync(env, ctx, await row());
+    await drain();
+    return row();
+  };
+  const live = await refresh();
+  expect(blocked(live)).toBeNull();
+  outage = true;
+  const failed = await refresh();
+  expect(failed.review_status).toBe("review_error");
+  expect(failed.last_sync_error).toContain("502");
+  expect(blocked(failed)).toBe("REVIEW_REQUIRED");
+  outage = false;
+  expect(blocked(await refresh())).toBeNull();
+  expect(run).toHaveBeenCalledOnce();
+  run.mockResolvedValueOnce({ response: { ...approved, verdict: "reject" } });
+  const restored = await row();
+  await schedule(
+    env,
+    ctx,
+    restored,
+    JSON.parse(restored.latest_snapshot_json!),
+    true,
+  );
+  await drain();
+  expect((await row()).review_status).toBe("rejected");
+  outage = true;
+  await refresh();
+  outage = false;
+  expect(blocked(await refresh())).toBe("REVIEW_REQUIRED");
+  outage = true;
+  await refresh();
+  outage = false;
+  instructions = "new";
+  run.mockResolvedValueOnce({ response: { ...approved, verdict: "reject" } });
+  const changed = await refresh();
+  expect(changed.latest_hash).not.toBe(live.approved_hash);
+  expect(blocked(changed)).toBe("REVIEW_REQUIRED");
+  protocolVersion = "2026-07-28";
+  await expect(probe(url)).rejects.toThrow(/协议版本/);
+  expect((await refresh()).last_sync_error).toContain("协议版本");
+});
+
 it("counts distinct hashes atomically, promotes only current approved snapshots and permits free manual review", async () => {
   const { db, DB, env, ctx, run, drain, seed, row } = setup();
   seed();
@@ -657,6 +847,28 @@ it("counts distinct hashes atomically, promotes only current approved snapshots 
   db.exec("UPDATE upstreams SET review_status='reviewing',review_started_at=1");
   await expireReviews(DB);
   expect((await row()).review_status).toBe("review_error");
+});
+it("keeps only safe summaries for AI failures, malformed output and expiration", async () => {
+  const { db, DB, env, ctx, seed, row, drain, run } = setup();
+  seed();
+  const marker = "Cookie: private-content";
+  for (const [error, reason] of [
+    [new Error(marker), "调用失败"],
+    [new DOMException(marker, "TimeoutError"), "超时"],
+    [null, "格式无效"],
+  ] as const) {
+    if (error) run.mockRejectedValueOnce(error);
+    else run.mockResolvedValueOnce({ response: marker });
+    await schedule(env, ctx, await row(), { ...data, instructions: reason });
+    await drain();
+    const failed = await row();
+    expect(failed.review_status).toBe("review_error");
+    expect(JSON.parse(failed.review_report_json!).summary).toContain(reason);
+    expect(failed.review_report_json).not.toContain(marker);
+  }
+  db.exec("UPDATE upstreams SET review_status='reviewing',review_started_at=1");
+  await expireReviews(DB);
+  expect((await row()).review_report_json).toContain("超时");
 });
 it("rejects a blocking second shard and fails closed for invalid or critical reports", async () => {
   const { env, ctx, run, drain, seed, row } = setup();
@@ -711,6 +923,7 @@ it("binds discovery, CIMD, owner, issuer and single-use PKCE before single-fligh
   seed();
   db.exec("UPDATE upstreams SET auth_kind='oauth2',auth_status='pending'");
   const timers = vi.spyOn(AbortSignal, "timeout");
+  let requireIssuer: boolean | undefined;
   let exchanges = 0,
     challenge = "";
   vi.stubGlobal("fetch", async (raw: URL, init: RequestInit) => {
@@ -724,6 +937,7 @@ it("binds discovery, CIMD, owner, issuer and single-use PKCE before single-fligh
         token_endpoint: issuer + "/token",
         registration_endpoint: issuer + "/register",
         client_id_metadata_document_supported: true,
+        authorization_response_iss_parameter_supported: requireIssuer,
       });
     if (path !== "/token") throw Error();
     const params = new URLSearchParams(String(init.body));
@@ -750,10 +964,18 @@ it("binds discovery, CIMD, owner, issuer and single-use PKCE before single-fligh
   };
   const done = (p: URLSearchParams, owner = "owner") =>
     complete(env, p, owner, async () => {});
+  requireIssuer = true;
+  const missing = await start();
+  missing.delete("iss");
+  await expect(done(missing)).rejects.toThrow();
+  missing.set("iss", issuer);
+  await expect(done(missing)).rejects.toThrow();
+  requireIssuer = undefined;
   const wrong = await start();
   wrong.set("iss", origin);
   await expect(done(wrong)).rejects.toThrow();
   const p = await start();
+  p.delete("iss");
   await expect(done(p, "other")).rejects.toThrow();
   expect(exchanges).toBe(0);
   expect((await done(p)).status).toBe(303);
@@ -768,6 +990,8 @@ it("binds discovery, CIMD, owner, issuer and single-use PKCE before single-fligh
   expect(timers.mock.calls.length).toBeGreaterThan(2);
   for (const args of timers.mock.calls) expect(args).toEqual([14000]);
   for (const r of refreshed) expect(credentials(env, r).bearer).toBe("token2");
+  requireIssuer = true;
+  expect((await done(await start())).status).toBe(303);
 });
 it("keeps owner APIs private, routes approved tools through both entrances, and revokes deleted IDs", async () => {
   const { db, DB, send, drain, row } = setup();
@@ -782,6 +1006,20 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     Origin: origin,
     "X-CSRF-Token": await sha256Hex("csrf:" + sid),
   };
+  const callback = await send("/auth/upstreams/callback?error=private-marker", {
+    headers,
+  });
+  expect(callback.status).toBe(400);
+  expect(callback.headers.get("Content-Type")).toContain("text/html");
+  expect(callback.headers.get("Content-Security-Policy")).toContain(
+    "default-src 'none'",
+  );
+  const html = await callback.text();
+  expect(html).toContain('href="/servers"');
+  expect(html).toContain("授权");
+  expect(html).not.toMatch(
+    /private-marker|<script|<style|\s(?:style|on\w+)\s*=/i,
+  );
   const body = JSON.stringify({
     name: "Demo",
     slug: "demo",
@@ -823,6 +1061,11 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
     if (!id) return new Response(null, { status: 202 });
     const { params } = JSON.parse(String(init.body));
     if (method === "tools/call" && fault) {
+      if (fault === "plain") return new Response("private", { status: 400 });
+      if (fault === "large")
+        return new Response("x".repeat(2097153), {
+          headers: { "Content-Type": "application/json" },
+        });
       if (fault === "lost") throw Error();
       if (fault === "timeout") throw new DOMException("", "TimeoutError");
       const invalid = { code: -32602, message: "rejected" };
@@ -940,8 +1183,10 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
             content: [{ type: "text", text: "success" }],
           });
     return new Response(
-      "data: " + JSON.stringify({ jsonrpc: "2.0", id, result }) + "\r\n\r\n",
-      { headers: { "Content-Type": "text/event-stream" } },
+      "data: " +
+        JSON.stringify({ jsonrpc: "2.0", id, result }) +
+        (method === "tools/list" ? "" : "\r\n\r\n"),
+      { headers: { "Content-Type": "Text/Event-Stream" } },
     );
   });
   const create = () => send(path, { method: "POST", headers, body });
@@ -949,6 +1194,39 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   expect(added.status).toBe(201);
   expect(await added.text()).not.toContain("synthetic-secret");
   await drain();
+  const edit = (change: object) =>
+    send(path + "/demo", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify(change),
+    });
+  const invalid = await edit({
+    public_headers: { Authorization: "private-marker" },
+  });
+  expect(invalid.status).toBe(400);
+  const reason = (await invalid.json<{ reason: string }>()).reason;
+  expect(reason).toBeTruthy();
+  expect(reason).not.toContain("private-marker");
+  db.exec("UPDATE upstreams SET auth_status='expired'");
+  const countBefore = requests,
+    epoch = (await row()).credential_epoch;
+  for (const change of [
+    { enabled: false },
+    {
+      enabled: true,
+      summary: "edited",
+      public_headers: { "X-Version": "v1" },
+      secret_headers: { "X-Key": "" },
+    },
+  ]) {
+    expect((await edit(change)).status).toBe(200);
+    expect(await row()).toMatchObject({
+      credential_epoch: epoch,
+      auth_status: "expired",
+    });
+    expect(requests).toBe(countBefore);
+  }
+  db.exec("UPDATE upstreams SET auth_status='ready'");
   const listing = await send(path, { headers });
   const summary = await listing.text();
   expect(summary).toContain("lookup");
@@ -1160,6 +1438,8 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
       .value,
   ).toContain("tools/list");
   for (const [status, code] of [
+    ["plain", "INVALID_RESPONSE"],
+    ["large", "RESULT_TOO_LARGE"],
     [429, "RATE_LIMITED"],
     [-32602, "INVALID_ARGUMENTS"],
     ["timeout", "TIMEOUT"],
@@ -1378,18 +1658,25 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
       retryable: false,
       message: expect.stringContaining("/servers/demo"),
     });
-    expect(blocked(await row())).toBe("AUTH_EXPIRED");
+    expect(blocked(await row())).toBe(status === 401 ? "AUTH_EXPIRED" : null);
+    if (status === 403) {
+      fault = 0;
+      expect((await result("quote")).structuredContent).toEqual({
+        price: 0.29,
+      });
+      fault = status;
+    }
     const count = requests;
     expect(
       (await result("inspect_calls")).structuredContent.calls,
     ).toBeDefined();
     expect(requests).toBe(count);
-    db.exec("UPDATE upstreams SET auth_status='ready'");
+    if (status === 401) db.exec("UPDATE upstreams SET auth_status='ready'");
     expect(
       (await script("try{await hub.demo.charge()}catch(e){return e.code}"))
         .structuredContent.value,
     ).toBe("TOOL_NOT_ALLOWED");
-    db.exec("UPDATE upstreams SET auth_status='ready'");
+    if (status === 401) db.exec("UPDATE upstreams SET auth_status='ready'");
   }
   fault = 0;
   for (const [set, code] of [
@@ -1506,5 +1793,11 @@ it("keeps owner APIs private, routes approved tools through both entrances, and 
   await drain();
   expect((await row()).id).not.toBe(current.id);
   expect((await rpc("/mcp/demo", direct, "lookup", {})).status).toBe(401);
+  db.exec("UPDATE upstreams SET last_sync_error='stale'");
+  expect((await edit({ auth_kind: "oauth2" })).status).toBe(200);
+  expect(await row()).toMatchObject({
+    auth_status: "pending",
+    last_sync_error: null,
+  });
   await drain();
 });

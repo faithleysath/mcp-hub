@@ -36,17 +36,42 @@ const report = judgment.extend({
 });
 export const today = (time = Date.now()) =>
   new Date(time + 8 * 3600000).toISOString().slice(0, 10);
+const timeoutReport = JSON.stringify({
+  summary: "Workers AI 审核超时，请重新审核。",
+  findings: [],
+});
 export function expireReviews(db: D1Database) {
-  return sql`UPDATE upstreams SET review_status='review_error', review_id=NULL WHERE review_status='reviewing' AND review_started_at<${Date.now() - 60000}`
+  return sql`UPDATE upstreams SET review_status='review_error', review_report_json=${timeoutReport}, review_id=NULL WHERE review_status='reviewing' AND review_started_at<${Date.now() - 60000}`
     .prepare(db)
     .run();
 }
 const bytes = (s: string) => new TextEncoder().encode(s).length;
+const emojiSequence = new RegExp("\\p{RGI_Emoji_ZWJ_Sequence}", "gv");
+function unsafeText(json: string) {
+  return (
+    /<\|[^|<>]{1,80}\|>|\[\/?INST\]|<<\/?SYS>>/iu.test(json) ||
+    /[\p{Cf}\u{E0000}-\u{E007F}]/u.test(json.replace(emojiSequence, ""))
+  );
+}
 export function preflight(data: unknown) {
   const parsed = snapshot.safeParse(data);
   const json = canonical(parsed.success ? parsed.data : data);
   const oversized = bytes(json) > 524288;
   let problem: string | undefined;
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    problem =
+      issue.path
+        .map((part) =>
+          typeof part === "number" ||
+          /^(tools|serverInfo|instructions|name|version|title|description|inputSchema|outputSchema|annotations|readOnlyHint|destructiveHint|idempotentHint|openWorldHint)$/.test(
+            String(part),
+          )
+            ? String(part)
+            : "[field]",
+        )
+        .join(".") || "tools（工具名重复或快照格式错误）";
+  }
   if (parsed.success && !oversized) {
     for (const [i, tool] of parsed.data.tools.entries()) {
       if ("x-mcp-header" in tool) problem = "tools." + i + ".x-mcp-header";
@@ -69,7 +94,7 @@ export function preflight(data: unknown) {
     !parsed.success ||
     oversized ||
     parsed.data.tools.length > 200 ||
-    /\p{Cf}|<\|[^|<>]{1,80}\|>|\[\/?INST\]|<<\/?SYS>>/iu.test(json);
+    unsafeText(json);
   return { json, oversized, rejected, problem, data: parsed.data };
 }
 import { traceId } from "../observability/ids";
@@ -160,7 +185,20 @@ async function finish(
   hash: string,
   data: Snapshot,
 ) {
-  const result = await audit(env, data, hash, job).catch(() => null);
+  let result: z.infer<typeof report> | undefined;
+  let failure = timeoutReport;
+  try {
+    result = await audit(env, data, hash, job);
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "TimeoutError"))
+      failure = JSON.stringify({
+        summary:
+          error instanceof z.ZodError || error instanceof SyntaxError
+            ? "Workers AI 审核结果格式无效，请重新审核。"
+            : "Workers AI 调用失败，请检查服务后重新审核。",
+        findings: [],
+      });
+  }
   const status = !result
     ? "review_error"
     : result.verdict === "approve"
@@ -170,9 +208,11 @@ async function finish(
     status === "approved"
       ? sql`approved_hash=latest_hash,approved_snapshot_json=latest_snapshot_json,`
       : sql``;
-  await sql`UPDATE upstreams SET ${promotion} review_status=${status},review_report_json=${result ? JSON.stringify(result) : null},reviewed_at=${Date.now()},review_id=NULL WHERE id=${id} AND review_id=${job} AND latest_hash=${hash} AND review_status='reviewing' AND review_started_at>=${Date.now() - 60000}`
-    .prepare(env.DB)
-    .run();
+  const updated =
+    await sql`UPDATE upstreams SET ${promotion} review_status=${status},review_report_json=${result ? JSON.stringify(result) : failure},reviewed_at=${Date.now()},review_id=NULL WHERE id=${id} AND review_id=${job} AND latest_hash=${hash} AND review_status='reviewing' AND review_started_at>=${Date.now() - 60000}`
+      .prepare(env.DB)
+      .run();
+  if (!updated.meta.changes) await expireReviews(env.DB);
 }
 export const invalidSnapshot =
   "此版本未通过基础检查，请修正工具定义后重新同步。";
@@ -237,6 +277,17 @@ export async function schedule(
     await sql`UPDATE upstreams SET ${count} latest_hash=${hash},latest_snapshot_json=${check.oversized ? null : check.json},review_id=${job},review_started_at=${now},review_report_json=NULL,reviewed_at=NULL,review_trigger=${manual ? "manual" : "auto"},review_status=${status} WHERE id=${row.id} AND credential_epoch=${row.credential_epoch} AND auth_status='ready' AND ${changed} RETURNING review_status`
       .prepare(env.DB)
       .first<string>("review_status");
+  if (!manual && !state && !check.rejected && row.last_sync_error) {
+    // A later rejection or failed re-review supersedes any earlier approval.
+    await sql`UPDATE upstreams SET review_status='approved',last_sync_error=NULL
+      WHERE id=${row.id} AND credential_epoch=${row.credential_epoch} AND auth_status='ready'
+      AND review_status='review_error' AND last_sync_error IS NOT NULL
+      AND latest_hash=${hash} AND approved_hash=latest_hash AND approved_snapshot_json=latest_snapshot_json
+      AND json_extract(review_report_json,'$.reviewed_hash')=latest_hash
+      AND (json_extract(review_report_json,'$.manual_override')=1 OR json_extract(review_report_json,'$.verdict')='approve')`
+      .prepare(env.DB)
+      .run();
+  }
   if (state === "reviewing" && check.data)
     ctx.waitUntil(finish(env, row.id, job, hash, check.data));
   if (manual && !state) throw Error();
