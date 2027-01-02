@@ -16,6 +16,7 @@ import {
   listReports,
   readReport,
   readSegment,
+  traceCalls,
 } from "./store";
 
 type Row = Record<string, unknown>;
@@ -29,6 +30,27 @@ function reportSummary(r: Row) {
     updated_at,
   } = r;
   return { andon_id, title, status, outcome, occurrence_count, updated_at };
+}
+function ownerReport(r: Row) {
+  return {
+    ...reportSummary(r),
+    summary: r.summary,
+    created_at: r.created_at,
+    resolved_at: r.resolved_at,
+    endpoint: r.endpoint,
+    services: JSON.parse(String(r.services_json)),
+    tools: JSON.parse(String(r.tools_json)),
+  };
+}
+function stripInternal(key: string, value: unknown): unknown {
+  if (key === "credential_id" || key === "dedupe_key") return undefined;
+  if (key === "meta_json" && typeof value === "string")
+    return JSON.stringify(JSON.parse(value, stripInternal));
+  return value;
+}
+export function publicRow(row: Row) {
+  const { credential_id, dedupe_key, ...visible } = row;
+  return visible;
 }
 function summary(r: Row) {
   const {
@@ -47,6 +69,26 @@ function summary(r: Row) {
   } = r;
   return {
     client_label: r.auth_label,
+    parent_id: r.parent_id,
+    entry_mode: r.entry_mode,
+    auth_kind: r.auth_kind,
+    error_message: r.error_message,
+    CF_VERSION: r.build_version,
+    worker_colo: r.worker_colo,
+    isolate_cold_start: !!r.isolate_cold_start,
+    approved_hash: r.upstream_hash,
+    d1_rows_read: r.d1_rows_read,
+    d1_rows_written: r.d1_rows_written,
+    failure_stage: r.failure_stage,
+    http_status: r.http_status,
+    cache_status: r.cache_status,
+    req_bytes: r.req_bytes,
+    res_bytes: r.res_bytes,
+    upstream_status: r.upstream_status,
+    upstream_code: r.upstream_code,
+    has_payload: !!r.has_payload,
+    overflow_state: r.overflow_state,
+    overflow_file_ids: JSON.parse(String(r.overflow_files_json ?? "[]")),
     mcp_version: r.mcp_version ?? null,
     call_id,
     trace_id,
@@ -142,6 +184,10 @@ async function inspect(
   };
 }
 
+const ownerSections = [...callSections, "discovery"] as const;
+function sections(sizes: object) {
+  return ownerSections.filter((key) => Object.hasOwn(sizes, key));
+}
 const ownerId = z.string().min(1).optional();
 const ownerArgs = z.strictObject({
   resource: z.enum(["calls", "andon"]),
@@ -149,7 +195,20 @@ const ownerArgs = z.strictObject({
   trace_id: ownerId,
   andon_id: ownerId,
   error_fingerprint: ownerId,
-  section: z.enum([...callSections, "discovery"]).optional(),
+  section: z.enum(ownerSections).optional(),
+  service: ownerId,
+  status: z
+    .enum([
+      "failed",
+      "all",
+      "active",
+      "open",
+      "investigating",
+      "resolved",
+      "closed",
+      "duplicate",
+    ])
+    .optional(),
   before: z.int().positive().optional(),
   offset: z.int().nonnegative().optional(),
   limit: z.int().min(1).max(32768).optional(),
@@ -160,6 +219,15 @@ export async function ownerInspect(db: D1Database, args: unknown) {
   if (!parsed.success) invalid("请核对查询参数与分段名称");
   const q = parsed.data;
   if (
+    q.status &&
+    (q.andon_id ||
+      q.call_id ||
+      (q.resource === "calls") !== (q.status === "failed"))
+  )
+    invalid("请核对列表状态");
+  if (q.service && (q.resource !== "calls" || q.call_id))
+    invalid("仅调用列表支持 service");
+  if (
     q.resource === "andon" &&
     (q.before || q.trace_id || q.error_fingerprint || (q.call_id && !q.section))
   )
@@ -169,9 +237,17 @@ export async function ownerInspect(db: D1Database, args: unknown) {
       invalid("安灯列表仅支持 limit 和 offset，按编号查看详情用 andon_id");
     const limit = Math.min(q.limit ?? 100, 100),
       offset = q.offset ?? 0;
-    const rows = await listReports(db, ctx, undefined, limit + 1, offset);
+    const rows = await listReports(
+      db,
+      ctx,
+      undefined,
+      limit + 1,
+      offset,
+      q.status,
+    );
     return {
-      reports: rows.slice(0, limit).map(reportSummary),
+      reports: rows.slice(0, limit).map(ownerReport),
+      has_more: rows.length > limit,
       next_offset: rows.length > limit ? offset + limit : null,
     };
   }
@@ -188,21 +264,40 @@ export async function ownerInspect(db: D1Database, args: unknown) {
   if (q.andon_id) {
     const bundle = await readReport(db, ctx, q.andon_id);
     if (!bundle) missing("未找到安灯，请核对编号和入口");
+    const r = publicRow(bundle.report);
     const ids = (items: typeof bundle.failure) => items.map((c) => c.id);
     return {
       andon: {
-        ...reportSummary(bundle.report),
+        ...ownerReport(r),
+        tags: JSON.parse(String(r.tags_json)),
+        call_ids: JSON.parse(String(r.call_ids_json)),
+        workaround_call_ids: JSON.parse(String(r.workaround_call_ids_json)),
+        trace_ids: JSON.parse(String(r.trace_ids_json)),
+        user_intent: r.user_intent,
+        expected: r.expected,
+        workaround_text: r.workaround,
+        suggested_fix: r.suggested_fix,
+        client_context: r.client_context,
+        auth_label: r.auth_label,
+        build_version: r.build_version,
+        mcp_version: r.mcp_version,
+        error_fingerprint: r.error_fingerprint,
+        resolution_note: r.resolution_note,
+        fix_commit: r.fix_commit,
+        duplicate_of: r.duplicate_of,
+        resolved_version: r.resolved_version,
         regression_call_ids: bundle.regressions,
         overflow_file_ids: JSON.parse(
           String(bundle.report.overflow_files_json),
         ),
-        report_json: JSON.stringify(bundle.report),
+        report_json: JSON.stringify(r),
         evidence: bundle.evidence.map(
           ({ call, events, spans, overflow, sizes }) => ({
-            call: { ...summary(call), parent_id: call.parent_id },
+            call: { ...summary(call), overflow_file_ids: overflow },
+            sections: sections(sizes),
             overflow_file_ids: overflow,
-            log_json: JSON.stringify(call),
-            events_json: JSON.stringify(events),
+            log_json: JSON.stringify(call, stripInternal),
+            events_json: JSON.stringify(events, stripInternal),
             spans,
             sizes_json: JSON.stringify(sizes),
           }),
@@ -220,43 +315,44 @@ export async function ownerInspect(db: D1Database, args: unknown) {
     if (!row) missing("未找到调用，请核对编号和入口");
     const { spans_json, overflow_files_json, ...metadata } = row;
     const meta = JSON.parse(String(row.meta_json ?? "{}"));
-    const discovery = await readSegment(db, ctx, {
-      call_id: q.call_id,
-      field: "discovery",
-      limit: 32768,
-    });
+    const sizes = JSON.parse(String(row.sizes_json ?? "{}"));
+    const available = sections(sizes);
+    const discovery =
+      available.includes("discovery") &&
+      (await readSegment(db, ctx, {
+        call_id: q.call_id,
+        field: "discovery",
+        limit: 32768,
+      }));
     return {
       call: {
         ...summary(row),
-        parent_id: row.parent_id,
-        CF_VERSION: row.build_version,
-        worker_colo: row.worker_colo,
-        isolate_cold_start: !!row.isolate_cold_start,
-        approved_hash: row.upstream_hash,
-        d1_rows_read: row.d1_rows_read,
-        d1_rows_written: row.d1_rows_written,
+        sections: available,
+        trace_calls: row.trace_id
+          ? await traceCalls(db, String(row.trace_id))
+          : [],
         occurrences_24h: row.occurrences_24h,
         spans: JSON.parse(String(spans_json ?? "[]")),
-        overflow_file_ids: JSON.parse(String(overflow_files_json ?? "[]")),
-        metadata_json: JSON.stringify(metadata),
+        metadata_json: JSON.stringify(metadata, stripInternal),
         discovery:
           discovery &&
           discovery.next_offset === null &&
-          !JSON.parse(String(row.sizes_json ?? "{}")).discovery?.excerpt
-            ? JSON.parse(discovery.text)
+          !sizes.discovery?.excerpt
+            ? JSON.parse(discovery.text, stripInternal)
             : undefined,
-        failure_stage: row.failure_stage,
-        upstream_status: row.upstream_status,
-        upstream_code: row.upstream_code,
         client_id:
           typeof meta?.client_id === "string" ? meta.client_id : undefined,
         user_agent:
           typeof meta?.user_agent === "string" ? meta.user_agent : undefined,
-        has_payload: !!row.has_payload,
       },
     };
   }
-  return { calls: (await listCalls(db, ctx, q)).map(summary) };
+  const limit = Math.min(q.limit ?? 20, 100);
+  const rows = await listCalls(db, ctx, q, true);
+  return {
+    calls: rows.slice(0, limit).map(summary),
+    next_before: rows.length > limit ? rows[limit - 1]!.seq : null,
+  };
 }
 export async function executePlatformTool(
   db: D1Database,

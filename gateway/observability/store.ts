@@ -134,12 +134,19 @@ export async function listReports(
   openFingerprint?: string,
   limit = 500,
   offset = 0,
+  status?: string,
 ) {
+  const state =
+    !status || status === "all"
+      ? sql``
+      : status === "active"
+        ? sql`AND status IN ('open','investigating')`
+        : sql`AND status=${status}`;
   const filter = openFingerprint
     ? sql`AND error_fingerprint=${openFingerprint} AND resolved_at IS NULL`
     : sql``;
   return (
-    await sql`SELECT * FROM andon_reports WHERE ${scope(ctx)} ${filter} ORDER BY updated_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`
+    await sql`SELECT * FROM andon_reports WHERE ${scope(ctx)} ${filter} ${state} ORDER BY updated_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`
       .prepare(db)
       .all()
   ).results;
@@ -168,6 +175,8 @@ export async function listCalls(
   ctx: Scope,
   query: {
     id?: string;
+    service?: string | undefined;
+    status?: string | undefined;
     trace_id?: string | undefined;
     before?: number | undefined;
     error_fingerprint?: string | undefined;
@@ -176,11 +185,26 @@ export async function listCalls(
   probe = false,
 ) {
   const filter = sql`${query.id ? sql`AND id=${query.id}` : sql``} ${query.trace_id ? sql`AND trace_id=${query.trace_id}` : sql``} ${query.error_fingerprint ? sql`AND error_fingerprint=${query.error_fingerprint}` : sql``}`;
+  const failed =
+    query.status === "failed"
+      ? sql`AND (status!='ok' OR delivery_status='failed')`
+      : sql``;
+  const service = query.service ? sql`AND service=${query.service}` : sql``;
   return (
-    await sql`SELECT ${callColumns(ctx)} FROM call_logs l WHERE ${scope(ctx)} ${filter} AND seq<${query.before ?? Number.MAX_SAFE_INTEGER} ORDER BY seq DESC LIMIT ${Math.min(100, Math.max(1, query.limit ?? 20)) + Number(probe)}`
+    await sql`SELECT ${callColumns(ctx)},p.overflow_files_json FROM call_logs l LEFT JOIN call_payloads p ON p.call_id=l.id WHERE ${scope(ctx)} ${filter} ${failed} ${service} AND l.seq<${query.before ?? Number.MAX_SAFE_INTEGER} ORDER BY l.seq DESC LIMIT ${Math.min(100, Math.max(1, query.limit ?? 20)) + Number(probe)}`
       .prepare(db)
       .all()
   ).results;
+}
+export async function traceCalls(db: D1Database, trace: string) {
+  const rows =
+    await sql`SELECT id AS call_id,parent_id,service,tool,status,duration_ms,error_code,created_at,has_payload FROM call_logs WHERE trace_id=${trace} ORDER BY created_at,seq`
+      .prepare(db)
+      .all();
+  return rows.results.map((row) => ({
+    ...row,
+    has_payload: !!row.has_payload,
+  }));
 }
 export async function readReport(db: D1Database, ctx: Scope, id: string) {
   const report =

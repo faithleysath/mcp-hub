@@ -1,4 +1,4 @@
-import { ownerInspect } from "../observability/tools";
+import { ownerInspect, publicRow } from "../observability/tools";
 import { updateReport } from "../observability/store";
 import { MetaError } from "../codemode/errors";
 import { authError } from "../oauth/error";
@@ -66,6 +66,27 @@ async function route(r: Request, env: Env, ctx?: ExecutionContext) {
     const [, kind, id] = observation;
     if (method === "GET") {
       const query = Object.fromEntries(url.searchParams);
+      const allowed = id
+        ? [
+            "section",
+            "offset",
+            "limit",
+            ...(kind === "andon" ? ["call_id"] : []),
+          ]
+        : kind === "andon"
+          ? ["status", "offset", "limit"]
+          : [
+              "status",
+              "service",
+              "trace_id",
+              "error_fingerprint",
+              "before",
+              "limit",
+            ];
+      const invalid = () =>
+        Response.json({ code: "INVALID_ARGUMENTS" }, { status: 400 });
+      if (Object.keys(query).some((key) => !allowed.includes(key)))
+        return invalid();
       const args = {
         ...query,
         resource: kind === "andon" ? "andon" : "calls",
@@ -78,7 +99,7 @@ async function route(r: Request, env: Env, ctx?: ExecutionContext) {
         return Response.json(await ownerInspect(db, args));
       } catch (err) {
         if (err instanceof MetaError)
-          return deny(err.code === "NOT_FOUND" ? 404 : 400);
+          return err.code === "NOT_FOUND" ? deny(404) : invalid();
         throw err;
       }
     }
@@ -104,7 +125,7 @@ async function route(r: Request, env: Env, ctx?: ExecutionContext) {
       patch.data,
       env.CF_VERSION?.id ?? null,
     );
-    return report ? Response.json(report) : deny(404);
+    return report ? Response.json(publicRow(report)) : deny(404);
   }
   if (upstream && ctx) return upstreamRoute(r, env, ctx, user.hash, body);
   if (isAppAccountsPath(p)) return appAccountRoute(r, env, user);

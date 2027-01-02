@@ -312,6 +312,310 @@ it("pins whole trees once, extends overflow, separates effects and delivery, sco
     report_rows: 0,
   });
 });
+async function ownerApi({ db, env, ctx }: ReturnType<typeof setup>) {
+  const sid = randomBytes(32).toString("hex"),
+    origin = "https://mcp.isok.dev";
+  db.prepare("INSERT INTO web_sessions VALUES(?,'tester',?)").run(
+    await sha256Hex(sid),
+    Date.now() + 60000,
+  );
+  const headers = {
+    Cookie: "__Host-hub=" + sid,
+    Origin: origin,
+    "X-CSRF-Token": await sha256Hex("csrf:" + sid),
+  };
+  return async (path: string, status = 200, patch?: object, extra = {}) => {
+    const response = await gateway.fetch(
+      new Request(origin + "/api/me/" + path, {
+        headers: { ...headers, ...extra },
+        ...(patch && { method: "PATCH", body: JSON.stringify(patch) }),
+      }),
+      env,
+      ctx,
+    );
+    expect(response.status, path).toBe(status);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    const raw = await response.text();
+    expect(raw).not.toMatch(/credential_id|dedupe_key|private-marker|\/d\//);
+    return raw ? JSON.parse(raw) : null;
+  };
+}
+it("pages owner failures including delivery, reads one trace and keeps frozen sections after rotation", async () => {
+  const fixture = setup(),
+    { DB, db, log, flush } = fixture;
+  const api = await ownerApi(fixture);
+  const r = log(),
+    root = r.begin("hub", "run_code", { code: "return 42" }, principal),
+    child = r.begin(
+      "files",
+      "put_file",
+      { content: "甲😀乙" },
+      principal,
+      root.call_id,
+    );
+  Object.assign(child.telemetry, {
+    executed: true,
+    write: true,
+    deliveryFailed: true,
+    overflow: ["f_1"],
+  });
+  child.telemetry.details.extra = {
+    credential_id: "private-marker",
+    dedupe_key: "private-marker",
+  };
+  child.commit(new Response(), 1, 2, undefined, false, "abcdefgh");
+  root.commit(new Response(), 2, 3, undefined, false, {
+    logs: ["private-marker"],
+    value: 42,
+  });
+  await flush();
+  const failed = log().begin("files", "put_file", {}, principal);
+  failed.telemetry.write = true;
+  failed.commit(new Response(), 1, 1, "TIMEOUT", true, undefined, {
+    message: "private-marker",
+  });
+  const plain = log().begin(
+    "ai",
+    "echo",
+    { message: "private-marker" },
+    principal,
+  );
+  plain.commit(new Response(), 1, 1, undefined, false, {
+    message: "private-marker",
+  });
+  const bare = log().begin("hub", "inspect_calls", {}, principal);
+  bare.commit(new Response(), 1, 1);
+  await flush();
+  const first = await api("logs?status=failed&service=files&limit=1");
+  expect(first).toMatchObject({
+    calls: [
+      {
+        call_id: failed.call_id,
+        status: "timeout",
+        write_effect: "unknown",
+        error_code: "TIMEOUT",
+      },
+    ],
+    next_before: first.calls[0].seq,
+  });
+  const next = await api(
+    "logs?status=failed&limit=1&before=" + first.next_before,
+  );
+  expect(next).toMatchObject({
+    next_before: null,
+    calls: [
+      {
+        call_id: child.call_id,
+        parent_id: root.call_id,
+        trace_id: root.trace_id,
+        entry_mode: "sandbox",
+        client_label: "test",
+        auth_kind: "oauth",
+        endpoint: "/mcp",
+        seq: expect.any(Number),
+        error_message: null,
+        error_code: null,
+        error_fingerprint: expect.any(String),
+        CF_VERSION: "v1",
+        worker_colo: "HKG",
+        isolate_cold_start: false,
+        approved_hash: null,
+        d1_rows_read: 0,
+        d1_rows_written: 0,
+        http_status: 200,
+        cache_status: "bypass",
+        req_bytes: 1,
+        res_bytes: 2,
+        upstream_status: null,
+        upstream_code: null,
+        overflow_state: "saved",
+        mcp_version: null,
+        service: "files",
+        tool: "put_file",
+        status: "ok",
+        execution_status: "ok",
+        delivery_status: "failed",
+        write_effect: "applied",
+        flags: [],
+        failure_stage: "delivery",
+        has_payload: true,
+        overflow_file_ids: ["f_1"],
+        regression_of: null,
+        created_at: expect.any(Number),
+        duration_ms: expect.any(Number),
+      },
+    ],
+  });
+  expect(
+    (await api("logs?trace_id=" + root.trace_id + "&service=files")).calls,
+  ).toEqual(next.calls);
+  expect((await api("logs?service=fil")).calls).toEqual([]);
+  const spy = vi.spyOn(DB, "prepare");
+  expect((await api("logs/" + plain.call_id)).call).toMatchObject({
+    sections: ["args", "result"],
+    spans: [expect.objectContaining({ stage: "request" })],
+  });
+  const cost = spy.mock.calls.length;
+  spy.mockClear();
+  const detail = (await api("logs/" + root.call_id)).call;
+  expect(spy.mock.calls.length).toBe(cost);
+  spy.mockRestore();
+  expect(detail.sections).toEqual(["args", "code", "result", "logs"]);
+  expect(detail.trace_calls).toHaveLength(2);
+  expect(detail.trace_calls).toContainEqual({
+    call_id: child.call_id,
+    parent_id: root.call_id,
+    service: "files",
+    tool: "put_file",
+    status: "ok",
+    duration_ms: next.calls[0].duration_ms,
+    error_code: null,
+    created_at: next.calls[0].created_at,
+    has_payload: true,
+  });
+  expect((await api("logs/" + failed.call_id)).call.sections).toEqual([
+    "args",
+    "error_detail",
+  ]);
+  expect((await api("logs/" + bare.call_id)).call).toMatchObject({
+    sections: [],
+    spans: [],
+    has_payload: false,
+  });
+  await api("logs/" + bare.call_id + "?section=args", 404);
+  db.prepare("UPDATE call_logs SET trace_id='' WHERE id=?").run(bare.call_id);
+  expect((await api("logs/" + bare.call_id)).call.trace_calls).toEqual([]);
+  const search = log().begin("hub", "search_tools", {}, principal);
+  search.telemetry.discovery = { returned: 0 };
+  search.commit(new Response(), 1, 1);
+  await flush();
+  db.prepare(
+    "UPDATE call_payloads SET sizes_json=json_set(sizes_json,'$.extra',1) WHERE call_id=?",
+  ).run(search.call_id);
+  expect((await api("logs/" + search.call_id)).call.sections).toEqual([
+    "args",
+    "discovery",
+  ]);
+  expect(
+    (await api("logs/" + child.call_id + "?section=result&limit=4")).segment,
+  ).toMatchObject({ excerpt: true, next_offset: 4 });
+  const input = {
+    ...report,
+    tags: ["demo"],
+    user_intent: "保存",
+    expected: "收到回执",
+    workaround: "分段读取",
+    suggested_fix: "缩短回执",
+    client_context: "fixture",
+    call_ids: [child.call_id],
+    workaround_call_ids: [plain.call_id],
+  };
+  const { id } = await createReport(DB, owner, input);
+  const path = "andon/" + id;
+  const patch = {
+    status: "resolved",
+    resolution_note: "已验证",
+    fix_commit: "fixture",
+  };
+  expect(await api(path, 200, patch)).toMatchObject({
+    id,
+    ...patch,
+    resolved_version: "v1",
+  });
+  db.exec("DELETE FROM call_logs");
+  await api("logs/" + child.call_id, 404);
+  const { andon } = await api(path);
+  expect(andon).toMatchObject({
+    ...input,
+    workaround: [plain.call_id],
+    workaround_text: input.workaround,
+    ...patch,
+    resolved_version: "v1",
+    duplicate_of: null,
+    overflow_file_ids: ["f_1"],
+    trace_ids: expect.arrayContaining([root.trace_id, plain.trace_id]),
+  });
+  expect(andon.evidence).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        call: expect.objectContaining({ call_id: child.call_id }),
+        sections: ["args", "result"],
+      }),
+      expect.objectContaining({ sections: detail.sections }),
+    ]),
+  );
+  const read = path + "?call_id=" + child.call_id + "&section=args&limit=14";
+  const page = (await api(read)).segment;
+  expect(page).toMatchObject({ excerpt: false, next_offset: 14 });
+  const end = (await api(read + "&offset=" + page.next_offset)).segment;
+  expect(end.next_offset).toBeNull();
+  expect(JSON.parse(page.text + end.text)).toEqual({ content: "甲😀乙" });
+});
+it("validates owner queries and paginates only matching andon states", async () => {
+  const fixture = setup(),
+    api = await ownerApi(fixture);
+  for (const path of [
+    "logs?status=ok",
+    "logs?status=active",
+    "logs?service=",
+    "logs?unknown=1",
+    "logs?resource=calls",
+    "logs?before=0",
+    "andon?status=failed",
+    "andon?status=no",
+    "andon?extra=x",
+    "andon?offset=-1",
+    "logs/x?section=unknown",
+  ])
+    expect(await api(path, 400)).toEqual({ code: "INVALID_ARGUMENTS" });
+  await api("logs", 401, undefined, auth);
+  const states = [
+    "open",
+    "investigating",
+    "resolved",
+    "closed",
+    "duplicate",
+  ] as const;
+  for (const status of states) {
+    const { id } = await createReport(fixture.DB, owner, {
+      ...report,
+      title: status,
+      service: "ai",
+      tool: "echo",
+    });
+    await updateReport(fixture.DB, String(id), { status }, "v1");
+    expect((await api("andon?status=" + status)).reports).toMatchObject([
+      {
+        andon_id: id,
+        title: status,
+        status,
+        summary: report.summary,
+        outcome: report.outcome,
+        endpoint: "/mcp",
+        occurrence_count: 1,
+        created_at: expect.any(Number),
+        updated_at: expect.any(Number),
+        resolved_at: ["open", "investigating"].includes(status)
+          ? null
+          : expect.any(Number),
+        services: ["ai"],
+        tools: ["echo"],
+      },
+    ]);
+  }
+  const all = await api("andon");
+  expect(all.reports).toHaveLength(5);
+  expect(await api("andon?status=all")).toEqual(all);
+  const first = await api("andon?status=active&limit=1");
+  expect(first).toMatchObject({ has_more: true, next_offset: 1 });
+  const second = await api(
+    "andon?status=active&limit=1&offset=" + first.next_offset,
+  );
+  expect(second).toMatchObject({ has_more: false, next_offset: null });
+  expect(
+    [...first.reports, ...second.reports].map((r) => r.status).sort(),
+  ).toEqual(["investigating", "open"]);
+});
 it("links a root report to the original direct failure across builds without disclosing it to direct clients", async () => {
   const { db, DB, ctx, env, flush } = setup();
   const origin = "https://mcp.isok.dev",
