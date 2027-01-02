@@ -1,4 +1,3 @@
-import { decodeShelf, decodeDetails } from "../../protocol/contracts";
 import { sql } from "../../../../shared/d1";
 import { TomatoError, TomatoInputError } from "../../errors";
 import { FRESHNESS_SECONDS } from "../../freshness/matrix";
@@ -20,9 +19,59 @@ import {
 } from "../parsers";
 import { bindingStart, accountScope, localMeta, pickBase } from "../shared";
 import type { ToolInput } from "../../tools";
-import { asArray, asRecord, dig, type JsonRecord } from "../../protocol/json";
+import {
+  asArray,
+  asRecord,
+  dig,
+  type JsonRecord,
+  isRecord,
+  isDecimalId,
+  isOptText,
+  expectTomatoOk,
+  invalidShape,
+} from "../../protocol/json";
 import { withActiveBinding, writeMeta } from "./shared";
 
+function isBook(row: unknown): row is JsonRecord {
+  return (
+    isRecord(row) &&
+    isDecimalId(row.book_id) &&
+    (isOptText(row.serial_count) || Number.isSafeInteger(row.serial_count))
+  );
+}
+export function decodeShelf(json: unknown, trace: string[]): JsonRecord[] {
+  const { data } = expectTomatoOk(json, trace);
+  if (!isRecord(data) || !Array.isArray(data.book_shelf_info_all))
+    invalidShape(trace);
+  const seen = new Set<string>();
+  for (const row of data.book_shelf_info_all) {
+    if (
+      !isBook(row) ||
+      !isOptText(row.group_name) ||
+      seen.has(String(row.book_id))
+    )
+      invalidShape(trace);
+    seen.add(String(row.book_id));
+  }
+  return data.book_shelf_info_all;
+}
+export function decodeDetails(
+  json: unknown,
+  ids: string[],
+  trace: string[],
+): JsonRecord[] {
+  const { data } = expectTomatoOk(json, trace, true);
+  if (!isRecord(data) || !Array.isArray(data.detail_list)) invalidShape(trace);
+  const remaining = new Set(ids);
+  for (const row of data.detail_list) {
+    if (!isBook(row) || !remaining.delete(String(row.book_id)))
+      invalidShape(trace);
+    const fields = [row.book_name, row.author_name, row.author, row.abstract];
+    if (!fields.every(isOptText) || !fields.some((x) => x?.trim()))
+      invalidShape(trace);
+  }
+  return data.detail_list;
+}
 type ShelfRow = {
   book_id: string;
   title: string;

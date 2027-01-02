@@ -99,10 +99,9 @@ it.each([
 });
 it("runs private export checks for both contract suites and maps offline scripts", () => {
   for (const file of [
-    "servers/netease-music/protocol/contracts.ts",
-    "servers/tomato-novel/protocol/contracts.ts",
+    "servers/netease-music/protocol/lanes.ts",
+    "servers/tomato-novel/protocol/engine-public.ts",
     "tests/unit/openapi-export.test.ts",
-    "shared/drift.ts",
   ])
     expect(select([], [file]).tasks.flat()).toContain(
       "tests/unit/openapi-export",
@@ -159,10 +158,10 @@ it("maps every offline contract and fixture and keeps the journey index in sync"
 it("keeps single-service selection narrow and the named journey complete", () => {
   for (const [file, suite] of [
     ["tests/fixtures/tomato/new.json", "tomato"],
-    ["tests/fixtures/tomato/contracts/API-092.json", "tomato"],
-    ["tests/fixtures/netease/privatePlaylist.json", "netease"],
-    ["servers/netease-music/protocol/contracts.ts", "netease"],
-    ["servers/tomato-novel/protocol/contracts.ts", "tomato"],
+    ["tests/fixtures/tomato/specs/reader.json", "tomato"],
+    ["tests/fixtures/netease/specs/library.json", "netease"],
+    ["servers/netease-music/protocol/lanes.ts", "netease"],
+    ["servers/tomato-novel/protocol/engine-public.ts", "tomato"],
     ["servers/netease-music/cards.ts", "netease"],
     ["gateway/observability/store.ts", "observability"],
   ] as const) {

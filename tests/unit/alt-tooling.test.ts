@@ -23,11 +23,8 @@ import { observeShape, synthesize } from "../../scripts/contracts/synthesize";
 import {
   variants,
   fixture,
-  describe,
-  grouped,
   contractKey,
 } from "../../scripts/contracts/registry";
-import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 import { DirectFetchTransport } from "../../servers/netease-music/protocol/transport";
 import { empty, main } from "../../scripts/alt-probe";
 import * as local from "../../scripts/lib/alt-session";
@@ -41,15 +38,34 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 it.each(
-  variants.filter((v) => !grouped(v) && v.wire && describe(v).fixture_tested),
+  variants.filter((v) =>
+    [
+      "API-089",
+      "API-092",
+      "API-123",
+      "API-130",
+      "API-157",
+      "playlist",
+      "privatePlaylist",
+      "tracks",
+      "intelligence",
+    ].includes(v.id),
+  ),
 )("synthesizes the four cases from $id structure only", (v) => {
-  const rows = parseBigIntJson(readFileSync(fixture(v), "utf8")) as unknown[];
-  expect(() => synthesize(observeShape(rows[1]), v)).toThrow(
+  const { full, empty } = JSON.parse(readFileSync(fixture(v), "utf8"))[
+    contractKey(v)
+  ];
+  expect(() => synthesize(observeShape(empty), v)).toThrow(
     "No full member evidence",
   );
-  const json = synthesize(observeShape(rows[0]), v);
+  const json = synthesize(observeShape(full), v);
   expect(json).toContain("9007199254740993");
-  expect(JSON.parse(json)).toHaveLength(4);
+  expect(Object.keys(JSON.parse(json))).toEqual([
+    "full",
+    "empty",
+    "rejected",
+    "invalid",
+  ]);
 });
 it("does not use playlist tags as full track evidence", () => {
   const v = variants.find((v) => v.id === "privatePlaylist")!;
@@ -378,9 +394,8 @@ it("classifies API-170 null/empty, API-177 null, and API-126 folder_count=0 as l
         });
       const spec = variants.find(
         (v) =>
-          grouped(v) &&
           v.path?.replace(/\/:\w+/g, "/:id") ===
-            path.replace(/\/\d+(?=\/)/g, "/:id"),
+          path.replace(/\/\d+(?=\/)/g, "/:id"),
       );
       if (!spec) throw Error("unmodeled mock route " + path);
       const samples = JSON.parse(readFileSync(fixture(spec), "utf8"))[
@@ -660,9 +675,8 @@ it.each(["empty", "full"] as const)(
           });
         const spec = variants.find(
           (v) =>
-            grouped(v) &&
             v.path?.replace(/\/:\w+/g, "/:id") ===
-              path.replace(/\/\d+(?=\/)/g, "/:id"),
+            path.replace(/\/\d+(?=\/)/g, "/:id"),
         );
         if (!spec) throw Error("unmodeled mock route");
         const samples = JSON.parse(readFileSync(fixture(spec), "utf8"))[
@@ -1174,9 +1188,8 @@ it("classifies API-109 empty comment states and API-088 book details accurately"
       });
     const spec = variants.find(
       (v) =>
-        grouped(v) &&
         v.path?.replace(/\/:\w+/g, "/:id") ===
-          path.replace(/\/\d+(?=\/)/g, "/:id"),
+        path.replace(/\/\d+(?=\/)/g, "/:id"),
     );
     if (!spec) throw Error("unmodeled mock route " + path);
     const samples = JSON.parse(readFileSync(fixture(spec), "utf8"))[

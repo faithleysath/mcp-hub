@@ -1,43 +1,69 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { expect, it } from "vitest";
-import { z } from "zod";
 import {
-  contracts,
-  consume,
+  decodeDirectory,
   decodeFallback,
-  decodeDetails,
-  decodeShelf,
   decodeSummaries,
-  requireJson,
-  type ReadContract,
-} from "../../servers/tomato-novel/protocol/contracts";
+} from "../../servers/tomato-novel/protocol/engine-public";
+import { requireJson } from "../../servers/tomato-novel/protocol/json";
+import {
+  decodeShelf,
+  decodeDetails,
+} from "../../servers/tomato-novel/tools/user/shelf";
 import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 import {
   endpoints,
-  resolveRead,
-  type CoveredRead,
   type BusinessEndpoint,
 } from "../../servers/netease-music/protocol/endpoints";
-import { decodeEnvelope } from "../../servers/netease-music/protocol/contracts";
+import { checkEnvelope } from "../../servers/netease-music/protocol/lanes";
+import {
+  decodePlaylist,
+  decodePlaylistMetadata,
+  decodePlaylistOwner,
+  decodeTracks,
+  decodeIntelligence,
+} from "../../servers/netease-music/tools/playlist";
 import { decode } from "../../servers/netease-music/protocol/crypto-eapi";
 
 const big = "9007199254740993";
 const root = "tests/fixtures/";
-const tomato = Object.keys(contracts) as (keyof typeof contracts)[];
+const tomato = ["API-089", "API-092", "API-123", "API-130", "API-157"] as const;
 const music = [
   "playlist",
   "privatePlaylist",
   "tracks",
   "intelligence",
 ] as const;
-import { variants, grouped, fixture } from "../../scripts/contracts/registry";
-const paths = [
-  ...new Set(
-    variants.filter(grouped).map((v) => fixture(v).slice(root.length)),
-  ),
-  ...tomato.map((k) => `tomato/contracts/${k}.json`),
-  ...music.map((k) => `netease/${k}.json`),
-];
+import {
+  variants,
+  fixture,
+  contractKey,
+} from "../../scripts/contracts/registry";
+const paths = new Set(variants.map((v) => fixture(v).slice(root.length)));
+function samples(id: string) {
+  const v = variants.find((x) => x.id === id)!;
+  return JSON.parse(readFileSync(fixture(v), "utf8"))[contractKey(v)];
+}
+const tokens = {
+  "API-089":
+    '{"code":0,"data":{"item_data_list":[{"item_id":9007199254740993,"title":"章甲","extra":true}],"toc_md5":"a"}}',
+  "API-092":
+    '{"code":0,"data":[{"item_id":9007199254740993,"summary":"乙"},{"item_id":1,"abstract":"甲"}]}',
+  "API-157":
+    '{"code":0,"data":{"item_list":[{"id":9007199254740993,"item_title":"章乙"}]}}',
+  "API-123":
+    '{"code":0,"data":{"book_shelf_info_all":[{"book_id":9007199254740993,"group_name":"组合甲"}]}}',
+  "API-130":
+    '{"code":"0","data":{"detail_list":[{"book_id":9007199254740993,"book_name":"合成甲","author":"合成乙"}]}}',
+  playlist:
+    '{"code":200,"playlist":{"id":7,"trackCount":2,"trackIds":[{"id":9007199254740993,"at":1},{"id":1}],"extra":true}}',
+  tracks:
+    '{"code":200,"songs":[{"id":9007199254740993,"name":"合成音符甲"}],"privileges":[{"id":1,"st":-100},{"id":9007199254740993,"pl":1}]}',
+  privatePlaylist:
+    '{"code":200,"playlist":{"id":7,"userId":2,"creator":{"userId":2},"trackCount":1,"trackIds":[{"id":9007199254740993}]}}',
+  intelligence:
+    '{"code":"200","data":{"list":[{"songInfo":{"id":9007199254740993},"recommended":true}]}}',
+};
 import { unsafe } from "../../scripts/contracts/hygiene";
 it("scans every fixture, including escaped values and unregistered files", () => {
   const files = readdirSync(root, { recursive: true, withFileTypes: true });
@@ -73,32 +99,15 @@ it("flags external hosts and credential fields", () => {
   ])
     expect(unsafe(s)).toBe(true);
 });
-function checkWire(wire: z.ZodType, rows: unknown[], expected: boolean[]) {
-  expect(
-    z.toJSONSchema(wire, { io: "input", target: "draft-2020-12" }).type,
-  ).toBe("object");
-  expect(rows.map((row) => wire.safeParse(row).success)).toEqual(expected);
-}
 it.each(tomato)(
-  "%s validates independent wire examples and consumption",
+  "%s validates fixtures and preserves unquoted integer IDs",
   (key) => {
-    const rows = parseBigIntJson(
-      readFileSync(`${root}tomato/contracts/${key}.json`, "utf8"),
-    ) as unknown[];
-    const [full, empty, rejected, invalid] = rows;
-    const { wire } = contracts[key];
-    checkWire(
-      wire,
-      rows,
-      key === "API-092"
-        ? [true, true, false, true, true, true, true]
-        : [true, true, false, false],
-    );
+    const { full, empty, rejected, invalid } = samples(key);
     const read = (raw: unknown) => {
       switch (key) {
         case "API-089":
-          return consume(contracts[key].wire, raw, []).data.item_data_list.map(
-            (x) => String(x.item_id ?? x.id),
+          return decodeDirectory(raw, []).item_data_list.map((x) =>
+            String(x.item_id ?? x.id),
           );
         case "API-157":
           return decodeFallback(raw, []).map((x) => String(x.item_id ?? x.id));
@@ -113,6 +122,7 @@ it.each(tomato)(
       }
     };
     expect(read(full)).toEqual(key === "API-092" ? [big, "1"] : [big]);
+    expect(read(parseBigIntJson(tokens[key]))).toEqual(read(full));
     expect(read(empty)).toEqual([]);
     expect(() => read(rejected)).toThrowError(
       expect.objectContaining({
@@ -120,10 +130,27 @@ it.each(tomato)(
       }),
     );
     expect(() => read(invalid)).toThrow(/shape/);
+    expect(() => read({ code: 110001 })).toThrowError(
+      expect.objectContaining({
+        code: "RATE_LIMITED",
+        opts: expect.objectContaining({
+          retryable: true,
+          upstreamCode: 110001,
+        }),
+      }),
+    );
     if (key === "API-092")
-      expect(rows.slice(4).map(read)).toEqual([["1"], [big], ["1"]]);
+      expect(
+        [
+          '{"code":0,"data":{"summary_item_data":{"1":"甲"}}}',
+          '{"code":0,"data":[{"item_id":9007199254740993,"summary":"乙"}]}',
+          '{"code":0,"data":{"1":{"item_summary":"甲"}}}',
+        ].map((x) => read(parseBigIntJson(x))),
+      ).toEqual([["1"], [big], ["1"]]);
     for (const code of [
       null,
+      0.5,
+      Number.MAX_SAFE_INTEGER + 1,
       "",
       "   ",
       false,
@@ -149,7 +176,14 @@ it("ignores summary map metadata without accepting malformed or foreign chapters
     { item_id: "1", summary: "甲" },
   ]);
   for (const data of [
+    {},
     meta,
+    { summary_item_data: { summary_item_data: { "1": "甲" } } },
+    [
+      { item_id: 1, summary: "a" },
+      { item_id: "1", summary: "b" },
+    ],
+    { "1": { summary: "甲", content: null } },
     { ...meta, "1": 42 },
     { ...meta, "2": "乙" },
     { summary_item_data: 42 },
@@ -188,41 +222,32 @@ it("distinguishes HTTP and decoding failures and rejects ambiguous attribution",
 it.each(music)(
   "%s resolves by lane and classifies before decoding details",
   (key) => {
-    const spec = endpoints[key];
-    expect(resolveRead(spec.lane, spec.channel, spec.path)).toBe(key);
-    const rows = decode(
-      readFileSync(`${root}netease/${key}.json`),
-      true,
-    ) as unknown[];
-    const [full, empty, rejected, invalid] = rows;
-    checkWire(spec.contract.wire, rows, [
-      true,
-      true,
-      false,
-      key === "privatePlaylist" || key === "tracks",
-    ]);
+    const { full, empty, rejected, invalid } = samples(key);
+    expect(endpoints[key]).toMatchObject({
+      channel: "eapi",
+      lane: key === "tracks" || key === "playlist" ? "anon" : "user",
+      write: false,
+      auth: false,
+    });
     const read = (raw: unknown) => {
-      const data = decodeEnvelope(spec.contract.envelope, raw);
+      const data = checkEnvelope(raw, { stringCode: key === "intelligence" });
       switch (key) {
         case "tracks":
-          return endpoints[key].contract
-            .decode(data, ["1", big])
-            .map((x) => x.id);
+          return decodeTracks(data, ["1", big]).map((x) => x.id);
         case "intelligence":
-          return endpoints[key].contract.decode(data).map((x) => x.song.id);
+          return decodeIntelligence(data).map((x) => x.song.id);
         default:
-          return endpoints[key].contract
-            .decode(data, "7")
-            .rows.map((x) => x.id);
+          return decodePlaylist(data, "7").rows.map((x) => x.id);
       }
     };
     expect(read(full)).toEqual(key === "playlist" ? [big, "1"] : [big]);
+    expect(read(decode(Buffer.from(tokens[key]), true))).toEqual(read(full));
     expect(read(empty)).toEqual([]);
     expect(() => read(rejected)).toThrowError(
       expect.objectContaining({ upstreamCode: expect.any(Number) }),
     );
     expect(() => read(invalid)).toThrow(/INVALID_RESPONSE|INCOMPLETE_PLAYLIST/);
-    for (const code of [301, 405, -460, 250])
+    for (const code of [301, 405, -460, 250, -462, 8821])
       expect(() => read({ code })).toThrowError(
         expect.objectContaining({ upstreamCode: code }),
       );
@@ -232,9 +257,7 @@ it.each(music)(
       );
   },
 );
-it("keeps opaque reads, writes and auth outside covered routes", () => {
-  for (const s of [endpoints.search, endpoints.like, endpoints.verify])
-    expect(resolveRead(s.lane, s.channel, s.path)).toBeUndefined();
+it("rejects mismatched playlist identity", () => {
   const p = {
     id: 7,
     trackCount: 0,
@@ -242,35 +265,31 @@ it("keeps opaque reads, writes and auth outside covered routes", () => {
     creator: { userId: 1 },
     userId: 2,
   };
-  expect(() =>
-    endpoints.privatePlaylist.contract.decode({ playlist: p }, "7"),
-  ).toThrow("INVALID_RESPONSE");
-  expect(() =>
-    endpoints.playlist.contract.decode({ playlist: { ...p, userId: 1 } }, "8"),
-  ).toThrow("INVALID_RESPONSE");
+  expect(() => decodePlaylist({ playlist: p }, "7")).toThrow(
+    "INVALID_RESPONSE",
+  );
+  expect(() => decodePlaylist({ playlist: { ...p, userId: 1 } }, "8")).toThrow(
+    "INVALID_RESPONSE",
+  );
 });
 it("accepts owner-only metadata for management but never as an empty playlist", () => {
-  const { ownerWire, decodeOwner, decode } = endpoints.privatePlaylist.contract;
   const raw = { code: 200, playlist: { id: 7, userId: 2 } };
-  checkWire(
-    ownerWire,
-    [raw, { code: 200, playlist: { id: 7 } }],
-    [true, false],
-  );
-  expect(decodeOwner(raw, "7")).toBe("2");
-  expect(() => decode(raw, "7")).toThrow("INVALID_RESPONSE");
+  expect(decodePlaylistOwner(raw, "7")).toBe("2");
+  expect(() => decodePlaylist(raw, "7")).toThrow("INVALID_RESPONSE");
   expect(() =>
-    decodeOwner({ playlist: { ...raw.playlist, creator: { userId: 3 } } }, "7"),
+    decodePlaylistOwner(
+      { playlist: { ...raw.playlist, creator: { userId: 3 } } },
+      "7",
+    ),
   ).toThrow("INVALID_RESPONSE");
 });
 type Assert<T extends true> = T;
-type DirectoryLane = ReadContract<"API-089">["route"]["lane"];
 export type TypeChecks = [
+  Assert<"playlist" | "tracks" extends BusinessEndpoint<"anon"> ? true : false>,
   Assert<
-    (typeof contracts)["API-089"] extends ReadContract<"API-089"> ? true : false
-  >,
-  Assert<
-    typeof endpoints.playlist extends CoveredRead<"playlist"> ? true : false
+    "privatePlaylist" | "intelligence" extends BusinessEndpoint<"user">
+      ? true
+      : false
   >,
   Assert<
     Extract<
@@ -280,22 +299,131 @@ export type TypeChecks = [
       ? true
       : false
   >,
-  // @ts-expect-error public directory cannot enter the user lane
-  Assert<"user" extends DirectoryLane ? true : false>,
-  // @ts-expect-error unknown endpoint remains opaque
-  ReadContract<"API-090">,
-  Assert<
-    typeof endpoints.playlist extends CoveredRead<"privatePlaylist">
-      ? false
-      : true
-  >,
-  Assert<
-    typeof endpoints.like extends CoveredRead<"intelligence"> ? false : true
-  >,
-  Assert<
-    typeof endpoints.verify extends CoveredRead<"intelligence"> ? false : true
-  >,
-  Assert<"write" extends ReadContract<"API-130">["effect"] ? false : true>,
-  // @ts-expect-error no declaration for this read
-  CoveredRead<"search">,
 ];
+it("keeps nullable and safe-integer boundaries distinct across directory and shelf reads", () => {
+  const bad = Number.MAX_SAFE_INTEGER + 1;
+  for (const row of [
+    { id: 1, item_id: null },
+    { id: bad },
+    { item_id: -1 },
+    { id: "1".repeat(25) },
+    { id: 1, title: null },
+    { id: 1, item_title: 0 },
+  ]) {
+    expect(() =>
+      decodeDirectory({ code: 0, data: { item_data_list: [row] } }, []),
+    ).toThrow(/shape/);
+    expect(() =>
+      decodeFallback(
+        { code: 0, data: { item_list: [row], item_data_list: [] } },
+        [],
+      ),
+    ).toThrow(/shape/);
+  }
+  expect(() =>
+    decodeFallback(
+      { code: 0, data: { item_list: null, item_data_list: [] } },
+      [],
+    ),
+  ).toThrow(/shape/);
+  expect(
+    decodeDirectory(
+      { code: 0, data: { item_data_list: [{ id: 0 }], toc_md5: null } },
+      [],
+    ).item_data_list,
+  ).toHaveLength(1);
+  const shelf = (...rows: unknown[]) =>
+    decodeShelf({ code: 0, data: { book_shelf_info_all: rows } }, []);
+  expect(() => decodeShelf({ code: 0, data: {} }, [])).toThrow(/shape/);
+  expect(() => shelf({ book_id: 1 }, { book_id: "1" })).toThrow(/shape/);
+  for (const row of [
+    { book_id: 1, group_name: 0 },
+    { book_id: 1, serial_count: bad },
+    { book_id: null },
+  ])
+    expect(() => shelf(row)).toThrow(/shape/);
+  expect(
+    shelf({ book_id: 1, group_name: null, serial_count: -1 }),
+  ).toHaveLength(1);
+  const detail = (...rows: unknown[]) =>
+    decodeDetails({ code: "0", data: { detail_list: rows } }, ["1"], []);
+  const book = { book_id: 1, author: "甲", abstract: null, serial_count: "1" };
+  expect(detail(book)).toHaveLength(1);
+  expect(() => detail(book, book)).toThrow(/shape/);
+  for (const row of [
+    { ...book, author: " " },
+    { ...book, abstract: false },
+    { ...book, serial_count: bad },
+  ])
+    expect(() => detail(row)).toThrow(/shape/);
+});
+it("separates playlist metadata, completeness, and track membership", () => {
+  const p = { id: 7, trackCount: 1 };
+  expect(decodePlaylistMetadata({ playlist: p }, "7").trackCount).toBe(1);
+  expect(() => decodePlaylist({ playlist: p }, "7")).toThrow(
+    "INVALID_RESPONSE",
+  );
+  for (const playlist of [
+    { ...p, trackIds: [] },
+    { ...p, trackCount: 2, trackIds: [{ id: 1 }, { id: "1" }] },
+  ])
+    expect(() => decodePlaylist({ playlist }, "7")).toThrow(
+      "INCOMPLETE_PLAYLIST",
+    );
+  for (const track of [
+    { id: null },
+    { id: 1, at: 1.2 },
+    { id: -1 },
+    { id: 1, at: Number.MAX_SAFE_INTEGER + 1 },
+  ])
+    expect(() =>
+      decodePlaylist({ playlist: { ...p, trackIds: [track] } }, "7"),
+    ).toThrow("INVALID_RESPONSE");
+  for (const songs of [[{ id: 9 }], [{ id: 1 }, { id: "1" }]])
+    expect(() => decodeTracks({ songs }, ["1"])).toThrow("INVALID_RESPONSE");
+  expect(decodeTracks(samples("tracks").full, [big])).toMatchObject([
+    { id: big, privilege: { pl: 1 } },
+  ]);
+  expect(() => decodeTracks({ songs: [], privileges: [{}] }, [])).toThrow(
+    "INVALID_RESPONSE",
+  );
+});
+it("checks envelope and recommendation dialects before consuming members", () => {
+  for (const code of [800, 801, 802, 803]) {
+    expect(checkEnvelope({ code }, { qr: true }).code).toBe(code);
+    expect(() => checkEnvelope({ code })).toThrow();
+  }
+  for (const code of ["200.0", " 200", "9007199254740993", 1.5])
+    expect(() => checkEnvelope({ code }, { stringCode: true })).toThrow(
+      "INVALID_RESPONSE",
+    );
+  expect(() => checkEnvelope({ code: 200, reason: {} })).toThrow(
+    "INVALID_RESPONSE",
+  );
+  expect(() => checkEnvelope({ code: 200, reason: "captcha" })).toThrowError(
+    expect.objectContaining({ upstreamCode: 200 }),
+  );
+  expect(
+    checkEnvelope({ code: "0200", reason: {} }, { stringCode: true }).code,
+  ).toBe(200);
+  const rows = [
+    null,
+    { songInfo: null },
+    { songId: 1, songInfo: null },
+    { songInfo: { songId: 2 } },
+  ];
+  for (const data of [rows, { list: rows }, { songs: rows }])
+    expect(decodeIntelligence({ data }).map((x) => x.song.id)).toEqual([
+      "1",
+      "2",
+    ]);
+  for (const row of [
+    {},
+    { songInfo: {} },
+    { id: null },
+    { id: 1, songInfo: { id: false } },
+  ])
+    expect(() => decodeIntelligence({ data: [row] })).toThrow(
+      "INVALID_RESPONSE",
+    );
+});

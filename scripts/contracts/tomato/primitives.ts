@@ -1,13 +1,5 @@
 import { z } from "zod";
-import {
-  contracts,
-  consume,
-  decodeFallback,
-  decodeSummaries,
-  decodeDetails,
-  decodeShelf,
-  H_SINF_B,
-} from "../../../servers/tomato-novel/protocol/contracts";
+import { H_SINF_B } from "../../../servers/tomato-novel/protocol/engine-base";
 import type { TomatoId } from "../../../servers/tomato-novel/protocol/catalog-ids";
 import type { Variant, Reason } from "../registry";
 export {
@@ -32,13 +24,6 @@ export const o = z.looseObject,
   card = o({ book_id: id, book_name: text }),
   csv = str.regex(/^\d{1,24}(,\d{1,24})*$/);
 export const zero = z.union([lit(0), lit("0")]);
-const runtime = {
-  "API-089": consume,
-  "API-092": decodeSummaries,
-  "API-123": decodeShelf,
-  "API-130": decodeDetails,
-  "API-157": decodeFallback,
-};
 type Group =
   "catalog" | "reader" | "community" | "shelf" | "account" | "activity";
 type Options = {
@@ -123,32 +108,6 @@ export function domain(group: Group, lane: "public" | "user" = "public") {
             ? { scenario: "confirmed" as const }
             : {}),
     };
-  };
-}
-export function tier(
-  id: keyof typeof contracts,
-  group: Group,
-  request: z.ZodType,
-  quirk: string,
-  reason: Reason = "missing_device_context",
-): EndpointSpec {
-  const c = contracts[id];
-  return {
-    service: "tomato",
-    id,
-    group,
-    ...c.route,
-    variant: c.variant,
-    effect: c.effect,
-    wire: c.wire,
-    decoder: runtime[id],
-    envelope: o({
-      code:
-        id === "API-130" ? z.union([z.int(), str.regex(/^-?\d+$/)]) : z.int(),
-    }),
-    request,
-    quirkRefs: [quirk],
-    reason,
   };
 }
 export const write = {

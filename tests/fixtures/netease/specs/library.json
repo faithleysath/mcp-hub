@@ -576,5 +576,69 @@
       "songId": null,
       "needUpload": false
     }
+  },
+  "privatePlaylist": {
+    "full": {
+      "code": 200,
+      "playlist": {
+        "id": 7,
+        "userId": 2,
+        "creator": {
+          "userId": 2
+        },
+        "trackCount": 1,
+        "trackIds": [
+          {
+            "id": "9007199254740993"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 200,
+      "playlist": {
+        "id": 7,
+        "userId": 2,
+        "trackCount": 0,
+        "trackIds": []
+      }
+    },
+    "rejected": {
+      "code": 301
+    },
+    "invalid": {
+      "code": 200,
+      "playlist": {
+        "id": 7,
+        "trackCount": 1
+      }
+    }
+  },
+  "intelligence": {
+    "full": {
+      "code": "200",
+      "data": {
+        "list": [
+          {
+            "songInfo": {
+              "id": "9007199254740993"
+            },
+            "recommended": true
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 200,
+      "data": []
+    },
+    "rejected": {
+      "code": "-460",
+      "reason": {}
+    },
+    "invalid": {
+      "code": 200,
+      "data": {}
+    }
   }
 }

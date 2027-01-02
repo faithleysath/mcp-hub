@@ -1,10 +1,16 @@
-import { contracts, requireJson } from "./contracts";
 import { fetchProfile, type ProfileQuery } from "./profile";
 import { TomatoError, TomatoInputError } from "../errors";
 import { H_SINF_B, H_SINF_C } from "./engine-base";
 import type { LaneCallSpec } from "./lanes";
 import type { BaseEngine } from "./engine-base";
-import { asArray, asRecord, dig, str, type JsonRecord } from "./json";
+import {
+  requireJson,
+  asArray,
+  asRecord,
+  dig,
+  str,
+  type JsonRecord,
+} from "./json";
 
 type Trace = string[];
 
@@ -399,7 +405,13 @@ export class UserRecipes {
     if (upstream === "shelf") {
       const r = await this.b.run(
         {
-          ...contracts["API-123"].route,
+          apiId: "API-123",
+          lane: "user",
+          host: H_SINF_B,
+          method: "GET",
+          sign: "maicy",
+          bag: "appRpc",
+          path: "/reading/bookapi/bookshelf/list/v1/",
           query: { server_time: "0", count: "5000" },
         },
         trace,
@@ -486,7 +498,13 @@ export class UserRecipes {
     }
     const r = await this.b.run(
       {
-        ...contracts["API-130"].route,
+        apiId: "API-130",
+        lane: "user",
+        host: "https://fanqienovel.com",
+        method: "POST",
+        sign: "none",
+        web: true,
+        path: "/api/bookshelf/multidetail",
         bodyObj: {
           books: asArray(payload.books)
             .slice(0, 20)

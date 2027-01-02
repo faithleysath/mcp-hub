@@ -1,8 +1,6 @@
-import { observe, type Observer } from "../../../shared/drift";
 import { MusicError } from "../errors";
 import { z } from "zod";
-import { decodeEnvelope, envelope } from "./contracts";
-import { playlistTagSchema } from "../constants";
+import { playlistTagSchema, classify } from "../constants";
 import type { MusicApi } from "../ports";
 import { endpoints, type Endpoint, type Input } from "./endpoints";
 import { profile, guestName, type Device } from "./device";
@@ -10,6 +8,39 @@ import type { HttpTransport } from "./transport";
 import { eapi } from "./crypto-eapi";
 import { weapi } from "./crypto-weapi";
 
+export function checkEnvelope(
+  raw: unknown,
+  { qr = false, stringCode = false } = {},
+): Record<string, unknown> & { code: number } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new MusicError("INVALID_RESPONSE");
+  const data = raw as Record<string, unknown>;
+  const code =
+    stringCode && typeof data.code === "string" && /^-?\d+$/.test(data.code)
+      ? Number(data.code)
+      : data.code;
+  if (
+    typeof code !== "number" ||
+    !(stringCode ? Number.isSafeInteger(code) : Number.isFinite(code))
+  )
+    throw new MusicError("INVALID_RESPONSE");
+  if (
+    !stringCode &&
+    data.reason != null &&
+    typeof data.reason !== "string" &&
+    !Number.isFinite(data.reason)
+  )
+    throw new MusicError("INVALID_RESPONSE");
+  if (!qr || ![800, 801, 802, 803].includes(code)) {
+    const reason =
+      typeof data.reason === "string" || typeof data.reason === "number"
+        ? data.reason
+        : undefined;
+    const error = classify(200, code, reason);
+    if (error) throw new MusicError(error, code);
+  }
+  return { ...data, code };
+}
 const token = z
   .string()
   .min(1)
@@ -45,11 +76,7 @@ export function readCookies(lines: string[], guest = false) {
 // Tool calls create separate protocol instances. Only anonymous registration is shared.
 let guest:
   { deviceId: string; until: number; session: Promise<Visitor> } | undefined;
-export function createProtocol(
-  transport: HttpTransport,
-  device: Device,
-  sink?: Observer,
-) {
+export function createProtocol(transport: HttpTransport, device: Device) {
   async function send(
     endpoint: Endpoint,
     args: Input,
@@ -93,46 +120,20 @@ export function createProtocol(
           })
         : weapi(body);
     signal.throwIfAborted();
-    let reply;
-    try {
-      reply = await transport.send(
-        {
-          endpoint,
-          id,
-          body: new URLSearchParams(payload).toString(),
-          cookie: recognition ? "" : cookie,
-        },
-        signal,
-      );
-    } catch (error) {
-      observe(
-        sink,
+    const reply = await transport.send(
+      {
         endpoint,
-        error instanceof MusicError &&
-          error.code === "INVALID_RESPONSE" &&
-          error.upstreamCode === undefined
-          ? "decode"
-          : "transport",
-      );
-      throw error;
-    }
-    try {
-      const data = decodeEnvelope(
-        "contract" in spec ? spec.contract.envelope : envelope,
-        reply.data,
-        endpoint === "qrPoll",
-      );
-      return { data, cookies: reply.cookies };
-    } catch (error) {
-      observe(
-        sink,
-        endpoint,
-        error instanceof MusicError && error.upstreamCode !== undefined
-          ? "rejected"
-          : "shape",
-      );
-      throw error;
-    }
+        id,
+        body: new URLSearchParams(payload).toString(),
+        cookie: recognition ? "" : cookie,
+      },
+      signal,
+    );
+    const data = checkEnvelope(reply.data, {
+      qr: endpoint === "qrPoll",
+      stringCode: endpoint === "intelligence",
+    });
+    return { data, cookies: reply.cookies };
   }
   async function register(): Promise<Visitor> {
     const { cookies } = await send(
@@ -146,7 +147,6 @@ export function createProtocol(
     return { MUSIC_A, ...(NMTID ? { NMTID } : {}) };
   }
   const anon: MusicApi<"anon"> = {
-    ...(sink ? { observe: sink } : {}),
     async request(endpoint, input, signal) {
       if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
       signal.throwIfAborted();
@@ -192,7 +192,6 @@ export function createProtocol(
     beforeWrite: (signal: AbortSignal) => Promise<void>,
   ): MusicApi<"user"> {
     return {
-      ...(sink ? { observe: sink } : {}),
       async request(endpoint, input, signal) {
         if (endpoints[endpoint].auth) throw new MusicError("INVALID_ENDPOINT");
         if (endpoint === "playback_url") {

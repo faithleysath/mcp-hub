@@ -558,5 +558,73 @@
       "code": 200,
       "data": null
     }
+  },
+  "playlist": {
+    "full": {
+      "code": 200,
+      "playlist": {
+        "id": 7,
+        "trackCount": 2,
+        "trackIds": [
+          {
+            "id": "9007199254740993",
+            "at": 1
+          },
+          {
+            "id": 1
+          }
+        ],
+        "extra": true
+      }
+    },
+    "empty": {
+      "code": 200,
+      "playlist": {
+        "id": 7,
+        "trackCount": 0,
+        "trackIds": []
+      }
+    },
+    "rejected": {
+      "code": 405
+    },
+    "invalid": {
+      "code": 200,
+      "playlist": {}
+    }
+  },
+  "tracks": {
+    "full": {
+      "code": 200,
+      "songs": [
+        {
+          "id": "9007199254740993",
+          "name": "合成音符甲"
+        }
+      ],
+      "privileges": [
+        {
+          "id": 1,
+          "st": -100
+        },
+        {
+          "id": "9007199254740993",
+          "pl": 1
+        }
+      ]
+    },
+    "empty": {
+      "code": 200,
+      "songs": []
+    },
+    "rejected": {
+      "code": 250
+    },
+    "invalid": {
+      "code": 200,
+      "songs": [
+        {}
+      ]
+    }
   }
 }

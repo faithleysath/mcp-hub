@@ -633,12 +633,11 @@ export async function runAndon(
   if (cmd.kind === "friction") {
     const { notice, hints } = await friction(run(frictionSql, cmd.local));
     const safe = hints.map(
-      ({ signal, call_ids, value, count, endpoint, confidence }) => ({
+      ({ signal, call_ids, value, count, confidence }) => ({
         signal,
         call_ids,
         value,
         count,
-        endpoint,
         confidence,
       }),
     );

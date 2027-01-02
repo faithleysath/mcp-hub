@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
   domain,
-  tier,
+  musicEnv,
+  metadataWire,
+  playlistWire,
   o,
   list,
   lit,
@@ -302,16 +304,18 @@ export const catalogSpecs = [
       }),
     }),
   ),
-  tier(
-    "catalog",
+  c(
     "tracks",
     o({ c: jsonString.describe("JSON-encoded song ID records") }),
-    ["NQ-01", "NQ-07"],
+    musicEnv.extend({
+      code: ok,
+      songs: list(o({ id })),
+      privileges: list(o({ id })).nullish(),
+    }),
+    { quirks: ["NQ-01", "NQ-07"] },
   ),
-  tier(
-    "catalog",
-    "playlist",
-    o({ id, n: z.int(), s: z.int() }),
-    ["NQ-06", "NQ-07"],
-  ),
+  c("playlist", o({ id, n: z.int(), s: z.int() }), playlistWire, {
+    views: { metadata: metadataWire },
+    quirks: ["NQ-06", "NQ-07"],
+  }),
 ];

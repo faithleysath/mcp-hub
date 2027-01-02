@@ -14,11 +14,7 @@ import {
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ALLOWED_UPSTREAM_HOSTS } from "../../servers/tomato-novel/protocol/transport";
-import {
-  decodeEnvelope,
-  envelope,
-} from "../../servers/netease-music/protocol/contracts";
-import { endpoints } from "../../servers/netease-music/protocol/endpoints";
+import { checkEnvelope } from "../../servers/netease-music/protocol/lanes";
 import { channels, classify } from "../../servers/netease-music/constants";
 import type { Service } from "../contracts/registry";
 export function localOnly() {
@@ -182,12 +178,9 @@ export class SendGate {
     this.owned = id;
   }
   private inspectMusic(data: unknown, call?: MusicCall) {
-    const d = decodeEnvelope(
-      call?.endpoint === "intelligence"
-        ? endpoints.intelligence.contract.envelope
-        : envelope,
-      data,
-    );
+    const d = checkEnvelope(data, {
+      stringCode: call?.endpoint === "intelligence",
+    });
     if (d.body === undefined) return;
     const body = d.body as Record<string, unknown>;
     // Only a confirmed duplicate-add refusal on this run's own list permits deletion.
@@ -204,7 +197,7 @@ export class SendGate {
     ) {
       this.cleanup = "removePlaylist";
     }
-    decodeEnvelope(envelope, body);
+    checkEnvelope(body);
   }
   async send<T>(
     url: string,

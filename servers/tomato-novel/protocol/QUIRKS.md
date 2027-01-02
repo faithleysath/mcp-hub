@@ -4,8 +4,8 @@
 
 - **TQ-01** maicy、j3 的设备和参数编码不可互换。reading724、appRpc、j3 分别用 goEncodePairs、encodeQueryWaylon、URLSearchParams，在最终编码后签名。公开正文不带本人 Cookie。
 - **TQ-02** 搜索全文页须有 5 类标签的非空结果，否则再试 j3 和 160。空结果本身无法说明实际走了哪条路。
-- **TQ-03** 089 失败才用保留原始查询顺序的 157。092 的十进制映射键须匹配请求，只有全无 ID 且等长的数组才按位置归属，缺项不能移给邻章。
-- **TQ-04** 123 双态实证：纯空书架（零设备占位与协议注册非零 maicy 设备）返回成功码且 data 含 limit/server_time 但缺 book_shelf_info_all；非空书架实测完整返回 book_shelf_info_all 数组并通过 decodeShelf。decodeShelf 保持严格 fail-closed，不将缺数组静默视为空书架。130 可以只回部分书，但须属于请求集且有有效描述。129 的 tab_list 项标题字段为 name（非 tab_name）；073 的 data_v1 位于响应根层级；079 列表键为 book_info；081/085 嵌套 cell_data/book_data；170/117/177 空态列表可为 null；178 可回 data:null；137 与 164 非空返回中 read_timestamp_ms 和 page_progress_rate 等数值字段均为字符串。
+- **TQ-03** 089 合法空数组直接返回，失败才用保留原始查询顺序的 157。092 的十进制映射键须匹配请求，只有全无 ID 且等长的数组才按位置归属，缺项不能移给邻章。
+- **TQ-04** 123 双态实证：纯空书架（零设备占位与协议注册非零 maicy 设备）返回成功码且 data 含 limit/server_time 但缺 book_shelf_info_all；非空书架实测完整返回 book_shelf_info_all 数组并通过 decodeShelf。decodeShelf 保持严格 fail-closed，不将缺数组静默视为空书架。123 还须拒绝重复书号，合法空数组仍受本地空架保护。130 接受数字或字符串零，可以只回部分书，但须属于请求集且有有效描述。129 的 tab_list 项标题字段为 name（非 tab_name）；073 的 data_v1 位于响应根层级；079 列表键为 book_info；081/085 嵌套 cell_data/book_data；170/117/177 空态列表可为 null；178 可回 data:null；137 与 164 非空返回中 read_timestamp_ms 和 page_progress_rate 等数值字段均为字符串。
 - **TQ-05** 正文依次尝试 104、154、155、156。密文结构通过仍需解码及正文有效性检查，解码失败不能充当空章。正文另将 101003 视作限流。
 - **TQ-06** 本人通道出现 103006 或 HTTP 401 时按凭证代次标过期。公开通道出现 110001 或 HTTP 412、429 时只轮换涉事设备槽。
 - **TQ-07** 同设备类型两槽独立冷却五分钟。续钥沿用创建时间，旧请求完成不能覆盖新槽。

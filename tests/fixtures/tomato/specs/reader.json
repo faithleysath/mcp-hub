@@ -184,5 +184,91 @@
       "code": 0,
       "data": null
     }
+  },
+  "API-089": {
+    "full": {
+      "code": 0,
+      "data": {
+        "item_data_list": [
+          {
+            "item_id": "9007199254740993",
+            "title": "章甲",
+            "extra": true
+          }
+        ],
+        "toc_md5": "a"
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "item_data_list": []
+      }
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": {}
+    }
+  },
+  "API-092": {
+    "full": {
+      "code": 0,
+      "data": [
+        {
+          "item_id": "9007199254740993",
+          "summary": "乙"
+        },
+        {
+          "item_id": 1,
+          "abstract": "甲"
+        }
+      ]
+    },
+    "empty": {
+      "code": 0,
+      "data": []
+    },
+    "rejected": {
+      "code": 110001
+    },
+    "invalid": {
+      "code": 0,
+      "data": {
+        "summary_item_data": null
+      }
+    }
+  },
+  "API-157": {
+    "full": {
+      "code": 0,
+      "data": {
+        "item_list": [
+          {
+            "id": "9007199254740993",
+            "item_title": "章乙"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "item_data_list": []
+      }
+    },
+    "rejected": {
+      "code": 1
+    },
+    "invalid": {
+      "code": 0,
+      "data": {
+        "item_list": [
+          {}
+        ]
+      }
+    }
   }
 }

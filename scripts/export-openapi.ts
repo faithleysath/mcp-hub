@@ -3,9 +3,7 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { observedEndpoints } from "../shared/drift";
 import { resourceId } from "../shared/contracts";
-import { endpoints } from "../servers/netease-music/protocol/endpoints";
 import { refusalCodes } from "../servers/netease-music/constants";
 import {
   variants,
@@ -75,7 +73,7 @@ export function route(path: string, slots: readonly string[] = []) {
   return { template, parameters };
 }
 export const entries = variants.flatMap((v) =>
-  v.wire ? [{ ...v, wire: v.wire, encrypted: !!v.channel }] : [],
+  v.wire ? [{ ...v, wire: v.wire }] : [],
 );
 const key = (v: Variant) => [v.service, v.id, v.variant, v.lane].join("_");
 function coverage(selected: Variant[], exported: Variant[]) {
@@ -99,15 +97,10 @@ function coverage(selected: Variant[], exported: Variant[]) {
     included: ids(selected),
     excluded: ids(variants).filter((id) => !selected.some((v) => v.id === id)),
     shaped: ids(selected.filter((v) => v.wire)),
-    runtime_enforced: ids(selected.filter((v) => v.decoder)),
     fixture_tested: ids(selected.filter((v) => describe(v).fixture_tested)),
-    observed: ids(
-      selected.filter((v) => observedEndpoints.some((id) => id === v.id)),
-    ),
     live_verification: { ...live_verification, blockedReason, unit: "variant" },
     exported: ids(exported),
     unresolved: ids(selected.filter((v) => !v.path)),
-    "observed-definition": "Passive instrumentation only.",
   };
 }
 export function document(reads: Variant[] = variants) {
@@ -202,17 +195,10 @@ export function document(reads: Variant[] = variants) {
           ref(componentId + "Refusal"),
         ],
       };
-      if (id === "playlist" || id === "privatePlaylist") {
-        schemas[componentId + "Metadata"] = component(
-          endpoints[id].contract.metadataWire,
-        );
-        views.metadata = ref(componentId + "Metadata");
-        if (id === "privatePlaylist") {
-          schemas[componentId + "Owner"] = component(
-            endpoints[id].contract.ownerWire,
-          );
-          views.owner = ref(componentId + "Owner");
-        }
+      for (const [name, view] of Object.entries(v.views ?? {})) {
+        const key = componentId + name.charAt(0).toUpperCase() + name.slice(1);
+        schemas[key] = component(view);
+        views[name] = ref(key);
       }
       return {
         ...base,

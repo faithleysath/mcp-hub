@@ -131,7 +131,7 @@ function makeTrRes(
     setCookies: h.getSetCookie(),
     body: bytes,
     json() {
-      return JSON.parse(bodyText);
+      return parseBigIntJson(bodyText);
     },
     text() {
       return bodyText;
@@ -535,17 +535,22 @@ it.each([
 );
 
 it("uses the fallback only on failure and keeps raw integer tokens through the directory and summaries", async () => {
-  const replies = (id: string) =>
-    parseBigIntJson(
-      readFileSync(`tests/fixtures/tomato/contracts/API-${id}.json`, "utf8"),
-    ) as unknown[];
-  const a = replies("089"),
-    b = replies("157"),
-    c = replies("092");
-  const queue = [a[0], a[1], a[3], b[1], a[2], b[0], c[0], c[5]];
-  const { ports, calls } = mockPorts(() =>
-    makeTrRes(200, JSON.stringify(queue.shift())),
+  const reader = JSON.parse(
+    readFileSync("tests/fixtures/tomato/specs/reader.json", "utf8"),
   );
+  const a = reader["API-089"],
+    b = reader["API-157"];
+  const queue = [
+    '{"code":0,"data":{"item_data_list":[{"item_id":9007199254740993,"title":"章甲","extra":true}],"toc_md5":"a"}}',
+    JSON.stringify(a.empty),
+    JSON.stringify(a.invalid),
+    JSON.stringify(b.empty),
+    JSON.stringify(a.rejected),
+    '{"code":0,"data":{"item_list":[{"id":9007199254740993,"item_title":"章乙"}]}}',
+    '{"code":0,"data":[{"item_id":9007199254740993,"summary":"乙"},{"item_id":1,"abstract":"甲"}]}',
+    '{"code":0,"data":[{"item_id":9007199254740993,"summary":"乙"}]}',
+  ];
+  const { ports, calls } = mockPorts(() => makeTrRes(200, queue.shift()!));
   const pub = new TomatoProtocolEngine(ports, AbortSignal.timeout(5000)).pub;
   const item_id = "9007199254740993";
   expect(await pub.directory("7")).toMatchObject({
@@ -568,57 +573,6 @@ it("uses the fallback only on failure and keeps raw integer tokens through the d
   expect((await pub.summaries("7", ["1", item_id])).data).toEqual([
     { item_id, summary: "乙" },
   ]);
-});
-it("retains summary and shelf diagnostics before consumers handle failure", async () => {
-  const replies = [
-    { code: 0, data: [{ item_id: 3, summary: "sentinel" }] },
-    { code: 0, data: {} },
-    { code: 0, data: { detail_list: [{ book_id: 8, book_name: "sentinel" }] } },
-  ];
-  const { ports } = mockPorts(
-    () => makeTrRes(200, JSON.stringify(replies.shift())),
-    { userJar: { sessionid: "fixture" } },
-  );
-  const events: unknown[] = [];
-  const engine = new TomatoProtocolEngine(
-    { ...ports, observe: (event) => events.push(event) },
-    AbortSignal.timeout(5000),
-  );
-  await expect(engine.pub.summaries("7", ["1"])).rejects.toThrow();
-  await engine.usr.shelfList("shelf", {});
-  await engine.usr.shelfList("enrich", { books: [{ book_id: "7" }] });
-  expect(events).toEqual([
-    { endpoint: "API-092", outcome: "semantic" },
-    { endpoint: "API-123", outcome: "shape" },
-    { endpoint: "API-130", outcome: "semantic" },
-  ]);
-});
-it("isolates throwing observers from valid and recovered reads", async () => {
-  const queue = [
-    { code: 0, data: { item_data_list: [] } },
-    { code: null },
-    { code: 0, data: { item_list: [] } },
-  ];
-  const { ports } = mockPorts(() =>
-    makeTrRes(200, JSON.stringify(queue.shift())),
-  );
-  let attempts = 0;
-  const pub = new TomatoProtocolEngine(
-    {
-      ...ports,
-      observe() {
-        attempts++;
-        throw Error("sentinel");
-      },
-    },
-    AbortSignal.timeout(5000),
-  ).pub;
-  expect((await pub.directory("7")).items).toEqual([]);
-  expect(await pub.directory("7")).toMatchObject({
-    viaFallback: true,
-    items: [],
-  });
-  expect(attempts).toBe(3);
 });
 it("preserves direct API-092 summary arrays", async () => {
   const data = [{ item_id: "777", summary: "example" }];

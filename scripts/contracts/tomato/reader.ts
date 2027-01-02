@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   domain,
-  tier,
   o,
   list,
   lit,
@@ -37,12 +36,50 @@ const keyEnvelope = (code: z.ZodType, fields: z.ZodRawShape) =>
   ]);
 const batch = (entry: z.ZodType) =>
   z.union([list(entry), z.record(dec, entry)]);
+const chapter = o({
+  item_id: id.optional(),
+  id: id.optional(),
+  title: str.optional(),
+  item_title: str.optional(),
+});
+const items = list(
+  z.union([
+    chapter.required({ item_id: true }),
+    chapter.required({ id: true }),
+  ]),
+);
+const summary = o({
+  item_id: id.optional(),
+  summary: str.optional(),
+  item_summary: str.optional(),
+  abstract: str.optional(),
+  content: str.optional(),
+});
+const entry = z.union([
+  str,
+  summary.required({ summary: true }),
+  summary.required({ item_summary: true }),
+  summary.required({ abstract: true }),
+  summary.required({ content: true }),
+]);
+const summaries = z.union([
+  list(entry),
+  z
+    .looseRecord(dec, entry)
+    .refine((map) => !Object.hasOwn(map, "summary_item_data"))
+    .meta({ not: { required: ["summary_item_data"] } }),
+]);
 export const reader = [
-  tier(
+  read(
     "API-089",
-    "reader",
+    "/reading/bookapi/directory/all_items/v",
     o({ ...book, book_type: lit("0"), need_version: lit("true") }),
-    "TQ-03",
+    o({
+      item_data_list: items,
+      toc_md5: str.nullish(),
+      item_data_list_md5: str.nullish(),
+    }),
+    { quirks: ["TQ-03"] },
   ),
   read(
     "API-090",
@@ -58,7 +95,13 @@ export const reader = [
     ),
     { host: C },
   ),
-  tier("API-092", "reader", o({ ...book, item_ids: csv }), "TQ-03"),
+  read(
+    "API-092",
+    "/reading/reader/item_summary/mget/v",
+    o({ ...book, item_ids: csv }),
+    z.union([o({ summary_item_data: summaries }), summaries]),
+    { quirks: ["TQ-03"] },
+  ),
   read(
     "API-101",
     "/reading/bookapi/search/reader_content/v:version/",
@@ -176,11 +219,19 @@ export const reader = [
     o({ item_infos: batch(o({ item_id: id, key: text, content: text })) }),
     { ...restricted, post: true, host: "https://novelfm-hl.snssdk.com" },
   ),
-  tier(
+  read(
     "API-157",
-    "reader",
+    "/api/novel/book/directory/list/v1/",
     o({ ...book, aid: lit("13") }),
-    "TQ-03",
-    "fallback_not_taken",
+    z.union([
+      z.object({ item_list: items }),
+      z.object({ item_list: items.optional(), item_data_list: items }),
+    ]),
+    {
+      host: "https://novel.snssdk.com",
+      variant: "fallback",
+      quirks: ["TQ-03"],
+      reason: "fallback_not_taken",
+    },
   ),
 ];

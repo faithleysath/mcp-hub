@@ -1,6 +1,0 @@
-[
-  {"code":200,"playlist":{"id":7,"userId":2,"creator":{"userId":2},"trackCount":1,"trackIds":[{"id":9007199254740993}]}},
-  {"code":200,"playlist":{"id":7,"userId":2,"trackCount":0,"trackIds":[]}},
-  {"code":301},
-  {"code":200,"playlist":{"id":7,"trackCount":1,"trackIds":[]}}
-]

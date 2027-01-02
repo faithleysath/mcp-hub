@@ -16,9 +16,9 @@
 
 用 `npm test -- tests/unit/tomato-do-model tests/unit/tomato-cache-epoch-model tests/unit/netease-cache-epoch-model` 先跑必达交错，再验证种子序列。检查设备恢复与冷却截止、续钥晚到、换绑隔离、空书架保护、摘要失效、章节移书分页、单飞取消、网易云迟到回填与撤销快照。失败时按输出设置 `MODEL_SEED` 复现并核对缩减动作。
 
-用 `npm test -- tests/unit/openapi-export tests/unit/fixture-hygiene tests/unit/alt-tooling` 核对番茄与网易云共 224 个注册编号。Index 中的 `unresolved` 单列，仅对已映射端点核对 OpenAPI、分域合成样本、拒码和解析器回放。按变体区分实采和静态证据。Tier-1 运行时契约限 20 条，离线夹具与校验器不得进入 Worker。按注册表检查未映射的认证编号，确认 123 缺数组不能清架、086 末页没有续页。禁止使用真实会话。
+用 `npm test -- tests/unit/openapi-export tests/unit/fixture-hygiene tests/unit/alt-tooling` 核对番茄与网易云共 224 个注册编号。Index 中的 `unresolved` 单列，仅对已映射端点核对 OpenAPI、分域合成样本、拒码和解析器回放。按变体区分实采和静态证据。离线契约、夹具与校验器不得进入 Worker。回放 9 个接口的原生守卫，确认 123 缺数组不能清架、086 末页没有续页。禁止使用真实会话。
 
-`npm test -- tests/unit/andon` 在迁移后合成私库写入调用记录，再以 `query_only` 查询 friction。回退成功仍须保留主路漂移，正常翻页与业务拒码不报漂移。核对冷注册、溢出放弃、父子去重和累计成本。
+`npm test -- tests/unit/andon` 在迁移后合成私库写入调用记录，再以 `query_only` 查询 friction。正常翻页不应触发反复翻页提示。核对冷注册、溢出放弃、父子去重和累计成本。
 
 `tomato-do` 以可推进时钟检查重启恢复、110001 续钥拒绝和备用槽，保留真实调度哨兵。核对热镜像刷新失败、负缓存、换绑后迟到写入及版本变更失效。目录、摘要、发现、音乐卡片和 Code Mode 内联或转存均按 UTF-8 字节验收。断连后核对写入，隔库哨兵不变。
 

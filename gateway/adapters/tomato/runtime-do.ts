@@ -1,4 +1,3 @@
-import { collectDrift, type Drift } from "../../../shared/drift";
 import { sql } from "../../../shared/d1";
 import { z } from "zod";
 import { upstreamVault } from "../../policy/app-accounts";
@@ -455,7 +454,6 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
   ): Promise<MethodRpcResult> {
     const start = Date.now();
     const lanes: NonNullable<MethodRpcResult["doTelemetry"]>["lanes"] = [];
-    const diagnostics: { drift?: Drift[] } = {};
     const phases: NonNullable<MethodRpcResult["doTelemetry"]>["phases"] = [];
     function record(
       stage: (typeof phases)[number]["stage"],
@@ -506,7 +504,6 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       req.trace
         ? {
             doTelemetry: {
-              ...diagnostics,
               phases,
               lanes,
               duration_ms: Date.now() - start,
@@ -517,7 +514,6 @@ export class TomatoRuntimeDO extends DurableObject<Pick<Env, "TOMATO_DB">> {
       const engine = new TomatoProtocolEngine(
         {
           ...this.lanePorts,
-          ...(req.trace ? { observe: collectDrift(diagnostics) } : {}),
           ...session,
           ...(session
             ? {

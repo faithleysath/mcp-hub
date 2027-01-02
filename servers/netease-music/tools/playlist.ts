@@ -1,10 +1,10 @@
-import { interpret } from "../../../shared/drift";
-import { endpoints } from "../protocol/endpoints";
+import { resourceIdPattern } from "../../../shared/contracts";
 import { MusicError } from "../errors";
 import { createHash } from "node:crypto";
 import type { NeteaseContext } from "../ports";
 import type { MusicHandlers } from "../tools";
 import {
+  type Row,
   obj,
   card,
   entity,
@@ -15,6 +15,126 @@ import {
   bounds,
   compactPage,
 } from "./common";
+
+function isRow(v: unknown): v is Row {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function isId(v: unknown): v is number | string {
+  return typeof v === "string"
+    ? resourceIdPattern.test(v)
+    : typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+function invalid(): never {
+  throw new MusicError("INVALID_RESPONSE");
+}
+function identity(
+  raw: unknown,
+  requested: string,
+): Row & { userId: string | number | undefined; creator: Row | null | undefined } {
+  const p = obj(raw).playlist;
+  if (!isRow(p) || !isId(p.id) || String(p.id) !== requested) invalid();
+  const { creator, userId } = p;
+  if (
+    (userId !== undefined && !isId(userId)) ||
+    (creator != null &&
+      (!isRow(creator) ||
+        (creator.userId !== undefined && !isId(creator.userId)))) ||
+    (userId !== undefined &&
+      creator?.userId !== undefined &&
+      String(userId) !== String(creator.userId))
+  )
+    invalid();
+  return { ...p, creator, userId };
+}
+export function decodePlaylistOwner(raw: unknown, requested: string) {
+  const p = identity(raw, requested);
+  const owner = p.userId ?? p.creator?.userId;
+  if (owner === undefined) invalid();
+  return String(owner);
+}
+export function decodePlaylistMetadata(
+  raw: unknown,
+  requested: string,
+): ReturnType<typeof identity> & { trackCount: number } {
+  const p = identity(raw, requested);
+  const { trackCount } = p;
+  if (
+    typeof trackCount !== "number" ||
+    !Number.isSafeInteger(trackCount) ||
+    trackCount < 0
+  )
+    invalid();
+  return { ...p, trackCount };
+}
+function member(v: unknown) {
+  if (!isRow(v) || !isId(v.id)) invalid();
+  return v;
+}
+export function decodePlaylist(raw: unknown, requested: string) {
+  const p = decodePlaylistMetadata(raw, requested);
+  if (!Array.isArray(p.trackIds)) invalid();
+  const rows = p.trackIds.map((value: unknown) => {
+    const { id, at } = member(value);
+    if (at != null && (typeof at !== "number" || !Number.isSafeInteger(at)))
+      invalid();
+    return { id: String(id), added_at: at ?? null };
+  });
+  if (
+    rows.length !== p.trackCount ||
+    new Set(rows.map((x) => x.id)).size !== rows.length
+  )
+    throw new MusicError("INCOMPLETE_PLAYLIST");
+  return { ...p, rows };
+}
+export function decodeTracks(raw: unknown, ids: readonly string[]) {
+  const { songs, privileges } = obj(raw);
+  if (
+    !Array.isArray(songs) ||
+    (privileges != null && !Array.isArray(privileges))
+  )
+    invalid();
+  const rights = new Map<string, Row>();
+  for (const v of privileges ?? []) {
+    const row = member(v);
+    rights.set(String(row.id), row);
+  }
+  const remaining = new Set(ids);
+  return songs.map((value: unknown) => {
+    const song = member(value),
+      id = String(song.id);
+    if (!remaining.delete(id)) invalid();
+    return { ...song, id, privilege: rights.get(id) ?? song.privilege };
+  });
+}
+function isInfo(v: unknown): v is Row {
+  return (
+    isRow(v) &&
+    (v.id === undefined || isId(v.id)) &&
+    (v.songId === undefined || isId(v.songId))
+  );
+}
+export function decodeIntelligence(raw: unknown) {
+  const d = obj(raw).data;
+  const rows = Array.isArray(d)
+    ? d
+    : isRow(d) && Array.isArray(d.list)
+      ? d.list
+      : isRow(d) && Array.isArray(d.songs)
+        ? d.songs
+        : invalid();
+  return rows.flatMap((row: unknown) => {
+    if (row === null) return [];
+    if (!isInfo(row) || (row.songInfo != null && !isInfo(row.songInfo)))
+      invalid();
+    const song = row.songInfo ?? row;
+    const key = song.id ?? song.songId ?? row.songId ?? row.id;
+    if (key === undefined && row.songInfo === null) return [];
+    if (key === undefined) invalid();
+    return [
+      { song: { ...song, id: String(key) }, recommended: row.recommended },
+    ];
+  });
+}
 export async function songs(
   c: NeteaseContext,
   ids: string[],
@@ -42,15 +162,7 @@ export async function trackDetails(c: NeteaseContext, ids: string[]) {
     { c: JSON.stringify(ids.map((id) => ({ id }))) },
     c.signal,
   );
-  const contract = endpoints.tracks.contract;
-  return interpret(
-    c.anon.observe,
-    "tracks",
-    contract.wire,
-    raw,
-    () => contract.decode(raw, ids),
-    (rows) => !rows.length,
-  );
+  return decodeTracks(raw, ids);
 }
 function privateDetail(c: NeteaseContext, id: string, signal: AbortSignal) {
   return user(c).api.request(
@@ -65,37 +177,18 @@ export async function checkOwner(
   signal: AbortSignal,
 ) {
   const raw = await privateDetail(c, id, signal);
-  const contract = endpoints.privatePlaylist.contract;
-  if (
-    interpret(
-      user(c).api.observe,
-      "privatePlaylist",
-      contract.ownerWire,
-      raw,
-      () => contract.decodeOwner(raw, id),
-      () => false,
-    ) !== user(c).id
-  )
+  if (decodePlaylistOwner(raw, id) !== user(c).id)
     throw new MusicError("NOT_OWNER");
 }
-async function playlistResponse(
+function playlistResponse(
   c: NeteaseContext,
   id: string,
   personal: boolean,
   signal = c.signal,
 ) {
-  const raw = personal
-    ? await privateDetail(c, id, signal)
-    : await c.anon.request("playlist", { id, n: 100000, s: 0 }, signal);
-  const endpoint: "privatePlaylist" | "playlist" = personal
-    ? "privatePlaylist"
-    : "playlist";
-  return {
-    raw,
-    endpoint,
-    sink: personal ? user(c).api.observe : c.anon.observe,
-    contract: endpoints[endpoint].contract,
-  };
+  return personal
+    ? privateDetail(c, id, signal)
+    : c.anon.request("playlist", { id, n: 100000, s: 0 }, signal);
 }
 export async function playlist(
   c: NeteaseContext,
@@ -103,35 +196,10 @@ export async function playlist(
   personal: boolean,
   signal = c.signal,
 ) {
-  const { raw, contract, endpoint, sink } = await playlistResponse(
-    c,
-    id,
-    personal,
-    signal,
-  );
-  return interpret(
-    sink,
-    endpoint,
-    contract.wire,
-    raw,
-    () => contract.decode(raw, id),
-    (p) => !p.rows.length,
-  );
+  return decodePlaylist(await playlistResponse(c, id, personal, signal), id);
 }
 async function metadata(c: NeteaseContext, id: string, personal: boolean) {
-  const { raw, contract, endpoint, sink } = await playlistResponse(
-    c,
-    id,
-    personal,
-  );
-  return interpret(
-    sink,
-    endpoint,
-    contract.metadataWire,
-    raw,
-    () => contract.decodeMetadata(raw, id),
-    (p) => !p.trackCount,
-  );
+  return decodePlaylistMetadata(await playlistResponse(c, id, personal), id);
 }
 export async function owned(
   c: NeteaseContext,
@@ -263,15 +331,7 @@ export const get_playlist: MusicHandlers["get_playlist"] = async (a, c) => {
       },
       c.signal,
     );
-    const contract = endpoints.intelligence.contract;
-    const items = interpret(
-      user(c).api.observe,
-      "intelligence",
-      contract.wire,
-      data,
-      () => contract.decode(data),
-      (rows) => !rows.length,
-    )
+    const items = decodeIntelligence(data)
       .slice(0, limit)
       .map(({ song, recommended }) => ({
         ...card(song),

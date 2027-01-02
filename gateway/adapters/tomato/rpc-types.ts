@@ -12,7 +12,6 @@ export type UserSessionPorts = Required<
 >;
 export type MethodRpcResult = {
   doTelemetry?: {
-    drift?: import("../../../shared/drift").Drift[];
     duration_ms: number;
     phases: {
       stage:

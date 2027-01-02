@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { resourceId } from "../../../shared/contracts";
 import { channels } from "../../../servers/netease-music/constants";
-import { envelope as baseEnvelope } from "../../../servers/netease-music/protocol/contracts";
 import {
   endpoints,
   type Endpoint,
@@ -144,7 +143,23 @@ export const profileRoot = o({
 });
 
 export const ackWire = o({ code: ok });
-export const musicEnv = baseEnvelope;
+export const musicEnv = o({
+  code: z.number(),
+  reason: z.union([str, z.number()]).nullish(),
+});
+export const identity = o({
+  id,
+  userId: id.optional(),
+  creator: o({ userId: id.optional() }).nullish(),
+});
+const metadata = identity.extend({ trackCount: n });
+export const metadataWire = musicEnv.extend({ code: ok, playlist: metadata });
+export const playlistWire = musicEnv.extend({
+  code: ok,
+  playlist: metadata.extend({
+    trackIds: list(o({ id, at: z.int().nullish() })),
+  }),
+});
 export const qrEnv = o({
   code: z.int(),
   reason: z.union([str, z.number()]).nullish(),
@@ -206,6 +221,7 @@ function defaultReason(id: Endpoint): Reason | undefined {
 }
 
 type SpecOpts = {
+  views?: Variant["views"];
   quirks?: readonly string[];
   envelope?: z.ZodType;
   scenario?: Variant["scenario"];
@@ -241,40 +257,10 @@ export function domain(group: NeteaseGroup) {
       request,
       envelope: opts.envelope ?? musicEnv,
       wire,
-      quirkRefs: opts.quirks
-        ? [...opts.quirks]
-        : [e.write ? "NQ-10" : "NQ-01"],
+      ...(opts.views ? { views: opts.views } : {}),
+      quirkRefs: opts.quirks ? [...opts.quirks] : [e.write ? "NQ-10" : "NQ-01"],
       ...(reason ? { reason } : {}),
       ...(opts.scenario ? { scenario: opts.scenario } : {}),
     };
-  };
-}
-
-export function tier(
-  group: NeteaseGroup,
-  id: "playlist" | "privatePlaylist" | "tracks" | "intelligence",
-  request: z.ZodType,
-  quirks: readonly string[],
-  reason?: Reason,
-): NeteaseSpec {
-  const e = endpoints[id];
-  return {
-    service: "netease",
-    id,
-    group,
-    variant: e.channel,
-    lane: e.lane,
-    effect: "read",
-    channel: e.channel,
-    host: channels[e.channel],
-    method: "POST",
-    path: `/${e.channel}/${e.path}`,
-    slots: [],
-    request,
-    envelope: e.contract.envelope,
-    wire: e.contract.wire,
-    decoder: e.contract.decode,
-    quirkRefs: [...quirks],
-    ...(reason ? { reason } : {}),
   };
 }

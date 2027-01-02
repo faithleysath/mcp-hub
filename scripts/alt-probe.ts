@@ -41,7 +41,12 @@ import { b64decode, b64encode } from "../servers/tomato-novel/protocol/crypto";
 import {
   decodeShelf,
   decodeDetails,
-} from "../servers/tomato-novel/protocol/contracts";
+} from "../servers/tomato-novel/tools/user/shelf";
+import {
+  decodePlaylist,
+  decodePlaylistOwner,
+  decodeTracks,
+} from "../servers/netease-music/tools/playlist";
 import { asRecord as obj } from "../servers/tomato-novel/protocol/json";
 import { DirectFetchTransport } from "../servers/netease-music/protocol/transport";
 import {
@@ -1003,12 +1008,11 @@ function music(rec?: Recorder, raw?: unknown) {
             );
             if (mine) {
               const pid = decimal(mine.id);
-              endpoints.privatePlaylist.contract.decode(await detail(pid), pid);
+              decodePlaylist(await detail(pid), pid);
             } else rec.blocked("privatePlaylist", "requires_target");
           }
-          if (id === "playlist")
-            endpoints.playlist.contract.decode(data, reads.playlist.id);
-          if (id === "tracks") endpoints.tracks.contract.decode(data, [song]);
+          if (id === "playlist") decodePlaylist(data, reads.playlist.id);
+          if (id === "tracks") decodeTracks(data, [song]);
           collect(id, data);
         }
         for (const [id, prepare] of Object.entries(chained)) {
@@ -1026,9 +1030,8 @@ function music(rec?: Recorder, raw?: unknown) {
       const renamed = name + "-2";
       const check = async (id: string, title: string, ids: string[]) => {
         const d = await detail(id);
-        const c = endpoints.privatePlaylist.contract;
-        requireOk(c.decodeOwner(d, id) === uid);
-        const { rows } = c.decode(d, id);
+        requireOk(decodePlaylistOwner(d, id) === uid);
+        const { rows } = decodePlaylist(d, id);
         const p = obj(d.playlist);
         requireOk(
           p.privacy === 10 &&

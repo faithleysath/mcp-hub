@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   domain,
-  tier,
   o,
   list,
   lit,
@@ -31,13 +30,29 @@ const bookRef = o({ book_id: id, book_name: str.optional() });
 const change = { ...book, book_type: lit(0), modify_time: n };
 const receipt = { ...write, host: web, receipt: true };
 const zeroDevice = { ...receipt, reason: "zero_device_placeholder" } as const;
+const shelfBook = o({
+  book_id: id,
+  serial_count: z.union([z.int(), str]).nullish(),
+});
 export const shelfSpecs = [
-  tier(
+  shelf(
     "API-123",
-    "shelf",
+    "/reading/bookapi/bookshelf/list/v1/",
     o({ server_time: lit("0"), count: lit("5000") }),
-    "TQ-04",
-    "wire_drift",
+    null,
+    {
+      wire: o({
+        code: lit(0),
+        data: o({
+          book_shelf_info_all: list(
+            shelfBook.extend({ group_name: str.nullish() }),
+          ),
+        }),
+      }),
+      envelope: o({ code: z.int() }),
+      quirks: ["TQ-04"],
+      reason: "wire_drift",
+    },
   ),
   shelf(
     "API-126",
@@ -91,16 +106,25 @@ export const shelfSpecs = [
       ),
     }),
   ),
-  tier(
+  shelf(
     "API-130",
-    "shelf",
+    "/api/bookshelf/multidetail",
     o({
       books: list(o({ ...book, item_id: dec }))
         .min(1)
         .max(20),
     }),
-    "TQ-04",
-    "requires_target",
+    o({
+      detail_list: list(
+        shelfBook.extend({
+          book_name: str.nullish(),
+          author_name: str.nullish(),
+          author: str.nullish(),
+          abstract: str.nullish(),
+        }),
+      ),
+    }),
+    { host: web, post: true, quirks: ["TQ-04"], reason: "requires_target" },
   ),
   shelf(
     "API-133",

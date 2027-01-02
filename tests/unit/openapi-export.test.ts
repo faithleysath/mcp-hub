@@ -1,13 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { z } from "zod";
-import { observedEndpoints } from "../../shared/drift";
-import { contracts } from "../../servers/tomato-novel/protocol/contracts";
-import { existsSync } from "node:fs";
 import {
   variants,
   type Variant,
-  grouped,
   fixture,
   contractKey,
   describe,
@@ -18,7 +14,6 @@ import { expect, it } from "vitest";
 import { document, entries, render, route } from "../../scripts/export-openapi";
 import { ALL_UPSTREAM_IDS } from "../../servers/tomato-novel/protocol/catalog-ids";
 import { endpoints } from "../../servers/netease-music/protocol/endpoints";
-import { parseBigIntJson } from "../../servers/tomato-novel/protocol/http-json";
 
 import { declaredExample } from "../../scripts/contracts/synthesize";
 import {
@@ -55,7 +50,7 @@ const groupedFiles = new Map<
   Record<string, Record<string, Record<string, unknown>>>
 >();
 ajv.addSchema({ components: { schemas } }, "urn:hub:contracts");
-it.each(entries.filter(grouped))(
+it.each(entries)(
   "checks declared $id $variant cases against exported schemas",
   (v) => {
     const path = fixture(v),
@@ -88,6 +83,24 @@ it.each(entries.filter(grouped))(
       if (name !== "invalid")
         expect(v.envelope!.safeParse(x).success).toBe(true);
     }
+    if (rows.full) {
+      const extended = { ...rows.full, extension: "sentinel" };
+      expect(success(extended)).toBe(true);
+      expect(v.wire.safeParse(extended).success).toBe(true);
+    }
+    if (rows.full && v.channel)
+      expect(refused({ code: 200, reason: "captcha" })).toBe(true);
+    if (rows.full && "code" in rows.full && !("code_i32" in rows.full)) {
+      const malformed = { ...rows.full, code: null };
+      expect(success(malformed)).toBe(false);
+      expect(v.wire.safeParse(malformed).success).toBe(false);
+    }
+    if (v.id === "API-092") {
+      checkBoth(v.id, { code: 0, data: {} }, true);
+      checkBoth(v.id, { code: 0, data: { summary_item_data: null } }, false);
+    }
+    if (v.id === "playlist" || v.id === "privatePlaylist")
+      checkBoth(v.id, { code: 200, playlist: { id: 7, trackCount: 0 } }, false);
     if (v.id === "API-153") {
       const alt = { code_i32: 0, data: rows.full!.data };
       expect(success(alt) && v.wire.safeParse(alt).success).toBe(true);
@@ -560,8 +573,9 @@ it("accounts for all 135 NetEase endpoints, NQ anchors, lane splits and special 
   }
   // intelligence string code special case.
   expect(
-    endpoints.intelligence.contract.wire.safeParse({ code: "0200", data: [] })
-      .success,
+    entries.find((v) => v.id === "intelligence")!.wire.safeParse({
+      code: "0200", data: [],
+    }).success,
   ).toBe(true);
   expect(
     all
@@ -725,51 +739,7 @@ it("replays nested 086 posts and respects the explicit end of a full page", asyn
     sql.close();
   }
 });
-const marker = "Cookie: MUSIC_U=sentinel Bearer sentinel";
-it.each(entries.filter((v) => !grouped(v) && describe(v).fixture_tested))(
-  "agrees on decoded $id successes, extensions, refusals and malformed lists",
-  (entry) => {
-    const { wire, id, encrypted } = entry;
-    const [ok, empty, rejected] = parseBigIntJson(
-      readFileSync(fixture(entry), "utf8"),
-    ) as Record<string, unknown>[];
-    const validate = compile(contractKey(entry) + "Success");
-    const refusal = compile(contractKey(entry) + "Refusal");
-    const key =
-      id === "tracks"
-        ? "songs"
-        : id.toLowerCase().includes("playlist")
-          ? "playlist"
-          : "data";
-    for (const sample of [ok, empty, { ...ok, [marker]: marker }]) {
-      expect(wire.safeParse(sample).success).toBe(true);
-      expect(validate(sample)).toBe(true);
-      expect(refusal(sample)).toBe(false);
-    }
-    expect(refusal(rejected)).toBe(true);
-    if (encrypted) expect(refusal({ code: 200, reason: "captcha" })).toBe(true);
-    const invalid: unknown[] = [
-      { ...ok, code: null },
-      { code: ok!.code },
-      rejected,
-      { ...ok, [key]: false },
-    ];
-    if (key === "playlist")
-      invalid.push({ code: 200, playlist: { id: 7, trackCount: 0 } });
-    if (id === "API-092") {
-      invalid.push({ code: 0, data: { summary_item_data: null } });
-      // Empty maps fail during ID attribution, after structural validation.
-      const map = { code: 0, data: {} };
-      expect(wire.safeParse(map).success).toBe(true);
-      expect(validate(map)).toBe(true);
-    }
-    for (const sample of invalid) {
-      expect(wire.safeParse(sample).success).toBe(false);
-      expect(validate(sample)).toBe(false);
-    }
-  },
-);
-it("exports only the covered private reads with resolvable components and distinct lanes", () => {
+it("exports private reads with resolvable components and distinct lanes", () => {
   const raw = render();
   expect(raw).toBe(render());
   expect(raw).not.toMatch(
@@ -830,37 +800,18 @@ it("exports only the covered private reads with resolvable components and distin
   expect(coverage.registered).toEqual(registered);
   expect(coverage.unresolved).toEqual([]);
   expect(coverage.exported).toEqual(registered);
-  const runtime = [
-    ...Object.keys(contracts),
-    ...Object.entries(endpoints)
-      .filter(([, e]) => "contract" in e)
-      .map(([k]) => k),
-  ].sort();
-  expect(runtime.length).toBeLessThanOrEqual(20);
-  expect(coverage.runtime_enforced).toEqual(runtime);
-  expect(coverage.observed).toEqual([...observedEndpoints].sort());
-  expect(coverage.shaped).toEqual(
-    [...new Set(entries.map((v) => v.id))].sort(),
-  );
-  expect(coverage.fixture_tested).toEqual(
-    [
-      ...new Set(
-        entries
-          .filter(
-            (v) =>
-              existsSync(fixture(v)) &&
-              (grouped(v)
-                ? Object.keys(
-                    JSON.parse(readFileSync(fixture(v), "utf8"))[
-                      contractKey(v)
-                    ],
-                  ).length >= 3
-                : JSON.parse(readFileSync(fixture(v), "utf8")).length >= 4),
-          )
-          .map((v) => v.id),
-      ),
-    ].sort(),
-  );
+  expect(coverage.shaped).toEqual(registered);
+  expect(coverage.fixture_tested).toEqual(registered);
+  expect(playlist["x-lanes"].map((lane: any) => lane["x-consumer-views"])).toEqual([
+    { metadata: { $ref: "#/components/schemas/playlistMetadata" } },
+    {
+      metadata: { $ref: "#/components/schemas/privatePlaylistMetadata" },
+      owner: { $ref: "#/components/schemas/privatePlaylistOwner" },
+    },
+  ]);
+  const owner = compile("privatePlaylistOwner");
+  expect(owner({ code: 200, playlist: { id: 7, userId: 2 } })).toBe(true);
+  expect(owner({ code: 200, playlist: { id: 7 } })).toBe(false);
   const subset = JSON.parse(render("index", "tomato"));
   expect(subset["x-coverage"].excluded).toEqual(Object.keys(endpoints).sort());
   for (const service of ["tomato", "netease"] as const) {
@@ -885,7 +836,7 @@ it("exports only the covered private reads with resolvable components and distin
     ).toBe(summary.static_from_parser);
   }
   expect(() => document([...entries, entries[0]!])).toThrow(/conflict/);
-  const lane = endpoints.playlist;
+  const lane = entries.find((v) => v.id === "playlist")!;
   const validate = ajv.compile({
     components: { schemas },
     ...playlist.responses["200"].content["application/json"].schema.anyOf[0]
@@ -895,7 +846,7 @@ it("exports only the covered private reads with resolvable components and distin
     code: 200,
     playlist: { id: "1", trackCount: 0, trackIds: [] },
   };
-  expect(lane.contract.wire.safeParse(body).success).toBe(true);
+  expect(lane.wire.safeParse(body).success).toBe(true);
   expect(validate(body)).toBe(true);
   expect(validate({ ...body, reason: "captcha" })).toBe(false);
   expect(route("/v:version/:id")).toEqual({

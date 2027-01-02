@@ -696,9 +696,7 @@ it("keeps a masked directory failure private across the DO boundary", async () =
     { item_id: "731" },
   ]);
   expect(json.result._meta["dev.isok/tomato"]).toBeDefined();
-  expect(JSON.stringify(json)).not.toMatch(
-    /sentinel|MUSIC_U|drift|doTelemetry|"shape"/,
-  );
+  expect(JSON.stringify(json)).not.toMatch(/sentinel|MUSIC_U|doTelemetry/);
   const id = res.headers.get("X-Call-Id");
   const read = () =>
     mainDb
@@ -707,9 +705,6 @@ it("keeps a masked directory failure private across the DO boundary", async () =
       .first<string>("meta_json");
   await expect.poll(read).toBeTruthy();
   const meta = (await read())!;
-  expect(JSON.parse(meta).drift).toEqual([
-    { endpoint: "API-089", outcome: "shape" },
-  ]);
   expect(meta).not.toMatch(/sentinel|MUSIC_U|Bearer/);
 });
 

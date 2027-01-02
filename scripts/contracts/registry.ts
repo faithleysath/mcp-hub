@@ -38,7 +38,7 @@ export type Variant = (
   wire?: z.ZodType;
   envelope?: z.ZodType;
   request?: z.ZodType;
-  decoder?: unknown;
+  views?: Record<string, z.ZodType>;
   channel?: "weapi" | "eapi";
   reason?: Reason;
   group?: string;
@@ -55,19 +55,14 @@ export function contractKey(v: Variant) {
     ? [v.id, v.variant, v.lane].join("_")
     : v.id;
 }
-export function grouped(v: Variant) {
-  return !!v.group && !v.decoder;
-}
 export function fixture(v: Variant) {
-  if (grouped(v))
-    return (
-      `tests/fixtures/${v.service}/specs/` +
-      (v.service === "tomato" && v.group === "shelf" && v.variant === "web"
-        ? "shelf-web"
-        : v.group) +
-      ".json"
-    );
-  return `tests/fixtures/${v.service === "tomato" ? "tomato/contracts" : "netease"}/${contractKey(v)}.json`;
+  return (
+    `tests/fixtures/${v.service}/specs/` +
+    (v.service === "tomato" && v.group === "shelf" && v.variant === "web"
+      ? "shelf-web"
+      : v.group) +
+    ".json"
+  );
 }
 // Tomato live verification using protocol-registered non-zero maicy/j3 devices (summary-02, summary-03).
 const tomatoEvidence: Record<
@@ -276,18 +271,16 @@ function caseNames(v: Variant) {
   return ["full", "empty", ...negative];
 }
 export function describe(v: Variant) {
-  const { wire, envelope, decoder, request, ...meta } = v;
+  const { wire, envelope, views, request, ...meta } = v;
   const path = fixture(v);
   const file =
     v.wire && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
-  const samples = grouped(v) ? file[contractKey(v)] : file;
+  const samples = file[contractKey(v)];
   const names = caseNames(v);
-  const cases = names.map((name, index) => ({
+  const cases = names.map((name) => ({
     name,
     state: wire ? "shaped" : "pending",
-    fixture_tested: grouped(v)
-      ? Boolean(samples && Object.hasOwn(samples, name))
-      : Array.isArray(samples) && Object.hasOwn(samples, index),
+    fixture_tested: Boolean(samples && Object.hasOwn(samples, name)),
   }));
   const status =
     v.service === "netease"
@@ -302,7 +295,6 @@ export function describe(v: Variant) {
   return {
     ...meta,
     state: wire ? "complete" : v.path ? "pending" : "unresolved",
-    runtime_enforced: Boolean(decoder),
     fixture_tested: cases.every((c) => c.fixture_tested),
     cases,
     evidence,

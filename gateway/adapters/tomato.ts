@@ -1,4 +1,3 @@
-import { driftLimit, observe } from "../../shared/drift";
 import { safeDiagnostic } from "../observability/redact";
 import {
   tomatoAccounts,
@@ -81,14 +80,6 @@ function remoteApi(
               .finally(() => t?.span("tomato.rpc", began));
             if (t && res.doTelemetry) {
               const timing = res.doTelemetry;
-              try {
-                const events = timing.drift;
-                if (Array.isArray(events))
-                  for (const event of events.slice(0, driftLimit))
-                    observe(t.observe, event.endpoint, event.outcome);
-              } catch {
-                /* Ignore malformed diagnostics without losing the RPC result. */
-              }
               const elapsed = Date.now() - began;
               const offsetBase = began - t.started;
               const transit = Math.max(0, elapsed - timing.duration_ms);

@@ -228,12 +228,12 @@ export function synthesize(shape: Shape, v: Variant) {
     ...(generate(shape, "", empty) as object),
     code: shape.fields.code === "string" ? String(code) : code,
   });
-  const rows = [
-    row(false),
-    row(true),
-    { code: v.service === "tomato" ? 103006 : 301 },
-    { code: null },
-  ];
+  const rows = {
+    full: row(false),
+    empty: row(true),
+    rejected: { code: v.service === "tomato" ? 103006 : 301 },
+    invalid: { code: null },
+  };
   const json = JSON.stringify(rows);
   if (
     Buffer.byteLength(json) > 65536 ||
@@ -246,10 +246,10 @@ export function synthesize(shape: Shape, v: Variant) {
   const validate = ajv.compile(z.toJSONSchema(wire, { io: "input" }));
   const envelope = v.envelope ?? z.looseObject({ code: z.int() });
   if (
-    !envelope.safeParse(rows[2]).success ||
-    !ajv.compile(z.toJSONSchema(envelope, { io: "input" }))(rows[2]) ||
-    rows.some((r, i) => {
-      const success = i < 2;
+    !envelope.safeParse(rows.rejected).success ||
+    !ajv.compile(z.toJSONSchema(envelope, { io: "input" }))(rows.rejected) ||
+    Object.entries(rows).some(([name, r]) => {
+      const success = name === "full" || name === "empty";
       return wire.safeParse(r).success !== success || validate(r) !== success;
     })
   )
@@ -283,7 +283,7 @@ export function synthesize(shape: Shape, v: Variant) {
           ? members.items.length > 0
           : "$decimal" in members.fields)
       )) ||
-    JSON.stringify(rows[0]) === JSON.stringify(rows[1])
+    JSON.stringify(rows.full) === JSON.stringify(rows.empty)
   )
     throw Error("No full member evidence");
   return json;

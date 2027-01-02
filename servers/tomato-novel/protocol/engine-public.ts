@@ -1,15 +1,12 @@
-import {
-  consume,
-  contracts,
-  decodeFallback,
-  decodeSummaries,
-  requireJson,
-} from "./contracts";
-import { interpret, type Observer } from "../../../shared/drift";
 import { fetchProfile, type ProfileQuery } from "./profile";
 import { TomatoError, TomatoInputError } from "../errors";
 import {
   asArray,
+  expectTomatoOk,
+  invalidShape,
+  isDecimalId,
+  isOptText,
+  requireJson,
   asRecord,
   dig,
   isRecord,
@@ -85,9 +82,88 @@ function hasFulltextResults(tabs: unknown): boolean {
   });
 }
 
-function successObserver(sink: Observer | undefined, json: unknown) {
-  const code = asRecord(json).code;
-  return Number.isSafeInteger(code) && code !== 0 ? undefined : sink;
+function chapters(rows: unknown, trace: string[]): JsonRecord[] {
+  if (!Array.isArray(rows)) invalidShape(trace);
+  for (const row of rows) {
+    if (
+      !isRecord(row) ||
+      (row.item_id === undefined && row.id === undefined) ||
+      (row.item_id !== undefined && !isDecimalId(row.item_id)) ||
+      (row.id !== undefined && !isDecimalId(row.id)) ||
+      (row.title !== undefined && typeof row.title !== "string") ||
+      (row.item_title !== undefined && typeof row.item_title !== "string")
+    )
+      invalidShape(trace);
+  }
+  return rows;
+}
+export function decodeDirectory(json: unknown, trace: string[]) {
+  const { data } = expectTomatoOk(json, trace);
+  if (
+    !isRecord(data) ||
+    !isOptText(data.toc_md5) ||
+    !isOptText(data.item_data_list_md5)
+  )
+    invalidShape(trace);
+  return {
+    item_data_list: chapters(data.item_data_list, trace),
+    toc_md5: data.toc_md5,
+    item_data_list_md5: data.item_data_list_md5,
+  };
+}
+export function decodeFallback(json: unknown, trace: string[]) {
+  const { data } = expectTomatoOk(json, trace);
+  if (!isRecord(data)) invalidShape(trace);
+  return chapters(
+    data.item_list === undefined ? data.item_data_list : data.item_list,
+    trace,
+  );
+}
+export function decodeSummaries(json: unknown, ids: string[], trace: string[]) {
+  const { data } = expectTomatoOk(json, trace);
+  const rows =
+    isRecord(data) && Object.hasOwn(data, "summary_item_data")
+      ? data.summary_item_data
+      : data;
+  const array = Array.isArray(rows);
+  if (!array && (!isRecord(rows) || Object.hasOwn(rows, "summary_item_data")))
+    invalidShape(trace);
+  const entries = Object.entries<unknown>(rows).filter(([key]) =>
+    /^\d+$/.test(key),
+  );
+  if (!array && !entries.length) invalidShape(trace);
+  const positional =
+    array && rows.every((row) => asRecord(row).item_id === undefined);
+  if (positional && rows.length && rows.length !== ids.length)
+    invalidShape(trace);
+  const remaining = new Set(ids);
+  return entries.map(([key, value]) => {
+    const row = asRecord(value);
+    const explicit = row.item_id;
+    if (explicit !== undefined && !isDecimalId(explicit)) invalidShape(trace);
+    const item_id = array
+      ? positional
+        ? ids[Number(key)]
+        : explicit === undefined
+          ? undefined
+          : String(explicit)
+      : key;
+    if (
+      !item_id ||
+      !remaining.delete(item_id) ||
+      (explicit !== undefined && String(explicit) !== item_id)
+    )
+      invalidShape(trace);
+    const fields = [row.summary, row.item_summary, row.abstract, row.content];
+    const summary =
+      typeof value === "string" ? value : fields.find((x) => x !== undefined);
+    if (
+      typeof summary !== "string" ||
+      fields.some((x) => x !== undefined && typeof x !== "string")
+    )
+      invalidShape(trace);
+    return { ...row, item_id, summary };
+  });
 }
 export class PublicRecipes extends BaseEngine {
   async search(
@@ -811,7 +887,13 @@ export class PublicRecipes extends BaseEngine {
     try {
       const r = await this.run(
         {
-          ...contracts["API-089"].route,
+          apiId: "API-089",
+          lane: "public",
+          host: H_SINF_B,
+          method: "GET",
+          sign: "maicy",
+          bag: "reading724",
+          path: "/reading/bookapi/directory/all_items/v",
           query: {
             book_type: "0",
             item_data_list_md5: "",
@@ -825,15 +907,7 @@ export class PublicRecipes extends BaseEngine {
         trace,
       );
       const json = requireJson(r, trace);
-      const wire = contracts["API-089"].wire;
-      const { data } = interpret(
-        successObserver(this.ports.observe, json),
-        "API-089",
-        wire,
-        json,
-        () => consume(wire, json, trace),
-        (value) => !value.data.item_data_list.length,
-      );
+      const data = decodeDirectory(json, trace);
       return {
         items: normalizeToc(data.item_data_list),
         tocMd5: data.toc_md5 || data.item_data_list_md5 || "",
@@ -846,7 +920,12 @@ export class PublicRecipes extends BaseEngine {
     const rawQuery = `app_name=news_article&version_name=7.0.8&app_version=7.0.8&device_id=${dev.device_id}&channel=tt_huawei2019_yz&version_code=708&device_platform=android&parent_enterfrom=&book_id=${bookId}&aid=13&device_type=25053RT47C&os_version=15&openudid=${dev.openudid}&manifest_version_code=708&update_version_code=70899`;
     const r2 = await this.run(
       {
-        ...contracts["API-157"].route,
+        apiId: "API-157",
+        lane: "public",
+        host: "https://novel.snssdk.com",
+        method: "GET",
+        sign: "maicy",
+        path: "/api/novel/book/directory/list/v1/",
         device: dev,
         rawQuery,
         headers: { "User-Agent": "com.ss.android.article.news" },
@@ -855,14 +934,7 @@ export class PublicRecipes extends BaseEngine {
       trace,
     );
     const json = requireJson(r2, trace);
-    const list = interpret(
-      successObserver(this.ports.observe, json),
-      "API-157",
-      contracts["API-157"].wire,
-      json,
-      () => decodeFallback(json, trace),
-      (rows) => !rows.length,
-    );
+    const list = decodeFallback(json, trace);
     return {
       items: normalizeToc(list),
       tocMd5: "",
@@ -903,20 +975,19 @@ export class PublicRecipes extends BaseEngine {
     const trace: string[] = [];
     const r = await this.run(
       {
-        ...contracts["API-092"].route,
+        apiId: "API-092",
+        lane: "public",
+        host: H_SINF_B,
+        method: "GET",
+        sign: "maicy",
+        bag: "reading724",
+        path: "/reading/reader/item_summary/mget/v",
         query: { book_id: bookId, item_ids: itemIds.join(",") },
       },
       trace,
     );
     const json = requireJson(r, trace);
-    const data = interpret(
-      successObserver(this.ports.observe, json),
-      "API-092",
-      contracts["API-092"].wire,
-      json,
-      () => decodeSummaries(json, itemIds, trace),
-      (rows) => !rows.length,
-    );
+    const data = decodeSummaries(json, itemIds, trace);
     return { data, trace };
   }
 

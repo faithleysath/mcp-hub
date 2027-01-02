@@ -215,5 +215,38 @@
       "code": 0,
       "data": null
     }
+  },
+  "API-123": {
+    "full": {
+      "code": 0,
+      "data": {
+        "book_shelf_info_all": [
+          {
+            "book_id": "9007199254740993",
+            "group_name": "组合甲"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "code": 0,
+      "data": {
+        "book_shelf_info_all": []
+      }
+    },
+    "rejected": {
+      "code": 103006
+    },
+    "invalid": {
+      "code": 0,
+      "data": {
+        "book_shelf_info_all": [
+          {
+            "book_id": 1
+          },
+          {}
+        ]
+      }
+    }
   }
 }

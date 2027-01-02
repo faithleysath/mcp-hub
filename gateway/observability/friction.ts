@@ -1,4 +1,3 @@
-import { driftLimit, observedEndpoints, type Drift } from "../../shared/drift";
 import { OVERFLOW_POLICY } from "../codemode/overflow";
 import { flags } from "./telemetry";
 import { gaps } from "./gaps";
@@ -7,11 +6,10 @@ import { unpack } from "./gzip";
 // Compare exact argument payloads inside SQLite. Only get_file needs a private file-id join.
 export const frictionSql = `WITH recent AS (
  SELECT id,seq,parent_id,service,tool,endpoint,credential_id,status,error_code,failure_stage,
- delivery_status,duration_ms,created_at,d1_rows_read,flags,upstream_code,res_bytes,
- CASE WHEN json_valid(meta_json) THEN json_extract(meta_json,'$.drift') END AS drift FROM call_logs ORDER BY seq DESC LIMIT 500
+ delivery_status,duration_ms,created_at,d1_rows_read,flags,upstream_code,res_bytes FROM call_logs ORDER BY seq DESC LIMIT 500
 )
 SELECT l.id,l.parent_id,l.service,l.tool,l.status,l.error_code,l.failure_stage,l.delivery_status,
- l.duration_ms,l.created_at,l.d1_rows_read,l.flags,l.upstream_code,l.res_bytes,l.drift,p.spans_json,p.overflow_files_json,
+ l.duration_ms,l.created_at,l.d1_rows_read,l.flags,l.upstream_code,l.res_bytes,p.spans_json,p.overflow_files_json,
  CASE WHEN l.tool='get_file' AND l.service='files' THEN hex(p.args_gz) END AS file_args,
  CASE WHEN (l.tool='run_code' AND p.code_gz IS NOT NULL) OR (l.tool<>'run_code' AND p.args_gz IS NOT NULL) THEN
  dense_rank() OVER (ORDER BY l.endpoint,l.credential_id,l.service,l.tool,p.args_gz,p.code_gz) END AS scope
@@ -38,7 +36,6 @@ type Hint = {
   signal: string;
   call_ids: string[];
   value?: number;
-  endpoint?: Drift["endpoint"];
   confidence?: "possible";
   count?: number;
 };
@@ -52,21 +49,8 @@ function groups(rows: Row[], key: (row: Row) => string) {
   }
   return result.values();
 }
-function events(row: Row): Drift[] {
-  try {
-    const raw = JSON.parse(String(row.drift ?? "[]"));
-    return Array.isArray(raw)
-      ? raw
-          .slice(0, driftLimit)
-          .filter((e) => e && observedEndpoints.includes(e.endpoint))
-      : [];
-  } catch {
-    return [];
-  }
-}
 function clusters(rows: Row[], hints: Hint[]) {
   const ids = (calls: Row[]) => calls.slice(-5).map((c) => String(c.id));
-  const diagnostics = new Map(rows.map((r) => [r, events(r)]));
   const registrations = rows
     .map((row) => ({
       row,
@@ -82,24 +66,6 @@ function clusters(rows: Row[], hints: Hint[]) {
       count,
       call_ids: ids(registrations.map((r) => r.row)),
     });
-  for (const endpoint of observedEndpoints) {
-    const affected = rows.filter((r) =>
-      diagnostics
-        .get(r)!
-        .some(
-          (e) =>
-            e.endpoint === endpoint &&
-            (e.outcome === "shape" || e.outcome === "semantic"),
-        ),
-    );
-    if (affected.length)
-      hints.push({
-        signal: "contract_drift",
-        endpoint,
-        count: affected.length,
-        call_ids: ids(affected),
-      });
-  }
   const rounds = (calls: Row[]) =>
     new Set(calls.map((r) => r.parent_id ?? r.id)).size;
   const window = (calls: Row[], i: number) =>
@@ -151,8 +117,7 @@ function clusters(rows: Row[], hints: Hint[]) {
       const pressure = calls.filter(
         (r) =>
           r.delivery_status === "overflow" ||
-          Number(r.res_bytes) >= 0.9 * OVERFLOW_POLICY.toolInlineBytes ||
-          diagnostics.get(r)!.some((e) => e.outcome === "empty"),
+          Number(r.res_bytes) >= 0.9 * OVERFLOW_POLICY.toolInlineBytes,
       );
       const readers = calls.filter((r) => Number(r.d1_rows_read) > 0);
       const costly = read >= 10000 && rounds(readers) >= 3;

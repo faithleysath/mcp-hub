@@ -1,7 +1,10 @@
 import { z } from "zod";
 import {
   domain,
-  tier,
+  musicEnv,
+  metadataWire,
+  playlistWire,
+  identity,
   o,
   list,
   lit,
@@ -25,6 +28,19 @@ import {
 } from "./primitives";
 
 const l = domain("library");
+const owner = musicEnv.extend({
+  code: ok,
+  playlist: z.union([
+    identity.required({ userId: true }),
+    identity.extend({ creator: o({ userId: id }) }),
+  ]),
+});
+const intelligent = o({
+  code: z.union([z.int(), str.regex(/^-?\d+$/)]),
+  reason: z.unknown().optional(),
+});
+const info = o({ id: id.optional(), songId: id.optional() });
+const songs = list(info.extend({ songInfo: info.nullish() }).nullable());
 const vipTier = o({ expireTime: n, vipLevel: n.optional() });
 const recentItem = z.union([
   o({
@@ -277,14 +293,11 @@ export const librarySpecs = [
     o({ code: ok, songId: id, needUpload: bool }),
     { quirks: ["NQ-02", "NQ-10"] },
   ),
-  tier(
-    "library",
-    "privatePlaylist",
-    o({ id, n: z.int(), s: z.int() }),
-    ["NQ-06", "NQ-07"],
-  ),
-  tier(
-    "library",
+  l("privatePlaylist", o({ id, n: z.int(), s: z.int() }), playlistWire, {
+    views: { metadata: metadataWire, owner },
+    quirks: ["NQ-06", "NQ-07"],
+  }),
+  l(
     "intelligence",
     o({
       type: lit("fromPlayOne"),
@@ -293,7 +306,14 @@ export const librarySpecs = [
       startMusicId: id,
       count: z.int(),
     }),
-    ["NQ-05", "NQ-07"],
-    "recommendation",
+    intelligent.extend({
+      code: z.union([lit(200), str.regex(/^0*200$/)]),
+      data: z.union([songs, z.object({ list: songs }), z.object({ songs })]),
+    }),
+    {
+      envelope: intelligent,
+      quirks: ["NQ-05", "NQ-07"],
+      reason: "recommendation",
+    },
   ),
 ];
