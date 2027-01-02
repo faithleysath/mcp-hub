@@ -26,12 +26,72 @@ export function saveDisabled(
 ) {
   return !name.trim() || (editing && !changed && !grant);
 }
+type Preview = {
+  auth_kind: string;
+  name?: string;
+  version?: string;
+  protocolVersion?: string;
+  mode?: string;
+  toolCount?: number;
+  hasMore?: boolean;
+};
+export function previewText(data: Preview) {
+  return [
+    [data.name, data.version].filter(Boolean).join(" "),
+    data.protocolVersion && `MCP ${data.protocolVersion}`,
+    data.toolCount !== undefined &&
+      `探测到 ${data.toolCount}${data.hasMore ? "+" : ""} 个工具`,
+    data.mode && `OAuth · ${data.mode}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function normalize(raw: string) {
+  raw = raw.trim();
+  if (
+    !/^https:\/\/[^/\s]/i.test(raw) ||
+    /[\p{Cc}\\]/u.test(raw) ||
+    !URL.canParse(raw)
+  )
+    return "";
+  const url = new URL(raw);
+  return url.username || url.password || url.hash || !url.hostname.includes(".")
+    ? ""
+    : url.href;
+}
+export function probeTrigger(
+  initial: string,
+  run: (url: string) => Promise<void>,
+) {
+  let last = normalize(initial),
+    timer: ReturnType<typeof setTimeout> | undefined;
+  const pending = new Set<string>();
+  return (raw: string, mode: "input" | "blur" | "manual") => {
+    clearTimeout(timer);
+    const url = normalize(raw);
+    if (
+      !url ||
+      pending.has(url) ||
+      (mode !== "manual" && (url === last || url === normalize(initial)))
+    )
+      return;
+    const start = () => {
+      last = url;
+      pending.add(url);
+      return run(url).finally(() => pending.delete(url));
+    };
+    if (mode === "input") timer = setTimeout(start, 500);
+    else return start();
+  };
+}
 export function editor(api: Api, s?: Service, manual = false) {
   let endpoint = s?.endpoint_url ?? "",
     kind = s?.auth_kind ?? "none",
     name = s?.name ?? "",
     summary = s?.summary ?? "";
   const title = s ? "编辑服务" : "接入外部服务";
+  const preview = el("div", "", "feedback");
+  preview.hidden = true;
   let resume: (() => void) | undefined;
   let dirty = () => false;
   function guarded(heading: string, step = "", changed = () => dirty()) {
@@ -76,38 +136,60 @@ export function editor(api: Api, s?: Service, manual = false) {
       "url",
       "https://mcp.example.com/mcp",
     );
-    const hint = box("feedback", "粘贴 HTTPS 地址后自动探测。");
+    const prompt = "输入 HTTPS 地址后自动探测。";
+    const hint = el("div", prompt, "feedback");
+    const trigger = probeTrigger(endpoint, async (url) => {
+      const current = () =>
+        page.isConnected && url === normalize(address.input.value);
+      if (!current()) return;
+      hint.textContent = "正在探测…";
+      let data: Preview;
+      try {
+        data = await api<Preview>("/probe", "POST", { endpoint_url: url });
+      } catch (error) {
+        if (current())
+          hint.textContent =
+            error instanceof Error ? error.message : "探测失败，请重试。";
+        return;
+      }
+      if (!current()) return;
+      preview.textContent = previewText(data);
+      preview.hidden = !preview.textContent;
+      if (url === normalize(endpoint) && resume) {
+        resume();
+        return;
+      }
+      const raw =
+        url === normalize(s?.endpoint_url ?? "") ? s!.endpoint_url : url;
+      resume = undefined;
+      endpoint = raw;
+      manual = data.mode === "manual";
+      if (endpoint !== s?.endpoint_url) {
+        kind = data.auth_kind;
+        name = data.name ?? new URL(raw).hostname.split(".")[0]!;
+      } else if (s) {
+        kind = s.auth_kind;
+        name = s.name;
+        summary = s.summary;
+      }
+      second();
+    });
     const probe = action(
       "探测服务",
-      async () => {
-        const raw = address.input.value.trim();
-        hint.textContent = "正在探测…";
-        const data = await api<{
-          auth_kind: string;
-          name?: string;
-          mode?: string;
-        }>("/probe", "POST", { endpoint_url: raw });
-        if (!page.isConnected || raw !== address.input.value.trim()) return;
-        if (raw === endpoint && resume) return resume();
-        resume = undefined;
-        endpoint = raw;
-        manual = data.mode === "manual";
-        if (endpoint !== s?.endpoint_url) {
-          kind = data.auth_kind;
-          name = data.name ?? new URL(raw).hostname.split(".")[0]!;
-        } else if (s) {
-          kind = s.auth_kind;
-          name = s.name;
-          summary = s.summary;
-        }
-        second();
-      },
+      () => trigger(address.input.value, "manual"),
       "primary",
     );
-    address.input.oninput = () => {
-      probe.disabled = !address.input.value.trim();
+    function changed() {
+      hint.textContent = prompt;
+      probe.disabled = !normalize(address.input.value);
+      trigger(address.input.value, "input");
+    }
+    address.input.oninput = changed;
+    address.input.onchange = () => trigger(address.input.value, "input");
+    address.input.onblur = (event) => {
+      if (!(event.relatedTarget instanceof HTMLButtonElement))
+        trigger(address.input.value, "blur");
     };
-    address.input.onpaste = () => setTimeout(() => probe.click(), 0);
     address.input.onkeydown = (e) => {
       if (e.key === "Enter") probe.click();
     };
@@ -116,7 +198,7 @@ export function editor(api: Api, s?: Service, manual = false) {
     const example = action(s ? "返回" : "填入示例地址", () => {
       if (s && resume) return resume();
       address.input.value = "https://mcp.exa.ai/mcp";
-      probe.disabled = false;
+      changed();
     });
     example.id = "example";
     foot.append(example, probe);
@@ -129,7 +211,7 @@ export function editor(api: Api, s?: Service, manual = false) {
     const service = field("服务名称", name);
     service.input.maxLength = 64;
     const slug = field(
-      "服务标识",
+      "服务标识（slug）",
       s?.slug ??
         (name
           .toLowerCase()
@@ -144,7 +226,7 @@ export function editor(api: Api, s?: Service, manual = false) {
     const advanced = el("details", "", "advanced"),
       head = el("summary", "服务简介");
     head.append(icon("plus", 16));
-    advanced.append(head, desc.node, slug.node);
+    advanced.append(head, desc.node);
     const auth = box("");
     auth.id = "auth-fields";
     const pills = box("pills"),
@@ -160,7 +242,9 @@ export function editor(api: Api, s?: Service, manual = false) {
     if (s) addr.append(action("更换", first));
     page.append(
       addr,
+      preview,
       service.node,
+      slug.node,
       box(
         "choices-auth",
         box("row spread field-label", el("span", "认证方式"), rebind),

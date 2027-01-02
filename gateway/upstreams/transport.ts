@@ -2,11 +2,20 @@ import { boundedBody, TooLarge } from "../../shared/crypto";
 import { z } from "zod";
 import { sql } from "../../shared/d1";
 import type { Env } from "../env";
-import { credentials, headers, blocked, lookup, type Row } from "./model";
+import {
+  snapshot,
+  credentials,
+  headers,
+  blocked,
+  lookup,
+  type Row,
+} from "./model";
 import { custom, outbound, UpstreamFailure, failureReason } from "./network";
 import { current, discover } from "./oauth";
 import { schedule } from "./review";
 import { createLeasePort } from "../policy/leases";
+import { safeDiagnostic } from "../observability/redact";
+class SessionExpired extends UpstreamFailure {}
 const version = "2025-11-25";
 const versions = z.enum([version, "2025-06-18", "2025-03-26"]);
 function protocolVersion(value: unknown) {
@@ -128,19 +137,71 @@ export async function challenge(url: string) {
   )?.[1];
   if (r.status === 401 || r.status === 403) {
     await r.body?.cancel();
-    return { metadata, auth: true };
+    return { metadata, auth: true as const };
   }
   if (!r.ok) throw new UpstreamFailure("初始化返回 HTTP " + r.status);
   const data = await result(r, id);
-  protocolVersion(data.protocolVersion);
+  const protocol = protocolVersion(data.protocolVersion);
+  const { name, version } = z
+    .object({ name: z.string(), version: z.unknown().optional() })
+    .parse(data.serverInfo);
   return {
-    auth: false,
-    name: z.object({ name: z.string() }).parse(data.serverInfo).name,
+    auth: false as const,
+    protocolVersion: protocol,
+    session: r.headers.get("MCP-Session-Id"),
+    name: safeDiagnostic(name).slice(0, 64) || undefined,
+    version:
+      typeof version === "string"
+        ? safeDiagnostic(version).slice(0, 32) || undefined
+        : undefined,
   };
 }
+async function firstPage(url: string, h: Headers, signal: AbortSignal) {
+  const ready = await send(
+    url,
+    h,
+    "notifications/initialized",
+    {},
+    undefined,
+    signal,
+  );
+  await ready.body?.cancel();
+  if (!ready.ok || signal.aborted) return;
+  const id = crypto.randomUUID();
+  const response = await send(url, h, "tools/list", {}, id, signal);
+  if (!response.ok) {
+    await response.body?.cancel();
+    return;
+  }
+  const page = z
+    .object({
+      tools: z.array(z.object({ name: z.string() })),
+      nextCursor: z.string().nullish(),
+    })
+    .parse(await result(response, id));
+  return { toolCount: page.tools.length, hasMore: page.nextCursor != null };
+}
 export async function probe(url: string) {
+  const deadline = Date.now() + 14000;
   const resp = await challenge(url);
-  if (!resp.auth) return { auth_kind: "none", name: resp.name };
+  if (!resp.auth) {
+    const { session, protocolVersion, name, version } = resp;
+    const preview = { auth_kind: "none", protocolVersion, name, version };
+    const remaining = Math.min(450, deadline - Date.now());
+    if (remaining <= 0) return preview;
+    const h = new Headers({ "MCP-Protocol-Version": protocolVersion });
+    if (session) h.set("MCP-Session-Id", session);
+    const signal = AbortSignal.timeout(remaining);
+    const count = await Promise.race([
+      firstPage(url, h, signal).catch(() => undefined),
+      new Promise<undefined>((resolve) =>
+        signal.addEventListener("abort", () => resolve(undefined), {
+          once: true,
+        }),
+      ),
+    ]);
+    return { ...preview, ...count };
+  }
   const info = await discover(url, resp.metadata).catch((error) => {
     if (resp.metadata)
       throw new UpstreamFailure(failureReason("发现 OAuth 元数据", error));
@@ -179,10 +240,13 @@ async function connection(env: Env, original: Row, signal?: AbortSignal) {
       await sql`UPDATE upstreams SET auth_status='expired' WHERE id=${row.id} AND credential_epoch=${row.credential_epoch} AND row_version=${row.row_version}`
         .prepare(env.DB)
         .run();
-    if (r.status === 404 && h.has("MCP-Session-Id"))
+    if (r.status === 404 && h.has("MCP-Session-Id")) {
       await sql`UPDATE upstreams SET session_id=NULL,protocol_version=NULL WHERE id=${row.id} AND session_id=${h.get("MCP-Session-Id")}`
         .prepare(env.DB)
         .run();
+      await r.body?.cancel();
+      throw new SessionExpired(method + " 返回 HTTP 404");
+    }
     if (r.status === 400 && method === "tools/call" && id)
       return result(r, id, telemetry);
     if (!r.ok)
@@ -292,6 +356,7 @@ export async function call(
   signal: AbortSignal,
   onSend?: () => void,
 ) {
+  signal = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
   const row = await lookup(env.DB, entry.slug);
   if (
     !row ||
@@ -302,18 +367,37 @@ export async function call(
     throw Error();
   const c = await connection(env, row, signal);
   if (!row.protocol_version) await c.initialize();
-  const live = await lookup(env.DB, entry.slug);
-  if (
-    !live ||
-    live.id !== row.id ||
-    live.credential_epoch !== row.credential_epoch ||
-    live.approved_hash !== entry.hash ||
-    blocked(live)
-  )
-    throw Error();
-  signal.throwIfAborted();
-  onSend?.();
-  const data = await c.request("tools/call", { name, arguments: args });
+  const epoch = row.credential_epoch;
+  async function checkLive() {
+    const live = await lookup(env.DB, entry.slug);
+    if (
+      !live ||
+      live.id !== entry.id ||
+      live.credential_epoch !== epoch ||
+      live.approved_hash !== entry.hash ||
+      blocked(live)
+    )
+      throw Error();
+    signal.throwIfAborted();
+  }
+  async function invoke() {
+    await checkLive();
+    onSend?.();
+    return c.request("tools/call", { name, arguments: args });
+  }
+  const data = await invoke().catch(async (error) => {
+    if (!(error instanceof SessionExpired)) throw error;
+    const approved = snapshot.parse(JSON.parse(row.approved_snapshot_json!));
+    if (
+      approved.tools.find((t) => t.name === name)?.annotations.readOnlyHint !==
+      true
+    )
+      throw error;
+    await checkLive();
+    c.reset();
+    await c.initialize();
+    return invoke();
+  });
   const parsed = toolResult.safeParse(data);
   return parsed.success
     ? parsed.data

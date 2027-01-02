@@ -8,6 +8,28 @@ import { reasons, type FailureCode, toolFailure } from "../../shared/failure";
 import type { ToolResponse } from "../codemode/images";
 import { validationProblem, valid } from "../upstreams/schema";
 import { error } from "./invoke";
+import { safeDiagnostic } from "../observability/redact";
+
+function instructionSummary(raw: string) {
+  const text = raw
+    .slice(0, 512)
+    .normalize("NFKC")
+    .replace(/[\p{Cf}]/gu, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*~#`]+|_{2,}/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^\s*[-+>]\s+/, "")
+    .trim()
+    .split(/[。！？!?]|\.(?=\s|$)/, 1)[0]!;
+  if (
+    /[<>]|\[\s*\/?\s*INST\s*\]|^(?:system|assistant|developer|user)\s*:/i.test(
+      text,
+    )
+  )
+    return "";
+  return safeDiagnostic(text).slice(0, 100).trimEnd();
+}
 
 export function external(row: Row) {
   let status = blocked(row);
@@ -22,7 +44,9 @@ export function external(row: Row) {
     id: row.id,
     slug: row.slug,
     name: row.name,
-    summary: row.summary,
+    summary: row.summary.trim()
+      ? row.summary
+      : instructionSummary(data?.instructions ?? ""),
     hash: row.approved_hash!,
     status,
     serverInfo: data?.serverInfo,

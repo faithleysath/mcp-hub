@@ -222,6 +222,8 @@ async function fixture(music?: Outbound, external?: Outbound) {
 }
 it("workerd: external MCP import, review, discovery-execution, sync recovery and revocation", async () => {
   let outage = false,
+    expired = 0,
+    sessions = 0,
     calls = 0;
   const { mf, db, rpc } = await fixture(undefined, async (r) => {
     const secure = new URL(r.url).pathname === "/remote";
@@ -235,12 +237,16 @@ it("workerd: external MCP import, review, discovery-execution, sync recovery and
       return new Response(null, { status: 202 });
     const reply = (result: object) =>
       Response.json({ jsonrpc: "2.0", id, result });
-    if (method === "initialize")
-      return reply({
+    if (method === "initialize") {
+      expect(r.headers.has("MCP-Session-Id")).toBe(false);
+      const initialized = reply({
         serverInfo: { name: "tools", version: "1" },
         protocolVersion: "2025-11-25",
         instructions: "👩‍💻",
       });
+      initialized.headers.set("MCP-Session-Id", "sid-" + ++sessions);
+      return initialized;
+    }
     if (method === "tools/list")
       return reply({
         tools: [
@@ -262,6 +268,11 @@ it("workerd: external MCP import, review, discovery-execution, sync recovery and
     if (method !== "tools/call" || params.name !== "lookup")
       throw Error("Unexpected MCP method");
     calls++;
+    expect(r.headers.get("MCP-Session-Id")).toBe("sid-" + sessions);
+    if (expired > 0) {
+      expired--;
+      return new Response(null, { status: 404 });
+    }
     return reply({ structuredContent: { found: params.arguments.key } });
   });
   try {
@@ -285,6 +296,18 @@ it("workerd: external MCP import, review, discovery-execution, sync recovery and
       );
       return res.status === 204 ? null : JSON.parse(await res.text());
     }
+    expect(
+      await manage("/probe", "POST", {
+        endpoint_url: "https://tools.example.com/publicdemo",
+      }),
+    ).toEqual({
+      auth_kind: "none",
+      name: "tools",
+      version: "1",
+      protocolVersion: "2025-11-25",
+      toolCount: 1,
+      hasMore: false,
+    });
     for (const slug of ["publicdemo", "remote"]) {
       await manage("", "POST", {
         slug,
@@ -326,6 +349,7 @@ it("workerd: external MCP import, review, discovery-execution, sync recovery and
     expect(
       JSON.parse(await found.text()).result.structuredContent.items,
     ).toMatchObject([{ id: "remote.lookup" }]);
+    expired = 1;
     const root = await rpc("/mcp", {}, "run_code", {
       code: 'return await hub.remote.lookup({key:"one-two"})',
     });
@@ -337,7 +361,18 @@ it("workerd: external MCP import, review, discovery-execution, sync recovery and
         JSON.parse(await (await direct()).text()).result.structuredContent,
       ).toMatchObject({ found: "one-two" });
     }
+    expect(calls).toBe(2);
+    expired = 1;
     await lookup();
+    expect(calls).toBe(4);
+    expired = 2;
+    expect(JSON.parse(await (await direct()).text()).result.isError).toBe(true);
+    expect(calls).toBe(6);
+    expect(
+      await db
+        .prepare("SELECT session_id FROM upstreams WHERE slug='remote'")
+        .first("session_id"),
+    ).toBeNull();
     outage = true;
     expect(await manage("/remote/sync", "POST")).toMatchObject({
       blocked: "REVIEW_REQUIRED",
@@ -361,7 +396,7 @@ it("workerd: external MCP import, review, discovery-execution, sync recovery and
     ])
       expect(await db.prepare(query).first()).toBeNull();
     expect((await direct()).status).toBe(404);
-    expect(calls).toBe(3);
+    expect(calls).toBe(7);
   } finally {
     await mf.dispose();
   }

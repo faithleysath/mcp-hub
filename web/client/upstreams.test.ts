@@ -6,7 +6,54 @@ import {
   reviewFailure,
   destructiveRisk,
 } from "./upstreams";
-import { saveDisabled } from "./upstream-editor";
+import { probeTrigger, previewText, saveDisabled } from "./upstream-editor";
+it("debounces HTTPS input, flushes blur and permits explicit re-probes only after completion", async () => {
+  vi.useFakeTimers();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const run = vi.fn(async (_url: string) => gate);
+  const trigger = probeTrigger("https://old.example", run);
+  trigger("https://old.example/", "blur");
+  trigger("http://insecure.example", "blur");
+  trigger("https://one.example", "input");
+  trigger("https://", "input");
+  await vi.advanceTimersByTimeAsync(600);
+  expect(run).not.toHaveBeenCalled();
+  trigger("https://ONE.example:443", "input");
+  await vi.advanceTimersByTimeAsync(499);
+  expect(run).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  trigger("https://one.example/", "blur");
+  trigger("https://one.example", "manual");
+  expect(run.mock.calls).toEqual([["https://one.example/"]]);
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  trigger("https://one.example", "blur");
+  await trigger("https://one.example", "manual");
+  trigger("https://two.example", "input");
+  await trigger("https://two.example", "blur");
+  await vi.advanceTimersByTimeAsync(600);
+  expect(run.mock.calls.map(([url]) => url)).toEqual([
+    "https://one.example/",
+    "https://one.example/",
+    "https://two.example/",
+  ]);
+});
+it("distinguishes a partial count, an empty list and unavailable preview", () => {
+  const base = {
+    auth_kind: "none",
+    name: "Docs",
+    version: "1.2",
+    protocolVersion: "2025-11-25",
+  };
+  expect(previewText({ ...base, toolCount: 4, hasMore: true })).toMatch(
+    /Docs.*1\.2.*2025-11-25.*4\+/,
+  );
+  expect(previewText({ ...base, toolCount: 0 })).toContain("0 个工具");
+  expect(previewText(base)).not.toContain("个工具");
+});
 it("marks only potentially destructive writes as risky", () => {
   expect(destructiveRisk({ readOnlyHint: true, destructiveHint: true })).toBe(
     false,
@@ -49,6 +96,7 @@ it("disables empty names and unchanged edits while allowing pending authorizatio
   expect(saveDisabled("demo", false, false, false)).toBe(false);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 it("locks connection controls until the current snapshot is approved", () => {

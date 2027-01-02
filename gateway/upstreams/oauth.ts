@@ -59,17 +59,25 @@ export async function discover(raw: string, challenge?: string) {
   const authority = endpoint(issuer);
   if (authority.search || issuer.includes("#"))
     throw new UpstreamFailure("OAuth 颁发者地址无效");
+  const response = await outbound(
+    authority.origin +
+      "/.well-known/oauth-authorization-server" +
+      authority.pathname.replace(/\/$/, ""),
+    new Headers({ Accept: "application/json" }),
+  );
+  const oidc = response.status === 404;
+  if (oidc) await response.body?.cancel();
   const info = metadata.parse(
-    await get(
-      authority.origin +
-        "/.well-known/oauth-authorization-server" +
-        (authority.pathname === "/" ? "" : authority.pathname),
-    ),
+    oidc
+      ? await get(
+          issuer.replace(/\/$/, "") + "/.well-known/openid-configuration",
+        )
+      : await json(response),
   );
   if (
     info.issuer !== issuer ||
-    (info.code_challenge_methods_supported &&
-      !info.code_challenge_methods_supported.includes("S256"))
+    ((oidc || info.code_challenge_methods_supported) &&
+      !info.code_challenge_methods_supported?.includes("S256"))
   )
     throw new UpstreamFailure("授权服务器元数据不符合 OAuth 要求");
   endpoint(info.authorization_endpoint);

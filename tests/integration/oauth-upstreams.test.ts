@@ -36,6 +36,7 @@ import {
   begin,
   complete,
   clientDocument,
+  discover,
 } from "../../gateway/upstreams/oauth";
 import { endpoint, custom, outbound } from "../../gateway/upstreams/network";
 import { call, probe, sync } from "../../gateway/upstreams/transport";
@@ -544,7 +545,9 @@ it("requires owner confirmation of this exact valid snapshot and revokes approva
 it("surfaces advertised OAuth discovery failures but permits plain Bearer challenges", async () => {
   let advertised = true;
   let invalid = false;
-  vi.stubGlobal("fetch", async (address: URL) => {
+  const methods: string[] = [];
+  vi.stubGlobal("fetch", async (address: URL, init: RequestInit) => {
+    if (init.body) methods.push(JSON.parse(String(init.body)).method);
     if (address.href === url)
       return new Response(null, {
         status: 401,
@@ -566,6 +569,7 @@ it("surfaces advertised OAuth discovery failures but permits plain Bearer challe
   await expect(probe(url)).rejects.toThrow(/OAuth.*地址不匹配/);
   advertised = false;
   await expect(probe(url)).resolves.toEqual({ auth_kind: "bearer" });
+  expect(methods).toEqual(Array(3).fill("initialize"));
 });
 it("allows joined emoji only and identifies malformed fields without echoing input", () => {
   for (const instructions of ["👩‍💻", "👨‍👩‍👧‍👦", "开发者 👩🏽‍💻"])
@@ -691,6 +695,218 @@ it.each([600, 601])(
   },
 );
 
+it.each([issuer, issuer + "/tenant", issuer + "/tenant/"])(
+  "falls back to issuer-relative OIDC only after 404 for %s",
+  async (authority) => {
+    const paths: string[] = [];
+    vi.stubGlobal("fetch", async (address: URL) => {
+      paths.push(address.pathname);
+      if (paths.length === 1)
+        return Response.json({
+          resource: url,
+          authorization_servers: [authority],
+        });
+      if (paths.length === 2) return new Response(null, { status: 404 });
+      return Response.json({
+        issuer: authority,
+        authorization_endpoint: issuer + "/authorize",
+        token_endpoint: issuer + "/token",
+        code_challenge_methods_supported: ["S256"],
+      });
+    });
+    expect((await discover(url)).issuer).toBe(authority);
+    const base = authority === issuer ? "" : "/tenant";
+    expect(paths.slice(1)).toEqual([
+      "/.well-known/oauth-authorization-server" + base,
+      base + "/.well-known/openid-configuration",
+    ]);
+  },
+);
+it.each([
+  "503",
+  "invalid JSON",
+  "network",
+  "redirect",
+  "issuer",
+  "plain",
+  "missing",
+  "private endpoint",
+  "OIDC redirect",
+])("fails closed during discovery on %s", async (fault) => {
+  let requests = 0;
+  vi.stubGlobal("fetch", async () => {
+    if (++requests === 1)
+      return Response.json({ resource: url, authorization_servers: [issuer] });
+    if (requests === 2) {
+      if (fault === "503") return new Response(null, { status: 503 });
+      if (fault === "invalid JSON") return new Response("{");
+      if (fault === "network") throw Error();
+      if (fault === "redirect") return Response.redirect("https://127.0.0.1/");
+      return new Response(null, { status: 404 });
+    }
+    if (fault === "OIDC redirect")
+      return Response.redirect("https://other.example.org/");
+    return Response.json({
+      issuer: fault === "issuer" ? issuer + "/" : issuer,
+      authorization_endpoint: issuer + "/authorize",
+      token_endpoint:
+        fault === "private endpoint"
+          ? "https://127.0.0.1/token"
+          : issuer + "/token",
+      code_challenge_methods_supported:
+        fault === "missing"
+          ? undefined
+          : [fault === "plain" ? "plain" : "S256"],
+    });
+  });
+  await expect(discover(url)).rejects.toThrow();
+  expect(requests).toBe(
+    ["503", "invalid JSON", "network", "redirect"].includes(fault) ? 2 : 3,
+  );
+});
+it.each(["page", "error", "timeout", "malformed"])(
+  "keeps unauthenticated preview optional on %s",
+  async (mode) => {
+    const methods: string[] = [];
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
+      const { id, method } = JSON.parse(String(init.body));
+      methods.push(method);
+      if (method === "initialize")
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              protocolVersion: "2025-06-18",
+              serverInfo: { name: "Bearer hidden", version: "1\n2" },
+            },
+          },
+          { headers: { "MCP-Session-Id": "temporary" } },
+        );
+      const h = new Headers(init.headers);
+      seen.push(h.get("MCP-Session-Id") + " " + h.get("MCP-Protocol-Version"));
+      if (!id) return new Response(null, { status: 202 });
+      if (mode === "error") throw Error();
+      if (mode === "timeout") return new Promise(() => {});
+      return Response.json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          tools: mode === "page" ? data.tools : null,
+          nextCursor: "next",
+        },
+      });
+    });
+    const p = await probe(url);
+    expect(p).toMatchObject({
+      auth_kind: "none",
+      protocolVersion: "2025-06-18",
+      version: "1 2",
+    });
+    expect(JSON.stringify(p)).not.toMatch(/hidden|temporary/);
+    if (mode === "page")
+      expect(p).toMatchObject({ toolCount: 1, hasMore: true });
+    else expect(p).not.toHaveProperty("toolCount");
+    expect(methods).toEqual([
+      "initialize",
+      "notifications/initialized",
+      "tools/list",
+    ]);
+    expect(seen).toEqual(Array(2).fill("temporary 2025-06-18"));
+  },
+);
+it.each(["absent", "empty", "write", "stateless", "cancelled"])(
+  "never replays a session 404 for %s",
+  async (mode) => {
+    const { env, ctx, seed, row, drain, db } = setup();
+    seed();
+    const annotations =
+      mode === "absent"
+        ? undefined
+        : mode === "empty"
+          ? {}
+          : { readOnlyHint: mode !== "write" };
+    await schedule(env, ctx, await row(), {
+      ...data,
+      tools: [{ ...data.tools[0], annotations }],
+    });
+    await drain();
+    db.prepare(
+      "UPDATE upstreams SET enabled=1, protocol_version='2025-11-25',session_id=?",
+    ).run(mode === "stateless" ? null : "old");
+    const live = await row();
+    const parent = new AbortController();
+    const methods: string[] = [];
+    vi.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
+      methods.push(JSON.parse(String(init.body)).method);
+      if (mode === "cancelled") parent.abort();
+      return new Response(null, { status: 404 });
+    });
+    await expect(
+      call(
+        env,
+        { slug: live.slug, id: live.id, hash: live.approved_hash! },
+        "lookup",
+        { key: "demo" },
+        parent.signal,
+      ),
+    ).rejects.toThrow();
+    expect(methods).toEqual(["tools/call"]);
+    expect((await row()).session_id).toBeNull();
+  },
+);
+it.each(["ordered", "reject", "invalid", "throw", "timeout"])(
+  "bounds AI concurrency and settles started slices on %s",
+  async (mode) => {
+    const { env, ctx, seed, row, drain, run } = setup();
+    seed();
+    const release: (() => void)[] = [];
+    const gates = Array.from({ length: 4 }, () =>
+      new Promise<void>((resolve) => release.push(resolve)),
+    );
+    let started = 0,
+      finished = 0;
+    run.mockImplementation(async () => {
+      const i = started++;
+      await gates[i];
+      finished++;
+      if (i === 1) {
+        if (mode === "throw") throw Error("private-marker");
+        if (mode === "timeout")
+          throw new DOMException("private-marker", "TimeoutError");
+        if (mode === "invalid") return { response: "private-marker" };
+        if (mode === "reject")
+          return { response: { ...approved, verdict: "reject" } };
+      }
+      return { response: { ...approved, summary: String(i) } };
+    });
+    await schedule(env, ctx, await row(), {
+      ...data,
+      tools: Array.from({ length: 46 }, (_, i) => ({
+        name: "item" + i,
+        inputSchema: { type: "object" },
+      })),
+    });
+    expect(started).toBe(3);
+    for (const i of [2, 1, 0, 3]) release[i]!();
+    await drain();
+    const live = await row();
+    expect(finished).toBe(started);
+    expect(live.review_report_json).not.toContain("private-marker");
+    if (mode === "ordered") {
+      expect(started).toBe(4);
+      expect(live.review_status).toBe("approved");
+      expect(JSON.parse(live.review_report_json!).summary).toBe("0 1 2 3");
+    } else {
+      expect(started).toBe(3);
+      expect(live.approved_hash).toBeNull();
+      expect(live.review_status).toBe(
+        mode === "reject" ? "rejected" : "review_error",
+      );
+    }
+  },
+);
 it("uses 14s for probe and sync, 60s for calls and forwards cancellation", async () => {
   const { env, ctx, row, seed, drain, db } = setup();
   seed();
@@ -728,6 +944,8 @@ it("uses 14s for probe and sync, 60s for calls and forwards cancellation", async
   ).rejects.toBe(reason);
   expect(seen).toEqual([
     ["initialize", 14000],
+    ["notifications/initialized", 14000],
+    ["tools/list", 14000],
     ["initialize", 14000],
     ["notifications/initialized", 14000],
     ["tools/list", 14000],
